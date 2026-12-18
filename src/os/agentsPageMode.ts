@@ -16,6 +16,8 @@
 // with the window. The server serves these paths and lets sign-in come back to them
 // (server/index.ts, server/auth.ts backTo).
 
+import { inAgentsApp } from './nativeApp'
+
 const THREAD = /^[0-9a-f-]{36}$/
 const SECTION = /^[a-z]{1,20}$/
 const PROJECT = /^[1-9]\d{0,8}$/
@@ -76,4 +78,6 @@ export function agentsHead() {
   set('link[rel="apple-touch-icon"]', 'href', '/icons/agents-apple-touch-icon.png')
   set('link[rel="icon"]', 'href', '/icons/agents.svg')
   set('meta[name="apple-mobile-web-app-title"]', 'content', 'Agents')
+  // Inside the MvL Agents app (src/os/nativeApp.ts): a hook for styles, for example to hide what only makes sense on the web.
+  if (inAgentsApp()) document.documentElement.dataset.nativeApp = 'agents'
 }

@@ -16,7 +16,7 @@ import { addLauncher, cleanUrl, faviconOf, launcherImage, launchersAreFiles, mov
 import { golinksSite, golinksTemplate, maskGolinks, parseGolinks, setGolinks } from '../data/golinks'
 import { setSwing, useSwingPrefs } from '../os/swing'
 import { ask } from '../os/Dialogs'
-import { CLOUD_APP_CHOOSER, inCloudApp, inNativeApp, openAppChooser } from '../os/nativeApp'
+import { CLOUD_APP_CHOOSER, inCloudApp, inCloudDesktopApp, inNativeApp, openAppChooser } from '../os/nativeApp'
 import { SignInButtons } from '../os/SignInButtons'
 import { UsersSettings } from './UsersSettings'
 import { StorageUsage } from './StorageUsage'
@@ -125,7 +125,7 @@ function Account() {
           <p className="muted">Sign in for your own desktop: notes, layouts and integrations that follow you between devices.</p>
         )}
         <SignInButtons />
-        {inCloudApp() && (
+        {inCloudDesktopApp() && (
           <a className="btn" href={CLOUD_APP_CHOOSER}>
             Choose mode (Android app)
           </a>
@@ -172,7 +172,7 @@ function Account() {
           </button>
         </li>
         <BrowserFilesRow />
-        {inCloudApp() && <CloudAppRow />}
+        {inCloudDesktopApp() && <CloudAppRow />}
         <li className="set-row">
           <span className="set-row-text">
             <strong>Delete account</strong>
@@ -260,7 +260,7 @@ function SignInMethods({ setError }: { setError: (e: string | null) => void }) {
           )
         })}
       </ul>
-      {inCloudApp() && <p className="muted set-help">In the Android app, link another sign-in from this site in your browser; it then works here too.</p>}
+      {inCloudApp() && <p className="muted set-help">In the app, link another sign-in from this site in your browser; it then works here too.</p>}
       <p className="muted set-help">Linking lets you sign in to this same account with either one. A GitHub or Google account that already has its own account here can't be linked; accounts are never merged.</p>
     </>
   )

@@ -255,7 +255,7 @@ export async function removeCaldav(id: number) {
 
 /** Google Calendar, attached to the signed-in user: off to Google's consent page and back. */
 /**
- * In the Android app's cloud desktop GitHub's and Google's pages never open (src/os/nativeApp.ts):
+ * In the Android app's cloud desktop and the MvL Agents app GitHub's and Google's pages never open (src/os/nativeApp.ts):
  * connecting Calendar, linking a sign-in and changing repository access are done in a browser.
  * True when it said so instead.
  */

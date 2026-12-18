@@ -275,7 +275,7 @@ export type FlowMode = 'signin' | 'link' | 'app'
  * A sealed round trip. `u`/`s`: the account and stored session that asked to link. `c`/`a`: for a
  * sign-in from the Android app (server/appLogin.ts), the app's PKCE challenge and its own state.
  */
-export type Flow = { p: 'github' | 'google'; n: string; m: FlowMode; b: string; e: number; u?: number; s?: string; v?: string; o?: string; repo?: boolean; c?: string; a?: string }
+export type Flow = { p: 'github' | 'google'; n: string; m: FlowMode; b: string; e: number; u?: number; s?: string; v?: string; o?: string; repo?: boolean; c?: string; a?: string; r?: AppClient }
 
 /** Registers a new round trip for this request's address and returns its sealed cookie value. */
 export function beginFlow(req: IncomingMessage, flow: Omit<Flow, 'e'>): string {
@@ -314,7 +314,7 @@ export function finishFlow(req: IncomingMessage, provider: Flow['p'], sealed: st
     const user = currentUser(req)
     if (!user || user.id !== flow.u || sessionKey(req) !== flow.s) return null
   } else if (flow.m === 'app') {
-    if (!APP_CHALLENGE.test(flow.c ?? '') || !APP_STATE.test(flow.a ?? '')) return null
+    if (!APP_CHALLENGE.test(flow.c ?? '') || !APP_STATE.test(flow.a ?? '') || (flow.r !== undefined && !isAppClient(flow.r))) return null
   } else if (flow.m !== 'signin') return null
   return flow
 }
@@ -327,8 +327,21 @@ export function finishFlow(req: IncomingMessage, provider: Flow['p'], sealed: st
 // private-use redirect, and is only worth something together with the PKCE verifier the app kept
 // (server/appLogin.ts redeems it into a session in the app's WebView).
 
-/** The app's redirect, fixed: never taken from a request, so nothing can send the code elsewhere. */
-export const APP_REDIRECT = 'nl.mvlos.experiment:/oauth'
+/**
+ * The apps that may sign in this way and their redirects, fixed: a request only picks one of these
+ * by name (`app=` on /api/auth/app/start, validated against this list), never gives a URL, so
+ * nothing can send the code elsewhere. `experiment`: the MvL OS app (the default, also for apps that
+ * send no name). `agents`: the MvL Agents app (Android and iOS).
+ */
+export const APP_REDIRECTS = {
+  experiment: { redirect: 'nl.mvlos.experiment:/oauth', name: 'MvL OS' },
+  agents: { redirect: 'nl.mvlos.agents:/oauth', name: 'MvL Agents' },
+} as const
+export type AppClient = keyof typeof APP_REDIRECTS
+export const APP_CLIENTS = Object.keys(APP_REDIRECTS) as AppClient[]
+export const isAppClient = (v: unknown): v is AppClient => typeof v === 'string' && Object.hasOwn(APP_REDIRECTS, v)
+/** The MvL OS app's redirect (the default client). */
+export const APP_REDIRECT = APP_REDIRECTS.experiment.redirect
 export const APP_CHALLENGE = /^[A-Za-z0-9_-]{43}$/
 export const APP_STATE = /^[A-Za-z0-9_-]{16,128}$/
 const APP_CODE_TTL = Number(process.env.AUTH_APP_CODE_TTL_MS) || 2 * 60_000
@@ -383,12 +396,13 @@ export function takeAppCode(code: string): Pick<AppGrant, 'userId' | 'challenge'
   return entry && entry.until > Date.now() ? { userId: entry.userId, challenge: entry.challenge, provider: entry.provider, subject: entry.subject } : null
 }
 
-/** Back to the app's fixed redirect with these parameters (its state always included). */
-export const appRedirect = (state: string, params: Record<string, string>) => `${APP_REDIRECT}?${new URLSearchParams({ ...params, state })}`
+/** Back to that app's fixed redirect with these parameters (its state always included). */
+export const appRedirect = (state: string, params: Record<string, string>, app: AppClient = 'experiment') =>
+  `${APP_REDIRECTS[isAppClient(app) ? app : 'experiment'].redirect}?${new URLSearchParams({ ...params, state })}`
 
 /** A refused sign-in: back to the page it came from, or to the app with the reason. */
 export function failSignIn(res: ServerResponse, flow: Flow | null, back: string, reason: string, set: string[], banReason?: string | null) {
-  if (flow?.m === 'app') return redirect(res, appRedirect(flow.a!, { error: reason, ...(banReason ? { reason: banReason.slice(0, 200) } : {}) }), { 'Set-Cookie': set })
+  if (flow?.m === 'app') return redirect(res, appRedirect(flow.a!, { error: reason, ...(banReason ? { reason: banReason.slice(0, 200) } : {}) }, flow.r), { 'Set-Cookie': set })
   if (reason === 'banned') return bannedRedirect(res, back, banReason ?? null, set)
   redirect(res, backWith(back, reason), { 'Set-Cookie': set })
 }
@@ -404,12 +418,14 @@ const escapeHtml = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt
 export function completeSignIn(req: IncomingMessage, res: ServerResponse, flow: Flow, id: number, set: string[], identity: { provider: string; subject: string }) {
   if (flow.m !== 'app') return issueSession(req, res, id, backWith(flow.b, 'ok'), set)
   const login = (database().prepare('SELECT login FROM users WHERE id = ?').get(id) as { login: string }).login
-  const to = appRedirect(flow.a!, { code: mintAppCode(req, id, flow.c!, identity) })
+  const app = isAppClient(flow.r) ? flow.r : 'experiment'
+  const to = appRedirect(flow.a!, { code: mintAppCode(req, id, flow.c!, identity) }, app)
   const server = publicOrigin(req)
-  const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Open the MvL OS app</title>
+  const name = escapeHtml(APP_REDIRECTS[app].name)
+  const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Open the ${name} app</title>
 <style>body{font:16px/1.5 system-ui,sans-serif;max-width:28rem;margin:3rem auto;padding:0 1.25rem}a.b{display:block;text-align:center;padding:.8rem 1rem;border:2px solid currentColor;border-radius:.4rem;text-decoration:none;font-weight:600;margin:1.5rem 0}</style></head>
-<body><h1>Open the MvL OS app</h1><p>You signed in as <strong>@${escapeHtml(login)}</strong> on <strong>${escapeHtml(server)}</strong>. Continue to sign in the MvL OS app on this phone.</p>
-<a class="b" href="${escapeHtml(to)}">Open the app</a><p>Didn't start this from the MvL OS app? Close this page: nothing is signed in until the app opens. The link works once, for two minutes.</p></body></html>`
+<body><h1>Open the ${name} app</h1><p>You signed in as <strong>@${escapeHtml(login)}</strong> on <strong>${escapeHtml(server)}</strong>. Continue to sign in the ${name} app on this phone.</p>
+<a class="b" href="${escapeHtml(to)}">Open the app</a><p>Didn't start this from the ${name} app? Close this page: nothing is signed in until the app opens. The link works once, for two minutes.</p></body></html>`
   res.writeHead(200, {
     ...SECURITY,
     'Content-Type': 'text/html; charset=utf-8',

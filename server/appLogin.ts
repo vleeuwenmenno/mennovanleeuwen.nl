@@ -1,6 +1,6 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
 import type { IncomingMessage, ServerResponse } from 'node:http'
-import { APP_CHALLENGE, APP_STATE, appRedirect, githubEnabled, githubRedirect, googleSignInClient, onRevocation, revocationGeneration, sessionCookies, sessionKey, takeAppCode } from './auth.ts'
+import { APP_CHALLENGE, APP_CLIENTS, APP_STATE, appRedirect, isAppClient, githubEnabled, githubRedirect, googleSignInClient, onRevocation, revocationGeneration, sessionCookies, sessionKey, takeAppCode } from './auth.ts'
 import { clientIp } from './egress.ts'
 import { verifyGoogleIdToken } from './oidc.ts'
 import { endSession } from './liveSessions.ts'
@@ -17,8 +17,9 @@ import { googleAccountFor, googleRedirect } from './googleSignIn.ts'
 //      origin (APP_LOGIN_VERSION below). Needs PUBLIC_URL (https) on the server.
 //   2. The usual GitHub or Google round trip runs in that browser (server/auth.ts beginFlow, with
 //      bans, registration limits and admin rules as for any sign-in), but ends with a one-time
-//      code (two minutes) sent to the app's fixed redirect, nl.mvlos.experiment:/oauth, instead of
-//      a session in the browser.
+//      code (two minutes) sent to the app's fixed redirect instead of a session in the browser:
+//      nl.mvlos.experiment:/oauth, or nl.mvlos.agents:/oauth for the MvL Agents app (`app=agents`,
+//      a name from a fixed list, never a URL: server/auth.ts APP_REDIRECTS).
 //   3. The browser shows a page naming the account and the server; tapping "Open the app" hands
 //      the code to the app (nl.mvlos.experiment:/oauth?code=…&state=…).
 //   4. The app itself (not its WebView) POSTs the code and the verifier as JSON, with the header
@@ -61,7 +62,7 @@ export function appLoginInfo(res: ServerResponse) {
   const origin = appOrigin()
   if (!origin) return json(res, 200, { app: 0, reason: 'PUBLIC_URL (https) is not set on this server' }, { 'Cache-Control': 'no-store' })
   const native = nativeGoogle()
-  json(res, 200, { app: APP_LOGIN_VERSION, origin, providers: { github: githubEnabled(), google: !!googleSignInClient() }, ...(native ? { googleNative: { clientId: native.clientId } } : {}) }, { 'Cache-Control': 'no-store' })
+  json(res, 200, { app: APP_LOGIN_VERSION, origin, clients: APP_CLIENTS, providers: { github: githubEnabled(), google: !!googleSignInClient() }, ...(native ? { googleNative: { clientId: native.clientId } } : {}) }, { 'Cache-Control': 'no-store' })
 }
 
 /** GET /api/auth/app/start: in the system browser, off to the provider for the app. */
@@ -69,11 +70,15 @@ export function startAppLogin(req: IncomingMessage, res: ServerResponse, url: UR
   const provider = url.searchParams.get('provider')
   const challenge = url.searchParams.get('challenge') ?? ''
   const state = url.searchParams.get('state') ?? ''
-  // Without a valid state there is nowhere safe to report to: a plain error page.
-  if (!APP_STATE.test(state)) throw new HttpError(400, 'Invalid app sign-in request')
-  if (!APP_CHALLENGE.test(challenge)) return redirect(res, appRedirect(state, { error: 'error' }))
-  if (!appOrigin()) return redirect(res, appRedirect(state, { error: 'off' }))
-  const flow = { m: 'app' as const, b: '/', c: challenge, a: state }
+  // Which app asks, by name from the fixed list (server/auth.ts APP_REDIRECTS): never a URL.
+  // Without one, the MvL OS app (which sends none). An unknown name has no redirect to report to.
+  const rawApp = url.searchParams.get('app')
+  const app = rawApp === null ? 'experiment' : isAppClient(rawApp) ? rawApp : null
+  // Without a valid state or app there is nowhere safe to report to: a plain error page.
+  if (!APP_STATE.test(state) || !app || url.searchParams.getAll('app').length > 1) throw new HttpError(400, 'Invalid app sign-in request')
+  if (!APP_CHALLENGE.test(challenge)) return redirect(res, appRedirect(state, { error: 'error' }, app))
+  if (!appOrigin()) return redirect(res, appRedirect(state, { error: 'off' }, app))
+  const flow = { m: 'app' as const, b: '/', c: challenge, a: state, r: app }
   if (provider === 'github' && githubEnabled()) {
     const { url: to, set } = githubRedirect(req, flow)
     return redirect(res, to, { 'Set-Cookie': set })
@@ -83,7 +88,7 @@ export function startAppLogin(req: IncomingMessage, res: ServerResponse, url: UR
     const { url: to, cookie } = googleRedirect(req, flow, google.id)
     return redirect(res, to, { 'Set-Cookie': cookie })
   }
-  redirect(res, appRedirect(state, { error: 'off' }))
+  redirect(res, appRedirect(state, { error: 'off' }, app))
 }
 
 /** POST /api/auth/app/redeem: from the app itself, the one-time code and its verifier into a session. */
