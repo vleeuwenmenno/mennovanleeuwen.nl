@@ -16,10 +16,10 @@ export const needsAttention = (t: Thread) => !t.running && !!t.interrupted && t.
  */
 export function useSidebarModel(ctx: SideCtx, options: { filter?: (t: Thread) => boolean; flat?: boolean } = {}) {
   const { filter, flat } = options
-  const { shown, archived, inProject, isUnread } = ctx
+  const { shown, inProject, isUnread } = ctx
   const kept = useMemo(() => (filter ? shown.filter(filter) : shown), [shown, filter])
   return useMemo(() => {
-    const loose = pinnedFirst(kept.filter((t) => flat || archived || !inProject(t)))
+    const loose = pinnedFirst(kept.filter((t) => flat || !inProject(t)))
     return {
       /** The threads the search and filter let through. */
       kept,
@@ -30,7 +30,7 @@ export function useSidebarModel(ctx: SideCtx, options: { filter?: (t: Thread) =>
       running: kept.filter((t) => t.running),
       unread: kept.filter(isUnread),
     }
-  }, [kept, flat, archived, inProject, isUnread])
+  }, [kept, flat, inProject, isUnread])
 }
 export type SidebarModel = ReturnType<typeof useSidebarModel>
 

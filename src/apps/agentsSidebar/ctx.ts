@@ -5,14 +5,14 @@ import type { ThreadSelection } from './selection'
 /** What is being dragged in the sidebar. */
 export type Drag = { kind: 'project'; id: number } | { kind: 'thread'; id: string } | null
 
-/** What the app's main pane shows (the sidebar marks Memory, Settings and the Image Studio when they do). */
-export type MainKind = 'thread' | 'settings' | 'memory' | 'tasks'
+/** What the app's main pane shows (the sidebar marks Settings and Tasks when they do; Memory and Archived are sections of Settings). */
+export type MainKind = 'thread' | 'settings' | 'tasks'
 
 /** What can be done to the selected threads at once (see select.tsx for the bar that offers it). */
 export type Bulk = {
   /** An action is under way. */
   busy: boolean
-  /** Archive them, or in the archived view move them back to the threads. */
+  /** Archive them (Settings → Agents → Archived moves them back). */
   archive: () => void
   /** Ask, then delete them (a running one is stopped). */
   remove: () => void
@@ -31,13 +31,12 @@ export type Bulk = {
  */
 export type SideCtx = {
   narrow: boolean
-  archived: boolean
   q: string
   setQ: (q: string) => void
   /** The search, trimmed and lowercased ('' when there is none). */
   query: string
   listError: string | null
-  /** Every thread loaded (the archived ones in the archived view). */
+  /** Every thread loaded (not the archived ones). */
   threads: Thread[]
   /** The threads the search lets through. */
   shown: Thread[]
@@ -80,10 +79,11 @@ export type SideCtx = {
   openTasks: () => void
   /** Runs going now, and runs waiting for an answer (the Tasks tab's badge) */
   taskBadge: { active: number; waiting: number }
+  /** Settings → Agents → Memory, at the user's memory or a project's */
   openMemory: (scope?: number | null) => void
   openSettings: () => void
-  toggleArchived: () => void
-  leaveArchived: () => void
+  /** Settings → Agents → Archived */
+  openArchived: () => void
   /** Fold the sidebar to its rail (not offered in a narrow window). */
   hide: () => void
   /** Unfold it again (from the rail). */

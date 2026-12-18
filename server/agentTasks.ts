@@ -471,15 +471,32 @@ export function updateTask(user: User, id: string, raw: unknown): Task {
   return getTask(user, row.id)
 }
 
+/**
+ * Deletes a task with its runs and their threads. What is going is stopped first, as Cancel would:
+ * a running run is aborted (also when it continues a chat thread, which stays), and the questions of
+ * a queued or waiting run are settled as cancelled, so the thread it continues is not left asking.
+ */
 export function deleteTask(user: User, id: string) {
   const row = ownTask(user, id)
   const runs = database().prepare('SELECT * FROM agent_task_runs WHERE task_id = ?').all(row.id) as RunRow[]
   for (const r of runs) {
+    if (r.status === 'queued' || r.status === 'running' || r.status === 'waiting') {
+      const pending = parse<TaskPending | null>(r.pending, null)
+      if (pending && r.thread_id) settleRunPending(r.thread_id, pending, 'cancelled')
+      if (r.thread_id) stopRun(r.thread_id)
+    }
     inFlight.get(r.id)?.ctl.abort()
     if (r.thread_id) deleteRunThread(user, r.thread_id)
   }
   database().prepare('DELETE FROM agent_tasks WHERE id = ?').run(row.id)
   changed(user.id, { task: row.id, deleted: true })
+}
+
+/** "Clear past tasks": deletes the account's completed and expired tasks with nothing going (taskIsPast), as deleteTask does one. */
+export function clearPastTasks(user: User): { deleted: number } {
+  const rows = database().prepare(`SELECT id FROM agent_tasks WHERE user_id = ? AND status IN ('completed', 'expired') AND NOT EXISTS (SELECT 1 FROM agent_task_runs r WHERE r.task_id = agent_tasks.id AND r.status IN ${ACTIVE_RUNS})`).all(user.id) as { id: string }[]
+  for (const r of rows) deleteTask(user, r.id)
+  return { deleted: rows.length }
 }
 
 export function listRuns(user: User, id: string, q: URLSearchParams): { runs: TaskRunInfo[]; more: boolean } {
@@ -1550,6 +1567,7 @@ export async function handleAgentTasksApi(req: IncomingMessage, res: ServerRespo
     return json(res, 200, createTask(user, body.spec, typeof body.from === 'string' ? body.from : null)), true
   }
   if (path === '/api/agents/tasks/options' && read) return json(res, 200, taskOptions(user, url.searchParams)), true
+  if (path === '/api/agents/tasks/clear-past' && method === 'POST') return json(res, 200, clearPastTasks(user)), true
   const task = /^\/api\/agents\/tasks\/([0-9a-f-]{36})(\/runs|\/run)?$/.exec(path)
   if (task) {
     const [, id, sub] = task

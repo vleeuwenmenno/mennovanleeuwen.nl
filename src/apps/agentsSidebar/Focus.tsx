@@ -27,8 +27,8 @@ function FocusFoot({ ctx }: { ctx: SideCtx }) {
   return (
     <div className="agt-side-foot agt-fx-foot">
       {button('studio', 'Image Studio', false, ctx.openStudio)}
-      {button('archive', 'Archived threads', ctx.archived, ctx.toggleArchived)}
-      {button('memory', 'Memory: what the agent remembers', ctx.mainKind === 'memory', () => ctx.openMemory(null))}
+      {button('archive', 'Archived threads (in Settings)', false, ctx.openArchived)}
+      {button('memory', 'Memory: what the agent remembers (in Settings)', false, () => ctx.openMemory(null))}
       {button('tasks', 'Tasks: agents that run on their own', ctx.mainKind === 'tasks', ctx.openTasks, <TaskBadge badge={ctx.taskBadge} />)}
       {button('gear', 'Agents settings', ctx.mainKind === 'settings', ctx.openSettings)}
     </div>
@@ -37,10 +37,10 @@ function FocusFoot({ ctx }: { ctx: SideCtx }) {
 
 export function FocusSidebar({ ctx }: { ctx: SideCtx }) {
   const [filter, setFilter] = useState<Filter>('all')
-  const { archived, projects, shown } = ctx
+  const { projects, shown } = ctx
   const chipProjects = projects.length <= PROJECT_CHIPS ? projects : []
   // A chip that went away (the last thread stopped needing a look, a project was deleted) is All again.
-  const active: Filter = archived || (typeof filter === 'number' && !chipProjects.some((p) => p.id === filter)) ? 'all' : filter
+  const active: Filter = (typeof filter === 'number' && !chipProjects.some((p) => p.id === filter)) ? 'all' : filter
   const test = useMemo<((t: Thread) => boolean) | undefined>(
     () => (active === 'all' ? undefined : active === 'running' ? (t) => t.running : active === 'unread' ? ctx.isUnread : active === 'attention' ? needsAttention : (t) => t.projectId === active),
     [active, ctx.isUnread],
@@ -83,17 +83,15 @@ export function FocusSidebar({ ctx }: { ctx: SideCtx }) {
         <SearchBox ctx={ctx} />
         <HideButton ctx={ctx} />
       </div>
-      {!archived && (
-        <div className="agt-fx-chips" role="group" aria-label="Show threads">
-          {chip('all', 'All')}
-          {chip('running', 'Running', all.running.length, 'is-live')}
-          {chip('unread', 'Unread', all.unread.length)}
-          {attention > 0 && chip('attention', 'Stopped', attention, 'is-warn')}
-          {chipProjects.map((p) => chip(p.id, p.name, shown.filter((t) => t.projectId === p.id).length))}
-        </div>
-      )}
+      <div className="agt-fx-chips" role="group" aria-label="Show threads">
+        {chip('all', 'All')}
+        {chip('running', 'Running', all.running.length, 'is-live')}
+        {chip('unread', 'Unread', all.unread.length)}
+        {attention > 0 && chip('attention', 'Stopped', attention, 'is-warn')}
+        {chipProjects.map((p) => chip(p.id, p.name, shown.filter((t) => t.projectId === p.id).length))}
+      </div>
       <List ctx={ctx}>
-        {!filtered && !archived && all.running.length > 0 && (
+        {!filtered && all.running.length > 0 && (
           <section className="agt-fx-live" data-dup>
             <GroupHeader title="Running now" count={all.running.length} className="agt-fx-head is-live" />
             <ul>{all.running.map(row)}</ul>
@@ -115,7 +113,7 @@ export function FocusSidebar({ ctx }: { ctx: SideCtx }) {
           ctx={ctx}
           model={filtered ? model : all}
           row={row}
-          header={<GroupHeader title={filtered ? name : archived ? 'Archived' : 'Threads'} count={(filtered ? model : all).loose.length} onAdd={archived ? undefined : () => (typeof active === 'number' ? ctx.open(null, active) : ctx.newThread())} addLabel="New thread" className="agt-fx-head" />}
+          header={<GroupHeader title={filtered ? name : 'Threads'} count={(filtered ? model : all).loose.length} onAdd={() => (typeof active === 'number' ? ctx.open(null, active) : ctx.newThread())} addLabel="New thread" className="agt-fx-head" />}
           day={(label) => <h5 className="agt-day agt-fx-day">{label}</h5>}
           empty={filtered ? <p className="agt-list-empty muted">{ctx.q ? 'Nothing matches.' : nothing}</p> : undefined}
         />

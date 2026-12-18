@@ -1865,13 +1865,6 @@ textarea.agt-q-input {
 .agt-search-clear:hover {
   color: var(--fg-bright);
 }
-.agt-side-title {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  padding: 0 10px 6px 6px;
-  color: var(--fg-bright);
-}
 .agt-search {
   display: flex;
   align-items: center;
@@ -2684,10 +2677,57 @@ textarea.agt-q-input {
 .agt-slash li > .agt-lora-pane .agt-lora-thumb { width: 96px; height: 96px; }
 @media (pointer: coarse) { .agt-slash button.agt-lora-use { min-height: 44px; } }
 
-/* The memory: a tree of categories, each memory a row to edit or forget. */
-.agt-scroll.agt-memory-view {
-  display: block;
-  padding: 14px 20px 24px;
+/* Archived threads (Settings → Agents → Archived): a row each, opened by its title, with Restore and Delete. */
+.agt-arch-search {
+  margin: 0 0 12px;
+}
+.agt-arch-row {
+  flex-wrap: wrap;
+}
+.agt-arch-open {
+  display: grid;
+  flex: 1 1 14em;
+  min-width: 0;
+  padding: 2px 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.agt-arch-open > * {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.agt-arch-open:hover strong,
+.agt-arch-open:focus-visible strong {
+  color: var(--accent);
+}
+.agt-arch-actions {
+  display: flex;
+  gap: 6px;
+}
+@media (pointer: coarse) {
+  .agt-arch-actions .btn {
+    min-height: 44px;
+  }
+}
+
+/* The memory (Settings → Agents → Memory): a tree of categories, each memory a row to edit or forget. */
+.agt-mem-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 10px;
+}
+.agt-mem-whose {
+  flex: 1;
+  min-width: 8em;
+  color: var(--fg-bright);
+  font-weight: 600;
 }
 .agt-memory-view > * {
   max-width: 760px;
@@ -2744,6 +2784,12 @@ textarea.agt-q-input {
 .agt-mem:hover .agt-mem-actions,
 .agt-mem:focus-within .agt-mem-actions {
   visibility: visible;
+}
+/* No hover on touch: the edit and forget buttons are always there. */
+@media (pointer: coarse) {
+  .agt-mem-actions {
+    visibility: visible;
+  }
 }
 .agt-mem-form {
   display: flex;

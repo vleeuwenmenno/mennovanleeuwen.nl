@@ -7,14 +7,14 @@ import { toggleMode, useTheme } from '../../os/theme'
 import { Icon, Scramble, titlePending } from '../agentsSidebar/bits'
 import type { SideCtx } from '../agentsSidebar/ctx'
 import { useSidebarModel } from '../agentsSidebar/model'
-import { ArchivedTitle, GroupHeader, List, ProjectsSection, SearchBox, TaskBadge, ThreadRow, ThreadsSection } from '../agentsSidebar/shared'
+import { GroupHeader, List, ProjectsSection, SearchBox, TaskBadge, ThreadRow, ThreadsSection } from '../agentsSidebar/shared'
 import { sideKeys } from '../agentsSidebar'
 
 // The Agents page's layout (/agents, src/apps/agentsPage/AgentsPage.tsx): the same app as the
 // window (Agents.tsx owns all the state and passes the sidebar's context in), drawn like a chat
-// website. A sidebar with the app's name, New chat, Search and the app's places, then the projects
-// and recent threads and the account at the bottom; it hides on a desktop and is a drawer on a
-// phone. The conversation is a centred column (page.css). The sidebar is built from the same parts
+// website. A sidebar with the app's name, Search chats, New chat and Tasks, then the projects and
+// recent threads, and the account at the bottom (its menu has Settings, where Memory and the
+// archived threads are too); it hides on a desktop and is a drawer on a phone. The conversation is a centred column (page.css). The sidebar is built from the same parts
 // as the window's sidebar styles (agentsSidebar/shared.tsx), so renaming, menus, dragging into
 // projects and selecting many threads work the same.
 
@@ -144,9 +144,6 @@ function PageSidebar({ ctx, phone, onClose }: { ctx: SideCtx; phone: boolean; on
         </button>
       </div>
       <nav className="agp-nav">
-        <button type="button" onClick={ctx.newThread}>
-          <Icon name="compose" size={16} /> <span>New chat</span>
-        </button>
         <button type="button" className={place(searching)} onClick={() => (searching && ctx.q ? ctx.setQ('') : undefined, setSearching((s) => !s))} aria-expanded={searching}>
           <Icon name="search" size={16} /> <span>Search chats</span>
         </button>
@@ -155,35 +152,25 @@ function PageSidebar({ ctx, phone, onClose }: { ctx: SideCtx; phone: boolean; on
             <SearchBox ctx={ctx} />
           </div>
         )}
+        <button type="button" onClick={ctx.newThread}>
+          <Icon name="compose" size={16} /> <span>New chat</span>
+        </button>
         <button type="button" className={place(ctx.mainKind === 'tasks')} onClick={ctx.openTasks} title="Background tasks: agents that run on their own and report back">
           <Icon name="tasks" size={16} /> <span>Tasks</span>
           <TaskBadge badge={ctx.taskBadge} />
         </button>
-        <button type="button" onClick={ctx.openStudio} title="The Image Studio, in MvL OS (a new tab)">
-          <Icon name="studio" size={16} /> <span>Images</span>
-        </button>
-        <button type="button" className={place(ctx.mainKind === 'memory')} onClick={() => ctx.openMemory(null)} title="What the agent remembers">
-          <Icon name="memory" size={16} /> <span>Memory</span>
-        </button>
-        <button type="button" className={place(ctx.archived)} onClick={ctx.toggleArchived} title="Archived threads">
-          <Icon name="archive" size={16} /> <span>Archived</span>
-        </button>
-        <button type="button" className={place(ctx.mainKind === 'settings')} onClick={ctx.openSettings} title="Agents settings">
-          <Icon name="gear" size={16} /> <span>Settings</span>
-        </button>
       </nav>
-      <ArchivedTitle ctx={ctx} />
       <List ctx={ctx}>
         <ProjectsSection ctx={ctx} model={model} row={row} />
-        <ThreadsSection ctx={ctx} model={model} row={row} header={<GroupHeader title={ctx.archived ? 'Archived' : 'Recents'} />} day={() => null} />
+        <ThreadsSection ctx={ctx} model={model} row={row} header={<GroupHeader title="Recents" />} day={() => null} />
       </List>
-      <AccountChip />
+      <AccountChip onSettings={ctx.openSettings} />
     </>
   )
 }
 
-/** The account at the bottom of the sidebar: light or dark, MvL OS itself, and signing out. */
-function AccountChip() {
+/** The account at the bottom of the sidebar: Agents settings, light or dark, MvL OS itself, and signing out. */
+function AccountChip({ onSettings }: { onSettings: () => void }) {
   const account = useAccount()
   const theme = useTheme()
   const user = account.user
@@ -198,6 +185,8 @@ function AccountChip() {
           openMenuAt(
             e.currentTarget,
             [
+              { label: 'Settings', hint: 'Models, memory, archived threads and more', onSelect: onSettings },
+              { separator: true },
               { label: theme.palette.mode === 'light' ? 'Dark theme' : 'Light theme', hint: theme.label, onSelect: toggleMode },
               { label: 'Open MvL OS', hint: 'The desktop this comes from, in a new tab', onSelect: () => void window.open('/', '_blank', 'noopener') },
               { separator: true },
@@ -206,7 +195,8 @@ function AccountChip() {
             'above',
           )
         }
-        aria-label={`${name}: account`}
+        aria-label={`${name}: account and settings`}
+        aria-haspopup="menu"
       >
         {user.avatar ? <img className="agp-avatar" src={user.avatar} alt="" /> : <span className="agp-avatar is-letter">{name.slice(0, 1).toUpperCase()}</span>}
         <span className="agp-account-name">{name}</span>

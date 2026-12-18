@@ -69,7 +69,7 @@ export function DetailedSidebar({ ctx }: { ctx: SideCtx }) {
           ctx={ctx}
           model={model}
           row={rowOf(true)}
-          header={<GroupHeader title={ctx.archived ? 'Archived' : 'Threads'} count={model.loose.length} onAdd={ctx.archived ? undefined : ctx.newThread} addLabel="New thread" />}
+          header={<GroupHeader title="Threads" count={model.loose.length} onAdd={ctx.newThread} addLabel="New thread" />}
           day={(label, items) => (
             <h5 className="agt-day agt-dx-day">
               <span>{label}</span>

@@ -25,7 +25,6 @@ import {
   TOOL_GROUPS,
   TOOL_CATEGORIES,
   toolState,
-  addMemory,
   agentModels,
   answerForm,
   type Form,
@@ -35,7 +34,6 @@ import {
   listProjects,
   orderProjects,
   renameProject,
-  updateMemory,
   type Project,
   type Todo,
   answerApproval,
@@ -50,13 +48,11 @@ import {
   type Attachment,
   type ToolGroup,
   createThread,
-  deleteMemory,
   deleteThread,
   getContext,
   getDefaults,
   getThreadStats,
   getThread,
-  listMemories,
   listThreads,
   followThread,
   claimClientCall,
@@ -91,7 +87,6 @@ import {
   useAgentSettings,
   type ContextInfo,
   type AgentMessage,
-  type Memory,
   type Mode,
   type ModelInfo,
   type Effort,
@@ -125,7 +120,6 @@ import { useDropTarget, type Drag as DropDrag } from '../os/dnd'
 import { notify } from '../os/notify'
 import { useEmojiTyping } from '../os/emojiTyping'
 import { pickFiles, pickFolder } from '../os/FolderPicker'
-import { Select } from '../os/Select'
 import { hasAgentProvider, hasCalendar, signIn, useAccount } from '../os/account'
 import { useMailAccounts } from '../data/mail'
 import { fieldMenu, linkAt, linkMenu, openContextMenu, openMenuAt, selectionIn, tidyMenu, type MenuItem } from '../os/ContextMenu'
@@ -135,15 +129,14 @@ import { setCloseGuard, useWM, type WinState } from '../os/wm'
 import { pullAll } from '../os/synced'
 import { mayTakeFocus } from '../os/overlays'
 import { allowNotifications } from '../os/agentWatch'
-import { AgentsSettings, isSectionId, showAgentsSection, usePromptLocation, type SectionId } from './AgentsSettings'
+import { AgentsSettings, isSectionId, showAgentsMemory, showAgentsSection, usePromptLocation, type SectionId } from './AgentsSettings'
+import { THREADS_CHANGED } from './AgentsArchived'
 import { AlwaysChips, showProjectSkills } from './AgentsSkillRules'
 import { openShareDialog } from './AgentsShare'
 import { AttachedFiles, memoryPicture, sentPicture, ImageCard, Thumbnails } from './AgentsImages'
 import { ACTION, ActionRow, MoreButton, tidy } from './AgentsActions'
 import { WebFetchRecovery, READ_FAILED, askPageText, type PastePage } from './AgentsWebRecovery'
 import { failedWebRead, appendToDraft, pageTextParts } from '../data/agentWebRecovery'
-import { ObservationLine, ObservationsDialog } from './AgentsObservations'
-import { readObservation } from '../data/imageObservations'
 import { MarkdownPreview } from '../data/markdown/MarkdownPreview'
 import { xedThreads } from '../data/xedThreads'
 import { seafileAt } from '../data/agentPlaces'
@@ -162,8 +155,8 @@ import { makerOf, modelName, providerOfModel } from '../data/agentModelNames'
 import { useDictation } from '../data/dictation'
 import { DictationButton, offerVocabulary, type Dictated } from './AgentsDictation'
 
-// Agents: a research assistant on Ollama Cloud (server/agents.ts). Threads on the left (and the
-// archived ones, and what the agent remembers), the conversation on the right with each tool call
+// Agents: a research assistant on Ollama Cloud (server/agents.ts). Threads on the left, the
+// conversation on the right with each tool call
 // as a card. Quick answers fast with a search or two; Deep searches from several angles and reads
 // the sources before it writes.
 
@@ -210,9 +203,16 @@ export function Agents({ win, page = false }: { win: WinState; page?: boolean })
 }
 
 /** What the main pane shows: a conversation, the settings, the memory (the user's or a project's), or the background tasks (a task or run in focus). */
-type Main = { kind: 'thread' } | { kind: 'settings' } | { kind: 'memory'; scope: number | null } | { kind: 'tasks'; focus: TasksFocus | null }
+type Main = { kind: 'thread' } | { kind: 'settings' } | { kind: 'tasks'; focus: TasksFocus | null }
 /** The main pane an Agents page address asks for. */
-const mainOf = (r: PageRoute): Main => (r.kind === 'settings' ? { kind: 'settings' } : r.kind === 'tasks' ? { kind: 'tasks', focus: null } : r.kind === 'memory' ? { kind: 'memory', scope: r.scope } : { kind: 'thread' })
+const mainOf = (r: PageRoute): Main => (r.kind === 'settings' ? { kind: 'settings' } : r.kind === 'tasks' ? { kind: 'tasks', focus: null } : { kind: 'thread' })
+/** Shows a page address's settings section (an older /agents/memory/<project> address: that project's memory). */
+const showRouteSection = (r: Extract<PageRoute, { kind: 'settings' }>): SectionId => {
+  const id = isSectionId(r.section) ? r.section : 'overview'
+  if (id === 'memory') showAgentsMemory(r.scope ?? null)
+  else showAgentsSection(id)
+  return id
+}
 
 const FOLDED_PROJECTS = 'mvlos.agents.folded'
 const readFolded = (): number[] => {
@@ -224,7 +224,6 @@ const readFolded = (): number[] => {
 }
 function AgentsApp({ win, page }: { win: WinState; page: boolean }) {
   const wm = useWM()
-  const [archived, setArchived] = useState(false)
   const [threads, setThreads] = useState<Thread[]>([])
   const [projects, setProjects] = useState<Project[]>([])
   const [q, setQ] = useState('')
@@ -241,7 +240,7 @@ function AgentsApp({ win, page }: { win: WinState; page: boolean }) {
   const [pane, setPane] = useState<'list' | 'chat'>(win.props.thread ? 'chat' : 'list')
   const [main, setMain] = useState<Main>(() => (route ? mainOf(route) : { kind: 'thread' }))
   // The settings' section on screen, for the Agents page's address.
-  const [section, setSection] = useState<SectionId | null>(() => (route?.kind === 'settings' && isSectionId(route.section) ? (showAgentsSection(route.section), route.section) : null))
+  const [section, setSection] = useState<SectionId | null>(() => (route?.kind === 'settings' && isSectionId(route.section) ? showRouteSection(route) : null))
   // The Agents page on a phone: the sidebar is a drawer, closed again by going somewhere from it.
   const [drawer, setDrawer] = useState(false)
   const open = (id: string | null, project: number | null = null) => {
@@ -262,7 +261,6 @@ function AgentsApp({ win, page }: { win: WinState; page: boolean }) {
     consumed.current = t ?? ''
     wm.setProps(win.pid, { ask: '', mode: '' })
     if (Date.now() - Number(t ?? 0) > 60_000) return
-    setArchived(false)
     setQuestion({ text, mode: mode === 'deep' ? 'deep' : 'quick' })
     open(null)
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -272,7 +270,6 @@ function AgentsApp({ win, page }: { win: WinState; page: boolean }) {
     const { thread: id, t } = win.props
     if (!id || !t || consumed.current === t) return
     consumed.current = t
-    setArchived(false)
     if (id === 'new') open(null)
     else if (id !== selected) open(id)
     refresh()
@@ -288,10 +285,10 @@ function AgentsApp({ win, page }: { win: WinState; page: boolean }) {
   // Opened on a view (Settings → Agents → Memory → Show).
   useEffect(() => {
     const t = win.props.tab
-    if (t === 'memory') setMain({ kind: 'memory', scope: null }), setPane('chat')
+    if (t === 'memory') openMemory(null)
     // A task's notification (or /?open=agents&tab=tasks&task=…&run=…): the Tasks tab, at that run.
     else if (t === 'tasks') setMain({ kind: 'tasks', focus: { task: win.props.task || undefined, run: win.props.run || undefined } }), setPane('chat')
-    else if (t === 'archived') setArchived(true), setPane('list')
+    else if (t === 'archived') openArchived()
     // Settings → Agents asked for on the Agents page, where there is no Settings app (src/apps/agentsPage/AgentsPage.tsx).
     else if (t === 'settings') setMain({ kind: 'settings' }), setPane('chat')
     else return
@@ -306,7 +303,7 @@ function AgentsApp({ win, page }: { win: WinState; page: boolean }) {
   // are part of: a new thread getting its id from its first message, another section of the settings
   // or another memory, and the step the phone's drawer added (below).
   const here: PageRoute =
-    main.kind === 'settings' ? { kind: 'settings', section } : main.kind === 'tasks' ? { kind: 'tasks' } : main.kind === 'memory' ? { kind: 'memory', scope: main.scope } : { kind: 'thread', thread: selected }
+    main.kind === 'settings' ? { kind: 'settings', section } : main.kind === 'tasks' ? { kind: 'tasks' } : { kind: 'thread', thread: selected }
   const herePath = pathOf(here)
   const shownStep = useRef({ view, kind: main.kind })
   useEffect(() => {
@@ -346,11 +343,7 @@ function AgentsApp({ win, page }: { win: WinState; page: boolean }) {
         if (r.thread !== selectedNow.current || mainNow.current.kind !== 'thread') open(r.thread)
         return
       }
-      if (r.kind === 'settings') {
-        const want = isSectionId(r.section) ? r.section : 'overview'
-        showAgentsSection(want)
-        setSection(want)
-      }
+      if (r.kind === 'settings') setSection(showRouteSection(r))
       setMain(mainOf(r))
     }
     window.addEventListener('popstate', onPop)
@@ -387,14 +380,19 @@ function AgentsApp({ win, page }: { win: WinState; page: boolean }) {
   }, [win.pid, page])
 
   const refresh = useCallback(() => {
-    listThreads(archived).then(
+    listThreads(false).then(
       // Running ones are announced when done, if that happens while their answer is not on screen.
       (list) => (setThreads(list), setListError(null)),
       (e: Error) => setListError(e.message),
     )
     listProjects().then(setProjects, () => {})
-  }, [archived])
+  }, [])
   useEffect(refresh, [refresh])
+  // Moved back or deleted in Settings → Agents → Archived.
+  useEffect(() => {
+    window.addEventListener(THREADS_CHANGED, refresh)
+    return () => window.removeEventListener(THREADS_CHANGED, refresh)
+  }, [refresh])
   // Titles being thought of arrive a moment after the answer starts, titles being checked a moment
   // after it ends, and threads answering in the background finish on their own: look again until
   // the titles are in and nothing is running.
@@ -462,7 +460,7 @@ function AgentsApp({ win, page }: { win: WinState; page: boolean }) {
   }
   const bulk: Bulk = {
     busy: bulkBusy,
-    archive: () => void runSelection(archived ? 'Moved back' : 'Archived', (t) => updateThread(t.id, { archived: !archived })),
+    archive: () => void runSelection('Archived', (t) => updateThread(t.id, { archived: true })),
     remove: () =>
       void (async () => {
         const list = selectedThreads()
@@ -488,7 +486,7 @@ function AgentsApp({ win, page }: { win: WinState; page: boolean }) {
         { label: 'No project', onSelect: () => bulk.move(null) },
       ]),
     menu: () => [
-      { label: archived ? 'Move back to threads' : 'Archive', onSelect: bulk.archive },
+      { label: 'Archive', onSelect: bulk.archive },
       { label: 'Move to project', submenu: bulk.moveMenu() },
       { separator: true },
       { label: 'Delete…', danger: true, onSelect: bulk.remove },
@@ -528,7 +526,6 @@ function AgentsApp({ win, page }: { win: WinState; page: boolean }) {
   const removeProject = async (p: Project) => {
     if (!(await ask({ title: `Delete the project “${p.name}”?`, body: 'Its threads stay, outside any project. What the agent remembers about this project is deleted.', confirm: 'Delete project', danger: true }))) return
     await deleteProject(p.id).catch(() => {})
-    if (main.kind === 'memory' && main.scope === p.id) setMain({ kind: 'memory', scope: null })
     refresh()
   }
   const projectMenu = (p: Project): MenuItem[] => [
@@ -624,7 +621,7 @@ function AgentsApp({ win, page }: { win: WinState; page: boolean }) {
     const onFind = (e: Event) => {
       const pid = (e as CustomEvent<{ pid: number }>).detail?.pid
       if (pid !== win.pid) return
-      const memory = main.kind === 'memory'
+      const memory = main.kind === 'settings' && section === 'memory'
       // The thread search is not on screen in the rail, or on a narrow window's chat pane.
       // Open it first; the effect below focuses once it has been drawn.
       if (!memory && (rail || (narrow && pane === 'chat'))) {
@@ -640,8 +637,8 @@ function AgentsApp({ win, page }: { win: WinState; page: boolean }) {
   }, [win.pid, main.kind, narrow, pane, rail])
   useEffect(() => {
     if (!findFocus.current) return
-    if (focusFindField(main.kind === 'memory')) findFocus.current = false
-  }, [pane, collapsed, narrow, main.kind])
+    if (focusFindField(main.kind === 'settings' && section === 'memory')) findFocus.current = false
+  }, [pane, collapsed, narrow, main.kind, section])
 
   const sideWidth = sideWidthPref.use()
   // At most half the app, never under the minimum.
@@ -679,7 +676,6 @@ function AgentsApp({ win, page }: { win: WinState; page: boolean }) {
     key[e.key]()
   }
   const newThread = () => {
-    setArchived(false)
     open(null)
   }
   const openSettings = () => {
@@ -688,11 +684,15 @@ function AgentsApp({ win, page }: { win: WinState; page: boolean }) {
     setPane('chat')
     setDrawer(false)
   }
-  const openMemory = (scope: number | null = null) => {
-    setMain({ kind: 'memory', scope })
+  // Memory and the archived threads are sections of the settings.
+  const openSection = (show: () => void) => {
+    show()
+    setMain({ kind: 'settings' })
     setPane('chat')
     setDrawer(false)
   }
+  const openMemory = (scope: number | null = null) => openSection(() => showAgentsMemory(scope))
+  const openArchived = () => openSection(() => showAgentsSection('archived'))
   // The Image Studio is an app of its own.
   const openStudio = () => wm.open('imagestudio', { t: String(Date.now()) })
   const openTasks = () => {
@@ -702,13 +702,7 @@ function AgentsApp({ win, page }: { win: WinState; page: boolean }) {
   }
   // Runs going and runs waiting for an answer, for the Tasks tab's badge.
   const taskBadge = useTaskBadge()
-  const toggleArchived = () => {
-    setArchived((a) => !a)
-    fold(false)
-    setPane('list')
-  }
   const newProject = () => {
-    setArchived(false)
     fold(false)
     setPane('list')
     setAddingProject(true)
@@ -739,7 +733,7 @@ function AgentsApp({ win, page }: { win: WinState; page: boolean }) {
         { label: 'New thread', onSelect: newThread },
         { label: 'New project…', onSelect: newProject },
         { separator: true },
-        { label: 'Archived', checked: archived, onSelect: toggleArchived },
+        { label: 'Archived', onSelect: openArchived },
         { label: 'Memory', onSelect: () => openMemory(null) },
         { label: 'Tasks', onSelect: openTasks },
         { label: 'Image Studio', onSelect: openStudio },
@@ -754,7 +748,6 @@ function AgentsApp({ win, page }: { win: WinState; page: boolean }) {
 
   const sideCtx: SideCtx = {
     narrow,
-    archived,
     q,
     setQ,
     query,
@@ -795,8 +788,7 @@ function AgentsApp({ win, page }: { win: WinState; page: boolean }) {
     taskBadge,
     openMemory,
     openSettings,
-    toggleArchived,
-    leaveArchived: () => setArchived(false),
+    openArchived,
     hide: () => fold(true),
     show: () => fold(false),
     findThreads: () => {
@@ -815,9 +807,7 @@ function AgentsApp({ win, page }: { win: WinState; page: boolean }) {
       {main.kind === 'settings' ? (
         <SettingsPane onSection={setSection} onBack={() => (setMain({ kind: 'thread' }), setPane('list'), page && phone && setDrawer(true))} />
       ) : main.kind === 'tasks' ? (
-        <TasksView focus={main.focus} fromThread={selected} onBack={() => (setMain({ kind: 'thread' }), setPane('list'), page && phone && setDrawer(true))} onOpenThread={(id) => (setArchived(false), open(id), refresh())} />
-      ) : main.kind === 'memory' ? (
-        <MemoryView scope={main.scope} projects={projects} onScope={(scope) => setMain({ kind: 'memory', scope })} onBack={() => (setMain({ kind: 'thread' }), setPane('list'), page && phone && setDrawer(true))} />
+        <TasksView focus={main.focus} fromThread={selected} onBack={() => (setMain({ kind: 'thread' }), setPane('list'), page && phone && setDrawer(true))} onOpenThread={(id) => (open(id), refresh())} />
       ) : (
         <Conversation
           key={view}
@@ -829,14 +819,13 @@ function AgentsApp({ win, page }: { win: WinState; page: boolean }) {
           onAsked={() => setQuestion(null)}
           onBack={() => (page ? setDrawer(true) : setPane('list'))}
           onCreated={(t) => {
-            setArchived(false)
             setSelected(t.id)
           }}
           onChanged={refresh}
           onArchive={archive}
           onDelete={remove}
           onOpenRun={(focus) => (setMain({ kind: 'tasks', focus }), setPane('chat'))}
-          onOpenThread={(id) => (setArchived(false), open(id), refresh())}
+          onOpenThread={(id) => (open(id), refresh())}
           onFullPage={page ? undefined : openFullPage}
           page={pageChrome}
         />
@@ -882,218 +871,6 @@ function AgentsApp({ win, page }: { win: WinState; page: boolean }) {
   )
 }
 
-
-/** A category path's tree: "People/Friends" sits under "People". */
-type CatNode = { name: string; path: string; items: Memory[]; children: CatNode[] }
-function catTree(list: Memory[]): CatNode {
-  const root: CatNode = { name: '', path: '', items: [], children: [] }
-  for (const m of list) {
-    let node = root
-    for (const part of m.category ? m.category.split('/') : []) {
-      const path = node.path ? `${node.path}/${part}` : part
-      let next = node.children.find((c) => c.name === part)
-      if (!next) node.children.push((next = { name: part, path, items: [], children: [] }))
-      node = next
-    }
-    node.items.push(m)
-  }
-  const sort = (n: CatNode) => {
-    n.children.sort((a, b) => a.name.localeCompare(b.name))
-    n.children.forEach(sort)
-  }
-  sort(root)
-  return root
-}
-const countIn = (n: CatNode): number => n.items.length + n.children.reduce((s, c) => s + countIn(c), 0)
-
-/**
- * The memory, in the main pane: the user's or one project's, as a tree of categories. Memories can
- * be added, edited (text, category, which memory they belong to) and forgotten.
- */
-function MemoryView({ scope, projects, onScope, onBack }: { scope: number | null; projects: Project[]; onScope: (scope: number | null) => void; onBack: () => void }) {
-  const [items, setItems] = useState<Memory[] | null>(null)
-  const [error, setError] = useState<string | null>(null)
-  const [q, setQ] = useState('')
-  const [editing, setEditing] = useState<number | 'new' | null>(null)
-  const [observations, setObservations] = useState(false)
-  const load = useCallback(() => listMemories().then(setItems, (e: Error) => setError(e.message)), [])
-  useEffect(() => void load(), [load])
-  const project = projects.find((p) => p.id === scope) ?? null
-  const query = q.trim().toLowerCase()
-  const mine = (items ?? []).filter((m) => m.projectId === scope)
-  const list = mine.filter((m) => !query || `${m.category} ${m.text}`.toLowerCase().includes(query))
-  const tree = catTree(list)
-  const categories = [...new Set((items ?? []).map((m) => m.category).filter(Boolean))].sort()
-  const count = (s: number | null) => (items ?? []).filter((m) => m.projectId === s).length
-  const scopeValue = scope === null ? 'user' : `p${scope}`
-  const save = async (m: Memory | null, input: { text: string; category: string; projectId: number | null }) => {
-    try {
-      if (m) await updateMemory(m.id, input)
-      else await addMemory(input)
-      setEditing(null)
-      await load()
-    } catch (e) {
-      setError((e as Error).message)
-    }
-  }
-  const forget = (m: Memory) => void deleteMemory(m.id).then(load, () => {})
-  // Image observations show as fields, not their stored text; profile memories name the profiles.
-  const profileNames = new Map((items ?? []).flatMap((m) => { const name = m.imageProfile && /^Image profile · (.+?) · (?:user|suggestion)\n/.exec(m.text)?.[1]; return name ? [[m.id, name] as const] : [] }))
-  const observation = (m: Memory) => readObservation({ id: m.id, threadId: m.threadId, createdAt: m.createdAt, updatedAt: m.updatedAt }, m.text)
-  const learnings = list.filter((m) => m.imageLearning).length
-  const itemMenu = (e: React.MouseEvent, m: Memory) =>
-    !e.shiftKey &&
-    openContextMenu(
-      e,
-      tidyMenu([
-        ...textItems(e.currentTarget, e.target as Element),
-        { separator: true },
-        { label: 'Edit…', disabled: m.imageLearning || m.imageProfile, onSelect: () => setEditing(m.id) },
-        { label: 'Copy', onSelect: () => copy(m.text) },
-        {
-          label: 'Move to',
-          disabled: m.imageLearning || m.imageProfile,
-          submenu: [
-            { label: 'You (user memory)', checked: m.projectId === null, onSelect: () => void save(m, { text: m.text, category: m.category, projectId: null }) },
-            ...projects.map((p) => ({ label: p.name, checked: m.projectId === p.id, onSelect: () => void save(m, { text: m.text, category: m.category, projectId: p.id }) })),
-          ],
-        },
-        { separator: true },
-        { label: 'Forget', danger: true, onSelect: () => forget(m) },
-      ]),
-    )
-
-  const node = (n: CatNode, depth: number): ReactNode => (
-    <Fragment key={n.path || 'root'}>
-      {n.items.map((m) =>
-        editing === m.id ? (
-          <MemoryForm key={m.id} memory={m} scope={m.projectId} projects={projects} categories={categories} onSave={(input) => void save(m, input)} onCancel={() => setEditing(null)} />
-        ) : (
-          <div key={m.id} className="agt-mem" onContextMenu={(e) => itemMenu(e, m)} onDoubleClick={() => { if (!m.imageLearning && !m.imageProfile) setEditing(m.id) }}>
-            {m.imageLearning ? (
-              <div className="agt-mem-text">
-                {(() => {
-                  const o = observation(m)
-                  return <ObservationLine o={o} profile={o.profileId === null ? 'No profile' : profileNames.get(o.profileId) ?? `Profile ${o.profileId}`} />
-                })()}
-              </div>
-            ) : (
-              <span className="agt-mem-text">{m.text}</span>
-            )}
-            <span className="agt-mem-actions">
-              <button className="agt-icon agt-mini" disabled={m.imageLearning || m.imageProfile} onClick={() => setEditing(m.id)} title={m.imageLearning || m.imageProfile ? 'Structured image memory: edit profiles in Images; revise observations with image learning tools' : 'Edit'} aria-label="Edit">
-                <Icon name="edit" size={13} />
-              </button>
-              <button className="agt-icon agt-mini" onClick={() => forget(m)} title="Forget" aria-label="Forget">
-                <Icon name="close" size={13} />
-              </button>
-            </span>
-          </div>
-        ),
-      )}
-      {n.children.map((c) => (
-        <details key={c.path} className="agt-cat" open={depth < 1 || !!query}>
-          <summary>
-            <span className="agt-chev">
-              <Icon name="chevron" size={12} />
-            </span>
-            {c.name} <span className="muted">{countIn(c)}</span>
-          </summary>
-          <div className="agt-cat-body">
-            {c.path === 'Images/Learnings' && (
-              <button type="button" className="btn btn-small agt-mem-obs-open" onClick={() => setObservations(true)}>
-                Overview with filters and profiles…
-              </button>
-            )}
-            {node(c, depth + 1)}
-          </div>
-        </details>
-      ))}
-    </Fragment>
-  )
-
-  return (
-    <>
-      <div className="nb-toolbar agt-toolbar">
-        <button className="btn btn-small agt-back" onClick={onBack} aria-label="Back to threads">
-          ‹
-        </button>
-        <span className="agt-title">{project ? `${project.name}: memory` : 'Memory'}</span>
-        <span className="nb-spacer" />
-        <Select
-          value={scopeValue}
-          onChange={(v) => onScope(v === 'user' ? null : Number(String(v).slice(1)))}
-          aria-label="Whose memory"
-          options={[{ value: 'user', label: 'You', note: String(count(null)) }, ...projects.map((p) => ({ value: `p${p.id}`, label: p.name, note: String(count(p.id)) }))]}
-        />
-        <button className="btn btn-small btn-primary" onClick={() => setEditing('new')}>
-          <Icon name="plus" size={13} /> Add
-        </button>
-      </div>
-      <div className="agt-scroll agt-memory-view">
-        <p className="muted agt-mem-help">
-          {project
-            ? `Facts that only matter to ${project.name}. Threads in this project read them, next to what the agent knows about you.`
-            : 'What the agent knows about you. Image profiles and observations are retrieved only for image tasks; edit profiles in Images, or forget them here. The Images/Learnings marker identifies cautious image observations, not proven facts or rankings. Other memories follow every thread.'}
-        </p>
-        <label className="agt-search agt-mem-search">
-          <Icon name="search" />
-          <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search memory" aria-label="Search memory" spellCheck={false} />
-        </label>
-        {editing === 'new' && <MemoryForm scope={scope} projects={projects} categories={categories} onSave={(input) => void save(null, input)} onCancel={() => setEditing(null)} />}
-        {items && !mine.length && editing !== 'new' && <p className="muted">{project ? `Nothing remembered about ${project.name} yet.` : 'Nothing remembered yet. Ask the agent to remember something, or add it here.'}</p>}
-        {items && mine.length > 0 && !list.length && <p className="muted">Nothing matches.</p>}
-        {query && learnings > 0 && (
-          <p className="muted agt-mem-obs-hint">
-            {learnings === list.length ? `All ${learnings} matches are image observations.` : `${learnings} of ${list.length} matches are image observations.`}{' '}
-            <button type="button" className="btn btn-small" onClick={() => setObservations(true)}>
-              Open the overview
-            </button>
-          </p>
-        )}
-        <div className="agt-mem-tree">{node(tree, 0)}</div>
-        {error && <p className="t-red copyable">{error}</p>}
-      </div>
-      {observations && <ObservationsDialog onClose={() => setObservations(false)} onChanged={() => void load()} />}
-    </>
-  )
-}
-
-/** Adding or editing one memory: its text, category path and whose memory it is. */
-function MemoryForm({ memory, scope, projects, categories, onSave, onCancel }: { memory?: Memory; scope: number | null; projects: Project[]; categories: string[]; onSave: (input: { text: string; category: string; projectId: number | null }) => void; onCancel: () => void }) {
-  const [text, setText] = useState(memory?.text ?? '')
-  const [category, setCategory] = useState(memory?.category ?? '')
-  const [whose, setWhose] = useState<string>(scope === null ? 'user' : `p${scope}`)
-  const submit = (e: React.FormEvent) => {
-    e.preventDefault()
-    if (text.trim()) onSave({ text: text.trim(), category, projectId: whose === 'user' ? null : Number(whose.slice(1)) })
-  }
-  const close = categories.filter((c) => c.toLowerCase().startsWith(category.toLowerCase()) && c !== category).slice(0, 6)
-  return (
-    <form className="agt-mem-form" onSubmit={submit} onKeyDown={(e) => e.key === 'Escape' && onCancel()}>
-      <textarea value={text} onChange={(e) => setText(e.target.value)} placeholder="One fact, in a sentence" rows={2} autoFocus aria-label="Memory" />
-      <div className="agt-mem-form-row">
-        <input value={category} onChange={(e) => setCategory(e.target.value)} placeholder="Category, like People/Friends" aria-label="Category" spellCheck={false} />
-        <Select value={whose} onChange={(v) => setWhose(String(v))} aria-label="Whose memory" options={[{ value: 'user', label: 'You' }, ...projects.map((p) => ({ value: `p${p.id}`, label: p.name }))]} />
-        <button type="button" className="btn btn-small" onClick={onCancel}>
-          Cancel
-        </button>
-        <button className="btn btn-small btn-primary" disabled={!text.trim()}>
-          Save
-        </button>
-      </div>
-      {category && close.length > 0 && (
-        <div className="agt-mem-cats">
-          {close.map((c) => (
-            <button type="button" key={c} onClick={() => setCategory(c)}>
-              {c}
-            </button>
-          ))}
-        </div>
-      )}
-    </form>
-  )
-}
 
 /** The agent's plan for a long job: "3/12" with the step it is on; tap for the whole list. */
 function TodoChip({ todos, running, onDismiss }: { todos: Todo[]; running: boolean; onDismiss: () => void }) {

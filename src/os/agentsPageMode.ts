@@ -5,9 +5,12 @@
 //
 //   /agents                       a new chat
 //   /agents/<thread id>           a thread (thread ids are UUIDs, so never one of the words below)
-//   /agents/settings[/<section>]  Agents settings, at a section (overview when there is none)
+//   /agents/settings[/<section>]  Agents settings, at a section (overview when there is none);
+//                                 /agents/settings/memory and /agents/settings/archived are the
+//                                 memory and the archived threads
 //   /agents/tasks                 background tasks
-//   /agents/memory[/<project>]    what the agent remembers (a project's memory by its number)
+//   /agents/memory[/<project>]    an older address for the memory (a project's by its number):
+//                                 it opens Settings → Memory, and the address becomes that one
 //
 // The page is src/apps/agentsPage/AgentsPage.tsx; the app itself is src/apps/Agents.tsx, shared
 // with the window. The server serves these paths and lets sign-in come back to them
@@ -28,9 +31,8 @@ export const agentsPageMode = (): boolean => match
 /** Where on the Agents page an address points. */
 export type PageRoute =
   | { kind: 'thread'; thread: string | null }
-  | { kind: 'settings'; section: string | null }
+  | { kind: 'settings'; section: string | null; /** Memory's project, from an older /agents/memory/<project> address (not kept in the address) */ scope?: number | null }
   | { kind: 'tasks' }
-  | { kind: 'memory'; scope: number | null }
 
 /** The place an /agents address names. Anything it doesn't know is a new chat. */
 export function routeOf(pathname: string = location.pathname): PageRoute {
@@ -40,7 +42,7 @@ export function routeOf(pathname: string = location.pathname): PageRoute {
   if (THREAD.test(a) && !b) return { kind: 'thread', thread: a }
   if (a === 'settings') return { kind: 'settings', section: b && SECTION.test(b) && b !== 'overview' ? b : null }
   if (a === 'tasks' && !b) return { kind: 'tasks' }
-  if (a === 'memory') return { kind: 'memory', scope: b && PROJECT.test(b) ? Number(b) : null }
+  if (a === 'memory') return { kind: 'settings', section: 'memory', scope: b && PROJECT.test(b) ? Number(b) : null }
   return { kind: 'thread', thread: null }
 }
 
@@ -48,8 +50,7 @@ export function routeOf(pathname: string = location.pathname): PageRoute {
 export function pathOf(r: PageRoute): string {
   if (r.kind === 'thread') return r.thread && THREAD.test(r.thread) ? `/agents/${r.thread}` : '/agents'
   if (r.kind === 'settings') return r.section && SECTION.test(r.section) && r.section !== 'overview' ? `/agents/settings/${r.section}` : '/agents/settings'
-  if (r.kind === 'tasks') return '/agents/tasks'
-  return r.scope !== null && PROJECT.test(String(r.scope)) ? `/agents/memory/${r.scope}` : '/agents/memory'
+  return '/agents/tasks'
 }
 
 /** The thread an /agents address names, or null for a new chat or another place. */

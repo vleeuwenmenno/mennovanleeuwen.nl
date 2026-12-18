@@ -117,10 +117,10 @@ export function Rail({ ctx, onContextMenu }: { ctx: SideCtx; onContextMenu: Reac
       <div className="agt-rail-list" role="group" aria-label={byProject ? 'Threads by project' : 'Recent threads'}>
         {body}
       </div>
-      <button className="agt-icon" onClick={ctx.toggleArchived} title="Archived threads" aria-label="Archived threads">
+      <button className="agt-icon" onClick={ctx.openArchived} title="Archived threads (in Settings)" aria-label="Archived threads">
         <Icon name="archive" />
       </button>
-      <button className={`agt-icon ${mainKind === 'memory' ? 'is-on' : ''}`} onClick={() => ctx.openMemory(null)} title="Memory" aria-label="Memory">
+      <button className="agt-icon" onClick={() => ctx.openMemory(null)} title="Memory (in Settings)" aria-label="Memory">
         <Icon name="memory" />
       </button>
       <button className={`agt-icon agt-task-icon ${mainKind === 'tasks' ? 'is-on' : ''}`} onClick={ctx.openTasks} title="Tasks" aria-label="Tasks">

@@ -31,14 +31,12 @@ export function CompactSidebar({ ctx }: { ctx: SideCtx }) {
     <>
       <div className="agt-side-head agt-cx-head">
         <SearchBox ctx={ctx} />
-        {!ctx.archived && (
-          <button className="agt-cx-new" onClick={ctx.newThread} title="New thread" aria-label="New thread">
-            <Icon name="plus" size={14} />
-            <span>
-              New<span className="agt-cx-long"> thread</span>
-            </span>
-          </button>
-        )}
+        <button className="agt-cx-new" onClick={ctx.newThread} title="New thread" aria-label="New thread">
+          <Icon name="plus" size={14} />
+          <span>
+            New<span className="agt-cx-long"> thread</span>
+          </span>
+        </button>
         <HideButton ctx={ctx} />
       </div>
       <List ctx={ctx}>
