@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- MvL OS's chooser controls, absent from MvL Agents' layout (LauncherActivity finds null). -->
+    <item name="open_local" type="id" />
+    <item name="auto_open" type="id" />
+</resources>

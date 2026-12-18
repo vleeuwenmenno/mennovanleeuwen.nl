@@ -25,7 +25,8 @@
 //   - signing in the Android app: the round trip in the system browser makes no browser session
 //     and ends on the app's fixed redirect with a one-time code; the code only turns into a
 //     session with its PKCE verifier, in headers (never the URL), once, before it expires, for an
-//     account still allowed in; bans and limits are reported back to the app.
+//     account still allowed in; bans and limits are reported back to the app. The MvL Agents app
+//     picks its own redirect by name (app=agents) from the fixed list; anything else is refused.
 //
 //   node scripts/auth-identities-check.ts
 //
@@ -424,9 +425,11 @@ check('the admin links another Google account', r === '/?auth=linked-google' && 
 // ---- Signing in the Android app (server/appLogin.ts) ----
 
 {
-  const info = (await (await fetch(`${ORIGIN}/api/auth/app`)).json()) as { app?: number; origin?: string; providers?: { github: boolean; google: boolean } }
+  const info = (await (await fetch(`${ORIGIN}/api/auth/app`)).json()) as { app?: number; origin?: string; clients?: string[]; providers?: { github: boolean; google: boolean } }
   check('GET /api/auth/app says the server signs in the app (version 2, its PUBLIC_URL origin), with both providers', info.app === 2 && info.origin === APP_ORIGIN && !!info.providers?.github && !!info.providers.google)
+  check('...and names the apps it can send back to: MvL OS and MvL Agents', JSON.stringify(info.clients) === '["experiment","agents"]')
   const APP = 'nl.mvlos.experiment:/oauth?'
+  const AGENTS = 'nl.mvlos.agents:/oauth?'
   /** The app's proof, bound to the server it connected to (version 2). */
   const pkce = (origin = APP_ORIGIN) => {
     const verifier = randomBytes(32).toString('base64url')
@@ -435,9 +438,9 @@ check('the admin links another Google account', r === '/?auth=linked-google' && 
   let page = ''
   let pageHeaders = new Headers()
   /** The system browser's part: start, the provider's callback, and the confirmation page's "Open the app" link. */
-  async function appRound(provider: 'github' | 'google', p: { challenge: string; state: string }, who: { id: number; login: string } | string, extra: Record<string, unknown> = {}) {
+  async function appRound(provider: 'github' | 'google', p: { challenge: string; state: string }, who: { id: number; login: string } | string, extra: Record<string, unknown> = {}, app?: string) {
     const browser = new Browser()
-    const start = await browser.get(`/api/auth/app/start?provider=${provider}&challenge=${p.challenge}&state=${p.state}`)
+    const start = await browser.get(`/api/auth/app/start?provider=${provider}&challenge=${p.challenge}&state=${p.state}${app ? `&app=${app}` : ''}`)
     const to = new URL(loc(start))
     const state = to.searchParams.get('state')!
     const code = randomBytes(6).toString('hex')
@@ -451,8 +454,9 @@ check('the admin links another Google account', r === '/?auth=linked-google' && 
     }
     page = res.status === 200 ? await res.text() : ''
     pageHeaders = res.headers
-    const end = res.status === 200 ? (/href="(nl\.mvlos\.experiment:[^"]+)"/.exec(page)?.[1] ?? '').replace(/&#38;/g, '&') : loc(res)
-    const back = end.startsWith(APP) ? new URLSearchParams(end.slice(APP.length)) : new URLSearchParams()
+    const end = res.status === 200 ? (/href="(nl\.mvlos\.[a-z]+:[^"]+)"/.exec(page)?.[1] ?? '').replace(/&#38;/g, '&') : loc(res)
+    const want = app === 'agents' ? AGENTS : APP
+    const back = end.startsWith(want) ? new URLSearchParams(end.slice(want.length)) : new URLSearchParams()
     return { end, status: res.status, code: back.get('code') ?? '', error: back.get('error'), reason: back.get('reason'), appState: back.get('state'), browser }
   }
   let setCookies: string[] = []
@@ -475,6 +479,11 @@ check('the admin links another Google account', r === '/?auth=linked-google' && 
 
   check('app start without a valid state: refused with a plain error', (await new Browser().get('/api/auth/app/start?provider=github&challenge=x&state=bad')).status === 400)
   check('app start with a bad challenge: back to the app with an error', loc(await new Browser().get(`/api/auth/app/start?provider=github&challenge=short&state=${'s'.repeat(20)}`)) === `${APP}error=error&state=${'s'.repeat(20)}`)
+  check('...the MvL Agents app (app=agents) gets that on its own redirect', loc(await new Browser().get(`/api/auth/app/start?provider=github&challenge=short&state=${'s'.repeat(20)}&app=agents`)) === `${AGENTS}error=error&state=${'s'.repeat(20)}`)
+  for (const bad of ['evil', 'https://evil.example/oauth', 'nl.mvlos.agents:/oauth', 'Agents', '', '__proto__', 'toString'])
+    check(`app start for an app not on the list (${JSON.stringify(bad)}): refused with a plain error, no redirect`, (await new Browser().get(`/api/auth/app/start?provider=github&challenge=${pkce().challenge}&state=${'s'.repeat(20)}&app=${encodeURIComponent(bad)}`)).status === 400)
+  check('app start naming two apps: refused', (await new Browser().get(`/api/auth/app/start?provider=github&challenge=${pkce().challenge}&state=${'s'.repeat(20)}&app=agents&app=experiment`)).status === 400)
+  check('app start with app=experiment: the MvL OS app\'s redirect', loc(await new Browser().get(`/api/auth/app/start?provider=github&challenge=short&state=${'s'.repeat(20)}&app=experiment`)) === `${APP}error=error&state=${'s'.repeat(20)}`)
 
   let p = pkce()
   let round = await appRound('github', p, { id: 2002, login: 'bob' })
@@ -510,6 +519,20 @@ check('the admin links another Google account', r === '/?auth=linked-google' && 
   me = await webview.me()
   check('...which sign the app WebView in as that account', me.user?.id === 5)
   check('a used code can not be redeemed again', (await redeem({ code: round.code, verifier: p.verifier })) === 400)
+
+  // The MvL Agents app: the same protocol, its own fixed redirect, chosen by name.
+  for (const provider of ['github', 'google'] as const) {
+    p = pkce()
+    round = await appRound(provider, p, provider === 'github' ? { id: 2002, login: 'bob' } : 'g-agents-app', {}, 'agents')
+    check(`MvL Agents app sign-in with ${provider}: the page names that app and links to nl.mvlos.agents:/oauth with a code and the app state`, round.status === 200 && page.includes('Open the MvL Agents app') && round.end.startsWith(AGENTS) && !!round.code && round.appState === p.state && !page.includes('nl.mvlos.experiment:'))
+    check(`...redeemed with its verifier into a session`, (await redeem({ code: round.code, verifier: p.verifier })) === 200 && !!(await webviewWith(setCookies).me()).user)
+  }
+  p = pkce()
+  round = await appRound('google', p, 'g-alice', {}, 'agents')
+  check('a refusal (banned) for the MvL Agents app goes back on its own redirect', round.end.startsWith(AGENTS) && round.error === 'banned' && !round.code)
+  p = pkce('https://evil.example')
+  round = await appRound('github', p, { id: 2002, login: 'bob' }, {}, 'agents')
+  check('...and a relayed proof is refused for it too', !!round.code && (await redeem({ code: round.code, verifier: p.verifier })) === 400)
 
   // Signing in as another account in the same WebView ends the session it had.
   const oldSid = webview.jar.get('mvlos_sid')!

@@ -20,6 +20,12 @@ import androidx.core.view.WindowInsetsCompat;
 /**
  * The launcher: choose the bundled desktop on this device, or a cloud server whose desktop opens
  * full screen inside the app (CloudActivity: a plain WebView in its own process, no bridge).
+ *
+ * <p>In MvL Agents (BuildConfig.AGENTS) this is the server settings screen instead: every launch
+ * goes straight to the server's /agents (the saved server, or BuildConfig.DEFAULT_SERVER), and this
+ * screen only shows when asked for (the launcher icon's long-press shortcut, or from the WebView's
+ * error screen), with its own layout (src/agents/res/layout/activity_launcher.xml): no on-device
+ * mode and no auto-open choice.
  */
 public class LauncherActivity extends AppCompatActivity {
     /** Set when the chooser is opened on purpose (Back, shortcut, web side); never auto-opens. */
@@ -92,6 +98,12 @@ public class LauncherActivity extends AppCompatActivity {
         // Auto-open only on a fresh launch from the home screen, never on rotation, from Recents,
         // from the "Choose mode" shortcut or when coming back from the desktop.
         Intent intent = getIntent();
+        // MvL Agents: any launch but the settings shortcut opens Agents at once.
+        if (BuildConfig.AGENTS && savedInstanceState == null && Intent.ACTION_MAIN.equals(intent.getAction())
+            && !intent.getBooleanExtra(EXTRA_CHOOSE, false) && AppPrefs.server(this) != null) {
+            openCloud();
+            return;
+        }
         boolean freshLaunch = savedInstanceState == null
             && Intent.ACTION_MAIN.equals(intent.getAction())
             && intent.hasCategory(Intent.CATEGORY_LAUNCHER)
@@ -129,10 +141,10 @@ public class LauncherActivity extends AppCompatActivity {
 
         String saved = AppPrefs.server(this);
         if (savedInstanceState == null && saved != null) urlField.setText(saved);
-        auto.setChecked(AppPrefs.autoOpen(this));
+        if (auto != null) auto.setChecked(AppPrefs.autoOpen(this));
         refreshSaved();
 
-        local.setOnClickListener(v -> openLocal());
+        if (local != null) local.setOnClickListener(v -> openLocal());
         connect.setOnClickListener(v -> connect());
         urlField.setOnEditorActionListener((v, actionId, event) -> {
             boolean enter = event != null && event.getKeyCode() == KeyEvent.KEYCODE_ENTER
@@ -153,7 +165,7 @@ public class LauncherActivity extends AppCompatActivity {
             openCloud();
         });
         disconnect.setOnClickListener(v -> confirmDisconnect());
-        auto.setOnCheckedChangeListener((v, checked) -> AppPrefs.setAutoOpen(this, checked));
+        if (auto != null) auto.setOnCheckedChangeListener((v, checked) -> AppPrefs.setAutoOpen(this, checked));
 
         if (autoServer != null) openCloud();
     }

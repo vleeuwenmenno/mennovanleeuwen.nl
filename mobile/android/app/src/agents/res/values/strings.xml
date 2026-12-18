@@ -1,0 +1,23 @@
+<?xml version='1.0' encoding='utf-8'?>
+<!-- MvL Agents: what differs from src/main/res/values/strings.xml. -->
+<resources>
+    <string name="app_name">MvL Agents</string>
+    <string name="title_activity_main">MvL Agents</string>
+    <string name="package_name">nl.mvlos.agents</string>
+    <string name="custom_url_scheme">nl.mvlos.agents</string>
+
+    <!-- Server settings (LauncherActivity) -->
+    <string name="chooser_intro">The MvL OS server whose Agents this app opens.</string>
+    <string name="cloud_title">Server</string>
+    <string name="cloud_body">Agents runs on your MvL OS server and opens inside the app. Signing in with GitHub or Google opens your browser briefly and comes back here. The page gets no access to the phone beyond what a website has, and the microphone only for dictation, when you allow it.</string>
+    <string name="saved_server">Server: %1$s</string>
+    <string name="open_saved">Open Agents</string>
+    <string name="disconnect">Sign out and clear</string>
+    <string name="disconnect_title">Sign out of %1$s?</string>
+    <string name="disconnect_message">Signs the app out of this server and deletes everything the app kept for it (cookies, its saved data and cache). A server you entered is forgotten and the app goes back to its default server. Your browser is not affected.</string>
+    <string name="settings_hint">To come back here, long-press the app icon and pick \"Server settings\".</string>
+
+    <!-- Launcher shortcut, and the button on the "can't reach the server" screen -->
+    <string name="shortcut_choose_short">Server settings</string>
+    <string name="shortcut_choose_long">Change the Agents server</string>
+</resources>

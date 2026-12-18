@@ -48,8 +48,9 @@
             android:windowSoftInputMode="adjustResize"
             android:exported="false" />
 
-        <!-- Signing in the cloud desktop ends here: the system browser opens
-             nl.mvlos.experiment:/oauth. Checks the state before anything else (CloudLogin). -->
+        <!-- Signing in the cloud desktop ends here: the system browser opens <package>:/oauth
+             (nl.mvlos.experiment, or nl.mvlos.agents for MvL Agents). Checks the state before
+             anything else (CloudLogin). -->
         <activity
             android:name=".AuthReturnActivity"
             android:process=":cloud"
@@ -61,7 +62,7 @@
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
-                <data android:scheme="nl.mvlos.experiment" android:path="/oauth" />
+                <data android:scheme="${applicationId}" android:path="/oauth" />
             </intent-filter>
         </activity>
 

@@ -20,7 +20,7 @@ public final class CloudPolicy {
         LOGIN_GITHUB,
         /** Sign in with Google through the system browser (app login). */
         LOGIN_GOOGLE,
-        /** Back to the app's on-device / cloud chooser (mvlosapp://chooser). */
+        /** Back to the app's on-device / cloud chooser (mvlosapp://chooser). MvL OS only. */
         CHOOSER,
         /** A provider's sign-in page (for example linking a sign-in): never inside the app. */
         PROVIDER_PAGE,
@@ -32,7 +32,65 @@ public final class CloudPolicy {
 
     private CloudPolicy() {}
 
+    /** WebView's PermissionRequest.RESOURCE_AUDIO_CAPTURE (a plain string, so this stays testable without Android). */
+    public static final String AUDIO_CAPTURE = "android.webkit.resource.AUDIO_CAPTURE";
+
+    /** The whole origin: the MvL OS cloud desktop. */
     public static Action classify(String origin, String url) {
+        return classify(origin, url, "/");
+    }
+
+    /**
+     * Like {@link #classify(String, String)}, with the app's scope on the server: `home` "/" is the
+     * whole origin; "/agents" (MvL Agents) keeps only /agents and the places under it in the app,
+     * and the server's other pages (the desktop, "Open in MvL OS" links) open in the browser like
+     * another site. Sign-in starts are taken over the same way in both.
+     */
+    public static Action classify(String origin, String url, String home) {
+        Action action = classifyOrigin(origin, url);
+        if (action == Action.STAY && !"/".equals(home) && !inScope(url, home)) return Action.EXTERNAL;
+        // Only the MvL OS app has a mode chooser.
+        if (action == Action.CHOOSER && !"/".equals(home)) return Action.BLOCK;
+        return action;
+    }
+
+    /**
+     * Whether this same-origin address is `home` or under it. A path with dot segments, encoded
+     * dots or backslashes is not: the browser would resolve it to somewhere else.
+     */
+    static boolean inScope(String url, String home) {
+        if (home == null || !home.startsWith("/") || home.endsWith("/")) return false;
+        String path;
+        try {
+            path = new URI(url).getRawPath();
+        } catch (URISyntaxException e) {
+            return false;
+        }
+        if (path == null) return false;
+        String lower = path.toLowerCase(Locale.ROOT);
+        if (lower.contains("/.") || lower.contains("%2e") || lower.contains("%2f") || lower.contains("%5c") || lower.contains("\\")) return false;
+        return path.equals(home) || path.startsWith(home + "/");
+    }
+
+    /**
+     * Whether the page may record from the microphone (MvL Agents' dictation): only the configured
+     * server's own origin, asking for audio and nothing else (no camera). The caller also checks the
+     * app is MvL Agents and has Android's microphone permission.
+     */
+    public static boolean allowMicrophone(String origin, String requestOrigin, String[] resources) {
+        if (origin == null || requestOrigin == null || resources == null || resources.length == 0) return false;
+        for (String r : resources) if (!AUDIO_CAPTURE.equals(r)) return false;
+        try {
+            URI o = new URI(origin);
+            URI u = new URI(requestOrigin);
+            if (u.getRawUserInfo() != null) return false;
+            return sameOrigin(o, u);
+        } catch (URISyntaxException e) {
+            return false;
+        }
+    }
+
+    private static Action classifyOrigin(String origin, String url) {
         if (origin == null || url == null) return Action.BLOCK;
         URI u;
         URI o;
