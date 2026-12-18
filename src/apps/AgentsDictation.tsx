@@ -1,4 +1,5 @@
 import { Icon } from './agentsSidebar/bits'
+import { settingsWhere } from './agentsTarget'
 import { notify } from '../os/notify'
 import { MAX_SECONDS, type useDictation } from '../data/dictation'
 import { addTerm, listTerms } from '../data/dictationTerms'
@@ -105,7 +106,7 @@ export async function offerVocabulary(pieces: Dictated[], sent: string) {
             primary: true,
             onClick: () =>
               void addTerm(s.term, s.variant ? [s.variant] : [], 'correction').then(
-                () => notify({ title: `Added “${s.term}”`, body: 'Settings → Agents → Dictation lists your words.', transient: true }),
+                () => notify({ title: `Added “${s.term}”`, body: `${settingsWhere('Dictation')} lists your words.`, transient: true }),
                 (e: Error) => notify({ title: 'Could not add it', body: e.message, transient: true }),
               ),
           },

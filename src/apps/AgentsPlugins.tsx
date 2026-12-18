@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
+import { settingsWhere } from './agentsTarget'
 import { ask } from '../os/Dialogs'
 import { SecretInput } from '../os/SecretInput'
 import { Select } from '../os/Select'
@@ -152,7 +153,7 @@ export function PluginsSettings() {
   const learnFrom = (p: Plugin, tool: string | null) =>
     void run(`learn:${p.id}`, async () => {
       replace(await changePlugin(p.id, { learnTool: tool }))
-      if (tool) setNotice(`${p.name}: names learned for dictation (Settings → Agents → Dictation)`)
+      if (tool) setNotice(`${p.name}: names learned for dictation (${settingsWhere('Dictation')})`)
     })
 
   const toggle = (p: Plugin, on: boolean) => void run(`toggle:${p.id}`, async () => replace(await changePlugin(p.id, { enabled: on })))
