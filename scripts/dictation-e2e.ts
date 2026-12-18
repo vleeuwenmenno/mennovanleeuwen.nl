@@ -2,7 +2,8 @@
 // plays the committed clip, against an isolated dev server (scratch DATA_DIR) whose self-hosted
 // speech-to-text is a stand-in here that checks each request and answers a near miss.
 //
-//   pnpm check:dictation          (PORT overrides the dev server's port, 5282; WT the checkout)
+//   pnpm check:dictation          (PORT overrides the dev server's port, 5282; WT the checkout;
+//                                  SHOTS=<dir> keeps screenshots there, never in the repo)
 //
 // Checks: the request (model, the vocabulary in prompt and hotwords, no language when detecting,
 // verbose_json, the recording's type); hold to talk, tap to latch, the keyboard shortcut and a
@@ -20,12 +21,14 @@
 import { randomBytes } from 'node:crypto'
 import { spawn } from 'node:child_process'
 import { createServer } from 'node:http'
-import { existsSync, mkdtempSync, readdirSync, rmSync, statSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 const WT = process.env.WT ?? process.cwd()
 const PORT = Number(process.env.PORT ?? 5282)
 const CLIP = join(WT, 'scripts/fixtures/dictation/clip.wav')
+const SHOTS = process.env.SHOTS
+if (SHOTS) mkdirSync(SHOTS, { recursive: true })
 const data = mkdtempSync('/tmp/mvlos-dictation-')
 process.env.DATA_DIR = data
 process.env.STT_CONCURRENCY = '1'
@@ -174,6 +177,11 @@ async function open(kind: 'phone' | 'desktop', args = FAKE_MIC): Promise<Opened>
   return page
 }
 const BOX = `document.querySelector('textarea[aria-label="Message"]')`
+const shot = async (p: Opened, name: string) => {
+  if (!SHOTS) return
+  const { data: png } = await p.send('Page.captureScreenshot', { format: 'png' })
+  writeFileSync(join(SHOTS, `${name}.png`), Buffer.from(png, 'base64'))
+}
 const value = (p: Opened) => p.eval<string>(`${BOX}.value`)
 const setValue = (p: Opened, v: string) => p.eval(`(() => { const el = ${BOX}; Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(el, ${JSON.stringify(v)}); el.dispatchEvent(new Event('input', { bubbles: true })) })()`)
 const center = (p: Opened, sel: string) => p.eval<{ x: number; y: number }>(`(() => { const r = document.querySelector(${JSON.stringify(sel)}).getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 } })()`)
@@ -213,6 +221,7 @@ try {
   check('request: no language while detecting', r?.language === null)
   check('request: verbose_json (for the language)', r?.format === 'verbose_json')
   check('request: a real recording', !!r && /^audio\/(webm|ogg|mp4)/.test(r.type) && r.size > 2000, r)
+  await shot(d, 'desktop-corrected')
   check('hold: the corrections are shown', /savufo → Savuvo/.test(await d.eval<string>(`document.querySelector('.agt-dict-note')?.textContent ?? ''`)))
   check('hold: nothing was sent', (await sentCalls(d)).length === 0, await sentCalls(d))
   await waitIdle(d)
@@ -223,6 +232,7 @@ try {
   answers.push('in between')
   await hold(d, 80)
   await sleep(1500)
+  await shot(d, 'desktop-recording')
   check('tap: still recording after letting go', /is-listening/.test(await state(d)) && (await d.eval<boolean>(`!!document.querySelector('.agt-dict-time')`)))
   await hold(d, 80)
   check('tap: a second tap writes it down, at the cursor', await waitText(d, 'Before in between after'), await value(d))
@@ -291,6 +301,7 @@ try {
   try {
     await d.waitFor(`[...document.querySelectorAll('.notice')].some((n) => n.textContent.includes('Add “PicSeal” to your vocabulary?'))`, 10_000)
     offered = true
+    await shot(d, 'desktop-learn')
   } catch {}
   check('learn: "Add PicSeal to your vocabulary?" is offered', offered)
   check('learn: nothing saved before the tap', !terms.listTerms(user).some((t: { term: string }) => t.term === 'PicSeal'))
@@ -328,6 +339,7 @@ try {
   }
   await touch()
   await sleep(1500)
+  await shot(ph, 'phone-recording')
   check('phone: a tap latches recording', /is-listening/.test(await state(ph)))
   const fits = await ph.eval<boolean>(`(() => { const bar = document.querySelector('.agt-box-bar'); return bar.scrollWidth <= bar.clientWidth + 1 })()`)
   check('phone: the recording bar fits the box', fits)
@@ -342,6 +354,13 @@ try {
   await ph.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
   check('phone: touch and hold writes it down', await waitText(ph, 'Held on the phone.'), await value(ph))
   check('phone: nothing was sent', (await sentCalls(ph)).length === 0)
+  // The settings page at phone width: the vocabulary fits.
+  await ph.send('Page.navigate', { url: `${origin}/agents/settings/dictation` })
+  await ph.waitFor(`!!document.querySelector('.agt-vocab-add')`, 60_000)
+  await sleep(800)
+  await shot(ph, 'phone-settings')
+  check('phone: the Dictation settings fit the width', await ph.eval<boolean>(`document.documentElement.scrollWidth <= window.innerWidth + 1`))
+  check('phone: the vocabulary is listed', await ph.eval<boolean>(`[...document.querySelectorAll('.agt-vocab strong')].some((e) => e.textContent.includes('PicSeal'))`))
 
   // --- The server's API: validation, and admin-only settings ---
   const headers = { Cookie: `mvlos_sid=${sid}`, 'X-MvL-Account': '1', 'Content-Type': 'application/json' }

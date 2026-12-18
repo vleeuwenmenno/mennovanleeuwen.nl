@@ -9,6 +9,8 @@ import { callTool, HttpConnection, listTools, McpAuthRequired, resultText, Stdio
 import { authorizeUrl, clientFor, clientMetadata, discover, exchangeCode, OAuthError, pkce, refreshTokens, type OAuthClient, type OAuthConfig, type Tokens } from './mcpAuth.ts'
 import { withoutPrivateRequest } from './privateRequest.ts'
 import { onShutdown } from './shutdown.ts'
+import { removeAutoTerms, seedAutoTerms } from './dictationTerms.ts'
+import { AUTO_PER_ORIGIN, nameOfServer, namesIn } from '../src/data/vocabulary.ts'
 
 // The Agents app's plugins: things an account adds that give its agents more tools. MCP servers
 // are the first kind (`kind` = 'mcp'); the table has room for others. Every plugin, its
@@ -58,13 +60,15 @@ type Row = {
   tools: string | null
   server_info: string | null
   last_error: string | null
+  learn_tool: string | null
+  learned_at: number | null
   created_at: number
   updated_at: number
 }
 type Secrets = { header?: { name: string; value: string }; tokens?: Tokens; client?: OAuthClient; oauth?: OAuthConfig; session?: string; env?: Record<string, string> }
 type StdioSpec = { command: string; args: string[]; cwd?: string; envKeys: string[] }
 
-export type PluginToolView = { name: string; exposed: string | null; title?: string; description: string; readOnly: boolean; destructive: boolean }
+export type PluginToolView = { name: string; exposed: string | null; title?: string; description: string; readOnly: boolean; destructive: boolean; /** Read-only with no required arguments: dictation can learn names from it */ learnable: boolean }
 export type PluginView = {
   id: string
   kind: string
@@ -79,8 +83,11 @@ export type PluginView = {
   headerName: string | null
   stdio: StdioSpec | null
   tools: PluginToolView[]
-  server: { name?: string; version?: string } | null
+  server: { name?: string; title?: string; version?: string } | null
   lastError: string | null
+  /** Dictation learns names from this tool's results (learnNames), or null. */
+  learnTool: string | null
+  learnedAt: number | null
   createdAt: number
   updatedAt: number
 }
@@ -320,11 +327,12 @@ export async function connectPlugin(user: User, id: string, fresh = true): Promi
     if (genOf(id) !== gen) return viewOf(user, mustRow(user.id, id))
     row = mustRow(user.id, id)
     const s = secretsOf(row)
-    update(user.id, id, { status: 'connected', last_error: null, transport: conn.transport, tools: toolsJson(tools), server_info: JSON.stringify({ ...(init.serverInfo?.name ? { name: String(init.serverInfo.name).slice(0, 100) } : {}), ...(init.serverInfo?.version ? { version: String(init.serverInfo.version).slice(0, 50) } : {}), protocol: init.protocolVersion }), auth: s.tokens ? 'oauth' : s.header ? 'header' : row.stdio ? null : 'none' })
+    update(user.id, id, { status: 'connected', last_error: null, transport: conn.transport, tools: toolsJson(tools), server_info: JSON.stringify({ ...(init.serverInfo?.name ? { name: String(init.serverInfo.name).slice(0, 100) } : {}), ...((init.serverInfo as { title?: unknown } | undefined)?.title ? { title: String((init.serverInfo as { title?: unknown }).title).slice(0, 100) } : {}), ...(init.serverInfo?.version ? { version: String(init.serverInfo.version).slice(0, 50) } : {}), protocol: init.protocolVersion }), auth: s.tokens ? 'oauth' : s.header ? 'header' : row.stdio ? null : 'none' })
     if (conn instanceof HttpConnection) {
       conn.listen = true
       conn.startListening()
     }
+    void learnNames(user, id)
   } catch (e) {
     if (genOf(id) !== gen) return viewOf(user, mustRow(user.id, id))
     void drop(id)
@@ -508,6 +516,71 @@ export async function runPluginCall(user: User, entry: PluginTool, args: Record<
   return wrapped
 }
 
+// --- Names for dictation's vocabulary ------------------------------------------------------------
+
+/** Dictation can learn names from a tool that is read-only and needs no arguments. */
+function learnable(t: McpTool): boolean {
+  const required = (t.inputSchema as { required?: unknown } | undefined)?.required
+  return readOnlyOf(t) && !(Array.isArray(required) && required.length)
+}
+const LEARN_EVERY = 24 * 3600_000
+const originOf = (id: string) => `mcp:${id}`
+
+/**
+ * Seeds dictation's vocabulary (server/dictationTerms.ts, source 'auto', origin mcp:<id>) from a
+ * connected plugin: its own name and its server's, when they look like proper nouns; and, if the
+ * user picked one (the plugin's settings), the names in one of its read-only, no-argument tools'
+ * results (name, title, displayName fields), at most daily unless `force`. That call goes through
+ * the plugin's own connection and into its call log like any other. Up to AUTO_PER_ORIGIN terms a
+ * plugin; terms the user deleted are never added again. Never throws.
+ */
+export async function learnNames(user: User, id: string, force = false): Promise<number> {
+  let added = 0
+  try {
+    const row = rowOf(user.id, id)
+    if (!row || !row.enabled || row.status !== 'connected') return 0
+    let info: { name?: string; title?: string } = {}
+    try {
+      info = row.server_info ? JSON.parse(row.server_info) : {}
+    } catch {
+      /* none */
+    }
+    const own = [row.name, info.name, info.title].map((c) => (typeof c === 'string' ? nameOfServer(c) : null)).filter((c): c is string => !!c)
+    added += seedAutoTerms(user, originOf(id), own)
+    const tool = row.learn_tool ? toolsOf(row).find((t) => t.name === row.learn_tool) : undefined
+    if (!tool || !learnable(tool)) return added
+    if (!force && row.learned_at && Date.now() - row.learned_at < LEARN_EVERY) return added
+    update(user.id, id, { learned_at: Date.now() })
+    const entry = { pluginId: id, server: row.name, tool: tool.name }
+    const started = performance.now()
+    try {
+      if (row.stdio) assertStdio(user)
+      const result = await callTool(connectionOf(user, row), tool.name, {}, AbortSignal.timeout(30_000))
+      if (result.isError) {
+        logCall(user.id, entry, {}, 'error', performance.now() - started, resultText(result, 300))
+        return added
+      }
+      logCall(user.id, entry, {}, 'ok', performance.now() - started)
+      const parsed: unknown[] = [result.structuredContent]
+      for (const c of Array.isArray(result.content) ? result.content : []) {
+        const text = (c as { type?: unknown; text?: unknown }).type === 'text' ? (c as { text?: unknown }).text : null
+        if (typeof text !== 'string' || text.length > 2_000_000) continue
+        try {
+          parsed.push(JSON.parse(text))
+        } catch {
+          /* not JSON: no fields to read */
+        }
+      }
+      added += seedAutoTerms(user, originOf(id), namesIn(parsed, AUTO_PER_ORIGIN * 2))
+    } catch (e) {
+      logCall(user.id, entry, {}, 'error', performance.now() - started, errorMessage(e))
+    }
+  } catch (e) {
+    console.warn('plugins: learning names failed:', errorMessage(e))
+  }
+  return added
+}
+
 // --- Views and changes ---------------------------------------------------------------------------
 
 function viewOf(user: User, row: Row): PluginView {
@@ -534,9 +607,11 @@ function viewOf(user: User, row: Row): PluginView {
     headerSet: !!s.header,
     headerName: s.header?.name ?? null,
     stdio: stdioOf(row),
-    tools: toolsOf(row).map((t) => ({ name: t.name, exposed: exposed.get(t.name) ?? null, ...(t.title ? { title: t.title } : {}), description: t.description ?? '', readOnly: readOnlyOf(t), destructive: t.annotations?.destructiveHint === true })),
+    tools: toolsOf(row).map((t) => ({ name: t.name, exposed: exposed.get(t.name) ?? null, ...(t.title ? { title: t.title } : {}), description: t.description ?? '', readOnly: readOnlyOf(t), destructive: t.annotations?.destructiveHint === true, learnable: learnable(t) })),
     server,
     lastError: row.last_error,
+    learnTool: row.learn_tool ?? null,
+    learnedAt: row.learned_at ?? null,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   }
@@ -652,7 +727,7 @@ export async function addPlugin(user: User, body: AddBody): Promise<PluginView> 
   return connectPlugin(user, id)
 }
 
-type ChangeBody = { enabled?: unknown; name?: unknown; header?: unknown; clearHeader?: unknown; url?: unknown }
+type ChangeBody = { enabled?: unknown; name?: unknown; header?: unknown; clearHeader?: unknown; url?: unknown; learnTool?: unknown }
 
 export async function changePlugin(user: User, id: string, body: ChangeBody): Promise<PluginView> {
   const row = mustRow(user.id, id)
@@ -687,11 +762,22 @@ export async function changePlugin(user: User, id: string, body: ChangeBody): Pr
     fields.enabled = body.enabled ? 1 : 0
     reconnect = body.enabled
   }
+  // Dictation learning names from one of its read-only tools (null: stop).
+  let learn = false
+  if (body.learnTool !== undefined) {
+    if (body.learnTool === null || body.learnTool === '') fields.learn_tool = null
+    else {
+      const tool = toolsOf(row).find((t) => t.name === body.learnTool)
+      if (!tool || !learnable(tool)) throw new HttpError(400, 'Pick one of its read-only tools that needs no arguments')
+      if (tool.name !== row.learn_tool) (fields.learn_tool = tool.name), (learn = true)
+    }
+  }
   if (Object.keys(fields).length) {
     if (fields.secrets || fields.url || fields.enabled === 0) drop(id)
     update(user.id, id, fields)
   }
   if (reconnect && mustRow(user.id, id).enabled) return connectPlugin(user, id)
+  if (learn) await learnNames(user, id, true)
   return viewOf(user, mustRow(user.id, id))
 }
 
@@ -701,6 +787,8 @@ export async function removePlugin(user: User, id: string) {
   await drop(id)
   database().prepare('DELETE FROM agent_plugins WHERE id = ? AND user_id = ?').run(id, user.id)
   database().prepare('DELETE FROM agent_plugin_calls WHERE plugin_id = ? AND user_id = ?').run(id, user.id)
+  // The names dictation learned from it go too (no tombstones: the plugin may be added again).
+  removeAutoTerms(user, originOf(id))
   bumpVersion(user.id)
 }
 

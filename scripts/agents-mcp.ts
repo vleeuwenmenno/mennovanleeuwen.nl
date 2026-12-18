@@ -336,6 +336,46 @@ try {
   const bLocal = await api<View>(B, 'POST', '/api/agents/plugins', { url: `https://127.0.0.1:${new URL(mcp.origin).port}/json/mcp`, name: 'local' })
   check(`B: a private address is refused by the egress guard (${bLocal.status}: ${bLocal.lastError})`, bLocal.status === 'error' && /not a public address/.test(bLocal.lastError ?? ''))
 
+  // 13b. Dictation's vocabulary learns names from a plugin (server/agentPlugins.ts learnNames).
+  {
+    type Term = { id: number; term: string; source: string; origin: string | null }
+    const termsOf = async () => (await api<{ terms: Term[] }>(A, 'GET', '/api/agents/dictation/terms')).terms
+    const names = await api<View & { learnTool: string | null; tools: (Tool & { learnable?: boolean })[] }>(A, 'POST', '/api/agents/plugins', { url: `${mcp.origin}/names/mcp`, name: 'savuvo' })
+    check(`names: connected (${names.status})`, names.status === 'connected')
+    check('names: only read-only tools without required arguments can be learned from', names.tools.filter((t) => t.learnable).map((t) => t.name).join() === 'list_projects')
+    await sleep(300)
+    let terms = await termsOf()
+    const origin = `mcp:${names.id}`
+    check(`names: the server's own name is learned on connect (${terms.map((t) => t.term).join(', ')})`, terms.some((t) => t.term === 'Savuvo Cloud' && t.source === 'auto' && t.origin === origin))
+    check('names: a lowercase plugin name is not a proper noun', !terms.some((t) => t.term === 'savuvo'))
+    const refused = await raw(A, 'PUT', `/api/agents/plugins/${names.id}`, { learnTool: 'save' })
+    check(`names: a tool that writes can't be picked (${refused.status})`, refused.status === 400)
+    check('names: nor one that needs arguments', (await raw(A, 'PUT', `/api/agents/plugins/${names.id}`, { learnTool: 'find' })).status === 400)
+    const before = mcp.calls.length
+    const on = await api<{ learnTool: string | null }>(A, 'PUT', `/api/agents/plugins/${names.id}`, { learnTool: 'list_projects' })
+    terms = await termsOf()
+    check('names: picking the tool runs it once', on.learnTool === 'list_projects' && mcp.calls.length === before + 1 && mcp.calls.at(-1)?.name === 'list_projects')
+    check(`names: name/displayName fields that look like names are learned (${terms.map((t) => t.term).join(', ')})`, ['Zorblax', 'Zorblax Platform', 'Quintavo'].every((n) => terms.some((t) => t.term === n && t.origin === origin)))
+    check('names: sentences, slugs and addresses are not', !terms.some((t) => /login bug|my-repo|example/.test(t.term)))
+    check('names: the call is in the plugin\'s log', (await api<{ calls: { tool: string; status: string }[] }>(A, 'GET', `/api/agents/plugins/${names.id}/calls`)).calls.some((c) => c.tool === 'list_projects' && c.status === 'ok'))
+    // Deleted by the user: never back, not even after reconnecting the next day.
+    const zor = terms.find((t) => t.term === 'Zorblax')!
+    await api(A, 'DELETE', `/api/agents/dictation/terms/${zor.id}`)
+    database().prepare('UPDATE agent_plugins SET learned_at = ? WHERE id = ?').run(Date.now() - 2 * 86400_000, names.id)
+    await api(A, 'POST', `/api/agents/plugins/${names.id}/connect`, {})
+    await sleep(500)
+    terms = await termsOf()
+    check('names: run again after a day', mcp.calls.filter((c) => c.name === 'list_projects').length === 2)
+    check('names: a deleted auto term is not learned again', !terms.some((t) => t.term === 'Zorblax') && terms.some((t) => t.term === 'Quintavo'))
+    const calls = mcp.calls.length
+    await api(A, 'POST', `/api/agents/plugins/${names.id}/connect`, {})
+    await sleep(500)
+    check('names: at most once a day', mcp.calls.length === calls)
+    check('names: B never sees A\'s terms', (await api<{ terms: Term[] }>(B, 'GET', '/api/agents/dictation/terms')).terms.length === 0)
+    await api(A, 'DELETE', `/api/agents/plugins/${names.id}`)
+    check('names: removing the plugin removes its terms', !(await termsOf()).some((t) => t.origin === origin))
+  }
+
   // 14. Everything removed: the tools are exactly as they were.
   for (const p of (await api<{ plugins: View[] }>(A, 'GET', '/api/agents/plugins')).plugins) await api(A, 'DELETE', `/api/agents/plugins/${p.id}`)
   const t14 = await newThread(A)

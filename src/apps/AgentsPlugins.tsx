@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import { ask } from '../os/Dialogs'
 import { SecretInput } from '../os/SecretInput'
+import { Select } from '../os/Select'
 import { useAccount } from '../os/account'
 import { addPlugin, changePlugin, connectPlugin, listPlugins, pluginCalls, pluginSignInUrl, removePlugin, signOutPlugin, type Plugin, type PluginCall, type PluginStatus } from '../data/agentPlugins'
 import './AgentsPlugins.css'
@@ -148,6 +149,12 @@ export function PluginsSettings() {
     })
   }
 
+  const learnFrom = (p: Plugin, tool: string | null) =>
+    void run(`learn:${p.id}`, async () => {
+      replace(await changePlugin(p.id, { learnTool: tool }))
+      if (tool) setNotice(`${p.name}: names learned for dictation (Settings → Agents → Dictation)`)
+    })
+
   const toggle = (p: Plugin, on: boolean) => void run(`toggle:${p.id}`, async () => replace(await changePlugin(p.id, { enabled: on })))
 
   const remove = async (p: Plugin) => {
@@ -183,7 +190,7 @@ export function PluginsSettings() {
         <>
           <ul className="set-list plg-list">
             {plugins.map((p) => (
-              <PluginRow key={p.id} plugin={p} open={open === p.id} onOpen={(o) => setOpen(o ? p.id : null)} busy={busy} connect={() => connect(p)} toggle={(on) => toggle(p, on)} remove={() => void remove(p)} forget={() => void forget(p)} saveHeader={(n, v, c) => void saveHeader(p, n, v, c)} />
+              <PluginRow key={p.id} plugin={p} open={open === p.id} onOpen={(o) => setOpen(o ? p.id : null)} busy={busy} connect={() => connect(p)} toggle={(on) => toggle(p, on)} remove={() => void remove(p)} forget={() => void forget(p)} saveHeader={(n, v, c) => void saveHeader(p, n, v, c)} learnFrom={(tool) => learnFrom(p, tool)} />
             ))}
             {!plugins.length && !form && (
               <li className="set-row">
@@ -277,7 +284,7 @@ export function PluginsSettings() {
   )
 }
 
-function PluginRow({ plugin: p, open, onOpen, busy, connect, toggle, remove, forget, saveHeader }: { plugin: Plugin; open: boolean; onOpen: (open: boolean) => void; busy: string | null; connect: () => void; toggle: (on: boolean) => void; remove: () => void; forget: () => void; saveHeader: (name: string, value: string, clear: boolean) => void }) {
+function PluginRow({ plugin: p, open, onOpen, busy, connect, toggle, remove, forget, saveHeader, learnFrom }: { plugin: Plugin; open: boolean; onOpen: (open: boolean) => void; busy: string | null; connect: () => void; toggle: (on: boolean) => void; remove: () => void; forget: () => void; saveHeader: (name: string, value: string, clear: boolean) => void; learnFrom: (tool: string | null) => void }) {
   const status = STATUS[p.status]
   const [calls, setCalls] = useState<PluginCall[] | null>(null)
   const [header, setHeader] = useState<{ name: string; value: string } | null>(null)
@@ -292,6 +299,7 @@ function PluginRow({ plugin: p, open, onOpen, busy, connect, toggle, remove, for
   const where = p.url ?? (p.stdio ? [p.stdio.command, ...p.stdio.args].join(' ') : '')
   const signIn = p.status === 'needs_auth' || p.status === 'needs_reauth'
   const writes = p.tools.filter((t) => !t.readOnly).length
+  const learnable = p.tools.filter((t) => t.learnable)
   return (
     <li className="plg-item">
       <div className="set-row">
@@ -388,6 +396,25 @@ function PluginRow({ plugin: p, open, onOpen, busy, connect, toggle, remove, for
                 </button>
               </div>
             </form>
+          )}
+          {(learnable.length > 0 || p.learnTool) && (
+            <div className="set-row plg-learn">
+              <span className="set-row-text">
+                <strong>Learn names for dictation</strong>
+                <span className="muted">
+                  Names in this tool’s answers (projects, people, products) join your dictation vocabulary, checked at most once a day. Its own name is added when it connects. Removing the plugin removes them.
+                  {p.learnedAt ? ` Last checked ${ago(p.learnedAt)}.` : ''}
+                </span>
+              </span>
+              <Select
+                className="set-select"
+                value={p.learnTool ?? ''}
+                onChange={(v) => learnFrom(v || null)}
+                disabled={!!busy || p.status !== 'connected'}
+                aria-label={`Learn names for dictation from a tool of ${p.name}`}
+                options={[{ value: '', label: 'Off' }, ...learnable.map((t) => ({ value: t.name, label: t.title || t.name }))]}
+              />
+            </div>
           )}
           {p.tools.length > 0 && (
             <ul className="plg-tools">

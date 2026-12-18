@@ -2162,6 +2162,11 @@ textarea.agt-q-input {
   align-items: center;
   gap: 4px;
 }
+/* While recording, the model and effort pills make room for the cancel, meter and timer. */
+.agt-box-bar[data-dictating] .agt-model-pill,
+.agt-box-bar[data-dictating] .agt-effort-pill {
+  display: none;
+}
 .agt-dict-cancel {
   color: var(--muted);
 }

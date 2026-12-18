@@ -687,6 +687,9 @@ export function database(): DatabaseSync {
     created_at INTEGER NOT NULL
   )`)
   db.exec('CREATE INDEX IF NOT EXISTS agent_plugin_calls_user ON agent_plugin_calls (user_id, plugin_id, id)')
+  // Added later: the read-only tool a plugin's names are learned from for dictation (server/agentPlugins.ts learnNames), and when it last ran.
+  if (!cols('agent_plugins').includes('learn_tool')) db.exec('ALTER TABLE agent_plugins ADD COLUMN learn_tool TEXT')
+  if (!cols('agent_plugins').includes('learned_at')) db.exec('ALTER TABLE agent_plugins ADD COLUMN learned_at INTEGER')
   // Dictation's personal vocabulary (server/dictationTerms.ts, src/data/vocabulary.ts): terms with
   // their spoken variants (JSON), where each came from, and how often it was used. Tombstones keep
   // auto-added terms the user deleted from being added again.

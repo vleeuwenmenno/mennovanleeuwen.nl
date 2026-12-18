@@ -24,18 +24,19 @@ const SOURCE: Record<TermSource, string> = { manual: 'Added', correction: 'Learn
 const splitVariants = (s: string) => s.split(',').map((x) => x.trim()).filter(Boolean)
 
 /** Which way dictation is written down in this browser, in words. Never the server's address. */
-function useBackendLine(): string {
-  const [line, setLine] = useState('Checking…')
+function useBackendLine(): { short: string; help: string } {
+  const [line, set] = useState({ short: 'Checking…', help: '' })
+  const setLine = (short: string, help = '') => set({ short, help })
   useEffect(() => {
     let alive = true
     void serverBackend().then((b: ServerBackend | null) => {
       if (!alive) return
       const problem = recordProblem()
-      if (b === 'self-hosted' && !problem) setLine('Self-hosted speech to text: recordings are written down on this site’s own server, with your vocabulary.')
-      else if (speechRecognition()) setLine('This browser’s own speech recognition (the vocabulary does not apply there).')
-      else if (b === 'openai' && !problem) setLine('OpenAI, with your API key: your vocabulary goes along as a hint.')
-      else if (b && problem) setLine(`Unavailable: ${problem}`)
-      else setLine('Unavailable in this browser: add an OpenAI API key (Images), or use Chrome, Edge or Safari.')
+      if (b === 'self-hosted' && !problem) setLine('Self-hosted', 'Recordings are written down on this site’s own server, with your vocabulary; the audio stays there.')
+      else if (speechRecognition()) setLine('This browser', 'The browser’s own speech recognition writes it down, in the browser’s language; your vocabulary does not apply there.')
+      else if (b === 'openai' && !problem) setLine('OpenAI', 'OpenAI writes it down with your API key; your vocabulary goes along as a hint.')
+      else if (b && problem) setLine('Unavailable', problem)
+      else setLine('Unavailable', 'Add an OpenAI API key (Images), or use Chrome, Edge or Safari.')
     })
     return () => {
       alive = false
@@ -94,17 +95,20 @@ export function DictationSettings() {
         <li className="set-row">
           <span className="set-row-text">
             <strong>Language</strong>
-            <span className="muted">What you usually speak. Detecting it works for Dutch, English, Japanese and most others; pick one if short recordings come out in the wrong language.</span>
+            <span className="muted">Detected, unless you pick one</span>
           </span>
           <Select className="set-select" value={settings.dictationLanguage} onChange={(dictationLanguage) => setAgentSettings({ dictationLanguage })} aria-label="Dictation language" options={LANGUAGES} />
         </li>
         <li className="set-row">
           <span className="set-row-text">
             <strong>Written down by</strong>
-            <span className="muted">{backend}</span>
+            <span className="muted">{backend.short}</span>
           </span>
         </li>
       </ul>
+      <p className="muted set-help">
+        {backend.help} Detecting the language works for Dutch, English, Japanese and most others; pick one if short recordings come out in the wrong language.
+      </p>
       <p className="muted set-help">
         Hold the microphone in the message box to talk and let go to write it down, or tap it to start and tap again to finish ({DICTATION_SHORTCUT} works the same in the Agents window). Esc, the ✕ or letting go away from the button cancels. The text goes in the box for you to check: it is never sent by itself.
       </p>

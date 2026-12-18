@@ -366,3 +366,54 @@ export function suggestTerms(dictated: string, sent: string, terms: readonly Pic
 
 /** A spoken variant the server refuses: only everyday words would be replaced everywhere. */
 export const variantProblem = (v: string): string | null => (CJK.test(v) ? null : isCommon(v) ? `“${v}” is an everyday word: it would be replaced everywhere` : null)
+
+// ---------------------------------------------------------------------------------------------
+// Names from MCP plugins (server/agentPlugins.ts seeds them as auto terms)
+
+/**
+ * Whether a string from a plugin looks like a name worth knowing: one to four words, with capitals
+ * (a proper noun, CamelCase) or in CJK, not an address, path or code, and mostly not everyday words.
+ * Slugs ("my-repo") and sentences ("Fix the login bug") are not.
+ */
+export function looksLikeName(raw: string): boolean {
+  const s = raw.normalize('NFC').replace(/\s+/g, ' ').trim()
+  const n = [...s].length
+  if (n < 3 || n > 40 || /[\p{Cc}]/u.test(s)) return false
+  if (/^[a-z][a-z0-9+.-]*:\/\/|^www\.|@|\/|\\|[_=<>{}()[\]#$%^&*|~`"]/i.test(s)) return false
+  if (!/\p{L}/u.test(s)) return false
+  const words = s.split(' ')
+  if (words.length > 4) return false
+  if (CJK.test(s)) return true
+  if (!words.some((w) => /^\p{Lu}/u.test(w) || /\p{Ll}\p{Lu}/u.test(w))) return false
+  const unusual = words.filter((w) => !isCommon(w)).length
+  return unusual >= Math.ceil(words.length / 2)
+}
+
+/** A plugin's or server's own name as a term: "github-mcp-server" → nothing, "Linear" → "Linear". */
+export function nameOfServer(raw: string): string | null {
+  const s = raw.replace(/(?:^|[\s_-])(?:mcp|server)(?=$|[\s_-])/gi, ' ').replace(/[_-]+/g, ' ').replace(/\s+/g, ' ').trim()
+  return s && looksLikeName(s) ? s : null
+}
+
+/** The string values of name / title / displayName fields anywhere in a tool's result, in order. */
+export function namesIn(value: unknown, limit = 200): string[] {
+  const out: string[] = []
+  const seen = new Set<string>()
+  let nodes = 0
+  const walk = (v: unknown, depth: number) => {
+    if (out.length >= limit || depth > 8 || ++nodes > 20_000 || !v || typeof v !== 'object') return
+    if (Array.isArray(v)) return v.forEach((x) => walk(x, depth + 1))
+    for (const [k, x] of Object.entries(v as Record<string, unknown>)) {
+      if (typeof x === 'string' && /^(name|title|display_?name)$/i.test(k)) {
+        const s = x.replace(/\s+/g, ' ').trim()
+        if (looksLikeName(s) && !seen.has(s.toLowerCase())) {
+          seen.add(s.toLowerCase())
+          out.push(s)
+          if (out.length >= limit) return
+        }
+      } else walk(x, depth + 1)
+    }
+  }
+  walk(value, 0)
+  return out
+}

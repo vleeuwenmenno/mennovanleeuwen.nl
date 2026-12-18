@@ -7,7 +7,7 @@
 //
 // Exits 1 on any failure.
 
-import { buildPrompt, correctTranscript, estimateTokens, HALF_LIFE_MS, phoneticKey, rankTerms, similarity, suggestTerms, termScore, variantProblem, whisperLanguage, type Term } from '../src/data/vocabulary.ts'
+import { buildPrompt, correctTranscript, estimateTokens, HALF_LIFE_MS, looksLikeName, nameOfServer, namesIn, phoneticKey, rankTerms, similarity, suggestTerms, termScore, variantProblem, whisperLanguage, type Term } from '../src/data/vocabulary.ts'
 
 let failed = 0
 let passed = 0
@@ -295,6 +295,13 @@ for (const s of CORPUS) {
   const said = suggestTerms('then I said goodbye', 'then I Seth goodbye')
   check('suggest: a variant that is an everyday word is dropped', said.every((x) => x.variant === null), said)
 }
+
+// Names from MCP plugins
+check('names: proper nouns and CamelCase are names', looksLikeName('Savuvo') && looksLikeName('NetBird') && looksLikeName('Zorblax Platform') && looksLikeName('東京タワー'))
+check('names: slugs, sentences, addresses and everyday words are not', !looksLikeName('my-repo') && !looksLikeName('Fix the login bug today please') && !looksLikeName('https://x.io') && !looksLikeName('The House') && !looksLikeName('a@b.c') && !looksLikeName('ab'))
+check('names: a server name without "mcp" and "server"', nameOfServer('Linear-MCP-Server') === 'Linear' && nameOfServer('github-mcp-server') === null && nameOfServer('savuvo') === null)
+check('names: fields found at any depth, once each', namesIn({ a: [{ name: 'Quintavo', title: 'fix it now', x: { displayName: 'Zorblax' } }, { name: 'quintavo' }, { display_name: 'Hetzner Cloud' }] }).join() === 'Quintavo,Zorblax,Hetzner Cloud')
+check('names: a limit', namesIn(Array.from({ length: 100 }, (_, i) => ({ name: `Name${i}` })), 5).length === 5)
 
 check('language: Whisper codes only', whisperLanguage('nl') === 'nl' && whisperLanguage('ja') === 'ja' && whisperLanguage('xx') === '' && whisperLanguage('__proto__') === '' && whisperLanguage(3) === '')
 

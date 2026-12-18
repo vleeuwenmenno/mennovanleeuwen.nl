@@ -2694,7 +2694,7 @@ export function Conversation({ embedded, id, draftProject, projects, listThread,
               Use suggested reply
             </button>
           )}
-          <div className="agt-box-bar" ref={boxBar}>
+          <div className="agt-box-bar" ref={boxBar} data-dictating={dictation.kind === 'server' && (dictation.state === 'recording' || dictation.state === 'starting') ? '' : undefined}>
             <button type="button" className="agt-icon" onClick={attachMenu} disabled={answering} aria-label="Attach files" title="Attach files">
               <Icon name="clip" />
             </button>
