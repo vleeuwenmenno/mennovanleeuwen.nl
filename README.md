@@ -2095,7 +2095,7 @@ Setup:
    URL `https://<your site>/api/auth/github/callback`. Local dev needs its own app with
    `http://localhost:5173/api/auth/github/callback`.
 2. Put `GITHUB_CLIENT_ID` and `GITHUB_CLIENT_SECRET` in `.env`. Optional: `ADMIN_GITHUB_IDS`
-   (comma-separated numeric GitHub ids; find yours at `https://api.github.com/users/<login>`), `MAX_USERS` (the starting cap; Settings → Users changes it), `USER_STORAGE_MB` (the starting room per account, default 2048, 2 GB; Settings → Users changes it), `PUBLIC_URL` (the site's
+   (comma-separated numeric GitHub ids; find yours at `https://api.github.com/users/<login>`), `MAX_USERS` (the starting cap; Settings → Users changes it), `AGENTS_MCP_STDIO` (`1` lets admins add local stdio MCP servers in Settings → Agents → Plugins), `USER_STORAGE_MB` (the starting room per account, default 2048, 2 GB; Settings → Users changes it), `PUBLIC_URL` (the site's
    address, e.g. `https://mennovanleeuwen.nl`; set it in production, since without it the server
    takes `Host` and `X-Forwarded-*` from each request, and logs a warning at startup), `SESSION_SECRET` (otherwise a random key is generated once into
    `DATA_DIR/secret.key`), `GITHUB_SCOPES` (what "Allow private" in Settings → Code hosts asks
@@ -2825,7 +2825,7 @@ notification. The model button never shrinks to its arrow alone: its short name 
 truncates, and in a very narrow box the mode and effort pills drop their arrows first.
 
 
-The **Tools** menu lists four categories (Context, Images, Personal, Files & code), each with its on/total count. A category opens a submenu with each tool's toggle and description; **Turn all on/off** sits below them. The categories are `TOOL_CATEGORIES` in [`src/data/agents.ts`](src/data/agents.ts).
+The **Tools** menu lists five categories (Context, Images, Personal, Files & code, Plugins), each with its on/total count. A category opens a submenu with each tool's toggle and description; **Turn all on/off** sits below them. The categories are `TOOL_CATEGORIES` in [`src/data/agents.ts`](src/data/agents.ts).
 
 **Camera raws, HEIC and multi-picture JPEGs** are turned into one still JPEG in the browser before
 they are attached, wherever they come from (this computer, Seafile, Files, Photos, a drop or a
@@ -3294,6 +3294,74 @@ responses).
 
 ```sh
 pnpm check:agents-custom-openai     # Removing Ollama key hides Ollama models; CRUD, /v1 auto-detection, admin vs non-admin egress guard, offline endpoint resilience, and full Chat Completions streaming (text, reasoning, parallel tools, vision, stats, Stop, stream_options fallback, non-streaming JSON)
+```
+
+**Plugins: MCP servers** ([`server/agentPlugins.ts`](server/agentPlugins.ts),
+[`server/mcp.ts`](server/mcp.ts), [`server/mcpAuth.ts`](server/mcpAuth.ts),
+[`src/apps/AgentsPlugins.tsx`](src/apps/AgentsPlugins.tsx)). **Settings → Agents → Plugins** adds
+any number of [Model Context Protocol](https://modelcontextprotocol.io) servers (up to 50 per
+account) whose tools the agent can call, whatever model the thread runs on (Ollama, ChatGPT,
+OpenAI, a custom OpenAI-compatible API). Plugins are a general area: MCP servers are the first kind
+(`agent_plugins.kind`), and nothing in the code knows any particular server. Every plugin, its
+sign-in, its cached tools and its call log belong to one account; every query is scoped by account,
+and another account's plugin is a 404 (the OAuth callback is bound to the account, the session and
+the plugin).
+
+- *Adding one*: its address, an optional name (from the host otherwise: `mcp.example.com` →
+  `example`) and an optional header (name, `Authorization` by default, and a value such as
+  `Bearer …` or an API key). The header is stored encrypted and never comes back to the browser
+  (it only says "header set"). Non-admin accounts can add public `https` addresses only; admins may
+  use `http` and private or LAN addresses. Every request (MCP, OAuth discovery, registration,
+  tokens) goes through `guardedFetch`, every redirect hop guarded again; requests to the server
+  follow redirects only within its own origin, so a header or token is never sent anywhere else.
+- *Transports*: Streamable HTTP (POST with `Accept: application/json, text/event-stream`, a JSON or
+  SSE answer, `Mcp-Session-Id` kept and sent, a 404 for it starts a new session,
+  `MCP-Protocol-Version` after the handshake, a `DELETE` of the session when the plugin is removed
+  or turned off), falling back to the older HTTP+SSE transport (2024-11-05) when the first POST is
+  refused (400/404/405) or doesn't answer JSON-RPC. The transport that worked is remembered.
+  `tools/list` follows its cursor; `notifications/tools/list_changed`, inside an answer or on the
+  GET stream that stays open while the plugin is on (skipped when the server answers 405,
+  reconnecting with backoff), fetches the tools again.
+- *Signing in*: a server is first tried without credentials (or with its header). A 401 starts
+  OAuth discovery: the challenge's `resource_metadata`, else
+  `/.well-known/oauth-protected-resource` with the path, then at the root (RFC 9728); then the
+  authorization server's metadata (RFC 8414 with the path inserted, then OpenID Connect). With one,
+  the plugin *needs sign-in*: **Sign in** opens the server's page in a new tab (OAuth 2.1, PKCE S256
+  only, the `resource` parameter of RFC 8707 on the authorize and token requests, the scopes of the
+  challenge plus the resource's `scopes_supported` so write scopes can be granted), and the
+  callback (`/api/agents/plugins/oauth/callback`) comes back to `/agents/settings/plugins?mcp=…`.
+  The client is a Client ID Metadata Document served at `/oauth/mcp-client.json` (its `client_id`
+  is its own address) when the authorization server supports one and the site's public origin is
+  `https` and not localhost; otherwise Dynamic Client Registration (RFC 7591), kept per plugin. Without
+  an authorization server a 401 means *needs credentials* (add a header). Tokens, the registered
+  client and the granted scopes are stored encrypted, never sent to the browser. A token is
+  refreshed under a minute before it expires, and once more after a 401, one refresh per plugin
+  at a time; a refused refresh leaves the plugin *needs re-auth*, and the model is told to have it
+  reconnected (the call answers an error).
+- *In a thread*: the **Plugins** tool group (on by default, switchable per thread in the Tools
+  menu) offers the tools of plugins that are on and connected, as `<server>__<tool>` (only a–z,
+  0–9, `_` and `-`, at most 64 characters, a short hash when names clash or run long; a lookup
+  table maps the name back, it is never parsed), with the server's description and `inputSchema`
+  as given. With no plugin connected the tool list and the system prompt are exactly as before;
+  with plugin tools, the prompt gets one line about them. A tool runs without asking only when the
+  server marks it `readOnlyHint` and not `destructiveHint`; every other call shows the approval
+  card (server, tool, the full arguments) in every permission mode, Bypass too, with no "allow
+  always" (one function, `pluginDecision`, decides), and Plan refuses it. Results go to the model
+  fenced in `<mcp_result server="…" tool="…">` as data from an outside server, not instructions:
+  text parts, structured content as JSON when there's no text, placeholders for pictures, audio
+  and resources, cut in the middle past about 24,000 characters; `isError` comes back as an
+  error. A plugin result counts as private data for the web-read rules. Every call (allowed,
+  failed, declined, refused or needing re-auth) is logged with its arguments (to 4 KB) and time,
+  the last 1,000 per account; each server's recent calls show in Settings.
+- *Local servers (stdio)*: only with `AGENTS_MCP_STDIO=1` on the server, and only for admins
+  (checked on the server for adding, connecting and every call). A command, arguments, environment
+  values (stored encrypted) and an optional folder; started without a shell when first needed,
+  with a minimal environment (`PATH`, `HOME`, locale, plus its own values; never the site's
+  secrets), stopped after 10 minutes idle, when turned off or removed, and on shutdown, and started
+  again after a crash with a growing wait.
+
+```sh
+pnpm check:agents-mcp     # OAuth (discovery, path insertion, PKCE, CIMD vs DCR, scopes, encryption at rest, refresh ahead of expiry and after a 401, failed refresh, one refresh at a time), then end to end: Streamable HTTP (JSON, SSE, sessions), list_changed, HTTP+SSE fallback, header and OAuth servers, stdio and its flag, names, results, approvals in every mode, the call log, isolation between accounts, and the unchanged tool list without plugins
 ```
 
 **ChatGPT and OpenAI models** ([`server/agentChatGPT.ts`](server/agentChatGPT.ts)). With *Sign in
