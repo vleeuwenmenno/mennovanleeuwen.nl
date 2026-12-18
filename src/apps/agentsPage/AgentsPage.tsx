@@ -62,8 +62,33 @@ function useSignInResult() {
   }, [])
 }
 
+/**
+ * iOS scrolls the whole document to reveal a focused field and can leave it scrolled once the
+ * keyboard is gone, which showed as an empty strip under the page. The page is a fixed layer over
+ * the visual viewport (page.css), so the document never needs to scroll: put it back.
+ */
+function useNoDocumentScroll() {
+  useEffect(() => {
+    const vv = window.visualViewport
+    const back = () => {
+      if (document.documentElement.classList.contains('keyboard-open')) return
+      if (window.scrollX || window.scrollY) window.scrollTo(0, 0)
+    }
+    const later = () => setTimeout(back, 120)
+    vv?.addEventListener('resize', later)
+    window.addEventListener('mvlos:keyboard', later)
+    document.addEventListener('focusout', later)
+    return () => {
+      vv?.removeEventListener('resize', later)
+      window.removeEventListener('mvlos:keyboard', later)
+      document.removeEventListener('focusout', later)
+    }
+  }, [])
+}
+
 export function AgentsPage() {
   useSignInResult()
+  useNoDocumentScroll()
   const account = useAccount()
   useEffect(() => {
     document.title = 'Agents · MvL OS'

@@ -108,6 +108,9 @@ html {
   background: var(--bg);
   overflow: hidden;
   overscroll-behavior: none;
+  /* iOS Safari enlarges text on its own (rotating to landscape, some layouts): sizes are ours. */
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
 }
 
 body {

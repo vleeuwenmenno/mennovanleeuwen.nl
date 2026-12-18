@@ -3,9 +3,23 @@
    only (styles.css, src/os/theme.ts); the page sets its own type and roundness, since a page of
    reading wants a proportional face and room to breathe, not the desktop's dense monospace. */
 
+/* The page fills the screen exactly, in Safari with its toolbars and as the installed app: a
+   fixed layer over the visual viewport (src/os/viewport.ts sets --vvt and --vvh from
+   window.visualViewport), so with the keyboard up the message box sits right above it and the
+   layout never scrolls up under the status bar; without --vvh, the dynamic viewport. Nothing
+   outside it can show a strip of page background (iOS's 100vh and height: 100% problems). */
 .agp-root {
-  height: 100%;
+  position: fixed;
+  left: 0;
+  right: 0;
+  top: var(--vvt, 0px);
+  height: var(--vvh, 100dvh);
   min-height: 0;
+}
+@supports not (height: 100dvh) {
+  .agp-root {
+    height: var(--vvh, 100%);
+  }
 }
 .agp-blank {
   height: 100%;
@@ -757,10 +771,350 @@
   --agp-pad: 12px;
 }
 
-/* A phone's message box: smaller pills so the model's name keeps room at 360 px. */
-.agp.is-phone .agp-conv .agt-pill {
-  padding: 0 7px;
+
+/* ---------- Phone scale ---------- */
+
+/* One set of sizes for Agents on a phone (the page below 720 px, its sheets and menus): body text
+   15 px, secondary 13 px, section labels 11.5 px, controls 36–40 px with 44 px hit areas, pills and
+   chips 30 px, 12 px side gutters. The desktop keeps its own sizes. AgentsSheet.css and
+   AgentsModelPicker.css read these too. */
+@media (max-width: 719px) {
+  :root {
+    --ph-text: 15px;
+    --ph-text-2: 13px;
+    --ph-label: 11.5px;
+    --ph-ctl: 38px;
+    --ph-chip: 30px;
+    --ph-hit: 44px;
+    --ph-gutter: 12px;
+  }
+}
+/* On a phone the page's own face and size reach its portals too (sheets, menus, dialogs,
+   notifications), which live under <body>, outside .agp (main.tsx marks the page's root): they
+   used to get the desktop's monospace, about a fifth wider, at touch sizes. */
+@media (max-width: 719px) {
+  :root.is-agents-page body {
+    font-family: system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+    font-size: var(--ph-text-2);
+  }
+  :root.is-agents-page .ctx-menu {
+    font-size: var(--ph-text);
+  }
+}
+
+.agp.is-phone {
+  font-size: var(--ph-text);
+  line-height: 1.5;
+}
+/* A 44 px hit area around a smaller button, without a bigger look. */
+.agp.is-phone :is(.agt-icon:not(.agt-mini), .agt-pill, .agt-send, .agt-chip:not(.is-bypass), .agt-set-tabs button, .agt-set-back, .agp-suggest-chip, .btn-small, .ui-select),
+.ash :is(.amp-find-clear) {
+  position: relative;
+}
+.agp.is-phone :is(.agt-icon:not(.agt-mini), .agt-pill, .agt-send, .agt-chip:not(.is-bypass), .agt-set-tabs button, .agt-set-back, .agp-suggest-chip, .btn-small, .ui-select)::after,
+.ash :is(.amp-find-clear)::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: max(100%, var(--ph-hit));
+  height: max(100%, var(--ph-hit));
+  transform: translate(-50%, -50%);
+}
+
+/* The top bar: one slim row (the thread's chips are in the message box's "+" now). */
+.agp.is-phone .agp-conv .agt-toolbar {
+  min-height: 48px;
+  padding: 2px 4px;
+  gap: 2px;
+}
+.agp.is-phone .agp-conv .agt-toolbar .agt-icon,
+.agp.is-phone .agp-conv .agt-toolbar .agt-ring {
+  width: 40px;
+  height: 40px;
+}
+.agp.is-phone .agp-conv .agt-title {
+  font-size: var(--ph-text);
+  padding: 4px 6px;
+}
+.agp.is-phone .agp-conv .agt-toolbar .agt-bar-chips {
+  flex: 0 1 auto;
+  order: 0;
+}
+.agp.is-phone .agp-conv .agt-toolbar .agt-bar-chips:empty {
+  display: none;
+}
+/* Share keeps its icon only, as a plain 40 px button. */
+.agp.is-phone .agp-share {
+  width: 40px;
+  height: 40px;
+  justify-content: center;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+
+/* The conversation: reading text at 15 px, less space between turns. */
+.agp.is-phone .agp-conv .agt-scroll {
+  padding-top: 4px;
+  padding-bottom: 16px;
+  gap: 12px;
+}
+.agp.is-phone .agp-conv .zed-preview {
+  font-size: var(--ph-text);
+  line-height: 1.6;
+}
+.agp.is-phone .agp-conv .zed-preview :is(pre, table) {
+  max-width: 100%;
+}
+.agp.is-phone .agp-conv .agt-user {
+  padding: 8px 14px;
+  border-radius: 18px;
+}
+.agp.is-phone .agp-conv .agt-user-text {
+  font-size: var(--ph-text);
+  line-height: 1.5;
+}
+.agp.is-phone .agp-conv :is(.agt-think, .agt-tool) {
+  font-size: var(--ph-text-2);
+}
+.agp.is-phone .agt-jump-latest {
+  align-self: center;
+  width: auto;
+  min-height: 36px;
+  padding: 0 14px;
+  border-radius: 99px;
+  font-size: var(--ph-text-2);
+}
+
+/* The message box: one row of controls under the text (+, the model, the microphone, Send), and
+   the home indicator's room under the box, not around it. */
+.agp.is-phone .agp-conv .agt-composer {
+  padding: 4px var(--ph-gutter) max(8px, env(safe-area-inset-bottom));
+  gap: 6px;
 }
 .agp.is-phone .agp-conv .agt-box {
-  padding-left: 12px;
+  gap: 2px;
+  padding: 6px 2px 4px 12px;
+  border-radius: 22px;
+}
+.agp.is-phone .agp-conv .agt-box textarea {
+  max-height: calc(6 * 1.4em + 4px);
+  padding: 6px 6px 4px 2px;
+  line-height: 1.4;
+}
+.agp.is-phone .agp-conv .agt-box-bar {
+  gap: 2px;
+  margin-left: -8px;
+  /* Room for the 44 px hit areas (::after) at the edges, so the model's name isn't shortened for them. */
+  padding: 0 4px 0 2px;
+}
+.agp.is-phone .agp-conv .agt-box-bar .agt-icon {
+  width: 40px;
+  height: 40px;
+}
+.agp.is-phone .agp-conv .agt-model-pill {
+  flex: 1 1 auto;
+  justify-content: flex-start;
+  height: 36px;
+  padding: 0 10px;
+  font-size: 14px;
+}
+.agp.is-phone .agp-conv .agt-send {
+  width: 40px;
+  height: 40px;
+  margin-left: 2px;
+}
+.agp.is-phone .agp-conv .agt-send.has-label {
+  width: auto;
+}
+/* While recording, the cancel, meter and timer take the model's place: Send stays in view. */
+.agp.is-phone .agt-box-bar[data-dictating] .agt-dict {
+  flex: 1 1 auto;
+  min-width: 0;
+  justify-content: flex-end;
+}
+
+/* An empty chat on a phone: the message box at the bottom, within reach of a thumb, the greeting
+   in the space above it and the ideas in one row just over the box. */
+.agp.is-phone .agp-conv.is-empty {
+  justify-content: flex-end;
+  padding-bottom: 0;
+}
+.agp.is-phone .agp-conv.is-empty .agt-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  justify-content: center;
+  padding-top: 56px;
+}
+.agp.is-phone .agp-greeting {
+  font-size: 26px;
+}
+.agp.is-phone .agp-suggest {
+  order: -1;
+  flex-wrap: nowrap;
+  justify-content: flex-start;
+  margin: -6px calc(-1 * var(--ph-gutter)) -4px;
+  padding: 6px var(--ph-gutter);
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+}
+.agp.is-phone .agp-suggest::-webkit-scrollbar {
+  display: none;
+}
+.agp.is-phone .agp-suggest-chip {
+  flex: none;
+  min-height: 0;
+  height: 32px;
+  padding: 0 12px;
+  font-size: var(--ph-text-2);
+  white-space: nowrap;
+}
+
+/* The drawer: rows of 40–44 px, one line each, the close button and row menus 44 px. */
+.agp.is-phone .agp-side {
+  font-size: var(--ph-text);
+}
+.agp.is-phone .agp-side-head {
+  padding: 4px 4px 0 16px;
+}
+.agp.is-phone .agp-side-head .agt-icon {
+  width: 44px;
+  height: 44px;
+}
+.agp.is-phone .agp-nav {
+  padding: 2px 8px;
+}
+.agp.is-phone .agp-nav > button {
+  min-height: 42px;
+  line-height: 1.3;
+}
+.agp.is-phone .agp-side .agt-group {
+  margin: 12px 10px 2px;
+  font-size: var(--ph-label);
+}
+.agp.is-phone .agp-side .agt-group .agt-mini {
+  width: 32px;
+  height: 32px;
+}
+.agp.is-phone .agp-side .agt-item {
+  min-height: 42px;
+  padding: 4px 44px 4px 10px;
+  line-height: 1.3;
+}
+.agp.is-phone .agp-side .agt-item-more {
+  right: 0;
+  width: 44px;
+  height: 42px;
+}
+.agp.is-phone .agp-account {
+  padding: 4px 8px;
+}
+
+/* Settings, Tasks and Memory on a phone: a slim header, tabs as small chips, 14 px help. */
+.agp.is-phone .agp-panel {
+  font-size: var(--ph-text);
+}
+.agp.is-phone .agp-panel > .agt-toolbar,
+.agp.is-phone .agp-panel > * > .agt-toolbar {
+  min-height: 48px;
+  padding-top: max(4px, env(safe-area-inset-top));
+  padding-bottom: 4px;
+  gap: 6px;
+}
+.agp.is-phone .agp-panel .agt-toolbar .agt-title {
+  font-size: 18px;
+}
+.agp.is-phone .agp-panel .agt-back {
+  width: 40px;
+  height: 40px;
+  border: 0;
+}
+.agp.is-phone .agp-panel .agt-settings-host {
+  padding: 0 var(--ph-gutter);
+}
+.agp.is-phone .agp-panel .agt-set.is-sidebar .agt-set-tabs {
+  gap: 6px;
+  /* The row scrolls sideways, which clips: room above and below for the chips' 44 px hit areas. */
+  margin: -5px calc(-1 * var(--ph-gutter)) 0;
+  padding: 7px var(--ph-gutter) 10px;
+}
+.agp.is-phone .agp-panel .agt-set-tabs button {
+  min-height: 0;
+  height: var(--ph-chip);
+  padding: 0 12px;
+  font-size: var(--ph-text-2);
+}
+.agp.is-phone .agp-panel .agt-set.is-sidebar .agt-set-body {
+  padding: 2px 0 40px;
+}
+.agp.is-phone .agp-panel .agt-set-back {
+  min-height: 0;
+  height: 32px;
+  margin-bottom: 6px;
+  padding: 0 10px 0 6px;
+  border: 0;
+  color: var(--accent);
+  font-size: var(--ph-text-2);
+}
+.agp.is-phone .agp-panel .agt-set-title {
+  font-size: 20px;
+}
+.agp.is-phone .agp-panel :is(.set-help, .agt-set-title + .set-help) {
+  font-size: 14px;
+}
+.agp.is-phone .agp-panel .btn {
+  min-height: var(--ph-ctl);
+  padding: 0 14px;
+  font-size: 14px;
+}
+.agp.is-phone .agp-panel .btn.btn-small {
+  min-height: 34px;
+  padding: 0 12px;
+  font-size: var(--ph-text-2);
+}
+.agp.is-phone .agp-panel .set-row {
+  padding: 10px 12px;
+}
+.agp.is-phone .agp-panel .agt-ov-card {
+  min-height: 0;
+  padding: 12px 14px;
+}
+.agp.is-phone .agp-panel :is(.agt-set-list button) {
+  min-height: 48px;
+}
+/* A setting's row: its name and help wrap instead of ending in "…", and the control (a select,
+   the model picker, a field) goes under them, on the right, when the two don't fit side by side. */
+.agp.is-phone .agp-panel .set-row {
+  flex-wrap: wrap;
+  row-gap: 8px;
+}
+.agp.is-phone .agp-panel .set-row-text {
+  flex: 1 1 180px;
+}
+.agp.is-phone .agp-panel .set-row-text > * {
+  overflow: visible;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.agp.is-phone .agp-panel .set-row > :is(select, .ui-select, .amp-select, input:not([type='checkbox']):not([type='radio'])) {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
+  margin-left: auto;
+}
+.agp.is-phone .agp-panel :is(.ui-select, select) {
+  min-height: 36px;
+}
+.agp.is-phone .agp-panel .set-toggle {
+  position: relative;
+}
+.agp.is-phone .agp-panel .set-toggle::before {
+  content: '';
+  position: absolute;
+  inset: -10px -4px;
+}
+.agp.is-phone .agp-panel details > summary {
+  padding-block: 12px;
 }
