@@ -2769,6 +2769,22 @@ tasks, memory, settings, sharing, the model and effort pickers, attachments and 
 - Settings and Tasks are the window's own panes in the page's look: a centred column with
   the same type and room, rounded cards, lists, fields and switches (`.agp-panel` in `page.css`; the
   window keeps its dense look).
+- **On a phone** (below 720 px, in Safari and as the installed app) the page follows one size scale,
+  set once as `--ph-*` variables at the end of `page.css`: body text 15 px, secondary 13 px, section
+  labels 11.5 px, controls 36–40 px with 44 px hit areas (a `::after` around smaller buttons, not
+  bigger buttons), pills and chips 30 px, 12 px side gutters. The page's own face reaches what it puts
+  in portals too (sheets, menus, dialogs; `is-agents-page` on the root), where they used to fall back
+  to the desktop's wider monospace. The page is a fixed layer over the visual viewport (`--vvt` and
+  `--vvh` from [`src/os/viewport.ts`](src/os/viewport.ts)), so it fills the screen exactly, with no
+  strip of background under it, and with the keyboard up the message box sits right on top of it; a
+  document scroll iOS leaves behind after the keyboard closes is put back. The message box keeps one
+  row: **+**, the model, the microphone and Send. **+** opens a sheet with attach (Files, Photos, This
+  device), Mode, Tools (the categories with their counts, each opening its switches), Work folder,
+  Image settings and Permissions, and gets a dot when one of them is out of the ordinary (Deep
+  research, fewer tools, a folder, Bypass); the top bar keeps only ☰, the title, the mail chip, the
+  context ring, Share and the menu. An empty chat has the box at the bottom, within reach of a thumb,
+  the greeting above it and the ideas in one row over the box. The drawer's rows are 42 px, one line
+  each; settings tabs are 30 px chips; code blocks and tables scroll inside themselves.
 - Signed out, the page is a sign-in screen (GitHub, or Google where the server offers it), and
   signing in comes back to the same address. What an account may use is decided by the server, as in
   the window. Notifications, dialogs, menus and the Seafile file picker are the OS's own, drawn on
@@ -3403,13 +3419,19 @@ favourites while the picker or the composer has focus (Alt+1…9 stays the works
 and Enter pick from the list, Esc closes it. The picker opens on ★ Favourites when there are any
 (else All models). The closed pill shows the full name and tag when the composer's bottom row has
 room, and steps down as it narrows: name without tag, "DS V4.1 Flash", the maker's mark alone (the
-full name stays in its tooltip). On a phone the picker is a sheet from the bottom and
-the rail a row of chips that scrolls sideways. Settings → Agents → Models (Quick, Deep research,
+full name stays in its tooltip). On a phone or a touch screen the picker is a bottom sheet
+([`src/apps/AgentsSheet.tsx`](src/apps/AgentsSheet.tsx); a drag handle, a tap on the backdrop or a
+drag down closes it): a narrow rail of icons on the left (★ Favourites, all models, then each maker
+as its letter mark), the group's heading, big rows with the name, a *Default* badge on the model the
+usual one is now, ✓ on the current one and ☆ to star, *Show more* after eight rows, an **Options**
+panel under the list with the thinking effort (*Auto* or a level; changing it keeps the sheet open,
+picking a model closes it), and the search at the bottom as a *Find a model* pill. *The usual one*
+is the first row, shown once. Settings → Agents → Models (Quick, Deep research,
 Thread titles, Safety check) and a task's model use the same picker (`ModelSelect`), with a search
 box (name, provider or model id), *Automatic* pinned on top, the current one marked, at most 400 px
 tall beside its row and a sheet on a phone; titles and the safety check always run on Ollama.
 
-Beside the pill, for models that can think, the **thinking effort**: *As the mode* (Quick low, Deep
+Beside the pill (in the model sheet's Options on a phone), for models that can think, the **thinking effort**: *As the mode* (Quick low, Deep
 high, as before; Ollama's on/off thinkers stay on) or a level the model takes, kept per thread
 (`effort` on the thread, `PATCH /api/agents/threads/<id>`). Ollama's models get `think` off or on,
 gpt-oss low, medium or high; OpenAI's get `reasoning.effort` from the levels their list names

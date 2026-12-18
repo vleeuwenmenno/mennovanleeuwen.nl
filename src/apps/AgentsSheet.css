@@ -1,0 +1,185 @@
+/* Bottom sheets for Agents on a phone (AgentsSheet.tsx). Sizes come from the phone scale (the
+   --ph-* tokens in agentsPage/page.css, with fallbacks for the window in MvL OS); colours only from
+   the theme's variables. */
+.ash-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 299999;
+  background: color-mix(in srgb, var(--bg-darker) 55%, transparent);
+  animation: ash-fade 0.16s ease-out;
+}
+.ash {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 300000;
+  display: flex;
+  flex-direction: column;
+  width: min(100%, 560px);
+  /* --vvh is in page pixels already (src/os/viewport.ts); 100dvh is in screen pixels. */
+  max-height: min(calc(var(--vvh, calc(100dvh / var(--ui-scale, 1))) - 24px), 720px);
+  margin: 0 auto;
+  padding-bottom: calc(env(safe-area-inset-bottom) / var(--ui-scale, 1));
+  border: 1px solid var(--line);
+  border-bottom: 0;
+  border-radius: 16px 16px 0 0;
+  background: var(--bg);
+  color: var(--fg);
+  font-size: var(--ph-text, 15px);
+  line-height: 1.4;
+  box-shadow: 0 -12px 36px -16px color-mix(in srgb, var(--bg-darker) 70%, transparent);
+  outline: 0;
+  transition: transform 0.18s ease-out;
+  animation: ash-rise 0.2s ease-out;
+}
+/* With the keyboard open (src/os/viewport.ts), the sheet sits on top of it. */
+:root.keyboard-open .ash {
+  bottom: max(0px, calc(100dvh / var(--ui-scale, 1) - var(--vvt, 0px) - var(--vvh, calc(100dvh / var(--ui-scale, 1)))));
+  padding-bottom: 0;
+}
+@keyframes ash-rise {
+  from {
+    transform: translateY(40%);
+    opacity: 0;
+  }
+}
+@keyframes ash-fade {
+  from {
+    opacity: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ash,
+  .ash-backdrop {
+    animation: none;
+    transition: none;
+  }
+}
+.ash-grip {
+  flex: none;
+  touch-action: none;
+  cursor: grab;
+}
+.ash-handle {
+  display: block;
+  width: 36px;
+  height: 5px;
+  margin: 8px auto 4px;
+  border-radius: 99px;
+  background: var(--line-strong);
+}
+.ash-head {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 44px;
+  padding: 0 var(--ph-gutter, 12px);
+}
+.ash-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--fg-bright);
+  font-weight: 600;
+}
+.ash-back {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  margin-left: -10px;
+  color: var(--fg);
+}
+.ash-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.ash-foot {
+  flex: none;
+  padding: 8px var(--ph-gutter, 12px) 10px;
+  border-top: 1px solid var(--line);
+}
+
+/* A menu in a sheet (MenuSheet). */
+.ash-menu {
+  margin: 0;
+  padding: 0 0 8px;
+  list-style: none;
+}
+.ash-sep {
+  height: 1px;
+  margin: 6px var(--ph-gutter, 12px);
+  background: var(--line);
+}
+.ash-item {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 48px;
+  padding: 6px var(--ph-gutter, 12px) 6px calc(var(--ph-gutter, 12px) + 4px);
+  color: var(--fg-bright);
+  text-align: left;
+}
+.ash-item:active:not(:disabled) {
+  background: color-mix(in srgb, var(--fg) 9%, transparent);
+}
+.ash-item:disabled {
+  opacity: 0.45;
+}
+.ash-item.is-muted {
+  opacity: 0.6;
+}
+.ash-item.is-danger {
+  color: var(--red);
+}
+.ash-icon {
+  flex: none;
+  display: inline-flex;
+  width: 20px;
+  justify-content: center;
+  color: var(--muted);
+}
+.ash-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.ash-label {
+  overflow-wrap: anywhere;
+}
+.ash-hint {
+  color: var(--muted);
+  font-size: var(--ph-text-2, 13px);
+  line-height: 1.35;
+}
+.ash-value {
+  flex: none;
+  max-width: 40%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--muted);
+  font-size: var(--ph-text-2, 13px);
+}
+.ash-check {
+  flex: none;
+  display: inline-flex;
+  width: 20px;
+  justify-content: center;
+  color: var(--accent);
+}
+.ash-more {
+  flex: none;
+  display: inline-flex;
+  color: var(--muted);
+  transform: rotate(-90deg);
+}

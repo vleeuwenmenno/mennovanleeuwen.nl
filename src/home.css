@@ -2296,6 +2296,67 @@ textarea.agt-q-input {
   min-width: 3ch;
 }
 
+/* A phone's message box: "+" opens the sheet with attach, mode, tools, folder, images and
+   permissions (AgentsSheet.tsx); a dot on it says one of them is out of the ordinary. */
+.agt-plus {
+  position: relative;
+  border-radius: 50%;
+}
+.agt-plus.has-flags::before {
+  content: '';
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  width: 8px;
+  height: 8px;
+  border: 2px solid var(--bg-light);
+  border-radius: 50%;
+  background: var(--accent);
+}
+.agt-box-bar .agt-plus + .agt-model-pill {
+  margin-left: 2px;
+}
+/* The model sheet's Options panel (AgentsModelPicker.tsx): the thinking effort as a segmented control. */
+.agt-opt {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+}
+.agt-opt-label {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  color: var(--fg-bright);
+}
+.agt-opt-hint {
+  color: var(--muted);
+  font-size: var(--ph-text-2, 13px);
+}
+.agt-seg {
+  display: flex;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--fg) 8%, transparent);
+}
+.agt-seg button {
+  flex: 1 1 0;
+  min-width: 0;
+  height: 40px;
+  border-radius: 10px;
+  color: var(--fg);
+  font-size: var(--ph-text-2, 13px);
+  white-space: nowrap;
+}
+.agt-seg button.is-on {
+  background: var(--bg);
+  color: var(--accent);
+  font-weight: 600;
+  box-shadow: 0 1px 3px color-mix(in srgb, var(--bg-darker) 30%, transparent);
+}
+
 /* Dictation (src/data/dictation.ts): red and pulsing while it listens, tap again to stop. */
 .agt-mic.is-listening {
   color: var(--bg);

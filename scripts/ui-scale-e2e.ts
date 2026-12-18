@@ -240,10 +240,10 @@ try {
     root.render(React.createElement(ModelPicker, { models: Array.from({ length: 40 }, (_, i) => ({ name: 'qwen-test-' + i, thinking: false, vision: false, contextLength: 32768 })), value: '', onPick() {}, onClose() {}, anchor: null }))
   })()`)
   await sleep(800)
-  await A.waitFor(`!!document.querySelector('.amp.is-sheet')`, 5000)
+  await A.waitFor(`!!document.querySelector('.ash.amp-sheet')`, 5000)
   await sleep(400)
-  const sheet = await A.eval(`['.amp.is-sheet', '.amp-search', '.amp-close'].map(s => { const r = document.querySelector(s).getBoundingClientRect(); return { selector: s, x: r.x, y: r.y, right: r.right, bottom: r.bottom } })`)
-  check('model sheet search and close fit at 390×844, 200%', sheet.every(r => r.x >= -1 && r.y >= 0 && r.right <= 391 && r.bottom <= 845), sheet)
+  const sheet = await A.eval(`['.ash.amp-sheet', '.amp-find', '.ash-handle'].map(s => { const r = document.querySelector(s).getBoundingClientRect(); return { selector: s, x: r.x, y: r.y, right: r.right, bottom: r.bottom } })`)
+  check('model sheet, its search and handle fit at 390×844, 200%', sheet.every(r => r.x >= -1 && r.y >= 0 && r.right <= 391 && r.bottom <= 845), sheet)
   await A.eval(`window.__overlay.unmount()`)
   await A.eval(`(async () => {
     const React = (await import('/node_modules/.vite/deps/react.js')).default

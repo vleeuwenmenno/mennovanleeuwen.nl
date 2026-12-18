@@ -33,11 +33,6 @@
   font: inherit;
   font-size: 13px;
 }
-.amp-close {
-  width: 36px;
-  height: 36px;
-  color: var(--muted);
-}
 .amp-body {
   flex: 1;
   min-height: 0;
@@ -232,56 +227,170 @@
   }
 }
 
-/* A phone: a sheet from the bottom, the rail a row of chips that scrolls sideways. */
-.amp-backdrop {
-  position: fixed;
-  inset: 0;
-  z-index: 299999;
-  background: color-mix(in srgb, var(--bg-dark) 55%, transparent);
+/* A phone or a touch screen: a bottom sheet (AgentsSheet.tsx). The rail is a narrow column of
+   icons that stays in view while the list scrolls; rows are big touch targets; the search is a
+   pill at the bottom. Sizes from the phone scale (--ph-*, agentsPage/page.css). */
+.amp-sheet-body {
+  display: flex;
+  align-items: flex-start;
+  min-height: 100%;
 }
-.amp.is-sheet {
-  left: 0;
-  right: 0;
-  bottom: 0;
-  max-height: min(calc(78dvh / var(--ui-scale, 1)), 640px);
-  border-width: 1px 0 0;
-  font-size: 14px;
-  padding-bottom: calc(env(safe-area-inset-bottom) / var(--ui-scale, 1));
-}
-.amp.is-sheet .amp-body {
+.amp-srail {
+  position: sticky;
+  top: 0;
+  flex: none;
+  display: flex;
   flex-direction: column;
+  gap: 2px;
+  padding: 2px 4px 8px calc(var(--ph-gutter, 12px) - 6px);
 }
-.amp.is-sheet .amp-rail {
-  flex-direction: row;
-  padding: 6px 8px;
-  border-right: 0;
-  border-bottom: 1px solid var(--line);
-  overflow-x: auto;
-  overflow-y: hidden;
+.amp-srail-item {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 12px;
+  color: var(--muted);
 }
-.amp.is-sheet .amp-rail-item {
-  width: auto;
-  height: 34px;
-  padding: 0 10px 0 6px;
-  border: 1px solid var(--line);
+.amp-srail-item.is-on {
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 15%, transparent);
+}
+.amp-slist {
+  flex: 1;
+  min-width: 0;
+  padding: 0 var(--ph-gutter, 12px) 12px 4px;
+}
+.amp-shead {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 0 4px;
+  color: var(--fg-bright);
+  font-weight: 600;
+}
+.amp-shead-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
 }
-.amp.is-sheet .amp-rail-item.is-on {
+.amp-srow {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 52px;
+  padding: 4px 0 4px 6px;
+  border-radius: 10px;
+  cursor: pointer;
+}
+.amp-srow:active,
+.amp-srow.is-active:focus-within {
+  background: color-mix(in srgb, var(--fg) 9%, transparent);
+}
+.amp-srow-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.amp-srow-name {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  color: var(--fg-bright);
+}
+.amp-srow-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.amp-srow.is-current .amp-srow-label {
+  color: var(--accent);
+}
+.amp-srow-sub {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--muted);
+  font-size: var(--ph-text-2, 13px);
+}
+.amp-default {
+  flex: none;
+  padding: 0 6px;
+  border-radius: 99px;
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  color: var(--accent);
+  font-size: var(--ph-label, 11.5px);
+  line-height: 18px;
+}
+.amp-tick {
+  flex: none;
+  display: inline-flex;
+  color: var(--accent);
+}
+.amp-sheet .amp-star,
+.amp-star-gap {
+  flex: none;
+  width: 44px;
+  height: 44px;
+  opacity: 1;
+}
+.amp-more {
+  min-height: 44px;
+  padding: 0 6px;
+  color: var(--accent);
+}
+.amp-options {
+  margin-top: 12px;
+}
+.amp-options-title {
+  margin: 0 4px 6px;
+  color: var(--muted);
+  font-size: var(--ph-label, 11.5px);
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+.amp-options-panel {
+  border-radius: 14px;
+  background: var(--bg-dark);
+  overflow: hidden;
+}
+/* The search: a rounded pill at the bottom of the sheet. */
+.amp-find {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 44px;
+  padding: 0 6px 0 14px;
+  border: 1px solid var(--line-strong);
+  border-radius: 99px;
+  background: var(--bg-dark);
+  color: var(--muted);
+}
+.amp-find:focus-within {
   border-color: var(--accent);
 }
-.amp-rail-name {
-  font-size: 12.5px;
+.amp-find input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: var(--fg-bright);
+  font: inherit;
 }
-.amp.is-sheet .amp-row {
-  min-height: 52px;
-}
-.amp.is-sheet .amp-star {
-  width: 40px;
-  height: 40px;
-}
-.amp.is-sheet .amp-kbd,
-.amp.is-sheet .amp-foot-hint {
-  display: none;
+.amp-find-clear {
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  color: var(--muted);
 }
 @media (pointer: coarse) {
   .amp-row {
