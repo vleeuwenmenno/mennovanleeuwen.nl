@@ -177,8 +177,9 @@ for (const [width, height] of sizes) for (const worst of [false, true]) {
     await page.waitFor("!!document.querySelector('.agt-stats-sum')")
     await click('.agt-ctx-close')
     assert.equal(await panel(), false, `${tag}: stats close`)
-    // Send / Stop and the other composer controls are still there, without the ring.
-    assert.equal(await page.eval("!!document.querySelector('.agt-send') && !!document.querySelector('.agt-model-pill') && !!document.querySelector('button[aria-label=\"Attach files\"]')"), true, `${tag}: composer controls`)
+    // Send / Stop and the other composer controls are still there, without the ring. A phone's
+    // message box has "+" (attach and the thread's options) where a wider one has Attach files.
+    assert.equal(await page.eval("!!document.querySelector('.agt-send') && !!document.querySelector('.agt-model-pill') && !!document.querySelector('button[aria-label=\"Attach files\"], button.agt-plus[aria-label^=\"Attach files and options\"]')"), true, `${tag}: composer controls`)
     assert.deepEqual(page.errors, [], `${tag}: page errors`)
     await page.close()
     console.log(`${tag}: ring in the top bar, bar fits (title ${Math.round(fits.title)}px), toggle, close button, Esc, keyboard, loading, error${touch ? ', outside tap' : ''}, stats tab and Thread stats`)

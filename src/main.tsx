@@ -38,6 +38,8 @@ const play = playMode()
 const agentsPage = !play && agentsPageMode()
 const solo = play || agentsPage
 if (agentsPage) agentsHead()
+// The page's own type and phone scale reach what it puts in portals too (sheets, menus, dialogs): agentsPage/page.css.
+if (agentsPage) document.documentElement.classList.add('is-agents-page')
 
 initTheme()
 // Settings → Appearance → UI scale, and Ctrl + / − / 0 for it (src/os/uiScale.ts). Not on a

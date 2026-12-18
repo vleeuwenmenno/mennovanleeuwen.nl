@@ -151,6 +151,7 @@ import type { TaskSpec } from '../data/agentTaskPolicy'
 import { accountStorage } from '../os/accountSpace'
 import { localPref } from '../os/localPref'
 import { favouriteKey, favouriteModels, ModelPicker } from './AgentsModelPicker'
+import { MenuSheet, type SheetItem } from './AgentsSheet'
 import { agentsPageUrl, pathOf, routeOf, type PageRoute } from '../os/agentsPageMode'
 import { AgentsPageLayout, PageLead, pageGreeting, pageSuggestions, type PageChrome } from './agentsPage/PageLayout'
 import { makerOf, modelName, providerOfModel } from '../data/agentModelNames'
@@ -1016,6 +1017,8 @@ export function Conversation({ embedded, id, draftProject, projects, listThread,
   // The thinking effort a new thread starts with (null: as the mode has it).
   const [draftEffort, setDraftEffort] = useState<Effort | null>(null)
   const [picking, setPicking] = useState(false)
+  // The phone composer's "+" sheet (attach, mode, tools, work folder, images, permissions).
+  const [plusOpen, setPlusOpen] = useState(false)
   const modelPill = useRef<HTMLButtonElement>(null)
   const boxBar = useRef<HTMLDivElement>(null)
   const [draftWorkdir, setDraftWorkdir] = useState<Workdir | null>(embedded?.workdir ?? null)
@@ -2142,6 +2145,66 @@ export function Conversation({ embedded, id, draftProject, projects, listThread,
       ],
       'above',
     )
+  // A phone's message box keeps one row: "+" (attach, mode, tools, work folder, images,
+  // permissions, as a sheet; while it answers only Permissions can change, as with the chips), the
+  // model, the microphone and Send. The thinking effort moves into
+  // the model sheet's Options. The Xed pane and wider windows keep the full row.
+  const compact = phone && !embedded
+  const toolItems = (): SheetItem[] => [
+    ...TOOL_CATEGORIES.map((c) => {
+      const groups = c.groups.flatMap((id) => TOOL_GROUPS.find((g) => g.id === id) ?? [])
+      const enabled = groups.filter((g) => tools.includes(g.id)).length
+      return {
+        label: c.name,
+        shortcut: `${enabled} of ${groups.length}`,
+        submenu: groups.map((g): SheetItem => {
+          const on = tools.includes(g.id)
+          const blocked = (g.seafile && !account.seafile) || (g.calendar && !hasCalendar(account)) || (g.mail && !mailAccounts?.length) || (g.id === 'files' && !workdir)
+          const { hint, muted } = toolState(g, on, !!blocked)
+          return { label: g.name, checked: on, muted: muted && on, disabled: muted && !on, hint, stay: true, onSelect: () => toggleTool(g.id) }
+        }),
+      }
+    }),
+    { separator: true },
+    { label: tools.length === ALL_TOOLS.length ? 'Turn all off (just the model)' : 'Turn all on', stay: true, onSelect: () => (tools.length === ALL_TOOLS.length ? setTools([]) : setTools(ALL_TOOLS)) },
+  ]
+  const plusItems = (): SheetItem[] => [
+    ...(account.seafile ? [{ label: 'Files', hint: 'From Seafile', icon: <Icon name="folder" size={18} />, disabled: answering, onSelect: () => void pickFiles({ title: 'Attach files' }).then((p) => void (p?.length && fromPaths(p))) }] : []),
+    { label: 'Photos', hint: 'From your photo library in MvL OS', icon: <Icon name="studio" size={18} />, disabled: answering, onSelect: () => setPhotoPicker(true) },
+    { label: 'This device', hint: 'A file or picture from this phone', icon: <Icon name="clip" size={18} />, disabled: answering, onSelect: () => pcFiles.current?.click() },
+    { separator: true },
+    { label: 'Mode', icon: <Icon name={mode === 'deep' ? 'deep' : 'bolt'} size={18} />, shortcut: mode === 'deep' ? 'Deep research' : 'Quick', disabled: answering, submenu: (['quick', 'deep'] as Mode[]).map((m) => ({ label: m === 'quick' ? 'Quick' : 'Deep research', hint: MODE_HELP[m], checked: mode === m, onSelect: () => setMode(m) })) },
+    { label: 'Tools', icon: <Icon name="tools" size={18} />, shortcut: `${tools.length} of ${ALL_TOOLS.length}`, disabled: answering, submenu: toolItems() },
+    ...(account.seafile || workdir
+      ? [{ label: 'Work folder', icon: <Icon name="folder" size={18} />, shortcut: workdir ? workdir.label : 'None', disabled: answering, submenu: [
+          { label: 'Choose a folder…', hint: 'In Seafile: the agent reads, searches and edits files there', disabled: !account.seafile, onSelect: () => void chooseFolder() },
+          { label: 'No work folder', checked: !workdir, onSelect: () => setWorkdir(null) },
+        ] }]
+      : []),
+    { label: 'Image settings', icon: <Icon name="studio" size={18} />, hint: 'Image models and generation defaults for this session', disabled: answering || openingImages, onSelect: () => void sessionImages() },
+    { label: 'Permissions', icon: <Icon name="check" size={18} />, shortcut: PERMISSION_LABEL[permission], submenu: PERMISSIONS.map((p) => ({ label: PERMISSION_LABEL[p], hint: PERMISSION_HELP[p], checked: permission === p, onSelect: () => setPermission(p) })) },
+  ]
+  // "+" says when something differs from a plain chat: Deep research, fewer tools, a folder, Bypass.
+  const plusFlags = [mode === 'deep' && 'Deep research', tools.length < ALL_TOOLS.length && `${tools.length} of ${ALL_TOOLS.length} tools`, workdir && `folder ${workdir.label}`, permission === 'bypass' && 'Bypass'].filter(Boolean) as string[]
+  // The model sheet's Options: the thinking effort, for models that take one.
+  const effortOptions = efforts.length > 0 && effort && (
+    <div className="agt-opt">
+      <span className="agt-opt-label">
+        Thinking
+        <span className="agt-opt-hint">{effortPicked ? EFFORT_NAMES[effort] : `As the mode (${EFFORT_NAMES[effort]})`}</span>
+      </span>
+      <div className="agt-seg" role="radiogroup" aria-label="Thinking effort">
+        <button type="button" role="radio" aria-checked={!effortPicked} className={!effortPicked ? 'is-on' : ''} onClick={() => setEffort(null)} title={mode === 'deep' ? 'Deep research thinks harder' : 'Quick thinks briefly'}>
+          Auto
+        </button>
+        {efforts.map((x) => (
+          <button key={x} type="button" role="radio" aria-checked={!!effortPicked && x === effort} className={effortPicked && x === effort ? 'is-on' : ''} onClick={() => setEffort(x)}>
+            {EFFORT_SHORT[x] ?? EFFORT_NAMES[x]}
+          </button>
+        ))}
+      </div>
+    </div>
+  )
   const pickFavourite = (i: number) => {
     const m = favouriteModels(modelOptions)[i]
     if (m) setModel(m.name)
@@ -2239,16 +2302,18 @@ export function Conversation({ embedded, id, draftProject, projects, listThread,
         )}
         </>}<span className="nb-spacer" />
         <div className="agt-bar-chips">
-        {!embedded && (account.seafile || workdir) && (
+        {!embedded && !compact && (account.seafile || workdir) && (
           <button className={`agt-chip ${workdir ? 'is-on' : ''}`} onClick={folderMenu} disabled={answering} title={workdir ? `Work folder: ${workdir.label}` : 'Give it a folder to work in'}>
             <Icon name="folder" size={13} /> <span className="agt-chip-label">{workdir ? workdir.label : 'No folder'}</span>
           </button>
         )}
-        {!embedded && <button type="button" className="agt-chip" disabled={answering || openingImages} onClick={() => void sessionImages()} title="Image models and generation defaults for this session">Images</button>}
+        {!embedded && !compact && <button type="button" className="agt-chip" disabled={answering || openingImages} onClick={() => void sessionImages()} title="Image models and generation defaults for this session">Images</button>}
         {!embedded && thread && <MailReadsChip thread={thread} onChange={setThread} onError={setError} />}
-        <button className={`agt-chip is-${permission}`} onClick={permissionMenu} title={PERMISSION_HELP[permission]}>
-          {PERMISSION_LABEL[permission]}
-        </button>
+        {!compact && (
+          <button className={`agt-chip is-${permission}`} onClick={permissionMenu} title={PERMISSION_HELP[permission]}>
+            {PERMISSION_LABEL[permission]}
+          </button>
+        )}
         </div>
         {thread && <ContextMeter thread={thread} models={models} open={ctxOpen} panelId={ctxId} onToggle={() => (setCtxOpen((o) => !o), setCtxTab('context'))} />}
         {page && thread && hasAnswer && (
@@ -2476,9 +2541,16 @@ export function Conversation({ embedded, id, draftProject, projects, listThread,
             </button>
           )}
           <div className="agt-box-bar" ref={boxBar} data-dictating={dictation.kind === 'server' && (dictation.state === 'recording' || dictation.state === 'starting') ? '' : undefined}>
-            <button type="button" className="agt-icon" onClick={attachMenu} disabled={answering} aria-label="Attach files" title="Attach files">
-              <Icon name="clip" />
-            </button>
+            {compact ? (
+              <button type="button" className={`agt-icon agt-plus ${plusFlags.length ? 'has-flags' : ''}`} onClick={() => setPlusOpen(true)} aria-label={`Attach files and options${plusFlags.length ? `: ${plusFlags.join(', ')}` : ''}`} aria-haspopup="dialog" aria-expanded={plusOpen}>
+                <Icon name="plus" size={20} />
+              </button>
+            ) : (
+              <button type="button" className="agt-icon" onClick={attachMenu} disabled={answering} aria-label="Attach files" title="Attach files">
+                <Icon name="clip" />
+              </button>
+            )}
+            {!compact && <>
             <button type="button" className="agt-pill" onClick={modeMenu} disabled={answering} title={MODE_HELP[mode]}>
               <Icon name={mode === 'deep' ? 'deep' : 'bolt'} size={13} />
               <span className="agt-pill-label">{mode === 'deep' ? 'Deep' : 'Quick'}</span>
@@ -2490,6 +2562,7 @@ export function Conversation({ embedded, id, draftProject, projects, listThread,
               <span className="agt-count">{tools.length}</span>
             </button>
             <span className="agt-grow" />
+            </>}
             <button
               ref={modelPill}
               type="button"
@@ -2507,10 +2580,10 @@ export function Conversation({ embedded, id, draftProject, projects, listThread,
               {pretty?.variant && <span className="agt-model-variant">{pretty.variant}</span>}
               <Icon name="chevron" size={12} />
             </button>
-            {efforts.length > 0 && effort && (
+            {!compact && efforts.length > 0 && effort && (
               <button type="button" className="agt-pill agt-effort-pill" onClick={effortMenu} disabled={answering} title={`Thinking effort: ${EFFORT_NAMES[effort]}${effortPicked ? '' : ' (as the mode has it)'}`} aria-label={`Thinking effort: ${EFFORT_NAMES[effort]}`}>
                 <span className="agt-pill-label">{EFFORT_NAMES[effort]}</span>
-                <span className="agt-effort-short" aria-hidden>{EFFORT_NAMES[effort].slice(0, 1)}</span>
+                <span className="agt-effort-short" aria-hidden>{EFFORT_SHORT[effort] ?? EFFORT_NAMES[effort]}</span>
                 <Icon name="chevron" size={12} />
               </button>
             )}
@@ -2530,6 +2603,8 @@ export function Conversation({ embedded, id, draftProject, projects, listThread,
                       }
                 }
                 anchor={modelPill.current}
+                defaultName={usualModel || resolvedUsual || null}
+                options={touch ? effortOptions : undefined}
                 onClose={() => setPicking(false)}
                 onPick={(name) => {
                   setPicking(false)
@@ -2539,6 +2614,7 @@ export function Conversation({ embedded, id, draftProject, projects, listThread,
                 }}
               />
             )}
+            {plusOpen && <MenuSheet title="Add to this chat" items={plusItems} onClose={() => setPlusOpen(false)} />}
             {dictation.available && <DictationButton d={dictation} touch={touch} />}
             {answering && (
               <button type="button" className="agt-send is-stop" onClick={stop} aria-label="Stop" title="Stop (the queue waits)">
@@ -3021,6 +3097,8 @@ function TaskCardEdit({ spec, decide }: { spec: TaskSpec; decide: (allow: boolea
   )
 }
 
+/** The effort pill's word in a narrow message box ("Medium" → "Med"); the others are short already. */
+const EFFORT_SHORT: Partial<Record<Effort, string>> = { minimal: 'Min', medium: 'Med', xhigh: 'XHi' }
 const PERMISSION_LABEL: Record<Permission, string> = { default: 'Ask first', auto: 'Auto', acceptEdits: 'Edits allowed', plan: 'Plan', bypass: 'Bypass' }
 const PERMISSION_HELP: Record<Permission, string> = {
   default: 'Each change, and each web address it made up, waits for you to allow it',

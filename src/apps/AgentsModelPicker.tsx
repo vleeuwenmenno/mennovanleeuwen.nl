@@ -1,9 +1,11 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { favouriteNames, toggleFavourite, useFavouriteNames } from '../data/agentFavourites'
 import { tokenCount, type ModelInfo } from '../data/agents'
 import { MAKERS, makerOf, modelMatch, modelName, modelRawId, PROVIDER_NAMES, type MakerId, type ModelName } from '../data/agentModelNames'
 import { useIsMobile } from '../os/useIsMobile'
+import { useMediaQuery } from '../os/useMediaQuery'
+import { BottomSheet } from './AgentsSheet'
 import './AgentsModelPicker.css'
 import { toUi, uiRect, viewH, viewW } from '../os/uiScale'
 
@@ -11,8 +13,10 @@ import { toUi, uiRect, viewH, viewW } from '../os/uiScale'
 // box, and the models as rows with their pretty name (src/data/agentModelNames.ts), the provider
 // under it (Ollama Cloud, ChatGPT, OpenAI API), what they can do and a star. Starred models are
 // synced with the account (src/data/agentFavourites.ts); Ctrl+1…9 picks the first nine
-// while the picker or the composer has focus (Alt+1…9 stays the workspaces'). On a phone it is a
-// sheet from the bottom, and the rail a row of chips.
+// while the picker or the composer has focus (Alt+1…9 stays the workspaces'). On a phone or a touch
+// screen it is a bottom sheet (AgentsSheet.tsx) instead: the rail a narrow column of icons on the
+// left, big rows with ✓ on the current model and ☆ to star, the model's options (the thinking
+// effort) in a panel under the list, and the search at the bottom, within reach of a thumb.
 
 type Row = { info: ModelInfo; n: ModelName }
 
@@ -52,6 +56,14 @@ export function MakerMark({ maker, size = 22 }: { maker: MakerId | 'favourites' 
   )
 }
 
+function Tick() {
+  return (
+    <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden>
+      <path d="M3 8.5l3.2 3L13 4.5" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  )
+}
+
 function Star({ on }: { on: boolean }) {
   return (
     <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden>
@@ -85,10 +97,19 @@ type Props = {
   anchor: HTMLElement | null
   /** At most this tall on a desktop (480 when not given) */
   maxHeight?: number
+  /** The model the usual one is now: it gets a "Default" badge in the sheet */
+  defaultName?: string | null
+  /** The sheet's Options panel, under the list (the thinking effort): changing one keeps the sheet open */
+  options?: ReactNode
 }
 
-export function ModelPicker({ models, value, usual, onPick, onClose, status, anchor, maxHeight = 480 }: Props) {
-  const mobile = useIsMobile()
+/** How many rows a group shows in the sheet before "Show more". */
+const SHEET_ROWS = 8
+
+export function ModelPicker({ models, value, usual, onPick, onClose, status, anchor, maxHeight = 480, defaultName, options }: Props) {
+  const coarse = useMediaQuery('(pointer: coarse)')
+  const mobile = useIsMobile() || coarse
+  const [more, setMore] = useState(false)
   const favs = useFavouriteNames()
   const rows = useMemo(() => namedModels(models), [models])
   const favRows = useMemo(() => favs.flatMap((f) => rows.filter((r) => r.info.name === f)), [favs, rows])
@@ -138,7 +159,7 @@ export function ModelPicker({ models, value, usual, onPick, onClose, status, anc
   const withUsual = !!usual && (!!query.trim() || rail === 'all' || rail === 'favourites')
   const count = shown.length + (withUsual ? 1 : 0)
 
-  useEffect(() => setActive(0), [query, rail])
+  useEffect(() => (setActive(0), setMore(false)), [query, rail])
   // Opened on the current model: highlighted in the view it opened on (Favourites, or all models).
   useLayoutEffect(() => {
     const at = withUsual && !value ? 0 : shown.findIndex((r) => r.info.name === value) + (withUsual ? 1 : 0)
@@ -146,8 +167,10 @@ export function ModelPicker({ models, value, usual, onPick, onClose, status, anc
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
   useEffect(() => {
-    // A phone's keyboard would cover half the sheet: the search box waits for a tap there.
-    const take = () => (!mobile && !window.matchMedia('(pointer: coarse)').matches ? search.current : box.current)?.focus()
+    // A phone's keyboard would cover half the sheet: the search box waits for a tap there, and
+    // the sheet takes the focus itself (BottomSheet).
+    if (mobile) return
+    const take = () => search.current?.focus()
     take()
     // The window puts focus back where it was after a click in it (the composer): take it again.
     const later = setTimeout(() => box.current && !box.current.contains(document.activeElement) && take(), 80)
@@ -156,14 +179,15 @@ export function ModelPicker({ models, value, usual, onPick, onClose, status, anc
   useEffect(() => {
     list.current?.querySelector('[data-active="true"]')?.scrollIntoView({ block: 'nearest' })
   }, [active, shown])
-  // A press outside closes it.
+  // A press outside closes it (the sheet has its backdrop for that).
   useEffect(() => {
+    if (mobile) return
     const away = (e: PointerEvent) => {
       if (box.current && !box.current.contains(e.target as Node) && !(e.target as Element).closest?.('.agt-model-pill') && !anchor?.contains(e.target as Node)) onClose()
     }
     document.addEventListener('pointerdown', away, true)
     return () => document.removeEventListener('pointerdown', away, true)
-  }, [onClose, anchor])
+  }, [onClose, anchor, mobile])
 
   const pickAt = (i: number) => {
     if (withUsual && i === 0) return onPick(null)
@@ -250,10 +274,129 @@ export function ModelPicker({ models, value, usual, onPick, onClose, status, anc
   const grouped = !query.trim() && rail === 'all'
   let lastMaker: MakerId | null = null
 
+  if (mobile) {
+    const q = query.trim()
+    const capped = !q && !more && shown.length > SHEET_ROWS + 2
+    const rowsShown = capped ? shown.slice(0, SHEET_ROWS) : shown
+    const here = railItems.find((m) => m.id === rail)
+    const sheetRow = (r: Row, i: number) => {
+      const index = i + (withUsual ? 1 : 0)
+      const fav = favs.includes(r.info.name)
+      const current = r.info.name === value
+      const caps = [r.info.vision && 'sees', !!r.info.efforts?.length && 'thinks', r.info.contextLength && tokenCount(r.info.contextLength)].filter(Boolean).join(' · ')
+      return (
+        <div key={r.info.name} role="option" aria-selected={current} data-active={index === active} className={`amp-srow ${current ? 'is-current' : ''} ${index === active ? 'is-active' : ''}`} onClick={() => onPick(r.info.name)} title={r.n.raw}>
+          {(q || rail === 'favourites' || rail === 'all') && <MakerMark maker={r.n.maker} size={22} />}
+          <span className="amp-srow-text">
+            <span className="amp-srow-name">
+              <span className="amp-srow-label">{r.n.name}</span>
+              {r.n.variant && <span className="amp-variant">{r.n.variant}</span>}
+              {defaultName === r.info.name && <span className="amp-default">Default</span>}
+            </span>
+            <span className="amp-srow-sub">{[r.info.providerLabel || PROVIDER_NAMES[r.n.provider], caps].filter(Boolean).join(' · ')}</span>
+          </span>
+          {current && <span className="amp-tick" aria-label="Current model"><Tick /></span>}
+          <button
+            type="button"
+            className={`amp-star ${fav ? 'is-on' : ''}`}
+            aria-label={fav ? `Remove ${r.n.name} from favourites` : `Add ${r.n.name} to favourites`}
+            aria-pressed={fav}
+            onClick={(e) => {
+              e.stopPropagation()
+              toggleFavourite(r.info.name)
+            }}
+          >
+            <Star on={fav} />
+          </button>
+        </div>
+      )
+    }
+    return (
+      <BottomSheet
+        label="Choose a model"
+        className="amp-sheet"
+        onClose={onClose}
+        onKeyDown={onKey}
+        foot={
+          <label className="amp-find">
+            <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden>
+              <circle cx="7" cy="7" r="4.5" fill="none" stroke="currentColor" strokeWidth="1.5" />
+              <path d="M10.5 10.5L14 14" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+            </svg>
+            <input ref={search} value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Find a model" aria-label="Find a model" aria-controls="amp-list" spellCheck={false} autoComplete="off" enterKeyHint="go" />
+            {query && (
+              <button type="button" className="amp-find-clear" onClick={() => (setQuery(''), search.current?.focus())} aria-label="Clear the search">
+                ✕
+              </button>
+            )}
+          </label>
+        }
+      >
+        <div ref={box} className="amp-sheet-body">
+          <div className="amp-srail" role="tablist" aria-label="Makers" aria-orientation="vertical">
+            {railItems.map((m) => (
+              <button
+                key={m.id}
+                type="button"
+                role="tab"
+                aria-selected={!q && rail === m.id}
+                aria-label={`${m.name} (${m.n})`}
+                className={`amp-srail-item ${!q && rail === m.id ? 'is-on' : ''}`}
+                onClick={() => {
+                  setQuery('')
+                  setRail(m.id)
+                }}
+              >
+                <MakerMark maker={m.id} size={24} />
+              </button>
+            ))}
+          </div>
+          <div ref={list} className="amp-slist" id="amp-list" role="listbox" aria-label="Models">
+            <div className="amp-shead">
+              {q ? (
+                <span className="amp-shead-name">Results for “{q}”</span>
+              ) : (
+                <>
+                  <MakerMark maker={rail} size={20} />
+                  <span className="amp-shead-name">{here?.name ?? 'Models'}</span>
+                </>
+              )}
+            </div>
+            {withUsual && (
+              <div role="option" aria-selected={!value} data-active={active === 0} className={`amp-srow ${!value ? 'is-current' : ''} ${active === 0 ? 'is-active' : ''}`} onClick={() => onPick(null)}>
+                <span className="amp-mark is-glyph" style={{ width: 22, height: 22 }} aria-hidden>
+                  <svg viewBox="0 0 16 16" width="15" height="15"><path d="M8 2v2M8 12v2M2 8h2M12 8h2M4 4l1.4 1.4M10.6 10.6L12 12M4 12l1.4-1.4M10.6 5.4L12 4" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" /></svg>
+                </span>
+                <span className="amp-srow-text">
+                  <span className="amp-srow-name"><span className="amp-srow-label">{usual!.label ?? 'The usual one'}</span></span>
+                  <span className="amp-srow-sub">{usual!.hint}</span>
+                </span>
+                {!value && <span className="amp-tick" aria-label="Current choice"><Tick /></span>}
+                <span className="amp-star-gap" aria-hidden />
+              </div>
+            )}
+            {rowsShown.map(sheetRow)}
+            {capped && (
+              <button type="button" className="amp-more" onClick={() => setMore(true)}>
+                Show {shown.length - SHEET_ROWS} more
+              </button>
+            )}
+            {!shown.length && <p className="amp-empty muted">{status ?? (q ? `No model matches “${q}”.` : rail === 'favourites' ? 'Tap ☆ on a model to keep it here.' : 'No models.')}</p>}
+            {options && (
+              <section className="amp-options" aria-label="Options">
+                <h4 className="amp-options-title">Options</h4>
+                <div className="amp-options-panel">{options}</div>
+              </section>
+            )}
+          </div>
+        </div>
+      </BottomSheet>
+    )
+  }
+
   return createPortal(
     <>
-      {mobile && <div className="amp-backdrop" onClick={onClose} />}
-      <div ref={box} className={`amp ${mobile ? 'is-sheet' : ''}`} style={place} role="dialog" aria-label="Choose a model" tabIndex={-1} onKeyDown={onKey}>
+      <div ref={box} className="amp" style={place} role="dialog" aria-label="Choose a model" tabIndex={-1} onKeyDown={onKey}>
         <div className="amp-search">
           <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden>
             <circle cx="7" cy="7" r="4.5" fill="none" stroke="currentColor" strokeWidth="1.5" />
@@ -269,11 +412,6 @@ export function ModelPicker({ models, value, usual, onPick, onClose, status, anc
             spellCheck={false}
             autoComplete="off"
           />
-          {mobile && (
-            <button type="button" className="amp-close" onClick={onClose} aria-label="Close">
-              ✕
-            </button>
-          )}
         </div>
         <div className="amp-body">
           <div className="amp-rail" role="tablist" aria-label="Makers">
@@ -290,8 +428,7 @@ export function ModelPicker({ models, value, usual, onPick, onClose, status, anc
                   setRail(m.id)
                 }}
               >
-                <MakerMark maker={m.id} size={mobile ? 20 : 24} />
-                {mobile && <span className="amp-rail-name">{m.name}</span>}
+                <MakerMark maker={m.id} size={24} />
               </button>
             ))}
           </div>
@@ -359,6 +496,7 @@ export function ModelSelect({ models, value, automatic, automaticLabel = 'Automa
           onClose={() => (setOpen(false), button.current?.focus())}
           anchor={button.current}
           maxHeight={400}
+          defaultName={automatic ?? null}
         />
       )}
     </>
