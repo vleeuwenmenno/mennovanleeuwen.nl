@@ -3,7 +3,6 @@ package nl.mvlos.experiment;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotEquals;
-import static org.junit.Assert.assertTrue;
 
 import org.junit.Test;
 
@@ -19,7 +18,10 @@ public class NativeGoogleTest {
 
     @Test
     public void onlyTrustedServersGetThePicker() {
-        assertTrue(NativeGoogle.allowedOrigin("https://mennovanleeuwen.nl"));
+        // MvL OS trusts the owner's server by default; MvL Agents none until it has its own
+        // Android OAuth client (build property mvlosAgentsNativeGoogleOrigins).
+        assertEquals(!BuildConfig.AGENTS, NativeGoogle.allowedOrigin("https://mennovanleeuwen.nl"));
+        assertFalse(NativeGoogle.allowedOrigin(""));
         assertFalse(NativeGoogle.allowedOrigin("https://mennovanleeuwen.nl.evil.example"));
         assertFalse(NativeGoogle.allowedOrigin("https://evil.example"));
         assertFalse(NativeGoogle.allowedOrigin(null));

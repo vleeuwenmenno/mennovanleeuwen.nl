@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- MvL Agents (flavor `agents`): the cloud WebView straight at <server>/agents. Merged over
+     src/main/AndroidManifest.xml. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <application>
+        <!-- No bundled desktop in this app: Capacitor's activity is not part of it. -->
+        <activity android:name=".MainActivity" tools:node="remove" />
+    </application>
+
+    <!-- Dictation on the Agents page (getUserMedia). Granted to the page only for the configured
+         server's own origin and only for audio (CloudActivity, CloudPolicy.allowMicrophone). WebView
+         needs MODIFY_AUDIO_SETTINGS for audio capture too (a normal, install-time permission). -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
+</manifest>

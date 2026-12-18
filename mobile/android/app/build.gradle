@@ -4,6 +4,22 @@ apply plugin: 'com.android.application'
 // debuggable). The APK handed to users is built without it.
 def mvlosTest = project.hasProperty('mvlosTest')
 
+// Release signing (MvL Agents releases, .github/workflows/release.yml): a keystore given by
+// environment variables, never a file in the repository. Without them a release build is unsigned
+// (assemble*Release makes an "-unsigned" APK), never debug-signed.
+def releaseKeystore = System.getenv('ANDROID_KEYSTORE_FILE')
+
+// Version from the release tag (CI passes -PmvlosVersionName=1.2.3): versionCode
+// major*10000 + minor*100 + patch, so it only ever goes up. Local builds keep the defaults below.
+def tagVersion = project.findProperty('mvlosVersionName')
+def tagCode = { String v ->
+    def m = (v =~ /^(\d+)\.(\d+)\.(\d+)$/)
+    if (!m.matches()) throw new GradleException("mvlosVersionName must be X.Y.Z, got '" + v + "'")
+    def (major, minor, patch) = [m.group(1) as int, m.group(2) as int, m.group(3) as int]
+    if (minor > 99 || patch > 99) throw new GradleException("mvlosVersionName minor and patch must be at most 99")
+    return major * 10000 + minor * 100 + patch
+}
+
 android {
     namespace = "nl.mvlos.experiment"
     compileSdk = rootProject.ext.compileSdkVersion
@@ -29,12 +45,63 @@ android {
     buildFeatures {
         buildConfig = true
     }
+    // Two apps from one project (README "MvL Agents app"). `experiment`: MvL OS, the chooser with the
+    // on-device and cloud desktops, as before. `agents`: MvL Agents, the cloud WebView straight at
+    // <server>/agents, its own package, name, icon and sign-in redirect. Both share src/main.
+    flavorDimensions = ["app"]
+    productFlavors {
+        experiment {
+            dimension "app"
+            applicationId "nl.mvlos.experiment"
+            buildConfigField "boolean", "AGENTS", "false"
+            buildConfigField "String", "HOME_PATH", "\"/\""
+            buildConfigField "String", "UA_TOKEN", "\"MvLOSApp\""
+            // Sends no app name to /api/auth/app/start: the server's default client.
+            buildConfigField "String", "APP_CLIENT", "\"\""
+            buildConfigField "String", "DEFAULT_SERVER", "\"\""
+        }
+        agents {
+            dimension "app"
+            applicationId "nl.mvlos.agents"
+            versionCode tagVersion ? tagCode(tagVersion) : 1
+            versionName tagVersion ?: (mvlosTest ? "0.1-test" : "0.1")
+            buildConfigField "boolean", "AGENTS", "true"
+            buildConfigField "String", "HOME_PATH", "\"/agents\""
+            buildConfigField "String", "UA_TOKEN", "\"MvLAgentsApp\""
+            buildConfigField "String", "APP_CLIENT", "\"agents\""
+            buildConfigField "String", "DEFAULT_SERVER", "\"" + (project.findProperty('mvlosAgentsServer') ?: 'https://mennovanleeuwen.nl') + "\""
+            // Native Google sign-in needs an Android OAuth client for nl.mvlos.agents and its signing
+            // key (README); until one exists, every server uses the browser.
+            buildConfigField "String", "NATIVE_GOOGLE_ORIGINS", "\"" + (project.findProperty('mvlosAgentsNativeGoogleOrigins') ?: '') + "\""
+        }
+    }
+    signingConfigs {
+        if (releaseKeystore) {
+            release {
+                storeFile file(releaseKeystore)
+                storePassword System.getenv('ANDROID_KEYSTORE_PASSWORD')
+                keyAlias System.getenv('ANDROID_KEY_ALIAS')
+                keyPassword System.getenv('ANDROID_KEY_PASSWORD')
+            }
+        }
+    }
     // The test-only network config (user CAs in debug) exists only in -PmvlosTest builds.
     if (mvlosTest) sourceSets.main.res.srcDirs += 'src/mvlosTest/res'
     buildTypes {
         release {
+            if (releaseKeystore) signingConfig signingConfigs.release
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
+        }
+    }
+}
+
+// MvL Agents loads the server's page and never the bundled desktop: Capacitor's staged copy of
+// it (src/main/assets/public, from `npm run sync`) is left out of its APK.
+android.applicationVariants.configureEach { variant ->
+    if (variant.flavorName == 'agents') {
+        variant.mergeAssetsProvider.configure { task ->
+            task.doLast { project.delete(new File(task.outputDir.get().asFile, 'public')) }
         }
     }
 }

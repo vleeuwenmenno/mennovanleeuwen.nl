@@ -18,13 +18,14 @@ import org.json.JSONObject;
  * <p>The app keeps a random PKCE verifier and state for one sign-in at a time, in the cloud
  * process's private preferences, for ten minutes. The browser is opened at the server's
  * /api/auth/app/start with only the challenge (SHA-256 of the verifier) and the state. The server
- * answers on nl.mvlos.experiment:/oauth with a one-time code; AuthReturnActivity checks the state,
+ * answers on <package>:/oauth (nl.mvlos.experiment, or nl.mvlos.agents) with a one-time code; AuthReturnActivity checks the state,
  * and CloudActivity redeems the code: the app itself (not the WebView) POSTs code and verifier to
  * the same server without following redirects, checks the session cookies it gets back, and puts
  * them into the cloud WebView. The verifier never leaves the app except in that one request.
  */
 final class CloudLogin {
-    static final String REDIRECT_SCHEME = "nl.mvlos.experiment";
+    /** The app's own redirect scheme: its package (nl.mvlos.experiment, or nl.mvlos.agents for MvL Agents). */
+    static final String REDIRECT_SCHEME = BuildConfig.APPLICATION_ID;
     static final String REDIRECT_PATH = "/oauth";
     private static final String FILE = "mvlos_cloud_login";
     private static final long TTL_MS = 10 * 60_000L;
@@ -95,7 +96,10 @@ final class CloudLogin {
             .putString("state", state).putString("verifier", verifier).putString("origin", origin)
             .putString("provider", provider).putLong("created", System.currentTimeMillis())
             .commit();
-        return origin + "/api/auth/app/start?provider=" + provider + "&challenge=" + challenge(verifier, origin) + "&state=" + state;
+        // MvL Agents names itself so the server answers on its redirect (a name from the server's
+        // fixed list, never a URL); MvL OS sends nothing, as before.
+        String app = BuildConfig.APP_CLIENT.isEmpty() ? "" : "&app=" + BuildConfig.APP_CLIENT;
+        return origin + "/api/auth/app/start?provider=" + provider + "&challenge=" + challenge(verifier, origin) + "&state=" + state + app;
     }
 
     /** The sign-in in progress, if any and still fresh. */
@@ -158,6 +162,8 @@ final class CloudLogin {
             if (version < PROTOCOL) return new Info(Support.OLD_SERVER, null);
             // The server's own idea of its address must be the one the app connects to.
             if (!origin.equals(body.optString("origin", ""))) return new Info(Support.NOT_CONFIGURED, null);
+            // MvL Agents needs a server that knows its redirect; an older one would send the code to MvL OS's.
+            if (!BuildConfig.APP_CLIENT.isEmpty() && !lists(body.optJSONArray("clients"), BuildConfig.APP_CLIENT)) return new Info(Support.OLD_SERVER, null);
             JSONObject providers = body.optJSONObject("providers");
             if (providers == null || !providers.optBoolean(provider, false)) return new Info(Support.PROVIDER_OFF, null);
             JSONObject nativeGoogle = body.optJSONObject("googleNative");
@@ -168,6 +174,12 @@ final class CloudLogin {
         } finally {
             if (c != null) c.disconnect();
         }
+    }
+
+    private static boolean lists(org.json.JSONArray array, String value) {
+        if (array == null) return false;
+        for (int i = 0; i < array.length(); i++) if (value.equals(array.optString(i, null))) return true;
+        return false;
     }
 
     /**

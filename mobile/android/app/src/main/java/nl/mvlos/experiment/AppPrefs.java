@@ -30,9 +30,14 @@ final class AppPrefs {
         prefs(context).edit().putString(KEY_MODE, mode).commit();
     }
 
-    /** The saved server origin, re-validated so a tampered or stale value is never used. */
+    /**
+     * The saved server origin, re-validated so a tampered or stale value is never used. MvL Agents
+     * falls back to its built-in server (BuildConfig.DEFAULT_SERVER) when none is saved, also after
+     * a disconnect.
+     */
     static String server(Context context) {
         String saved = prefs(context).getString(KEY_SERVER, null);
+        if (saved == null && !BuildConfig.DEFAULT_SERVER.isEmpty()) saved = BuildConfig.DEFAULT_SERVER;
         if (saved == null) return null;
         ServerUrl.Result result = ServerUrl.normalize(saved);
         return result.ok() ? result.origin : null;

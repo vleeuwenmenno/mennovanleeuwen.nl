@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The Agents icon (public/icons/agents.svg, a 64-unit square) as the adaptive icon's
+     foreground: scaled 1.2× and centred in the 108dp canvas, so the glyph stays in the 66dp safe zone. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <group
+        android:scaleX="1.2"
+        android:scaleY="1.2"
+        android:translateX="15.6"
+        android:translateY="15.0">
+        <path
+            android:pathData="M16,13h32a6,6 0,0 1,6 6v19a6,6 0,0 1,-6 6H31l-10,8v-8h-5a6,6 0,0 1,-6 -6V19a6,6 0,0 1,6 -6z"
+            android:fillColor="#00000000"
+            android:strokeColor="#F6C453"
+            android:strokeWidth="5"
+            android:strokeLineJoin="round" />
+        <path
+            android:pathData="M32,20.5q1.6,6.9 8.5,8.5q-6.9,1.6 -8.5,8.5q-1.6,-6.9 -8.5,-8.5q6.9,-1.6 8.5,-8.5z"
+            android:fillColor="#F6C453" />
+    </group>
+</vector>

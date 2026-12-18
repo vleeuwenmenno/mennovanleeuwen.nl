@@ -70,6 +70,9 @@ public class CloudActivity extends AppCompatActivity {
     /** Set when a sign-in or a server switch loads: the pages before it leave the Back history. */
     private boolean freshStart;
     private ActivityResultLauncher<Intent> filePicker;
+    private ActivityResultLauncher<String> micPermission;
+    /** The page's microphone request waiting for Android's permission dialog. */
+    private PermissionRequest pendingMic;
 
     @Override
     protected void onCreate(Bundle state) {
@@ -97,7 +100,7 @@ public class CloudActivity extends AppCompatActivity {
         Button choose = findViewById(R.id.cloud_choose);
         retry.setOnClickListener(v -> {
             errorView.setVisibility(View.GONE);
-            web.loadUrl(origin + "/");
+            web.loadUrl(home());
         });
         choose.setOnClickListener(v -> LauncherActivity.showChooser(this));
 
@@ -105,6 +108,14 @@ public class CloudActivity extends AppCompatActivity {
             if (fileCallback == null) return;
             fileCallback.onReceiveValue(safePicks(WebChromeClient.FileChooserParams.parseResult(result.getResultCode(), result.getData())));
             fileCallback = null;
+        });
+        // MvL Agents' dictation: Android's microphone permission, asked when the page first records.
+        micPermission = registerForActivityResult(new ActivityResultContracts.RequestPermission(), granted -> {
+            PermissionRequest r = pendingMic;
+            pendingMic = null;
+            if (r == null) return;
+            if (granted && micAllowed(r)) r.grant(new String[] {PermissionRequest.RESOURCE_AUDIO_CAPTURE});
+            else r.deny();
         });
 
         WebView.setWebContentsDebuggingEnabled(BuildConfig.MVLOS_TEST);
@@ -119,8 +130,9 @@ public class CloudActivity extends AppCompatActivity {
         s.setJavaScriptCanOpenWindowsAutomatically(false);
         s.setGeolocationEnabled(false);
         s.setMediaPlaybackRequiresUserGesture(true);
-        // Lets the site show app hints (Settings → Account); it grants nothing.
-        s.setUserAgentString(s.getUserAgentString() + " MvLOSApp/" + BuildConfig.VERSION_NAME);
+        // Lets the site show app hints (Settings → Account; src/os/nativeApp.ts); it grants nothing.
+        // MvL OS: " MvLOSApp/<version>"; MvL Agents: " MvLAgentsApp/<version>".
+        s.setUserAgentString(s.getUserAgentString() + " " + BuildConfig.UA_TOKEN + "/" + BuildConfig.VERSION_NAME);
         CookieManager.getInstance().setAcceptCookie(true);
         CookieManager.getInstance().setAcceptThirdPartyCookies(web, false);
         web.setWebViewClient(new Client());
@@ -132,12 +144,14 @@ public class CloudActivity extends AppCompatActivity {
             @Override
             public void handleOnBackPressed() {
                 if (errorView.getVisibility() != View.VISIBLE && web.canGoBack()) web.goBack();
+                // MvL Agents has no chooser: Back at its first page leaves the app.
+                else if (BuildConfig.AGENTS) finish();
                 else LauncherActivity.showChooser(CloudActivity.this);
             }
         });
 
         if (state != null) web.restoreState(state);
-        if (state == null || web.getUrl() == null) web.loadUrl(origin + "/");
+        if (state == null || web.getUrl() == null) web.loadUrl(home());
         handleReturn(getIntent());
     }
 
@@ -156,7 +170,7 @@ public class CloudActivity extends AppCompatActivity {
             origin = next;
             newOp();
             freshStart = true;
-            web.loadUrl(origin + "/");
+            web.loadUrl(home());
         }
         handleReturn(intent);
     }
@@ -166,6 +180,16 @@ public class CloudActivity extends AppCompatActivity {
         super.onSaveInstanceState(out);
         out.putString(EXTRA_ORIGIN, origin);
         if (web != null) web.saveState(out);
+    }
+
+    /** The app's first page on the server: the desktop (MvL OS) or /agents (MvL Agents). */
+    private String home() {
+        return origin + BuildConfig.HOME_PATH;
+    }
+
+    /** What the WebView does with this address, within the app's scope on the server (CloudPolicy). */
+    private CloudPolicy.Action classify(String url) {
+        return CloudPolicy.classify(origin, url, BuildConfig.HOME_PATH);
     }
 
     private static String checkedOrigin(String raw) {
@@ -508,7 +532,7 @@ public class CloudActivity extends AppCompatActivity {
             CookieManager.getInstance().flush();
             errorView.setVisibility(View.GONE);
             freshStart = true;
-            web.loadUrl(server + "/?auth=ok");
+            web.loadUrl(server + BuildConfig.HOME_PATH + "?auth=ok");
             return;
         }
         CookieManager.getInstance().setCookie(server, cookies.get(i), ok -> {
@@ -571,6 +595,14 @@ public class CloudActivity extends AppCompatActivity {
         return ok.isEmpty() ? null : ok.toArray(new Uri[0]);
     }
 
+    /** The page asks for the microphone only, from the configured server, while showing one of the app's own pages. */
+    private boolean micAllowed(PermissionRequest r) {
+        if (r == null || r.getOrigin() == null || web == null) return false;
+        String page = web.getUrl();
+        return CloudPolicy.allowMicrophone(origin, r.getOrigin().toString(), r.getResources())
+            && page != null && classify(page) == CloudPolicy.Action.STAY;
+    }
+
     private static WebResourceResponse refused() {
         return new WebResourceResponse("text/plain", "utf-8", 403, "Forbidden",
             Collections.emptyMap(), new ByteArrayInputStream(new byte[0]));
@@ -580,9 +612,9 @@ public class CloudActivity extends AppCompatActivity {
         @Override
         public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
             // Frames may show other sites, but never GitHub's or Google's sign-in, also after a redirect.
-            if (!request.isForMainFrame()) return CloudPolicy.classify(origin, request.getUrl().toString()) == CloudPolicy.Action.PROVIDER_PAGE;
+            if (!request.isForMainFrame()) return classify(request.getUrl().toString()) == CloudPolicy.Action.PROVIDER_PAGE;
             String url = request.getUrl().toString();
-            switch (CloudPolicy.classify(origin, url)) {
+            switch (classify(url)) {
                 case STAY:
                     return false;
                 case LOGIN_GITHUB:
@@ -615,7 +647,7 @@ public class CloudActivity extends AppCompatActivity {
         public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
             // shouldOverrideUrlLoading is not asked about POST navigations: anything but the
             // server's own pages is refused here too, whatever the method.
-            CloudPolicy.Action action = CloudPolicy.classify(origin, request.getUrl().toString());
+            CloudPolicy.Action action = classify(request.getUrl().toString());
             if (request.isForMainFrame() && action != CloudPolicy.Action.STAY) return refused();
             // GitHub's and Google's sign-in pages never load here, not even in a frame.
             if (action == CloudPolicy.Action.PROVIDER_PAGE) return refused();
@@ -626,10 +658,10 @@ public class CloudActivity extends AppCompatActivity {
         public void onPageStarted(WebView view, String url, Bitmap favicon) {
             // A backstop for what the checks above don't see (a POST answered with a redirect
             // elsewhere): a page of another origin never stays in this WebView.
-            if (url != null && CloudPolicy.classify(origin, url) != CloudPolicy.Action.STAY) {
+            if (url != null && classify(url) != CloudPolicy.Action.STAY) {
                 view.stopLoading();
                 if (view.canGoBack()) view.goBack();
-                else view.loadUrl(origin + "/");
+                else view.loadUrl(home());
                 return;
             }
             progress.setVisibility(View.VISIBLE);
@@ -646,7 +678,7 @@ public class CloudActivity extends AppCompatActivity {
 
         @Override
         public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
-            if (request.isForMainFrame() && CloudPolicy.classify(origin, request.getUrl().toString()) == CloudPolicy.Action.STAY) {
+            if (request.isForMainFrame() && classify(request.getUrl().toString()) == CloudPolicy.Action.STAY) {
                 showError(getString(R.string.cloud_error_body, origin));
             }
         }
@@ -688,8 +720,25 @@ public class CloudActivity extends AppCompatActivity {
 
         @Override
         public void onPermissionRequest(PermissionRequest request) {
-            // Camera, microphone and the like are not offered to the page.
-            request.deny();
+            // MvL OS: camera, microphone and the like are not offered to the page. MvL Agents: the
+            // microphone only (dictation), only for the configured server's own page, and only with
+            // Android's permission; camera, protected media and the rest stay denied.
+            if (!BuildConfig.AGENTS || !micAllowed(request)) {
+                request.deny();
+                return;
+            }
+            if (androidx.core.content.ContextCompat.checkSelfPermission(CloudActivity.this, android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                request.grant(new String[] {PermissionRequest.RESOURCE_AUDIO_CAPTURE});
+                return;
+            }
+            if (pendingMic != null) pendingMic.deny();
+            pendingMic = request;
+            micPermission.launch(android.Manifest.permission.RECORD_AUDIO);
+        }
+
+        @Override
+        public void onPermissionRequestCanceled(PermissionRequest request) {
+            if (pendingMic == request) pendingMic = null;
         }
 
         @Override

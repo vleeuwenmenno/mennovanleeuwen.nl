@@ -26,7 +26,8 @@ final class NativeGoogle {
 
     /** Whether this build offers native Google sign-in for that server. */
     static boolean allowedOrigin(String origin) {
-        if (origin == null) return false;
+        // An empty list (MvL Agents' default) trusts no server.
+        if (origin == null || origin.isEmpty()) return false;
         for (String o : BuildConfig.NATIVE_GOOGLE_ORIGINS.split(",")) {
             if (origin.equals(o.trim())) return true;
         }

@@ -7,7 +7,7 @@ import android.os.Bundle;
 import android.widget.Toast;
 
 /**
- * Receives nl.mvlos.experiment:/oauth from the system browser at the end of a cloud sign-in. Any
+ * Receives <package>:/oauth (nl.mvlos.experiment or nl.mvlos.agents) from the system browser at the end of a cloud sign-in. Any
  * app can send this intent, so nothing is trusted: the state must match the sign-in this app
  * started (CloudLogin), still fresh, before the result is handed to CloudActivity (not exported).
  * A code alone is worthless: redeeming it takes the verifier only this app holds.
@@ -46,7 +46,7 @@ public class AuthReturnActivity extends Activity {
     }
 
     /**
-     * Exactly nl.mvlos.experiment:/oauth (no authority, no fragment) with one state and either one
+     * Exactly <package>:/oauth (no authority, no fragment) with one state and either one
      * code or one known error. Anything else is ignored.
      */
     static Result parse(String action, Uri data) {
