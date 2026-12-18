@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { settingsWhere } from './agentsTarget'
 import { getImageProfiles, getImageProfilePin, pinImageProfile, saveImageProfile, deleteImageProfile, type ImageProfile } from '../data/agentImages'
 import { ask } from '../os/Dialogs'
 import { Select } from '../os/Select'
@@ -82,7 +83,7 @@ export function ImageProfiles({ threadId }: { threadId: string }) {
   const pin = (id: number | null) => void run(async () => { await pinImageProfile(threadId, id); setSelected(id) }, 'Saved for this thread.')
   const save = (name: string, description: string) => void run(async () => { const saved = await saveImageProfile({ ...(editing === 'new' || editing === null ? {} : { id: editing }), name, description }); await pinImageProfile(threadId, saved.id); setSelected(saved.id); setEditing(null) }, 'Profile saved and pinned.')
   return <section className="image-profile-settings" aria-label="Image style profile">
-    <div className="image-config-label"><strong>Style profile</strong><span className="muted">Saved for this thread at once · manage all in Settings → Agents → Images</span></div>
+    <div className="image-config-label"><strong>Style profile</strong><span className="muted">Saved for this thread at once · manage all in {settingsWhere('Images')}</span></div>
     <div className="image-profile-pin">
       <Select<number> className="set-select" aria-label="Style profile for this thread" disabled={busy || !profiles} value={selected ?? 0} onChange={(id) => pin(id || null)} options={[{ value: 0, label: 'None · agent may choose per image' }, ...(profiles ?? []).map((p) => ({ value: p.id, label: p.name, note: p.origin === 'suggestion' ? 'suggested' : undefined }))]} />
       <button type="button" className="btn btn-small" disabled={busy || !profiles} onClick={() => setEditing('new')}>New</button>

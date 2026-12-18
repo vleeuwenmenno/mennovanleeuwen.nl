@@ -29,16 +29,18 @@ export function CompactSidebar({ ctx }: { ctx: SideCtx }) {
   }
   return (
     <>
-      <div className="agt-side-head agt-cx-head">
-        <SearchBox ctx={ctx} />
-        <button className="agt-cx-new" onClick={ctx.newThread} title="New thread" aria-label="New thread">
-          <Icon name="plus" size={14} />
-          <span>
-            New<span className="agt-cx-long"> thread</span>
-          </span>
-        </button>
-        <HideButton ctx={ctx} />
-      </div>
+      {!ctx.page && (
+        <div className="agt-side-head agt-cx-head">
+          <SearchBox ctx={ctx} />
+          <button className="agt-cx-new" onClick={ctx.newThread} title="New thread" aria-label="New thread">
+            <Icon name="plus" size={14} />
+            <span>
+              New<span className="agt-cx-long"> thread</span>
+            </span>
+          </button>
+          <HideButton ctx={ctx} />
+        </div>
+      )}
       <List ctx={ctx}>
         <StudioLink ctx={ctx} />
         <ProjectsSection ctx={ctx} model={model} row={row} showCount />
@@ -55,7 +57,7 @@ export function CompactSidebar({ ctx }: { ctx: SideCtx }) {
           )}
         />
       </List>
-      <SideFoot ctx={ctx} />
+      {!ctx.page && <SideFoot ctx={ctx} />}
     </>
   )
 }

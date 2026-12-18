@@ -58,10 +58,12 @@ export function DetailedSidebar({ ctx }: { ctx: SideCtx }) {
   }
   return (
     <>
-      <div className="agt-side-head agt-dx-search">
-        <SearchBox ctx={ctx} />
-        <HideButton ctx={ctx} />
-      </div>
+      {!ctx.page && (
+        <div className="agt-side-head agt-dx-search">
+          <SearchBox ctx={ctx} />
+          <HideButton ctx={ctx} />
+        </div>
+      )}
       <List ctx={ctx}>
         <StudioLink ctx={ctx} />
         <ProjectsSection ctx={ctx} model={model} row={rowOf(false)} showCount />
@@ -78,7 +80,7 @@ export function DetailedSidebar({ ctx }: { ctx: SideCtx }) {
           )}
         />
       </List>
-      <SideFoot ctx={ctx} />
+      {!ctx.page && <SideFoot ctx={ctx} />}
     </>
   )
 }

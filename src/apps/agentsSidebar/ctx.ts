@@ -31,6 +31,11 @@ export type Bulk = {
  */
 export type SideCtx = {
   narrow: boolean
+  /**
+   * Drawn on the Agents page (/agents): the page has its own search, New chat, Tasks and account
+   * menu above and below, so a style leaves out its own head (search, New thread, hide) and foot.
+   */
+  page?: boolean
   q: string
   setQ: (q: string) => void
   /** The search, trimmed and lowercased ('' when there is none). */

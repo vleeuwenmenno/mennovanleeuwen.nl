@@ -601,9 +601,15 @@
 .agp-panel .agt-settings-host {
   padding: 0 var(--agp-pad);
 }
-.agp-panel .agt-set.is-sidebar .agt-set-picker {
+.agp-panel .agt-set.is-sidebar .agt-set-tabs {
   padding: 4px 0 14px;
   border-bottom: 0;
+}
+.agp-panel .agt-set.is-sidebar .agt-set-list {
+  padding: 0 0 24px;
+}
+.agp-panel :is(.agt-set-list button, .agt-prov) {
+  border-radius: 12px;
 }
 .agp-panel .agt-set.is-sidebar .agt-set-nav {
   padding: 4px 16px 24px 0;

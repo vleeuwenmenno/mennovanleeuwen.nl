@@ -39,6 +39,8 @@ export function HideButton({ ctx }: { ctx: SideCtx }) {
 
 /** The Image Studio, as an entry at the top of the list. */
 export function StudioLink({ ctx }: { ctx: SideCtx }) {
+  // Not on the Agents page: the Image Studio lives in MvL OS.
+  if (ctx.page) return null
   return (
     <button className="agt-item agt-studio-link" onClick={ctx.openStudio} title="Generate pictures with your ComfyUI by hand, without an agent">
       <Icon name="studio" />

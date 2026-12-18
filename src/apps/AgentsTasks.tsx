@@ -5,7 +5,8 @@ import { MarkdownPreview } from './Zed'
 import { Select } from '../os/Select'
 import { ask, tell } from '../os/Dialogs'
 import { hasCalendar, useAccount } from '../os/account'
-import { agentModels, followThread, getThread, listThreads, useAgentModelsVersion, type AgentMessage, type Thread, type TurnEvent } from '../data/agents'
+import { agentModels, followThread, getThread, listThreads, useAgentModelsVersion, type AgentMessage, type ModelInfo, type Thread, type TurnEvent } from '../data/agents'
+import { ModelSelect } from './AgentsModelPicker'
 import { approveRun, cancelRun, clearPastTasks, continueRun, createTask, deleteTask, getRun, getTask, listRuns, listTasks, runTask, taskOptions, updateTask, useTasksChanged, type TaskOptionsInfo, type TasksChange } from '../data/agentTasks'
 import {
   askArgLines,
@@ -241,14 +242,14 @@ function useTaskOptions(thread?: string | null): TaskOptionsInfo | null {
   return o
 }
 
-/** The models the account can pick, by name. */
-function useModelNames(): string[] {
+/** The models the account can pick. */
+function useModelInfos(): ModelInfo[] {
   const modelsVersion = useAgentModelsVersion()
-  const [models, setModels] = useState<string[]>([])
+  const [models, setModels] = useState<ModelInfo[]>([])
   useEffect(() => {
     let alive = true
     agentModels().then(
-      (m) => alive && setModels(m.map((x) => x.name)),
+      (m) => alive && setModels(m),
       () => alive && setModels([]),
     )
     return () => {
@@ -257,6 +258,8 @@ function useModelNames(): string[] {
   }, [modelsVersion])
   return models
 }
+/** The models the account can pick, by name. */
+const useModelNames = (): string[] => useModelInfos().map((m) => m.name)
 
 /** Run now on another model, this once: a picker that runs as soon as one is picked. */
 function RunOnModel({ task, disabled, onRun }: { task: Task; disabled: boolean; onRun: (model: string) => void }) {
@@ -826,7 +829,7 @@ export function TaskEditor({ initial, options, threadTools, busy, error, saveLab
   const set = <K extends keyof TaskSpec>(k: K, v: TaskSpec[K]) => setSpec((s) => ({ ...s, [k]: v }))
   const setPolicy = (p: Partial<TaskPolicy>) => setSpec((s) => ({ ...s, policy: { ...s.policy, ...p } }))
   const [threads, setThreads] = useState<Thread[]>([])
-  const models = useModelNames()
+  const modelInfos = useModelInfos()
   useEffect(() => void listThreads(false).then(setThreads, () => {}), [])
   // The thread a task continues or reports to: the one it was made in, kept as an option while it is set.
   const origin = spec.report.threadId ?? threadTools?.thread ?? null
@@ -1047,7 +1050,7 @@ export function TaskEditor({ initial, options, threadTools, busy, error, saveLab
           </label>
           <label className="agt-tk-field">
             <span>Model</span>
-            <Select value={spec.model ?? ''} onChange={(m) => set('model', m || null)} aria-label="The model its runs use" options={[{ value: '', label: 'The task model from Settings' }, ...models.map((m) => ({ value: m, label: m })), ...(spec.model && !models.includes(spec.model) ? [{ value: spec.model, label: `${spec.model} (not offered now)` }] : [])]} />
+            <ModelSelect models={modelInfos} value={spec.model} automaticLabel="The task model from Settings" onChange={(m) => set('model', m)} label="The model its runs use" />
           </label>
           <label className="agt-tk-field">
             <span>Runs kept</span>

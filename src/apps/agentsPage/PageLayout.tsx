@@ -7,6 +7,8 @@ import { toggleMode, useTheme } from '../../os/theme'
 import { Icon, Scramble, titlePending } from '../agentsSidebar/bits'
 import type { SideCtx } from '../agentsSidebar/ctx'
 import { useSidebarModel } from '../agentsSidebar/model'
+import { AgentsSidebar } from '../agentsSidebar'
+import { useAgentSettings } from '../../data/agents'
 import { GroupHeader, List, ProjectsSection, SearchBox, TaskBadge, ThreadRow, ThreadsSection } from '../agentsSidebar/shared'
 import { sideKeys } from '../agentsSidebar'
 
@@ -83,6 +85,7 @@ type LayoutProps = {
 
 export const AgentsPageLayout = forwardRef<HTMLDivElement, LayoutProps>(function AgentsPageLayout({ ctx, phone, collapsed, drawer, onDrawer, onContextMenu, onSideMenu, children }, ref) {
   const side = phone ? drawer : !collapsed
+  const { sidebarStyle } = useAgentSettings()
   // Esc closes the drawer (a field or menu that has Esc of its own keeps it).
   useEffect(() => {
     if (!phone || !drawer) return
@@ -94,7 +97,7 @@ export const AgentsPageLayout = forwardRef<HTMLDivElement, LayoutProps>(function
     <div ref={ref} className={`agp ${phone ? 'is-phone' : ''} ${side ? 'has-side' : ''}`} onContextMenu={onContextMenu}>
       {phone && drawer && <div className="agp-scrim" onClick={() => onDrawer(false)} aria-hidden />}
       {side && (
-        <aside className="agp-side agt-side" onContextMenu={onSideMenu} onKeyDown={(e) => sideKeys(e, ctx)} aria-label="Threads">
+        <aside className={`agp-side agt-side is-side-${sidebarStyle}`} onContextMenu={onSideMenu} onKeyDown={(e) => sideKeys(e, ctx)} aria-label="Threads">
           <PageSidebar ctx={ctx} phone={phone} onClose={() => (phone ? onDrawer(false) : ctx.hide())} />
         </aside>
       )}
@@ -105,6 +108,9 @@ export const AgentsPageLayout = forwardRef<HTMLDivElement, LayoutProps>(function
 
 function PageSidebar({ ctx, phone, onClose }: { ctx: SideCtx; phone: boolean; onClose: () => void }) {
   const model = useSidebarModel(ctx)
+  // Settings → Agents → Sidebar: Classic is the page's own list (Recents, as a chat website has
+  // it); the other styles draw their list here as in the window, under the page's own top.
+  const { sidebarStyle } = useAgentSettings()
   const [searching, setSearching] = useState(() => !!ctx.q)
   const searchWrap = useRef<HTMLDivElement>(null)
   useEffect(() => {
@@ -160,10 +166,14 @@ function PageSidebar({ ctx, phone, onClose }: { ctx: SideCtx; phone: boolean; on
           <TaskBadge badge={ctx.taskBadge} />
         </button>
       </nav>
-      <List ctx={ctx}>
-        <ProjectsSection ctx={ctx} model={model} row={row} />
-        <ThreadsSection ctx={ctx} model={model} row={row} header={<GroupHeader title="Recents" />} day={() => null} />
-      </List>
+      {sidebarStyle === 'classic' ? (
+        <List ctx={ctx}>
+          <ProjectsSection ctx={ctx} model={model} row={row} />
+          <ThreadsSection ctx={ctx} model={model} row={row} header={<GroupHeader title="Recents" />} day={() => null} />
+        </List>
+      ) : (
+        <AgentsSidebar style={sidebarStyle} ctx={{ ...ctx, page: true }} />
+      )}
       <AccountChip onSettings={ctx.openSettings} />
     </>
   )
@@ -188,7 +198,7 @@ function AccountChip({ onSettings }: { onSettings: () => void }) {
               { label: 'Settings', hint: 'Models, memory, archived threads and more', onSelect: onSettings },
               { separator: true },
               { label: theme.palette.mode === 'light' ? 'Dark theme' : 'Light theme', hint: theme.label, onSelect: toggleMode },
-              { label: 'Open MvL OS', hint: 'The desktop this comes from, in a new tab', onSelect: () => void window.open('/', '_blank', 'noopener') },
+              { label: 'Open MvL OS ↗', hint: 'The desktop this comes from, in a new tab', onSelect: () => void window.open('/', '_blank', 'noopener') },
               { separator: true },
               { label: 'Sign out', onSelect: () => void signOut() },
             ],

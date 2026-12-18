@@ -129,8 +129,10 @@ import { setCloseGuard, useWM, type WinState } from '../os/wm'
 import { pullAll } from '../os/synced'
 import { mayTakeFocus } from '../os/overlays'
 import { allowNotifications } from '../os/agentWatch'
-import { AgentsSettings, isSectionId, showAgentsMemory, showAgentsSection, usePromptLocation, type SectionId } from './AgentsSettings'
+import { AgentsSettings, isSectionId, sectionOf, showAgentsMemory, showAgentsSection, usePromptLocation, type SectionId } from './AgentsSettings'
 import { THREADS_CHANGED } from './AgentsArchived'
+import { ProvidersSettings } from './AgentsProviders'
+import { leaveLabel, openAgentsSettings, settingsWhere } from './agentsTarget'
 import { AlwaysChips, showProjectSkills } from './AgentsSkillRules'
 import { openShareDialog } from './AgentsShare'
 import { AttachedFiles, memoryPicture, sentPicture, ImageCard, Thumbnails } from './AgentsImages'
@@ -189,14 +191,16 @@ export function Agents({ win, page = false }: { win: WinState; page?: boolean })
   const canChat = hasAgentProvider(account)
   if (!canChat)
     return (
-      <div className="nb-blank">
-        <p className="muted">Connect a model provider to start: add an Ollama Cloud API key or a custom OpenAI-compatible API in Settings → Integrations, or sign in with ChatGPT (or add an OpenAI API key) in Settings → Agents → Images.</p>
-        <button className="btn btn-primary" onClick={() => wm.open('settings', { section: 'integrations', t: String(Date.now()) })}>
-          Open Settings → Integrations
-        </button>
-        <button className="btn" onClick={() => wm.open('imagestudio', { t: String(Date.now()) })} title="Generate pictures with your own ComfyUI; no Ollama key needed">
-          Open Image Studio
-        </button>
+      // Connected right here (the same cards as Settings → Agents → Providers), also on the Agents page.
+      <div className="nb-blank agt-connect">
+        <div className="agt-connect-box">
+          <h3>Connect a model provider to start</h3>
+          <p className="muted">Ollama Cloud, an OpenAI API key, Sign in with ChatGPT, or your own OpenAI-compatible API.</p>
+          <ProvidersSettings />
+          <button className="btn btn-small" onClick={() => wm.open('imagestudio', { t: String(Date.now()) })} title="Generate pictures with your own ComfyUI; no model provider needed">
+            {leaveLabel('Open Image Studio')}
+          </button>
+        </div>
       </div>
     )
   return <AgentsApp win={win} page={page} />
@@ -208,7 +212,7 @@ type Main = { kind: 'thread' } | { kind: 'settings' } | { kind: 'tasks'; focus: 
 const mainOf = (r: PageRoute): Main => (r.kind === 'settings' ? { kind: 'settings' } : r.kind === 'tasks' ? { kind: 'tasks', focus: null } : { kind: 'thread' })
 /** Shows a page address's settings section (an older /agents/memory/<project> address: that project's memory). */
 const showRouteSection = (r: Extract<PageRoute, { kind: 'settings' }>): SectionId => {
-  const id = isSectionId(r.section) ? r.section : 'overview'
+  const id = sectionOf(r.section) ?? 'overview'
   if (id === 'memory') showAgentsMemory(r.scope ?? null)
   else showAgentsSection(id)
   return id
@@ -736,7 +740,7 @@ function AgentsApp({ win, page }: { win: WinState; page: boolean }) {
         { label: 'Archived', onSelect: openArchived },
         { label: 'Memory', onSelect: () => openMemory(null) },
         { label: 'Tasks', onSelect: openTasks },
-        { label: 'Image Studio', onSelect: openStudio },
+        { label: leaveLabel('Image Studio'), onSelect: openStudio },
         { label: 'Settings…', onSelect: openSettings },
         ...(page ? [] : [{ label: 'Open in full page', hint: 'Agents on a page of its own, in a new tab', onSelect: openFullPage }]),
         { separator: true },
@@ -2009,7 +2013,7 @@ export function Conversation({ embedded, id, draftProject, projects, listThread,
     setLoraLoading(true)
     getLoraDetails(thread?.id, abort.signal).then((result) => {
       if (!abort.signal.aborted) { setLoras(result.loras); setLoraManager(result.manager) }
-    }, () => { if (!abort.signal.aborted) setLoraError('Connect ComfyUI in Settings → Agents → Images.') }).finally(() => { if (!abort.signal.aborted) setLoraLoading(false) })
+    }, () => { if (!abort.signal.aborted) setLoraError(`Connect ComfyUI in ${settingsWhere('Images')}.`) }).finally(() => { if (!abort.signal.aborted) setLoraLoading(false) })
     return () => abort.abort()
   }, [activeMention?.sigil, thread?.id, loraRevision])
   useEffect(() => { setSuggestionIndex(0); setSuggestionsDismissed(false) }, [text, caret])
@@ -2727,7 +2731,7 @@ function VideoStudioLink({ result }: { result: string }) {
   return (
     <div className="agt-video-link">
       <button type="button" className="btn btn-small" onClick={() => wm.open('videostudio', { project, t: String(Date.now()) })}>
-        Open in Video Studio
+        {leaveLabel('Open in Video Studio')}
       </button>
     </div>
   )
@@ -3084,8 +3088,8 @@ function MailReadsChip({ thread, onChange, onError }: { thread: Thread; onChange
     return (
       <button
         className="agt-chip agt-chip-grant"
-        title="Mail searches and reads run without asking in every thread. Drafts, sends and changes still ask. Click to change it in Settings → Agents → Permissions."
-        onClick={() => (showAgentsSection('permissions'), wm.open('settings', { section: 'agents', t: String(Date.now()) }))}
+        title={`Mail searches and reads run without asking in every thread. Drafts, sends and changes still ask. Click to change it in ${settingsWhere('Permissions')}.`}
+        onClick={() => openAgentsSettings(wm.open, 'permissions')}
       >
         <span className="agt-chip-label">Mail reads always allowed</span>
       </button>
@@ -3128,7 +3132,7 @@ function ApprovalActions({ call, decide, mailAlways }: { call: ToolCall; decide:
               </button>
             )}
             {call.name === 'web_fetch' && typeof call.arguments?.url === 'string' && siteOf(call.arguments.url) && (
-              <button className="btn btn-small" onClick={() => decide(true, { always: 'domain' })} title={`Reads on ${siteOf(call.arguments.url)} go through without asking from now on, in all your threads (Settings → Agents → Permissions)`}>
+              <button className="btn btn-small" onClick={() => decide(true, { always: 'domain' })} title={`Reads on ${siteOf(call.arguments.url)} go through without asking from now on, in all your threads (${settingsWhere('Permissions')})`}>
                 Allow {siteOf(call.arguments.url)}
               </button>
             )}
@@ -3336,7 +3340,7 @@ function ContextPanel({ panelId, id, version, tab, onTab, onCompact, onClose }: 
             {info.compaction
               ? `Compacted ${info.compaction.times === 1 ? 'once' : `${info.compaction.times} times`}, last ${info.compaction.auto ? 'by itself' : 'on request'} at ${new Date(info.compaction.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}: the summary stands in for the ${info.compaction.hidden} messages before it. `
               : ''}
-            {info.autoCompact !== null ? `It compacts by itself at ${info.autoCompact}% of the window (the mark on the bar).` : 'Compacting by itself is off (Settings → Agents → New threads).'}
+            {info.autoCompact !== null ? `It compacts by itself at ${info.autoCompact}% of the window (the mark on the bar).` : `Compacting by itself is off (${settingsWhere('New threads')}).`}
             {onCompact && (
               <>
                 {' '}

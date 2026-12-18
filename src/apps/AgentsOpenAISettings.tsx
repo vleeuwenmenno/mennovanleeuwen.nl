@@ -1,13 +1,13 @@
 import { useEffect, useState } from 'react'
 import { ask } from '../os/Dialogs'
 import { Select } from '../os/Select'
-import { SecretInput } from '../os/SecretInput'
 import { loadAccount } from '../os/account'
 import { forgetAgentModels } from '../data/agents'
-import { cancelChatGPTSignIn, deleteIcon, finishChatGPTSignIn, getOpenAIImages, iconSrc, listIcons, regenerateIcon, removeOpenAIKey, saveOpenAIImages, setOpenAIKey, signOutChatGPT, startChatGPTSignIn, type IconInfo, type OpenAIImagesView, type OpenAIProvider } from '../data/openaiImages'
+import { deleteIcon, getOpenAIImages, iconSrc, listIcons, regenerateIcon, saveOpenAIImages, type IconInfo, type OpenAIImagesView, type OpenAIProvider } from '../data/openaiImages'
+import { showAgentsSection } from './AgentsSettings'
 
-// Settings → Agents → Images, the OpenAI part: where the GPT images tool gets its pictures (an
-// OpenAI API key, or Sign in with ChatGPT after a plain warning), the model, today's count, and
+// Settings → Agents → Images, the OpenAI part: where the GPT images tool gets its pictures (the
+// OpenAI API key or Sign in with ChatGPT, both set up in Providers), the model, today's count, and
 // the icon library the agent draws diagram icons into (server/agentOpenAI.ts).
 
 const PROVIDERS: { value: OpenAIProvider; label: string }[] = [
@@ -16,14 +16,8 @@ const PROVIDERS: { value: OpenAIProvider; label: string }[] = [
   { value: 'chatgpt', label: 'Sign in with ChatGPT' },
 ]
 
-const RISK =
-  'This uses an unofficial sign-in: the one the Codex command-line tool uses. OpenAI does not permit it for hosted apps like this one, and OpenAI could restrict or ban your ChatGPT account for it. Pictures count against your ChatGPT plan’s image limits. An OpenAI API key is the safe option.'
-
 export function AgentsOpenAISettings() {
   const [view, setView] = useState<OpenAIImagesView | null>(null)
-  const [key, setKey] = useState('')
-  const [signIn, setSignIn] = useState<{ url: string } | null>(null)
-  const [pasted, setPasted] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
@@ -47,24 +41,6 @@ export function AgentsOpenAISettings() {
   }
   if (!view) return <section className="set-section image-group">{error ? <p className="t-red copyable" role="alert">{error}</p> : <p className="muted">Loading…</p>}</section>
 
-  const beginSignIn = async () => {
-    const ok = await ask({ title: 'Sign in with ChatGPT?', body: <p>{RISK}</p>, confirm: 'I understand, sign in', cancel: 'Cancel', danger: true })
-    if (!ok) return
-    await run(async () => {
-      const started = await startChatGPTSignIn()
-      setSignIn({ url: started.url })
-      setPasted('')
-      window.open(started.url, '_blank', 'noopener')
-    })
-  }
-  const finish = () =>
-    run(async () => {
-      setView(await finishChatGPTSignIn(pasted))
-      setSignIn(null)
-      setPasted('')
-      setNotice('Signed in')
-    })
-
   return (
     <div className="set-form ws-form image-settings-form">
       <section className="set-section image-group" aria-labelledby="openai-images">
@@ -87,80 +63,13 @@ export function AgentsOpenAISettings() {
           </li>
         </ul>
 
-        <h4 className="set-subhead">OpenAI API key</h4>
         <p className="muted set-help">
-          {view.apiKey === 'server' ? 'Using OPENAI_API_KEY from the server. ' : view.apiKey ? 'A key is saved. ' : ''}
-          Pictures are billed to that OpenAI account. The key is checked with OpenAI, stored encrypted, and never shown again or sent to the agent.
-        </p>
-        <label>
-          <span>API key</span>
-          <SecretInput value={key} onChange={(e) => setKey(e.target.value)} placeholder={view.apiKey === 'settings' ? 'Saved; paste a new one to replace it' : 'sk-…'} disabled={busy} />
-        </label>
-        <div className="set-actions">
-          <button type="button" className="btn btn-small btn-primary" disabled={busy || !key.trim()} onClick={() => void run(async () => (setView(await setOpenAIKey(key.trim())), setKey(''), setNotice('Key saved')))}>
-            Save key
+          The OpenAI API key and Sign in with ChatGPT are in{' '}
+          <button type="button" className="btn btn-small agt-inline-link" onClick={() => showAgentsSection('providers')}>
+            Providers
           </button>
-          {view.apiKey === 'settings' && (
-            <button type="button" className="btn btn-small" disabled={busy} onClick={() => void run(async () => (setView(await removeOpenAIKey()), setNotice('Key removed')))}>
-              Remove key
-            </button>
-          )}
-        </div>
-
-        <h4 className="set-subhead">Sign in with ChatGPT</h4>
-        <p className="openai-risk" role="note">
-          <strong>Unofficial.</strong> Uses your ChatGPT plan instead of a key, through the Codex sign-in. OpenAI does not permit it for hosted apps and could restrict or ban the account. An API key is the safe option.
+          .
         </p>
-        {view.chatgpt ? (
-          <ul className="set-list">
-            <li className="set-row">
-              <span className="set-row-text">
-                <strong>Signed in{view.chatgpt.email ? ` as ${view.chatgpt.email}` : ''}</strong>
-                <span className="muted">{view.chatgpt.plan ? `ChatGPT ${view.chatgpt.plan} plan. ` : ''}The tokens stay on the server and are refreshed there</span>
-              </span>
-              <button type="button" className="btn btn-small" disabled={busy} onClick={() => void run(async () => (setView(await signOutChatGPT()), setNotice('Signed out')))}>
-                Sign out
-              </button>
-            </li>
-          </ul>
-        ) : signIn || view.signingIn ? (
-          <div className="openai-signin">
-            <ol className="openai-steps">
-              <li>
-                Sign in to ChatGPT in the tab that opened.{' '}
-                {signIn && (
-                  <a href={signIn.url} target="_blank" rel="noopener noreferrer">
-                    Open it again
-                  </a>
-                )}
-              </li>
-              <li>
-                It ends on a page that does not load, at <code>localhost:1455</code>. That is expected: copy the whole address from the address bar.
-              </li>
-              <li>Paste it here, within 15 minutes.</li>
-            </ol>
-            <input className="openai-paste" value={pasted} onChange={(e) => setPasted(e.target.value)} placeholder="http://localhost:1455/auth/callback?code=…" spellCheck={false} autoComplete="off" aria-label="The address the sign-in ended on" disabled={busy} onKeyDown={(e) => e.key === 'Enter' && pasted.trim() && void finish()} />
-            <div className="set-actions">
-              <button type="button" className="btn btn-small btn-primary" disabled={busy || !pasted.trim()} onClick={() => void finish()}>
-                {busy ? 'Signing in…' : 'Finish signing in'}
-              </button>
-              <button type="button" className="btn btn-small" disabled={busy} onClick={() => void run(async () => (setView(await cancelChatGPTSignIn()), setSignIn(null), setPasted('')))}>
-                Cancel
-              </button>
-              {!signIn && (
-                <button type="button" className="btn btn-small" disabled={busy} onClick={() => void beginSignIn()}>
-                  Start again…
-                </button>
-              )}
-            </div>
-          </div>
-        ) : (
-          <div className="set-actions">
-            <button type="button" className="btn btn-small" disabled={busy} onClick={() => void beginSignIn()}>
-              Sign in with ChatGPT…
-            </button>
-          </div>
-        )}
         {notice && <p className="muted image-notice" role="status">{notice}</p>}
         {error && <p className="t-red copyable" role="alert">{error}</p>}
       </section>

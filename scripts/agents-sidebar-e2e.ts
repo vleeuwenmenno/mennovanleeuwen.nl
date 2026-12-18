@@ -1,7 +1,11 @@
 // The Agents sidebar in each of its four styles (classic, compact, detailed, focus), on a desktop
 // and on a phone, with 46 threads in three projects (and 3 archived): switching from the sidebar's right-click menu,
-// search, selection, a row's menu, the archived view, the rail, running / unread / stopped marks,
-// the Focus chips, the phone's list and conversation taking turns, and the keyboard. Muted,
+// search, selection, a row's menu, the archived threads (Settings → Agents → Archived), the rail,
+// running / unread / stopped marks, the Focus chips, the phone's list and conversation taking turns,
+// and the keyboard. Then the Agents page (/agents): its nav (Search chats, New chat, Tasks), Settings
+// in the account menu, the settings groups, older addresses (/agents/memory, /agents/settings/general)
+// landing in their new sections, the sidebar styles drawn on the page, and nothing there leaving
+// /agents for MvL OS. Muted,
 // isolated profile and scratch account. SHOTS=<dir> keeps a screenshot of every view there (never
 // in the repo); DUMP=<file> writes the classic sidebar's HTML, to compare two checkouts.
 // pnpm check:agents-sidebar (PORT overrides the isolated dev server port, WT the checkout).
@@ -155,6 +159,23 @@ async function open(kind: 'phone' | 'desktop'): Promise<Opened> {
   await page.eval(`document.querySelectorAll('.toast, .notification, [class*="notif"]').forEach((e) => e.remove())`)
   return page
 }
+/** The Agents page at `path`, with window.open recorded instead of opening anything. */
+async function openPage(kind: 'phone' | 'desktop', path: string): Promise<Opened> {
+  const [w, h] = kind === 'phone' ? [390, 844] : [1400, 900]
+  const b = await launch(w, h)
+  browsers.push(b)
+  const page = await newPage(b, w, h, `${inject};(() => { window.__opened = []; window.open = (u) => (window.__opened.push(String(u)), null) })()`)
+  if (kind === 'phone') {
+    await page.send('Emulation.setDeviceMetricsOverride', { width: w, height: h, deviceScaleFactor: 2, mobile: true })
+    await page.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 })
+    await page.send('Emulation.setUserAgentOverride', { userAgent: IPHONE })
+  }
+  for (const [name, value] of [['mvlos_sid', sid], ['mvlos_login', login], ['mvlos_uid', '1']]) await page.send('Network.setCookie', { name, value, url: origin })
+  await page.send('Page.navigate', { url: `${origin}${path}` })
+  await page.waitFor(`!!document.querySelector('.agp')`, 90_000)
+  await sleep(1500)
+  return page
+}
 const shot = async (p: Opened, name: string, whole = false) => {
   if (!SHOTS) return
   // The sidebar (and the pane beside it, when there is one), at twice the size.
@@ -219,18 +240,26 @@ async function pick(p: Opened, label: string) {
   check(`the menu closes after picking ${label}`, open === 0, open)
 }
 
-/** The same choice from Settings → General → Sidebar, in the app's own settings pane (what a phone has: no right-click). */
+/** The same choice from Settings → Chats → Sidebar, in the app's own settings pane (what a phone has: no right-click). */
 async function pickInSettings(p: Opened, label: string, phone: boolean) {
   if (await p.eval(`!!document.querySelector('.agt-fx-foot')`)) await tapSel(p, '.agt-fx-foot button[title="Agents settings"]', phone)
   else await tapSel(p, '.agt-side-foot button', phone, 'Settings')
   await p.waitFor(`!!document.querySelector('.agt-set')`, 10_000)
-  if (!(await p.eval(`!!document.querySelector('.agt-set-styles')`))) await tapSel(p, '.agt-ov-card, .agt-set-nav button', phone, 'General')
+  if (!(await p.eval(`!!document.querySelector('.agt-set-styles')`))) await tapSel(p, '.agt-ov-card, .agt-set-nav button, .agt-set-list button', phone, 'Sidebar')
   await p.waitFor(`!!document.querySelector('.agt-set-styles')`, 10_000)
   await tapSel(p, '.agt-set-styles .set-choice', phone, label)
   await sleep(300)
   check(`settings: ${label} is the checked choice`, await p.eval(`document.querySelector('.agt-set-styles .set-choice.is-on')?.textContent.includes(${JSON.stringify(label)}) ?? false`))
   await tapSel(p, '.agt-toolbar .agt-back', phone)
   await sleep(300)
+}
+
+/** The window's Archived button (in the foot, or Focus's icon): it opens Settings → Archived. */
+async function openArchived(p: Opened, style: string, phone: boolean) {
+  if (style === 'focus') await tapSel(p, '.agt-fx-foot button[aria-label="Archived threads"]', phone)
+  else await tapSel(p, '.agt-side-foot button', phone, 'Archived')
+  await p.waitFor(`!!document.querySelector('.agt-arch-row') || !!document.querySelector('.agt-set-title')`, 10_000)
+  await sleep(500)
 }
 
 const STYLES = ['classic', 'compact', 'detailed', 'focus'] as const
@@ -355,13 +384,14 @@ try {
         await sleep(200)
       }
 
-      // Archived view and back.
-      if (style === 'focus') await tapSel(p, '.agt-fx-foot button[title="Archived threads"]', phone)
-      else await tapSel(p, '.agt-side-foot button', phone, 'Archived')
-      const archived = await count(p, '.agt-list .agt-row')
-      check(`${tag}: the archived view lists the 3 archived threads`, archived === 3 && !!(await rect(p, '.agt-side-title')), archived)
+      // Archived: a section of the settings now, and back.
+      await openArchived(p, style, phone)
+      const archived = await count(p, '.agt-arch-row')
+      check(`${tag}: Archived opens Settings → Archived with the 3 archived threads`, archived === 3 && (await p.eval(`document.querySelector('.agt-set-title')?.textContent === 'Archived'`)), archived)
       await shot(p, `${kind}-${style}-archived`)
-      await tapSel(p, '.agt-side-title .agt-icon', phone)
+      await tapSel(p, '.agt-toolbar .agt-back', phone)
+      await sleep(300)
+      if (phone) await p.eval(`document.querySelector('.agt.is-chat') && document.querySelector('.agt-back')?.click()`)
       check(`${tag}: back from archived`, (await count(p, '.agt-list .agt-row')) >= LIVE)
 
       // The rail (desktop only: a narrow window has nothing to fold).
@@ -425,18 +455,18 @@ try {
         await tapSel(p, '.agt-bulk-actions button', false, 'Archive')
         await sleep(1200)
         check(`${tag}: Archive takes the selected threads out of the list`, (await count(p, '.agt-list .agt-row')) === want - 2 && !(await count(p, '.agt-bulk')), await count(p, '.agt-list .agt-row'))
-        if (style === 'focus') await tapSel(p, '.agt-fx-foot button[title="Archived threads"]', false)
-        else await tapSel(p, '.agt-side-foot button', false, 'Archived')
+        await openArchived(p, style, false)
         await sleep(900)
-        check(`${tag}: the archived view holds them`, (await count(p, '.agt-list .agt-row')) === 5, await count(p, '.agt-list .agt-row'))
+        check(`${tag}: Settings → Archived holds them`, (await count(p, '.agt-arch-row')) === 5, await count(p, '.agt-arch-row'))
         // Only those two go back: the 3 that were archived already stay archived.
-        await clickRow(p, 'Regex for Dutch postcodes', { ctrlKey: true })
-        await clickRow(p, 'Spanish subjunctive', { ctrlKey: true })
-        await tapSel(p, '.agt-bulk-actions button', false, 'Unarchive')
-        await sleep(1200)
-        await tapSel(p, '.agt-side-title .agt-icon', false)
+        for (const title of ['Regex for Dutch postcodes', 'Spanish subjunctive']) {
+          await p.eval(`[...document.querySelectorAll('.agt-arch-row')].find((r) => r.textContent.includes(${JSON.stringify(title)}))?.querySelector('.agt-arch-actions button')?.click()`)
+          await sleep(900)
+        }
+        check(`${tag}: Restore takes them out of Archived`, (await count(p, '.agt-arch-row')) === 3, await count(p, '.agt-arch-row'))
+        await tapSel(p, '.agt-toolbar .agt-back', false)
         await sleep(900)
-        check(`${tag}: Unarchive brings them back to the threads`, (await count(p, '.agt-list .agt-row')) === want && (await count(p, '.agt-bulk')) === 0, await count(p, '.agt-list .agt-row'))
+        check(`${tag}: Restore brings them back to the threads`, (await count(p, '.agt-list .agt-row')) === want && (await count(p, '.agt-bulk')) === 0, await count(p, '.agt-list .agt-row'))
         // Delete asks about the whole selection first, and Cancel leaves it alone.
         await clickRow(p, 'Regex for Dutch postcodes', { ctrlKey: true })
         await clickRow(p, 'Spanish subjunctive', { ctrlKey: true })
@@ -504,6 +534,79 @@ try {
     if (phone) await pickInSettings(p, 'Classic', true)
     else await pick(p, 'Classic')
     check(`${kind}: back to Classic`, !!(await rect(p, '.agt-side.is-side-classic')))
+  }
+  // ----- The Agents page (/agents) ---------------------------------------------------------------
+  for (const kind of ['desktop', 'phone'] as const) {
+    const phone = kind === 'phone'
+    const p = await openPage(kind, '/agents')
+    const tag = `page ${kind}`
+    // Nothing on the page may send the visitor to MvL OS: a new tab (window.open) or a navigation.
+    const away = async () => p.eval<{ opened: string[]; path: string }>(`({ opened: window.__opened ?? [], path: location.pathname })`)
+    const drawer = async () => {
+      if (phone && !(await p.eval(`!!document.querySelector('.agp-side')`))) await tapSel(p, '.agp-lead', true)
+      await p.waitFor(`!!document.querySelector('.agp-side')`, 5000)
+    }
+    await drawer()
+    const nav = await p.eval<string[]>(`[...document.querySelectorAll('.agp-nav > button')].map((b) => b.textContent.trim().replace(/\d+$/, ''))`)
+    check(`${tag}: the nav is Search chats, New chat, Tasks (no Images, Memory, Archived or Settings)`, JSON.stringify(nav) === JSON.stringify(['Search chats', 'New chat', 'Tasks']), nav)
+    check(`${tag}: Projects and Recents are still listed`, (await count(p, '.agp-side .agt-project')) === 3 && (await p.eval(`[...document.querySelectorAll('.agp-side .agt-group')].some((g) => g.textContent.includes('Recents'))`)))
+    await shot(p, `${kind}-page-sidebar`, true)
+    // Settings from the account menu at the bottom.
+    await tapSel(p, '.agp-account-chip', phone)
+    const items = await p.eval<string[]>(`[...document.querySelectorAll('.ctx-menu .ctx-item')].map((e) => e.textContent)`)
+    check(`${tag}: the account menu starts with Settings`, items[0]?.startsWith('Settings') ?? false, items)
+    await tapSel(p, '.ctx-menu .ctx-item', phone, 'Settings')
+    await p.waitFor(`!!document.querySelector('.agt-set')`, 10_000)
+    check(`${tag}: Settings opens in the page, at /agents/settings`, (await away()).path === '/agents/settings', await away())
+    const groups = await p.eval<string[]>(`[...document.querySelectorAll(${JSON.stringify(phone ? '.agt-set-tabs button' : '.agt-set-nav .agt-set-group-label')})].map((e) => e.textContent)`)
+    const want = phone ? ['Overview', 'Models', 'Chats', 'Tools', 'Automation', 'Safety & sharing'] : ['Models', 'Chats', 'Tools', 'Automation', 'Safety & sharing']
+    check(`${tag}: the settings groups`, JSON.stringify(groups) === JSON.stringify(want), groups)
+    await shot(p, `${kind}-page-settings`, true)
+    // Every section opens in the page, and none leaves it.
+    const sections = await p.eval<string[]>(`[...document.querySelectorAll('.agt-set-nav button')].map((b) => b.textContent.trim())`)
+    for (const name of sections) {
+      if (phone) {
+        const group = await p.eval<string>(`(() => { const b = [...document.querySelectorAll('.agt-set-nav .agt-set-group')].find((g) => [...g.querySelectorAll('button')].some((x) => x.textContent.trim() === ${JSON.stringify(name)})); return b?.getAttribute('aria-label') ?? '' })()`)
+        await tapSel(p, '.agt-set-tabs button', true, group === 'Overview' ? 'Overview' : group)
+        if (name !== 'Overview') await tapSel(p, '.agt-set-list button', true, name)
+      } else await tapSel(p, '.agt-set-nav button', false, name)
+      await sleep(250)
+      const title = await p.eval<string>(`document.querySelector('.agt-set-title')?.textContent ?? ''`)
+      if (title !== name) check(`${tag}: ${name} opens`, false, title)
+    }
+    check(`${tag}: every settings section opens inside the page`, (await away()).opened.length === 0 && (await away()).path.startsWith('/agents'), await away())
+    // Memory and Archived work as sections, and the providers are cards with Test.
+    await p.send('Page.navigate', { url: `${origin}/agents/memory` })
+    await p.waitFor(`!!document.querySelector('.agt-mem-bar')`, 30_000)
+    await sleep(500)
+    check(`${tag}: /agents/memory lands on Settings → Memory`, (await away()).path === '/agents/settings/memory', await away())
+    await p.send('Page.navigate', { url: `${origin}/agents/settings/general` })
+    await p.waitFor(`!!document.querySelector('.agt-provs')`, 30_000)
+    await sleep(500)
+    check(`${tag}: /agents/settings/general lands on Providers`, (await away()).path === '/agents/settings/providers', await away())
+    check(`${tag}: Ollama Cloud is a card with Test, Edit and its badge`, await p.eval(`(() => { const c = [...document.querySelectorAll('.agt-prov')].find((e) => e.textContent.includes('Ollama Cloud')); return !!c && ['Test', 'Edit'].every((w) => [...c.querySelectorAll('button')].some((b) => b.textContent === w)) && !!c.querySelector('.agt-prov-badge') })()`))
+    await p.send('Page.navigate', { url: `${origin}/agents/settings/archived` })
+    await p.waitFor(`!!document.querySelector('.agt-arch-row')`, 30_000)
+    check(`${tag}: Archived lists the archived threads with Restore and Delete`, (await count(p, '.agt-arch-row')) === 3 && (await count(p, '.agt-arch-actions button')) === 6)
+    // The sidebar styles: drawn on the page, under the page's own nav.
+    for (const [style, label] of [['compact', 'Compact'], ['focus', 'Focus'], ['classic', 'Classic']] as const) {
+      await p.send('Page.navigate', { url: `${origin}/agents/settings/sidebar` })
+      await p.waitFor(`!!document.querySelector('.agt-set-styles')`, 30_000)
+      await tapSel(p, '.agt-set-styles .set-choice', phone, label)
+      await sleep(400)
+      await drawer()
+      const ok = await p.eval<boolean>(`(() => {
+        const side = document.querySelector('.agp-side')
+        const nav = [...side.querySelectorAll('.agp-nav > button')].map((b) => b.textContent.trim().replace(/\d+$/, '')).join('|')
+        return side.classList.contains('is-side-${style}') && nav === 'Search chats|New chat|Tasks' && !side.querySelector('.agt-side-foot, .agt-cx-new, .agt-studio-link')
+      })()`)
+      check(`${tag}: the ${style} style is drawn on the page under the same nav, without its own head or foot`, ok)
+      if (style === 'focus') check(`${tag}: Focus keeps its chips on the page`, !!(await rect(p, '.agp-side .agt-fx-chips')))
+      if (style === 'compact') check(`${tag}: Compact's dense rows are on the page`, (await count(p, '.agp-side .agt-cx-day')) > 0)
+      await shot(p, `${kind}-page-${style}`, true)
+    }
+    check(`${tag}: nothing left /agents for MvL OS`, (await away()).opened.length === 0, await away())
+    check(`${tag}: no errors in the page`, p.errors.length === 0, p.errors)
   }
 } catch (e) {
   console.log('FAIL', (e as Error).message)

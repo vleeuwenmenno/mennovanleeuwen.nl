@@ -96,6 +96,17 @@ export async function setOllamaKey(user: User, body: { key?: string }) {
     .run(user.id, NAME, encrypt(key), Date.now())
 }
 
+/** Settings → Agents → Providers' Test: whether the key in use (saved, or the server's) still works with Ollama. */
+export async function testOllamaKey(user: User): Promise<{ ok: boolean; error?: string }> {
+  const key = storedKey(user)
+  if (!key) return { ok: false, error: 'No Ollama API key is set' }
+  const res = await fetch(`${OLLAMA}/api/me`, { method: 'POST', headers: { Authorization: `Bearer ${key}` }, signal: AbortSignal.timeout(10_000) }).catch(() => null)
+  if (!res) return { ok: false, error: 'Ollama did not answer' }
+  await res.body?.cancel()
+  if (res.status === 401 || res.status === 403) return { ok: false, error: 'Ollama refused the key' }
+  return res.ok ? { ok: true } : { ok: false, error: `Ollama answered ${res.status}` }
+}
+
 export function removeOllamaKey(user: User) {
   database().prepare('DELETE FROM integrations WHERE user_id = ? AND name = ?').run(user.id, NAME)
 }

@@ -2735,10 +2735,12 @@ website: no boot log, desktop, top bar or dock ([`src/os/agentsPageMode.ts`](src
 [`src/apps/agentsPage/`](src/apps/agentsPage)). Every place on it has an address, so it can be
 bookmarked, opened in another tab or come back to after signing in:
 - **`/agents/<thread id>`** a thread, **`/agents/settings`** and **`/agents/settings/<section>`**
-  (`models`, `permissions`, …) the settings, **`/agents/tasks`** the background tasks, and
-  **`/agents/memory`** (**`/agents/memory/<project>`** a project's) what the agent remembers. Thread
-  ids are UUIDs, so they never clash with those words; an address the page doesn't know opens a new
-  chat (an unknown section, the settings' overview).
+  (`providers`, `models`, `memory`, `archived`, `permissions`, …) the settings, and
+  **`/agents/tasks`** the background tasks. Older addresses still land in the right place:
+  **`/agents/memory`** (**`/agents/memory/<project>`** at that project) opens Settings → Memory, and
+  `/agents/settings/general` opens Providers; the address then becomes the new one. Thread ids are
+  UUIDs, so they never clash with those words; an address the page doesn't know opens a new chat (an
+  unknown section, the settings' overview).
 - The address follows what is on screen, and Back and Forward step between threads and panels. A new
   thread getting its id from its first message, another settings section or another project's memory
   replace the address instead of adding a step.
@@ -2749,28 +2751,35 @@ It is the same app as the window, not a copy:
 [`page.css`](src/apps/agentsPage/page.css) from the theme's colours only). Everything the window
 does works there: threads, projects, the queue, approvals and permission modes, todos, subagents,
 tasks, memory, settings, sharing, the model and effort pickers, attachments and mail chips.
-- The sidebar has the app's name, New chat, Search chats, Tasks, Images, Memory, Archived and
-  Settings, then Projects and Recents (pinned first), with the account at the bottom (light or dark
-  theme, MvL OS, sign out). On a desktop it hides (the top bar's buttons bring it back); on a phone
-  it is a drawer behind the ☰ button, and the phone's Back gesture closes the drawer rather than
-  leaving the page under it. Archived and Search change the sidebar's list, not the page, so they
-  have no address of their own. It is built from the same parts as the window's sidebar
-  styles, so renaming, menus, selecting many threads and dragging into projects work the same.
+- The sidebar has the app's name, Search chats, New chat and Tasks, then Projects and Recents
+  (pinned first), with the account at the bottom: its menu has **Settings** (where Memory and the
+  archived threads are too), light or dark theme, *Open MvL OS ↗* and sign out. On a desktop it
+  hides (the top bar's buttons bring it back); on a phone it is a drawer behind the ☰ button, and the
+  phone's Back gesture closes the drawer rather than leaving the page under it. Search changes the
+  sidebar's list, not the page, so it has no address of its own. The list follows Settings → Agents
+  → Sidebar like the window: *Classic* is the page's own Recents list, and Compact, Detailed and
+  Focus draw their list (Focus's chips and Running now, Compact's dense rows) under the page's nav,
+  without their own search, New thread button or foot, which the page has already. It is built from
+  the same parts as the window's sidebar styles, so renaming, menus, selecting many threads and
+  dragging into projects work the same.
 - The conversation is a centred column: answers as full-width prose, your messages as bubbles on
   the right. An empty thread is a greeting with the message box under it and a few ideas to start
   from; once it has messages, the box sits at the bottom. The thin top bar has the title, the
   thread's chips (folder, images, mail reads, permission), the context ring, Share and the menu.
-- Settings, Tasks and Memory are the window's own panes in the page's look: a centred column with
+- Settings and Tasks are the window's own panes in the page's look: a centred column with
   the same type and room, rounded cards, lists, fields and switches (`.agp-panel` in `page.css`; the
   window keeps its dense look).
 - Signed out, the page is a sign-in screen (GitHub, or Google where the server offers it), and
   signing in comes back to the same address. What an account may use is decided by the server, as in
   the window. Notifications, dialogs, menus and the Seafile file picker are the OS's own, drawn on
   the page; the browser's zoom applies instead of Settings → UI scale.
-- What lives in another app opens MvL OS at that app in a new tab: the Image Studio (Images), the
-  Video Studio, Xed, Settings → Integrations and the like; a picture's Preview opens the picture
-  itself. Settings → Agents and a thread asked for by a notification or a subagent's link stay on
-  the page.
+- The page keeps you on the page. One helper decides where things go
+  ([`src/apps/agentsTarget.ts`](src/apps/agentsTarget.ts)): Settings → Agents, the model keys
+  (Settings → Integrations in MvL OS, Providers here), Notifications, and a thread asked for by a
+  notification or a subagent's link open in the page, and every `wm.open` from the page goes through
+  it. Only what lives in another app (the Image Studio, Video Studio, Xed, Mail) opens MvL OS at that
+  app in a new tab, on buttons that say so (*… in MvL OS ↗*); a picture's Preview opens the picture
+  itself. Help texts name the page's place (*Agents settings → Images*) instead of the Settings app.
 - In the window, the conversation's ⋯ menu (an expand button in its top bar while the thread is
   still new) and the sidebar's right-click menu have **Open in full page**, which opens the thread on
   screen at `/agents/<thread>` (or `/agents`) in a new tab.
@@ -3047,7 +3056,7 @@ the [Video Studio](#video-studio); every render asks first, Plan mode refuses it
 says why (Mail before an account is linked, Calendar before one is connected, Work folder before one
 is chosen, Terminal outside the `agents` command); it can be switched off but not on. Memory is yours (every thread) or a project's (that
 project's threads), filed by the agent under category paths such as People/Family or Work/Tools;
-the Memory view shows it as a tree to search, add to, edit, move and forget. Projects group threads
+Settings → Agents → Memory shows it as a tree to search, add to, edit, move and forget. Projects group threads
 in the sidebar: drag them into order, drag threads into or out of them, fold them; threads in and
 out of projects can be pinned. The agent can manage projects too (list, create, rename, move the
 thread), asking first. When it needs a decision or details it asks with `ask_user`: a small form in
@@ -3055,12 +3064,12 @@ the conversation (choice, multiple choice, yes or no, text, number, rating, date
 several questions at once), and its turn waits for the answers. Each question type is one renderer
 in `FIELDS` ([`src/apps/Agents.tsx`](src/apps/Agents.tsx)) and an unknown type falls back to a text
 field, so new types can be added one at a time. Threads get a title from a small model, can be renamed (with a
-suggestion), archived and deleted. Ctrl+F focuses the thread search, or the memory search when that view is open. The sidebar folds to a rail: New thread, Search (which unfolds the sidebar with the cursor in the search), the threads as chips with their first letter, a tooltip and a mark for running, new and stopped (running and pinned first; or grouped per project), then Archived, Memory, Image Studio (which opens its own app) and Settings. It is resized by dragging its right edge (or the arrow keys on the focused handle; double-click or Enter resets it; 180 px up to half the window; remembered per browser, no handle in the one-pane layout). While a turn runs or waits for an answer, unavailable composer controls and session chips are muted and skipped by keyboard focus; Stop remains active.
+suggestion), archived and deleted. Ctrl+F focuses the thread search, or the memory search when Settings → Memory is open. The sidebar folds to a rail: New thread, Search (which unfolds the sidebar with the cursor in the search), the threads as chips with their first letter, a tooltip and a mark for running, new and stopped (running and pinned first; or grouped per project), then Archived and Memory (which open their Settings sections), Image Studio (which opens its own app) and Settings. It is resized by dragging its right edge (or the arrow keys on the focused handle; double-click or Enter resets it; 180 px up to half the window; remembered per browser, no handle in the one-pane layout). While a turn runs or waits for an answer, unavailable composer controls and session chips are muted and skipped by keyboard focus; Stop remains active.
 
-**Sidebar style.** The thread list comes in four looks, picked in Settings → Agents → General →
-Sidebar or from *Sidebar style* in the sidebar's right-click menu (a synced setting, `sidebarStyle`,
-so it follows the account; anything unknown is Classic). All four have the same features (search,
-projects, drag and drop, menus, archived view, rail, the one-pane phone layout, Up and Down to walk
+**Sidebar style.** The thread list comes in four looks, picked in Settings → Agents → Sidebar or
+from *Sidebar style* in the sidebar's right-click menu (a synced setting, `sidebarStyle`, so it
+follows the account and applies to the Agents page too; anything unknown is Classic). All four have
+the same features (search, projects, drag and drop, menus, rail, the one-pane phone layout, Up and Down to walk
 the list from the search). *Classic* is the original list. *Compact* is one dense line per thread
 with thin sticky group headers (a count each), a faint short time, and a New button beside the
 search. *Detailed* has two lines per thread: the title, wrapping to two lines, then its project or
@@ -3082,7 +3091,7 @@ the selection on a desktop and on an emulated phone.
 Shift+Up/Down walks it, and dragging over the list draws a rubber band that ticks what it touches
 (hold Ctrl/Cmd or Shift to add to what is selected). Ctrl+A selects every thread the list shows and
 Esc clears the selection; the tick boxes appear once one is selected. Below the list a bar counts
-them and offers Archive (or Unarchive in the archived view), Move to a project and Delete, which asks
+them and offers Archive, Move to a project and Delete, which asks
 first; Move offers the projects and No project. Each thread goes through the same call a single one
 does, a few at a time, and a failure is named in a notification rather than dropped
 ([`src/apps/agentsSidebar/bulk.ts`](src/apps/agentsSidebar/bulk.ts); the server has no bulk endpoint).
@@ -3137,9 +3146,16 @@ keys stay the admin's). The **Tasks** button at the bottom of the sidebar opens 
 ([`src/apps/AgentsTasks.tsx`](src/apps/AgentsTasks.tsx)), with a badge while runs go (a number) or
 wait for you (!). The terminal's `agents` command has the same as `/tasks`.
 
-- **The list**: needing you, running, on new mail, scheduled, one-off, paused and completed (or
-  expired) tasks, each with its schedule (or trigger and the mail waiting for it), next run and last
-  run, and Run now, Pause and Resume.
+- **The list**: *Active* (the default), *Past* or *All*. Active is what still goes: needing you,
+  running, on new mail, scheduled, one-off and paused tasks; Past is what is over (completed or
+  expired, nothing running: `taskIsPast` in
+  [`src/data/agentTaskPolicy.ts`](src/data/agentTaskPolicy.ts)). Each task has a state badge
+  (*Waiting for you*, *Running*, *Scheduled · next run*, *Watching mail*, *Paused*, *Done*, *Failed*,
+  *Cancelled*, *Expired*, from `taskState`), its schedule (or trigger and the mail waiting for it)
+  and last run, and Run now, Pause, Resume and a delete button that is always there (no hover
+  needed). Deleting asks first; a task that is running is stopped first (a running run aborted, a
+  queued or waiting run's questions settled as cancelled). **Clear past tasks** deletes every past
+  task with its runs after asking (`POST /api/agents/tasks/clear-past`, only the account's own).
 - **A task**: what it does, when it tells you, its policy in plain words with warnings, its
   **state note** (what the agent noted for its next run; data, not instructions; editable), and
   its runs. Run now, **Dry run** (one run where every change asks), Pause, Edit, Delete.
@@ -3388,8 +3404,10 @@ and Enter pick from the list, Esc closes it. The picker opens on ★ Favourites 
 (else All models). The closed pill shows the full name and tag when the composer's bottom row has
 room, and steps down as it narrows: name without tag, "DS V4.1 Flash", the maker's mark alone (the
 full name stays in its tooltip). On a phone the picker is a sheet from the bottom and
-the rail a row of chips that scrolls sideways. Settings → Agents → Models uses the same names, by
-maker; titles and the safety check always run on Ollama.
+the rail a row of chips that scrolls sideways. Settings → Agents → Models (Quick, Deep research,
+Thread titles, Safety check) and a task's model use the same picker (`ModelSelect`), with a search
+box (name, provider or model id), *Automatic* pinned on top, the current one marked, at most 400 px
+tall beside its row and a sheet on a phone; titles and the safety check always run on Ollama.
 
 Beside the pill, for models that can think, the **thinking effort**: *As the mode* (Quick low, Deep
 high, as before; Ollama's on/off thinkers stay on) or a level the model takes, kept per thread
@@ -3401,8 +3419,8 @@ nearest it has.
 **Custom OpenAI-compatible APIs** ([`server/agentCustomOpenAI.ts`](server/agentCustomOpenAI.ts),
 [`src/apps/AgentsCustomOpenAISettings.tsx`](src/apps/AgentsCustomOpenAISettings.tsx)). Add up to 8
 custom OpenAI-compatible servers (such as Strata API over NetBird, vLLM, llama.cpp, LM Studio,
-LiteLLM or OpenRouter) in **Settings → Integrations → OpenAI-compatible APIs** or **Settings → Apps
-→ Agents → General**. Each endpoint stores its name, base URL (auto-detecting `/v1` when omitted),
+LiteLLM or OpenRouter) in **Settings → Agents → Providers** or **Settings → Integrations →
+OpenAI-compatible APIs**. Each endpoint stores its name, base URL (auto-detecting `/v1` when omitted),
 optional API key (stored encrypted, never returned to the browser) and optional manual model IDs for
 servers without `/models`. Every outbound request goes through `guardedFetch`, so admins can connect
 to LAN, loopback or NetBird addresses while non-admin accounts are limited to public addresses.
@@ -3495,7 +3513,7 @@ pnpm check:agents-mcp     # OAuth (discovery, path insertion, PKCE, CIMD vs DCR,
 ```
 
 **ChatGPT and OpenAI models** ([`server/agentChatGPT.ts`](server/agentChatGPT.ts)). With *Sign in
-with ChatGPT* (Settings → Agents → Images, below) the picker also lists the ChatGPT plan's models,
+with ChatGPT* (Settings → Agents → Providers) the picker also lists the ChatGPT plan's models,
 from the Codex backend's own list (`GET chatgpt.com/backend-api/codex/models?client_version=…`, the
 ones marked to list), with their display names, context windows and reasoning levels; an OpenAI API
 key adds the public API's chat models (`/v1/models`, filtered to GPT and o-series chat models). Their
@@ -3533,8 +3551,9 @@ pnpm check:agents-roles   # The nudge, the todo wrap-up and a restart mid-reply,
 **Pictures and icons from OpenAI.** Ollama Cloud makes no pictures, so the **GPT images** tool
 group (`gpt_image` and `list_icons`, [`server/agentOpenAI.ts`](server/agentOpenAI.ts)) gets them
 from OpenAI's gpt-image models. Set it up in Settings → Apps → Agents → Images, under
-**OpenAI pictures and icons**; the tools are only offered once it is set up. Pick where pictures
-come from, and the model (`gpt-image-2` by default):
+**OpenAI pictures and icons** (the key and the ChatGPT sign-in themselves are in Settings → Agents →
+Providers); the tools are only offered once it is set up. Pick where pictures come from, and the
+model (`gpt-image-2` by default):
 - **OpenAI API key**: checked with OpenAI (listing models, which costs nothing), stored encrypted
   like the Ollama key and never sent back. Admins fall back to `OPENAI_API_KEY` on the server.
   Pictures come from the Images API and are billed to that key.
@@ -4695,7 +4714,12 @@ thread's) and `DELETE /api/agents/shares/:token`.
 Settings → Agents (also the app's ⚙) picks the model for Quick, Deep and titles, whether titles
 keep up to date (and how often they are checked), what a new thread starts with, whether and when long threads compact by themselves, and shows the system prompt: `~/AGENTS.md`, your own from Seafile when Seafile is
 home, otherwise a read-only built-in one ([`src/data/agentsPrompt.ts`](src/data/agentsPrompt.ts)).
-It opens on an *Overview*: one card per section with a line on how it is set up (ComfyUI not connected, Ollama Cloud missing a key and failed checks are marked), and a card opens its section; the sections are grouped (Models & threads, Safety, Tools, Sharing) in a list on the left when there is room, and in one dropdown on a phone.
+It is one component everywhere (the Agents window, the Agents page and Settings → Apps → Agents), and opens on an *Overview*: one card per section with a line on how it is set up (ComfyUI not connected, Ollama Cloud missing a key and failed checks are marked), and a card opens its section. The sections are grouped: **Models** (Providers, Models), **Chats** (New threads, Sidebar, System prompt, Memory, Archived), **Tools** (Plugins, Images, Web search, Skills), **Automation** (Tasks) and **Safety & sharing** (Permissions, Shared links, Notifications). With room they are a list on the left; on a phone or in a narrow window the groups are tabs that scroll sideways, a group's sections a list under them, and a section opens over that list with a way back.
+- **Providers**: Ollama Cloud, the OpenAI API key, Sign in with ChatGPT and each custom API are cards of one shape (name, a *Connected* / *Not set* / *Error* badge, one line, and Test, Edit, Remove or Sign in / Sign out), set right there (`POST /api/integrations/ollama/test` and `POST /api/agents/openai/key/test` check the key in use). Agents with no provider yet shows these cards on its start screen. Settings → Integrations keeps its own Ollama form.
+- **Memory**: what the agent remembers, yours or a project's, as a tree to search, add to, edit, move and forget (a project's *Project memory* opens it at that project).
+- **Archived**: archived threads, each to open, restore or delete (after asking). Archiving stays in a thread's menu and the selection bar; the window's sidebar buttons for Archived and Memory open these sections.
+- **Notifications**: the Agents and Agent tasks rows of Settings → Notifications and push on this device, the same components, so the page can set them.
+- Older section ids still work (`general` opens Providers), for addresses, links and `showAgentsSection`.
 Spotlight takes questions too: *Ask Agents* is under the web search, and a `?` in front makes it
 the top hit. `OLLAMA_URL` points it at a stand-in for ollama.com when testing.
 

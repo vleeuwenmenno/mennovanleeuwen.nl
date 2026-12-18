@@ -75,17 +75,19 @@ type Props = {
   models: ModelInfo[]
   /** The thread's model ('' for a draft on the usual one) */
   value: string
-  /** For a draft: the "usual one" row, with what it is now */
-  usual?: { hint: string } | null
+  /** For a draft: the "usual one" row, with what it is now (`label`: its name, "The usual one" when not given; Settings says "Automatic") */
+  usual?: { hint: string; label?: string } | null
   onPick: (name: string | null) => void
   onClose: () => void
   /** Whether the list is still loading, or failed */
   status?: string | null
   /** The pill it opens from: on a desktop it sits above it, right edges lined up */
   anchor: HTMLElement | null
+  /** At most this tall on a desktop (480 when not given) */
+  maxHeight?: number
 }
 
-export function ModelPicker({ models, value, usual, onPick, onClose, status, anchor }: Props) {
+export function ModelPicker({ models, value, usual, onPick, onClose, status, anchor, maxHeight = 480 }: Props) {
   const mobile = useIsMobile()
   const favs = useFavouriteNames()
   const rows = useMemo(() => namedModels(models), [models])
@@ -112,12 +114,12 @@ export function ModelPicker({ models, value, usual, onPick, onClose, status, anc
       const left = Math.max(8, Math.min(r.right - width, vw - width - 8))
       const above = r.top > vh - r.bottom
       const room = (above ? r.top : vh - r.bottom) - 14
-      setPlace({ left, width, maxHeight: Math.max(220, Math.min(480, room)), ...(above ? { bottom: viewH() - r.top + 6 } : { top: r.bottom + 6 }) })
+      setPlace({ left, width, maxHeight: Math.max(220, Math.min(maxHeight, room)), ...(above ? { bottom: viewH() - r.top + 6 } : { top: r.bottom + 6 }) })
     }
     fit()
     window.addEventListener('resize', fit)
     return () => window.removeEventListener('resize', fit)
-  }, [anchor, mobile])
+  }, [anchor, mobile, maxHeight])
 
   // What shows: a search looks through every maker, best first; else the rail's choice.
   const shown: Row[] = useMemo(() => {
@@ -132,7 +134,8 @@ export function ModelPicker({ models, value, usual, onPick, onClose, status, anc
     if (rail === 'all') return rows
     return rows.filter((r) => r.n.maker === rail)
   }, [query, rail, rows, favRows])
-  const withUsual = !!usual && !query.trim() && (rail === 'all' || rail === 'favourites')
+  // The usual one (Automatic) stays on top while searching too.
+  const withUsual = !!usual && (!!query.trim() || rail === 'all' || rail === 'favourites')
   const count = shown.length + (withUsual ? 1 : 0)
 
   useEffect(() => setActive(0), [query, rail])
@@ -156,11 +159,11 @@ export function ModelPicker({ models, value, usual, onPick, onClose, status, anc
   // A press outside closes it.
   useEffect(() => {
     const away = (e: PointerEvent) => {
-      if (box.current && !box.current.contains(e.target as Node) && !(e.target as Element).closest?.('.agt-model-pill')) onClose()
+      if (box.current && !box.current.contains(e.target as Node) && !(e.target as Element).closest?.('.agt-model-pill') && !anchor?.contains(e.target as Node)) onClose()
     }
     document.addEventListener('pointerdown', away, true)
     return () => document.removeEventListener('pointerdown', away, true)
-  }, [onClose])
+  }, [onClose, anchor])
 
   const pickAt = (i: number) => {
     if (withUsual && i === 0) return onPick(null)
@@ -296,7 +299,7 @@ export function ModelPicker({ models, value, usual, onPick, onClose, status, anc
             {withUsual && (
               <div role="option" aria-selected={!value} data-active={active === 0} className={`amp-row ${active === 0 ? 'is-active' : ''} ${!value ? 'is-current' : ''}`} onPointerMove={() => setActive(0)} onClick={() => onPick(null)}>
                 <span className="amp-row-text">
-                  <span className="amp-row-name">The usual one</span>
+                  <span className="amp-row-name">{usual!.label ?? 'The usual one'}</span>
                   <span className="amp-row-sub">{usual!.hint}</span>
                 </span>
               </div>
@@ -317,11 +320,47 @@ export function ModelPicker({ models, value, usual, onPick, onClose, status, anc
           </div>
         </div>
         <div className="amp-foot">
-          <span className="amp-foot-model">{current ? <>{current.n.name}{current.n.variant && <span className="amp-variant">{current.n.variant}</span>}</> : value || 'The usual one'}</span>
+          <span className="amp-foot-model">{current ? <>{current.n.name}{current.n.variant && <span className="amp-variant">{current.n.variant}</span>}</> : value || (usual?.label ?? 'The usual one')}</span>
           <span className="amp-foot-hint muted">{favRows.length ? `Ctrl+1…${Math.min(9, favRows.length)} picks a favourite` : '☆ stars a favourite'}</span>
         </div>
       </div>
     </>,
     document.body,
+  )
+}
+
+/**
+ * A model choice in Settings (Agents → Models and Tasks): a button showing the choice, which opens
+ * the composer's picker (search, makers, keyboard, a sheet on a phone) with "Automatic" pinned on
+ * top. `models` are what it may offer (Ollama's only, for titles and the safety check).
+ */
+export function ModelSelect({ models, value, automatic, automaticLabel = 'Automatic', onChange, label, disabled }: { models: ModelInfo[]; value: string | null; /** What Automatic is now, by name */ automatic?: string; /** The name of the no-choice row ("Automatic") */ automaticLabel?: string; onChange: (v: string | null) => void; label: string; disabled?: boolean }) {
+  const [open, setOpen] = useState(false)
+  const button = useRef<HTMLButtonElement>(null)
+  const named = (raw: string) => {
+    const n = modelName(raw, models.find((m) => m.name === raw)?.label)
+    return `${n.name}${n.variant ? ` ${n.variant}` : ''}`
+  }
+  const text = value ? named(value) + (models.some((m) => m.name === value) ? '' : ' (not offered now)') : `${automaticLabel}${automatic ? ` (${named(automatic)})` : ''}`
+  return (
+    <>
+      <button ref={button} type="button" className="ui-select set-select amp-select" aria-label={label} aria-haspopup="dialog" aria-expanded={open} disabled={disabled || !models.length} onClick={() => setOpen((o) => !o)} title={value ?? undefined}>
+        <span className="amp-select-text">{text}</span>
+        <svg viewBox="0 0 12 12" width="10" height="10" aria-hidden>
+          <path d="M2.5 4.5L6 8l3.5-3.5" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+        </svg>
+      </button>
+      {open && (
+        <ModelPicker
+          models={models}
+          value={value ?? ''}
+          usual={{ label: automaticLabel, hint: automatic ? `Now ${named(automatic)}` : automaticLabel === 'Automatic' ? 'The server picks' : 'As Settings has it' }}
+          onPick={(v) => (onChange(v), setOpen(false), button.current?.focus())}
+          onClose={() => (setOpen(false), button.current?.focus())}
+          anchor={button.current}
+          maxHeight={400}
+        />
+      )}
+    </>
   )
 }

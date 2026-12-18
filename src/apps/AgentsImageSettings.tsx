@@ -5,6 +5,7 @@ import { ImageModelFields } from './AgentsModelBrowser'
 import { ImageProfileManager } from './AgentsImageProfiles'
 import { ObservationsDialog } from './AgentsObservations'
 import { useWM } from '../os/wm'
+import { leaveLabel } from './agentsTarget'
 
 /** One host in the form: `id` once saved; `token` is a new token to save (empty keeps the saved one). */
 type HostRow = { key: string; id?: string; name: string; url: string; token: string; savedToken: boolean; clearToken: boolean }
@@ -113,7 +114,7 @@ export function AgentsImageSettings() {
           <button type="button" className="btn btn-small" disabled={busy || !settings.url} onClick={() => void run(async () => { load(await resetImageSettings()); setCatalog(null); setStatuses([]); setNotice('Disconnected') })}>Disconnect all</button>
           {notice && <span className="muted image-notice" role="status">{notice}</span>}
         </div>
-        {settings.url && <p className="muted image-studio-link">Generate by hand, without an agent: <button type="button" className="btn btn-small" onClick={() => wm.open('imagestudio', { t: String(Date.now()) })}>Open Image Studio</button></p>}
+        {settings.url && <p className="muted image-studio-link">Generate by hand, without an agent: <button type="button" className="btn btn-small" onClick={() => wm.open('imagestudio', { t: String(Date.now()) })}>{leaveLabel('Open Image Studio')}</button></p>}
         {error && <p className="t-red copyable" role="alert">{error}</p>}
       </section>
       <section className="set-section image-group" aria-labelledby="image-defaults">

@@ -1,4 +1,5 @@
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
+import { settingsWhere } from './agentsTarget'
 import { deleteMemory, previewUrl } from '../data/agents'
 import { getImageObservations } from '../data/agentImages'
 import { matchesObservation, modelKey, NO_FILTER, OBSERVATION_SOURCES, presetTitle, fileTitle, settingsLine, sourceLabel, type Observation, type ObservationFilter, type ObservationProfile, type ObservationsView } from '../data/imageObservations'
@@ -206,7 +207,7 @@ export function ObservationsPanel({ initialProfile, onChanged }: { initialProfil
       </button>
       <p className="muted agt-obs-small">Made in threads with no style profile pinned.</p>
     </li>}
-    {!profiles.length && !view.unfiled && <li className="muted agt-obs-small">No style profiles yet. The agent can suggest one, or create one in Settings → Agents → Images.</li>}
+    {!profiles.length && !view.unfiled && <li className="muted agt-obs-small">No style profiles yet. The agent can suggest one, or create one in {settingsWhere('Images')}.</li>}
   </ul>
 
   return <div className="agt-obs">

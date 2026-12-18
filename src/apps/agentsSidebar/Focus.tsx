@@ -79,10 +79,12 @@ export function FocusSidebar({ ctx }: { ctx: SideCtx }) {
 
   return (
     <>
-      <div className="agt-side-head">
-        <SearchBox ctx={ctx} />
-        <HideButton ctx={ctx} />
-      </div>
+      {!ctx.page && (
+        <div className="agt-side-head">
+          <SearchBox ctx={ctx} />
+          <HideButton ctx={ctx} />
+        </div>
+      )}
       <div className="agt-fx-chips" role="group" aria-label="Show threads">
         {chip('all', 'All')}
         {chip('running', 'Running', all.running.length, 'is-live')}
@@ -118,7 +120,7 @@ export function FocusSidebar({ ctx }: { ctx: SideCtx }) {
           empty={filtered ? <p className="agt-list-empty muted">{ctx.q ? 'Nothing matches.' : nothing}</p> : undefined}
         />
       </List>
-      <FocusFoot ctx={ctx} />
+      {!ctx.page && <FocusFoot ctx={ctx} />}
     </>
   )
 }

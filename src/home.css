@@ -322,6 +322,21 @@
   text-align: center;
   padding: 20px;
 }
+/* No model provider yet: the provider cards right on the start screen (window and page alike). */
+.nb-blank.agt-connect {
+  max-width: none;
+  width: 100%;
+  overflow-y: auto;
+  text-align: left;
+}
+.agt-connect-box {
+  max-width: 640px;
+  margin: 0 auto;
+}
+.agt-connect-box h3 {
+  margin: 0 0 4px;
+  color: var(--fg-bright);
+}
 .link-btn {
   padding: 0;
   color: var(--accent);
@@ -1313,13 +1328,76 @@
 .agt-set-nav {
   display: none;
 }
-.agt-set-picker {
-  margin-bottom: 12px;
+/* Narrow: the groups as a row of tabs that scrolls sideways, a group's sections as a list under
+   it, and a section opened over the list with a way back (.is-drilled). */
+.agt-set-tabs {
+  display: flex;
+  gap: 6px;
+  margin: 0 0 12px;
+  padding-bottom: 2px;
+  overflow-x: auto;
+  scrollbar-width: none;
 }
-.agt-set-picker .ui-select {
-  width: 100%;
-  max-width: 680px;
+.agt-set-tabs::-webkit-scrollbar {
+  display: none;
+}
+.agt-set-tabs button {
+  flex: none;
   min-height: 34px;
+  padding: 4px 12px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  color: var(--fg);
+  white-space: nowrap;
+}
+.agt-set-tabs button.is-on {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+  color: var(--fg-bright);
+}
+.agt-set-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+}
+.agt-set-list button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 56px;
+  padding: 8px 10px 8px 12px;
+  border: 1px solid var(--line);
+  background: var(--panel-2);
+  color: var(--fg);
+  text-align: left;
+}
+.agt-set-list-icon {
+  flex: none;
+  display: inline-grid;
+  color: var(--accent);
+}
+.agt-set-list-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 1;
+  min-width: 0;
+}
+.agt-set-list-text strong {
+  color: var(--fg-bright);
+}
+.agt-set-list-text .muted {
+  font-size: 12px;
+  line-height: 1.4;
+}
+.agt-set-back {
+  margin: 0 0 10px;
+}
+.agt-set:not(.is-drilled) .agt-set-body {
+  display: none;
 }
 .agt-set-group {
   display: flex;
@@ -1365,10 +1443,14 @@
   margin-bottom: 14px;
 }
 /* In the Agents window the list and the page scroll on their own. */
-.agt-set.is-sidebar .agt-set-picker {
+.agt-set.is-sidebar .agt-set-tabs {
   margin: 0;
   padding: 10px 14px;
   border-bottom: 1px solid var(--line);
+}
+.agt-set.is-sidebar .agt-set-list {
+  padding: 12px 14px;
+  overflow-y: auto;
 }
 .agt-set.is-sidebar .agt-set-body {
   min-height: 0;
@@ -1389,8 +1471,13 @@
     top: 0;
     align-self: start;
   }
-  .agt-set-picker {
+  .agt-set-tabs,
+  .agt-set-list,
+  .agt-set-back {
     display: none;
+  }
+  .agt-set:not(.is-drilled) .agt-set-body {
+    display: block;
   }
   .agt-set.is-sidebar .agt-set-frame {
     column-gap: 0;
@@ -1409,8 +1496,9 @@
 }
 @media (pointer: coarse) {
   .agt-set-nav button,
-  .agt-set-picker .ui-select {
-    min-height: 40px;
+  .agt-set-tabs button,
+  .agt-set-back {
+    min-height: 44px;
   }
 }
 
@@ -1509,6 +1597,95 @@
 .agt-ov-card.is-error .agt-ov-fix {
   border-color: var(--red);
   background: color-mix(in srgb, var(--red) 16%, transparent);
+}
+
+/* Settings → Agents → Providers: every provider a card of one shape (name and badge, one line,
+   the same buttons), its form or sign-in steps under it. */
+.agt-provs {
+  list-style: none;
+  margin: 0 0 12px;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+}
+.agt-prov {
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--line-strong);
+  background: var(--panel-2);
+}
+.agt-prov.is-connected {
+  border-left-color: var(--green);
+}
+.agt-prov.is-error {
+  border-left-color: var(--red);
+}
+.agt-prov-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+.agt-prov-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 1 1 16em;
+  min-width: 0;
+}
+.agt-prov-text strong {
+  color: var(--fg-bright);
+}
+.agt-prov-text .muted {
+  font-size: 12px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+.agt-prov-badge {
+  display: inline-block;
+  margin-left: 4px;
+  padding: 0 6px;
+  border: 1px solid var(--line-strong);
+  font-size: 11px;
+  font-weight: 500;
+  vertical-align: 1px;
+  color: var(--muted);
+}
+.agt-prov-badge.is-connected {
+  border-color: var(--green);
+  color: var(--green);
+}
+.agt-prov-badge.is-error {
+  border-color: var(--red);
+  color: var(--red);
+}
+.agt-prov-badge.is-busy {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.agt-prov-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.agt-prov-form {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+}
+.agt-prov-error {
+  margin: 8px 0 0;
+}
+.agt-prov-add {
+  margin: -4px 0 12px;
+}
+.agt-inline-link.btn {
+  vertical-align: baseline;
+}
+@media (pointer: coarse) {
+  .agt-prov-actions .btn {
+    min-height: 44px;
+  }
 }
 
 /* A form the agent asks (ask_user): one block per question, drawn by its type. */
