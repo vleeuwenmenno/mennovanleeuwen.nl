@@ -63,6 +63,12 @@ jobs:
         with:
           distribution: temurin
           java-version: 21
+          # Gradle's dependency cache across runs: fewer Maven Central downloads, which can
+          # answer 429 on shared runners.
+          cache: gradle
+          cache-dependency-path: |
+            mobile/android/**/*.gradle*
+            mobile/android/**/gradle-wrapper.properties
 
       - uses: actions/setup-node@v4
         with:
