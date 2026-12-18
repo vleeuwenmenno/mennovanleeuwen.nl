@@ -21,7 +21,7 @@ export function findChrome(): string {
 
 export type Browser = { send: Send; on: (f: (m: Msg) => void) => void; close: () => Promise<void>; version: string }
 
-export async function launch(width: number, height: number): Promise<Browser> {
+export async function launch(width: number, height: number, extraArgs: string[] = []): Promise<Browser> {
   const dir = mkdtempSync(join(tmpdir(), 'mvlos-perf-'))
   const args = [
     '--headless=new',
@@ -47,6 +47,7 @@ export async function launch(width: number, height: number): Promise<Browser> {
     '--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1',
     // CI runners (Ubuntu 24.04) don't allow the user namespaces Chromium's sandbox needs.
     ...(process.env.CI ? ['--no-sandbox'] : []),
+    ...extraArgs,
     'about:blank',
   ]
   const proc: ChildProcess = spawn(findChrome(), args, { stdio: ['ignore', 'ignore', 'pipe'] })

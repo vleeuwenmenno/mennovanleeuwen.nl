@@ -1,0 +1,32 @@
+# Speech-to-text on a machine with an NVIDIA GPU (the NVIDIA Container Toolkit installed), for
+# dictation in Agents: run it there and point the site's STT_URL at it (for example over NetBird,
+# http://<netbird address>:8000), or set it in Settings → Users.
+#
+#   docker compose -f compose.stt-gpu.yml up -d
+#
+# large-v3-turbo is the model to use on a GPU: close to large-v3's accuracy at a fraction of the
+# time. Set STT_MODEL=deepdml/faster-whisper-large-v3-turbo-ct2 on the site; it fetches the model on
+# first use. Set API_KEY here (and STT_API_KEY on the site) when the port is reachable by others.
+services:
+  stt:
+    image: ghcr.io/speaches-ai/speaches:0.8.3-cuda
+    restart: unless-stopped
+    ports:
+      - "8000:8000"
+    environment:
+      WHISPER__INFERENCE_DEVICE: cuda
+      WHISPER__COMPUTE_TYPE: float16
+      WHISPER__TTL: ${STT_MODEL_TTL:-1800}
+      API_KEY: ${API_KEY:-}
+    volumes:
+      - stt_models:/home/ubuntu/.cache/huggingface/hub
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+
+volumes:
+  stt_models:

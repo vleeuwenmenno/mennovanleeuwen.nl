@@ -160,6 +160,7 @@ import { agentsPageUrl, pathOf, routeOf, type PageRoute } from '../os/agentsPage
 import { AgentsPageLayout, PageLead, pageGreeting, pageSuggestions, type PageChrome } from './agentsPage/PageLayout'
 import { makerOf, modelName, providerOfModel } from '../data/agentModelNames'
 import { useDictation } from '../data/dictation'
+import { DictationButton, offerVocabulary, type Dictated } from './AgentsDictation'
 
 // Agents: a research assistant on Ollama Cloud (server/agents.ts). Threads on the left (and the
 // archived ones, and what the agent remembers), the conversation on the right with each tool call
@@ -1278,16 +1279,54 @@ export function Conversation({ embedded, id, draftProject, projects, listThread,
   const pinned = useRef(true)
   const input = useRef<HTMLTextAreaElement>(null)
   const emoji = useEmojiTyping(input, text)
-  // Dictation (src/data/dictation.ts): what is heard goes after what the box held when it started.
-  const dictationBase = useRef('')
-  const dictation = useDictation((heard, final) => {
-    const base = dictationBase.current
-    setText(heard ? `${base}${base && !/\s$/.test(base) ? ' ' : ''}${heard}` : base)
-    if (final) requestAnimationFrame(() => input.current?.focus())
-  })
-  const toggleDictation = () => {
-    if (dictation.state === 'idle') dictationBase.current = text
-    dictation.toggle()
+  // Dictation (src/data/dictation.ts): what is heard goes in at the cursor (or after the text),
+  // for review; it is never sent by itself. Each dictated piece is remembered, so what the user
+  // changes in it before sending can be offered as vocabulary (learnFromSent).
+  const dictationAt = useRef({ before: '', after: '' })
+  const dictated = useRef<Dictated[]>([])
+  const [dictationNote, setDictationNote] = useState<string | null>(null)
+  const dictation = useDictation(
+    ({ text: heard, final, corrections }) => {
+      const { before, after } = dictationAt.current
+      const lead = before && heard && !/\s$/.test(before) ? ' ' : ''
+      const tail = after && heard && !/^\s/.test(after) ? ' ' : ''
+      const next = `${before}${lead}${heard}${tail}${after}`
+      setText(next)
+      if (!final) return
+      if (heard) {
+        const a = before.length + lead.length
+        dictated.current = [...dictated.current.slice(-9), { text: heard, whole: next, a, b: a + heard.length }]
+        if (corrections?.length) setDictationNote(`Vocabulary: ${corrections.map((c) => `${c.from} → ${c.to}`).join(', ')}`)
+      }
+      requestAnimationFrame(() => {
+        const el = input.current
+        if (!el) return
+        el.focus()
+        const caret = before.length + lead.length + heard.length
+        el.setSelectionRange(caret, caret)
+      })
+    },
+    () => {
+      const el = input.current
+      const from = el ? el.selectionStart : text.length
+      const to = el ? el.selectionEnd : text.length
+      // Not focused yet (a tap on the mic first): after the text.
+      const at = el && document.activeElement === el ? [from, to] : [text.length, text.length]
+      dictationAt.current = { before: text.slice(0, at[0]), after: text.slice(at[1]) }
+      setDictationNote(null)
+    },
+    input,
+  )
+  useEffect(() => {
+    if (!dictationNote) return
+    const t = setTimeout(() => setDictationNote(null), 6000)
+    return () => clearTimeout(t)
+  }, [dictationNote])
+  /** On sending: what the user changed in dictated text, offered as new vocabulary. */
+  const learnFromSent = (sent: string) => {
+    const pieces = dictated.current
+    dictated.current = []
+    if (pieces.length) void offerVocabulary(pieces, sent)
   }
   const attachedRequest = useRef<number | null>(null)
   useEffect(() => {
@@ -1676,6 +1715,7 @@ export function Conversation({ embedded, id, draftProject, projects, listThread,
     let attached = asked === undefined ? files : []
     const toQueue = asked === undefined && (!!editingQ || (answering && !!thread))
     if ((!typed && !attached.length) || (toQueue ? queueing.current : sending.current) || reading) return
+    if (asked === undefined) learnFromSent(text)
     // Too long to send as typed text: it goes along as a file instead.
     let message = typed
     if (typed.length > MAX_MESSAGE) {
@@ -2645,7 +2685,7 @@ export function Conversation({ embedded, id, draftProject, projects, listThread,
               }
             }}
             onContextMenu={composerMenu}
-            placeholder={dictation.state === 'listening' ? 'Listening…' : dictation.state === 'transcribing' ? 'Writing it down…' : suggestion ? `Suggested reply: “${suggestion}”${touch ? '' : ' — Tab to complete, or type your own'}` : editingQ ? 'The queued message' : waiting ? 'Tell it what to do instead…' : answering ? 'Queue a message for when it is done…' : mode === 'deep' ? 'What should it research?' : 'Ask anything'}
+            placeholder={dictation.state === 'starting' ? 'Opening the microphone…' : dictation.state === 'recording' ? (dictation.kind === 'browser' ? 'Listening…' : dictation.latched ? 'Recording… tap the mic to finish' : 'Recording… let go to finish') : dictation.state === 'transcribing' ? 'Writing it down…' : suggestion ? `Suggested reply: “${suggestion}”${touch ? '' : ' — Tab to complete, or type your own'}` : editingQ ? 'The queued message' : waiting ? 'Tell it what to do instead…' : answering ? 'Queue a message for when it is done…' : mode === 'deep' ? 'What should it research?' : 'Ask anything'}
             rows={1}
             aria-label="Message"
           />
@@ -2718,19 +2758,7 @@ export function Conversation({ embedded, id, draftProject, projects, listThread,
                 }}
               />
             )}
-            {dictation.available && (
-              <button
-                type="button"
-                className={`agt-icon agt-mic is-${dictation.state}`}
-                onClick={toggleDictation}
-                disabled={dictation.state === 'transcribing'}
-                aria-pressed={dictation.state === 'listening'}
-                aria-label={dictation.state === 'listening' ? 'Stop dictation' : dictation.state === 'transcribing' ? 'Writing it down' : 'Dictate'}
-                title={dictation.state === 'listening' ? 'Listening… tap to stop' : dictation.state === 'transcribing' ? 'Writing it down…' : 'Dictate: speak instead of typing'}
-              >
-                <Icon name="mic" size={16} />
-              </button>
-            )}
+            {dictation.available && <DictationButton d={dictation} touch={touch} />}
             {answering && (
               <button type="button" className="agt-send is-stop" onClick={stop} aria-label="Stop" title="Stop (the queue waits)">
                 <Icon name="stop" size={14} />
@@ -2757,6 +2785,7 @@ export function Conversation({ embedded, id, draftProject, projects, listThread,
             )}
           </div>
         </div>
+        {dictationNote && <p className="agt-dict-note muted" role="status">{dictationNote}</p>}
         {visionless && <p className="agt-warn">{pretty?.name ?? model} can't see pictures: pick a model that sees, or the pictures go as names only.</p>}
         {page && !messages.length && !live && !answering && !text && (
           <div className="agp-suggest" aria-label="Ideas to start with">

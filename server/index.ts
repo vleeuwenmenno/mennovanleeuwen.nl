@@ -7,6 +7,7 @@ import { brotliCompressSync, constants as zlibConstants, gzipSync } from 'node:z
 import { handleApi } from './api.ts'
 import { empiresUpgrade, startEmpires } from './empires.ts'
 import { startAgents } from './agents.ts'
+import { startStt } from './stt.ts'
 import { startAgentTasks } from './agentTasks.ts'
 import { startMinecraftWatch } from './minecraft.ts'
 import { startNotifications } from './watchers.ts'
@@ -280,6 +281,7 @@ process.on('unhandledRejection', (e) => console.error('unhandled rejection:', e)
 startEmpires()
 // Agents turns a crash cut off are marked as interrupted, and a restart marks the running ones.
 startAgents()
+startStt()
 // Background agent tasks: runs a restart cut off are tried again, then the scheduler starts (AGENT_TASKS=off leaves it off).
 startAgentTasks()
 

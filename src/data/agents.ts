@@ -12,6 +12,7 @@ import type { ThreadStats } from './agentStats'
 import type { SubagentInfo, SubagentOverview } from './agentSubagents'
 import { labelUrl } from './agentWebRecovery'
 import { isHeifFile, isRawFile, stillPicture } from './stillPicture'
+import { whisperLanguage } from './vocabulary'
 
 // The Agents app's side of server/agents.ts: threads, a turn streamed as JSON lines, memory and
 // the models Ollama Cloud offers. The shapes match the server's.
@@ -103,7 +104,7 @@ export const TOOL_GROUPS: { id: ToolGroup; name: string; detail: string; seafile
   { id: 'code', name: 'Code hosts', detail: 'Repositories, issues and pull requests' },
   { id: 'seafile', name: 'Seafile', detail: 'Find and read files', seafile: true },
   { id: 'seafile_write', name: 'Seafile changes', detail: 'Folders, writing, renaming, moving, deleting; asks you first', seafile: true },
-  { id: 'memory', name: 'Memory', detail: 'Remember what you tell it' },
+  { id: 'memory', name: 'Memory', detail: 'Remember what you tell it, and learn dictation words when you ask' },
   { id: 'projects', name: 'Projects', detail: 'Make and rename projects, move this thread; asks you first' },
   { id: 'files', name: 'Work folder', detail: "Read, search and edit files in the thread's work folder" },
   { id: 'terminal', name: 'Terminal', detail: 'Run msh commands and scripts in the work folder, from this app or the agents command' },
@@ -372,6 +373,8 @@ export type AgentSettings = {
   /** All mail-started task runs together, per hour and tokens per day (server/agentTasks.ts reads them): one of MAIL_BUDGET_RUNS / MAIL_BUDGET_TOKENS */
   taskMailRuns: number
   taskMailTokens: number
+  /** Dictation's language, a Whisper code; '' detects it (validated again by the server, agentTranscribe.ts) */
+  dictationLanguage: string
 }
 /**
  * The report targets a new task starts with (Settings → Apps → Agents → Tasks). `thread`: made in a
@@ -409,7 +412,7 @@ export const sidebarStyleOf = (v: unknown): SidebarStyle => SIDEBAR_STYLES.find(
 export const TITLE_EVERY = [3, 4, 6, 10]
 /** How full the context may get before a thread is compacted by itself, as Settings offers it (server/agents.ts has the same). */
 export const COMPACT_AT = [60, 70, 80, 85, 90, 95]
-const settingsStore = synced<AgentSettings>('agents', { titleModel: null, checkModel: null, quickModel: null, deepModel: null, mode: 'quick', promptFile: null, tools: ALL_TOOLS, seenTools: ALL_TOOLS, skillsFolder: null, skillsOff: [], titleRefresh: true, titleEvery: 3, autoCompact: true, compactAt: 85, replySuggestions: true, favoriteModels: [], sidebarStyle: 'classic', taskModel: null, taskReport: TASK_REPORT_DEFAULTS, taskKeep: 100, taskMailRuns: DEFAULT_BUDGET_RUNS, taskMailTokens: DEFAULT_BUDGET_TOKENS }, {
+const settingsStore = synced<AgentSettings>('agents', { titleModel: null, checkModel: null, quickModel: null, deepModel: null, mode: 'quick', promptFile: null, tools: ALL_TOOLS, seenTools: ALL_TOOLS, skillsFolder: null, skillsOff: [], titleRefresh: true, titleEvery: 3, autoCompact: true, compactAt: 85, replySuggestions: true, favoriteModels: [], sidebarStyle: 'classic', taskModel: null, taskReport: TASK_REPORT_DEFAULTS, taskKeep: 100, taskMailRuns: DEFAULT_BUDGET_RUNS, taskMailTokens: DEFAULT_BUDGET_TOKENS, dictationLanguage: '' }, {
   normalize: (v) => {
     const s = (v ?? {}) as Partial<AgentSettings>
     return {
@@ -436,6 +439,7 @@ const settingsStore = synced<AgentSettings>('agents', { titleModel: null, checkM
       taskKeep: TASK_KEEP.includes(Number(s.taskKeep)) ? Number(s.taskKeep) : 100,
       taskMailRuns: MAIL_BUDGET_RUNS.includes(Number(s.taskMailRuns)) ? Number(s.taskMailRuns) : DEFAULT_BUDGET_RUNS,
       taskMailTokens: MAIL_BUDGET_TOKENS.includes(Number(s.taskMailTokens)) ? Number(s.taskMailTokens) : DEFAULT_BUDGET_TOKENS,
+      dictationLanguage: whisperLanguage(s.dictationLanguage),
     }
   },
 })
@@ -780,6 +784,8 @@ export function toolLabel(call: ToolCall, result?: string): string {
       const n = Array.isArray(a.items) ? a.items.length : 1
       return n > 1 ? `Saved ${n} memories` : 'Saved to memory'
     }
+    case 'add_vocabulary_term':
+      return `${result && !result.startsWith('{"error"') ? 'Added' : 'Add'} “${s('term').slice(0, 64)}” to your dictation vocabulary`
     case 'update_memory':
       return `Updated memory #${String(a.id ?? '')}`
     case 'ask_user':

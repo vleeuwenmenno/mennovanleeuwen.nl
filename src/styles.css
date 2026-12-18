@@ -8675,6 +8675,15 @@ ruby > rt {
     opacity: 1;
   }
 }
+.notice-buttons {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 0 14px 12px;
+}
+.notice-buttons .btn {
+  min-height: 32px;
+}
 .notice-icon {
   flex: none;
   image-rendering: pixelated;

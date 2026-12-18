@@ -55,6 +55,8 @@ COPY src/data/rawImage.ts ./src/data/
 COPY src/data/agentTaskPolicy.ts src/data/agentTaskSchedule.ts src/data/agentTaskMail.ts src/data/agentSubagents.ts ./src/data/
 # The Video Studio: frame and size rules, and the prompt plan with its timeline compiler (the server checks every render).
 COPY src/data/videoModels.ts src/data/videoPlan.ts ./src/data/
+# Dictation: the vocabulary's matching and prompt, and the everyday words it never changes.
+COPY src/data/vocabulary.ts src/data/commonWords.ts ./src/data/
 # Sign-in sessions, linked instances and synced notes live here (a volume in compose.yml).
 RUN mkdir -p /app/data && chown node:node /app/data
 ENV DATA_DIR=/app/data

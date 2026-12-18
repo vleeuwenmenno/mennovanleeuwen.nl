@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
-import { adminStats, adminUsers, banUser, deleteUser, setAdminSettings, signOutUser, unbanUser, type AdminStats, type AdminUser } from '../data/admin'
+import { adminStats, adminUsers, banUser, deleteUser, getSttAdmin, setAdminSettings, setSttAdmin, signOutUser, testSttAdmin, unbanUser, type AdminStats, type AdminUser, type SttAdmin } from '../data/admin'
 import { fileSize } from '../data/agents'
 import { timeAgo } from '../data/recents'
 import { useAccount } from '../os/account'
@@ -131,6 +131,8 @@ export function UsersSettings() {
           </li>
         </ul>
       </section>
+
+      <SpeechToText />
 
       <section className="set-section">
         <h4>Accounts</h4>
@@ -325,5 +327,79 @@ function UserDetail({ u, room, onBack, onChange }: { u: AdminUser; room?: number
       )}
       {error && <p className="t-red copyable">{error}</p>}
     </>
+  )
+}
+
+/**
+ * Self-hosted speech-to-text for everyone's dictation (server/stt.ts). The server's environment
+ * (STT_URL, STT_MODEL, STT_API_KEY) applies unless an admin sets them here; empty uses it again.
+ * Trusted configuration, so a private or NetBird address is fine.
+ */
+function SpeechToText() {
+  const [view, setView] = useState<SttAdmin | null>(null)
+  const [url, setUrl] = useState('')
+  const [model, setModel] = useState('')
+  const [key, setKey] = useState('')
+  const [said, setSaid] = useState<{ ok: boolean; message: string } | null>(null)
+  const [busy, setBusy] = useState(false)
+  const shown = (v: SttAdmin) => {
+    setView(v)
+    setUrl(v.url)
+    setModel(v.model)
+  }
+  useEffect(() => {
+    getSttAdmin().then(shown, (e: Error) => setSaid({ ok: false, message: e.message }))
+  }, [])
+  const save = (e: FormEvent) => {
+    e.preventDefault()
+    setBusy(true)
+    setSttAdmin({ url, model, ...(key ? { key } : {}) })
+      .then((v) => (shown(v), setKey(''), setSaid({ ok: true, message: 'Saved' })), (e: Error) => setSaid({ ok: false, message: e.message }))
+      .finally(() => setBusy(false))
+  }
+  const test = () => {
+    setBusy(true)
+    setSaid({ ok: true, message: 'Checking, and fetching the model if it is not there yet (that can take minutes)…' })
+    testSttAdmin()
+      .then(setSaid, (e: Error) => setSaid({ ok: false, message: e.message }))
+      .finally(() => setBusy(false))
+  }
+  return (
+    <section className="set-section">
+      <h4>Speech to text</h4>
+      <p className="muted set-help">
+        Dictation in Agents for every account, written down by your own Whisper server (Speaches). Empty fields use the server's STT_URL, STT_MODEL and STT_API_KEY.
+        {view && (view.active ? ` Now: ${view.active.model} at ${view.active.url}.` : ' Now: not set up, so dictation uses each account’s OpenAI key or the browser.')}
+        {view && ` ${view.concurrency} at a time${view.hotwords ? ', with hotwords' : ''}${view.debugKeep ? '. STT_DEBUG_KEEP_AUDIO is on: admins’ recordings are kept for 24 hours' : ''}.`}
+      </p>
+      <form className="set-form usr-stt" onSubmit={save}>
+        <label>
+          <span>Address</span>
+          <input value={url} onChange={(e) => setUrl(e.target.value)} placeholder={view?.env.url || 'http://stt:8000'} aria-label="Speech to text address" />
+        </label>
+        <label>
+          <span>Model</span>
+          <input value={model} onChange={(e) => setModel(e.target.value)} placeholder={view?.env.model || 'Systran/faster-whisper-small'} aria-label="Speech to text model" />
+        </label>
+        <label>
+          <span>API key</span>
+          <input type="password" value={key} onChange={(e) => setKey(e.target.value)} placeholder={view?.hasKey ? 'Saved (type to replace)' : view?.env.hasKey ? 'From STT_API_KEY' : 'None'} aria-label="Speech to text API key" autoComplete="off" />
+        </label>
+        <span className="usr-stt-buttons">
+          <button className="btn btn-small btn-primary" disabled={busy}>
+            Save
+          </button>
+          <button type="button" className="btn btn-small" disabled={busy || !view?.active} onClick={test}>
+            Test
+          </button>
+          {view?.hasKey && (
+            <button type="button" className="btn btn-small" disabled={busy} onClick={() => void setSttAdmin({ key: '' }).then(shown, (e: Error) => setSaid({ ok: false, message: e.message }))}>
+              Forget the key
+            </button>
+          )}
+        </span>
+      </form>
+      {said && <p className={said.ok ? 'muted' : 't-red copyable'}>{said.message}</p>}
+    </section>
   )
 }

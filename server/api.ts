@@ -23,6 +23,8 @@ import { handleOpenAIApi } from './agentOpenAI.ts'
 import { customOpenAICount, handleCustomOpenAIApi } from './agentCustomOpenAI.ts'
 import { finishPluginOAuth, handlePluginsApi, serveClientMetadata } from './agentPlugins.ts'
 import { handleTranscribeApi } from './agentTranscribe.ts'
+import { handleDictationTermsApi } from './dictationTerms.ts'
+import { setSttAdmin, sttAdminView, testStt } from './stt.ts'
 import { handleAgentTasksApi } from './agentTasks.ts'
 import { chatProviderReady } from './agentChatGPT.ts'
 import { addMemory, allowSite, listSites, removeSite, agentsPrompt, messagePicture, messagePictureSource, gptPreview, answer, approve, retryTurn, rewind, branchThread, generateAnother, upscaleImage, inpaintImage, enqueue, override, editQueued, removeQueued, moveQueued, sendQueued, automaticModels, clientResult, claimClientCall, mentionTools, skillInfo, skillsInstall, skillsList, skillsRemove, createProject, deleteProject, followThread, listProjects, orderProjects, renameProject, updateMemory, contextOf, threadStats, createThread, listQuick, clearQuick, suggestTitle, regenerateTitle, deleteMemory, deleteThread, getThread, getMailReads, revokeMailReads, setMailReads, listMemories, listThreads, allModels, ollamaSource, removeOllamaKey, runTurn, setOllamaKey, stopThread, updateThread, listSubagents, messageSubagentAsUser, stopSubagentAsUser, watchSubagents } from './agents.ts'
@@ -215,6 +217,10 @@ export async function handleApi(req: IncomingMessage, res: ServerResponse): Prom
     // Settings → Users, for admins only (server/admin.ts).
     if (path === '/api/admin/stats' && read) return requireAdmin(req), json(res, 200, adminStats()), true
     if (path === '/api/admin/settings' && method === 'PUT') return requireAdmin(req), json(res, 200, updateSettings(await readJson(req, 1024))), true
+    // Self-hosted speech-to-text for dictation (server/stt.ts): address, model and key.
+    if (path === '/api/admin/stt' && read) return requireAdmin(req), json(res, 200, sttAdminView()), true
+    if (path === '/api/admin/stt' && method === 'PUT') return requireAdmin(req), json(res, 200, setSttAdmin(await readJson(req, 4096))), true
+    if (path === '/api/admin/stt/test' && method === 'POST') return requireAdmin(req), json(res, 200, await testStt()), true
     if (path === '/api/admin/users' && read) return requireAdmin(req), json(res, 200, listUsers(url.searchParams.get('q'), url.searchParams.get('cursor'))), true
     const adminTarget = /^\/api\/admin\/users\/(\d+)(\/ban|\/unban|\/signout)?$/.exec(path)
     if (adminTarget) {
@@ -533,6 +539,8 @@ export async function handleApi(req: IncomingMessage, res: ServerResponse): Prom
     if (path.startsWith('/api/agents/images/studio') && (await handleStudioApi(req, res, url, method, requireUser(req)))) return true
     // Dictation where the browser has no speech recognition (server/agentTranscribe.ts).
     if (path === '/api/agents/transcribe' && (await handleTranscribeApi(req, res, method, requireUser(req)))) return true
+    // Dictation's personal vocabulary (server/dictationTerms.ts).
+    if (path.startsWith('/api/agents/dictation/terms') && (await handleDictationTermsApi(req, res, url, method, requireUser(req)))) return true
     // OpenAI pictures and the icon library (server/agentOpenAI.ts): the key, Sign in with ChatGPT, icons by slug.
     if ((path.startsWith('/api/agents/openai') || path.startsWith('/api/agents/icons')) && (await handleOpenAIApi(req, res, path, method, requireUser(req)))) return true
     // Custom OpenAI-compatible API endpoints (server/agentCustomOpenAI.ts).
