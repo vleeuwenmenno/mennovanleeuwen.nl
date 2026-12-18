@@ -4,10 +4,11 @@ import { SecretInput } from '../os/SecretInput'
 import { loadAccount, useAccount } from '../os/account'
 import { forgetAgentModels } from '../data/agents'
 import { addCustomOpenAI, deleteCustomOpenAI, listCustomOpenAI, testCustomOpenAI, updateCustomOpenAI, type CustomOpenAIEndpoint } from '../data/customOpenAI'
+import { ProviderCard } from './AgentsProviders'
 
 // Custom OpenAI-compatible API endpoints (Strata API over NetBird, vLLM, llama.cpp, LM Studio,
-// LiteLLM, OpenRouter, etc.): shown in Settings → Integrations → OpenAI-compatible APIs and
-// Settings → Apps → Agents → General.
+// LiteLLM, OpenRouter, etc.): shown in Settings → Agents → Providers and Settings → Integrations →
+// OpenAI-compatible APIs, each endpoint a provider card (AgentsProviders.tsx).
 
 type FormState = {
   name: string
@@ -25,7 +26,7 @@ const parseManual = (raw: string) =>
     .map((s) => s.trim())
     .filter(Boolean)
 
-export function AgentsCustomOpenAISettings({ heading = false }: { heading?: boolean }) {
+export function AgentsCustomOpenAISettings({ heading = false }: { heading?: boolean; /** Kept for callers: endpoints are always cards now */ cards?: boolean }) {
   const account = useAccount()
   const [endpoints, setEndpoints] = useState<CustomOpenAIEndpoint[] | null>(null)
   const [editing, setEditing] = useState<'new' | string | null>(null)
@@ -33,6 +34,8 @@ export function AgentsCustomOpenAISettings({ heading = false }: { heading?: bool
   const [busy, setBusy] = useState<string | null>(null)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
+  // Test results by endpoint, for each card's badge.
+  const [tested, setTested] = useState<Record<string, { ok: boolean; error?: string }>>({})
 
   useEffect(() => {
     let alive = true
@@ -110,6 +113,7 @@ export function AgentsCustomOpenAISettings({ heading = false }: { heading?: bool
     setNotice('')
     try {
       const res = await testCustomOpenAI(ep.id)
+      setTested((t) => ({ ...t, [ep.id]: { ok: res.ok, error: res.error } }))
       if (res.ok) {
         const n = res.models.length
         setNotice(`${ep.name} answered · ${n} ${n === 1 ? 'model' : 'models'} ready`)
@@ -149,69 +153,9 @@ export function AgentsCustomOpenAISettings({ heading = false }: { heading?: bool
   }
 
   const editingEndpoint = editing && editing !== 'new' ? endpoints?.find((e) => e.id === editing) ?? null : null
-
-  return (
-    <>
-      {heading && <h4 className="set-subhead">OpenAI-compatible APIs</h4>}
-      {!endpoints ? (
-        error ? (
-          <p className="t-red copyable" role="alert">
-            {error}
-          </p>
-        ) : (
-          <p className="muted">Loading…</p>
-        )
-      ) : (
-        <>
-          <ul className="set-list">
-            {endpoints.map((ep) => (
-              <li key={ep.id} className="set-row">
-                <span className="set-row-text">
-                  <strong>
-                    {ep.name}{' '}
-                    {ep.hasKey && <span className="set-badge">API key</span>}
-                  </strong>
-                  <span className="muted">
-                    {ep.url}
-                    {ep.manualModels.length > 0 ? ` · ${ep.manualModels.length} manual ${ep.manualModels.length === 1 ? 'model' : 'models'}` : ''}
-                  </span>
-                </span>
-                <div className="set-actions">
-                  <button type="button" className="btn btn-small" disabled={!!busy} onClick={() => void test(ep)}>
-                    {busy === `test:${ep.id}` ? 'Testing…' : 'Test'}
-                  </button>
-                  <button type="button" className="btn btn-small" disabled={!!busy} onClick={() => openEdit(ep)}>
-                    Edit
-                  </button>
-                  <button type="button" className="btn btn-small" disabled={!!busy} onClick={() => void remove(ep)}>
-                    Remove
-                  </button>
-                </div>
-              </li>
-            ))}
-            {!endpoints.length && !editing && (
-              <li className="set-row">
-                <span className="set-row-text">
-                  <strong>No endpoints added</strong>
-                  <span className="muted">Connect Strata API, vLLM, llama.cpp, LM Studio, LiteLLM, OpenRouter, or any OpenAI-compatible server</span>
-                </span>
-                <button type="button" className="btn btn-small btn-primary" disabled={!!busy} onClick={openAdd}>
-                  Add endpoint
-                </button>
-              </li>
-            )}
-          </ul>
-
-          {endpoints.length > 0 && !editing && endpoints.length < 8 && (
-            <div className="set-actions" style={{ marginTop: 8 }}>
-              <button type="button" className="btn btn-small" disabled={!!busy} onClick={openAdd}>
-                Add endpoint
-              </button>
-            </div>
-          )}
-
-          {editing && (
-            <form className="set-form" style={{ marginTop: 12 }} onSubmit={(e) => void submit(e)}>
+  // The add or edit form, under the card it is about.
+  const form_ = editing ? (
+<form className="set-form agt-prov-form" onSubmit={(e) => void submit(e)}>
               <label>
                 <span>Name</span>
                 <input
@@ -276,6 +220,73 @@ export function AgentsCustomOpenAISettings({ heading = false }: { heading?: bool
                 </button>
               </div>
             </form>
+  ) : null
+
+  return (
+    <>
+      {heading && <h4 className="set-subhead">OpenAI-compatible APIs</h4>}
+      {!endpoints ? (
+        error ? (
+          <p className="t-red copyable" role="alert">
+            {error}
+          </p>
+        ) : (
+          <p className="muted">Loading…</p>
+        )
+      ) : (
+        <>
+          <ul className="agt-provs">
+            {endpoints.map((ep) => {
+              const t = tested[ep.id]
+              return (
+                <ProviderCard
+                  key={ep.id}
+                  name={ep.name}
+                  state={busy === `test:${ep.id}` ? 'busy' : t && !t.ok ? 'error' : 'connected'}
+                  detail={`${t && !t.ok ? `${t.error || 'Could not reach it'} · ` : ''}${ep.url}${ep.hasKey ? ' · key set' : ''}${ep.manualModels.length > 0 ? ` · ${ep.manualModels.length} manual ${ep.manualModels.length === 1 ? 'model' : 'models'}` : ''}`}
+                  actions={
+                    <>
+                      <button type="button" className="btn btn-small" disabled={!!busy} onClick={() => void test(ep)}>
+                        Test
+                      </button>
+                      <button type="button" className="btn btn-small" disabled={!!busy} onClick={() => (editing === ep.id ? cancel() : openEdit(ep))} aria-expanded={editing === ep.id}>
+                        Edit
+                      </button>
+                      <button type="button" className="btn btn-small" disabled={!!busy} onClick={() => void remove(ep)}>
+                        Remove
+                      </button>
+                    </>
+                  }
+                >
+                  {editing === ep.id && form_}
+                </ProviderCard>
+              )
+            })}
+            {!endpoints.length && editing !== 'new' && (
+              <ProviderCard
+                name="Custom API"
+                state="unset"
+                detail="Strata API, vLLM, llama.cpp, LM Studio, LiteLLM, OpenRouter or any OpenAI-compatible server"
+                actions={
+                  <button type="button" className="btn btn-small" disabled={!!busy} onClick={openAdd}>
+                    Add endpoint
+                  </button>
+                }
+              />
+            )}
+            {editing === 'new' && (
+              <ProviderCard name={form.name.trim() || 'New endpoint'} state="unset" detail="Checked when you add it">
+                {form_}
+              </ProviderCard>
+            )}
+          </ul>
+
+          {endpoints.length > 0 && !editing && endpoints.length < 8 && (
+            <div className="set-actions agt-prov-add">
+              <button type="button" className="btn btn-small" disabled={!!busy} onClick={openAdd}>
+                Add endpoint
+              </button>
+            </div>
           )}
 
           {notice && (
@@ -289,8 +300,8 @@ export function AgentsCustomOpenAISettings({ heading = false }: { heading?: bool
             </p>
           )}
           <p className="muted set-help">
-            <code>/v1</code> is detected automatically when omitted. API keys are optional, stored encrypted on the server, and never sent back to the browser.
-            {account.user?.admin ? ' As an admin, you can connect to private, LAN, or NetBird addresses.' : ' Only public web addresses are allowed for non-admin accounts.'}
+            <code>/v1</code> is added when missing; keys are optional.
+            {account.user?.admin ? ' Admins can use private, LAN and NetBird addresses.' : ' Only public web addresses are allowed.'}
           </p>
         </>
       )}

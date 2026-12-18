@@ -23,6 +23,8 @@ export const getOpenAIImages = () => api<OpenAIImagesView>('/api/agents/openai')
 export const saveOpenAIImages = (patch: { provider?: OpenAIProvider; model?: string }) => api<OpenAIImagesView>('/api/agents/openai', { method: 'PUT', json: patch })
 export const setOpenAIKey = (key: string) => api<OpenAIImagesView>('/api/agents/openai/key', { method: 'PUT', json: { key } })
 export const removeOpenAIKey = () => api<OpenAIImagesView>('/api/agents/openai/key', { method: 'DELETE' })
+/** Whether the OpenAI key in use still works (Settings → Agents → Providers' Test). */
+export const testOpenAIKey = () => api<{ ok: boolean; error?: string }>('/api/agents/openai/key/test', { method: 'POST', json: {} })
 /** Only after the risk dialog was accepted: the server refuses without it. */
 export const startChatGPTSignIn = () => api<{ url: string; redirect: string }>('/api/agents/openai/chatgpt/start', { method: 'POST', json: { acceptedRisk: true } })
 export const finishChatGPTSignIn = (callback: string) => api<OpenAIImagesView>('/api/agents/openai/chatgpt/finish', { method: 'POST', json: { callback } })

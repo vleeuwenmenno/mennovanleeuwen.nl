@@ -12,6 +12,8 @@ import { REFUSED } from '../../os/Shell'
 import { SignInButtons } from '../../os/SignInButtons'
 import { SoloWindowProvider, type AppId, type WinState } from '../../os/wm'
 import { Agents } from '../Agents'
+import { showAgentsSection } from '../AgentsSettings'
+import { pageTarget } from '../agentsTarget'
 import { shareWaiting, takeShare } from './share'
 
 // The Agents page (/agents and /agents/<thread>, src/os/agentsPageMode.ts): the Agents app on a page
@@ -153,8 +155,13 @@ function AgentsOnPage() {
   const open = useCallback(
     (app: AppId, p?: WinState['props']) => {
       if (app === 'agents') return setProps({ ...p, t: p?.t ?? String(Date.now()) })
-      // Settings → Agents is part of the app here.
-      if (app === 'settings' && p?.section === 'agents') return setProps({ tab: 'settings', t: String(Date.now()) })
+      // Settings → Agents, and the Settings sections Agents settings covers, are part of the app
+      // here (agentsTarget.ts); only other apps leave, in a new tab of MvL OS.
+      const here = pageTarget(app, p)
+      if (here) {
+        if (here.section) showAgentsSection(here.section)
+        return setProps({ tab: 'settings', t: String(Date.now()) })
+      }
       openInOs(app, p)
     },
     [setProps],

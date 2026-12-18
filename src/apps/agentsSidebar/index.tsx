@@ -4,7 +4,6 @@ import { CompactSidebar } from './Compact'
 import type { SideCtx } from './ctx'
 import { DetailedSidebar } from './Detailed'
 import { FocusSidebar } from './Focus'
-import { ArchivedTitle } from './shared'
 
 // The Agents sidebar in the style Settings → Agents picks (`sidebarStyle`). Each style is a
 // component and a CSS file of its own, built from the same parts and model (shared.tsx, model.ts);
@@ -20,7 +19,6 @@ export type { Bulk, SideCtx } from './ctx'
 export function AgentsSidebar({ style, ctx }: { style: SidebarStyle; ctx: SideCtx }) {
   return (
     <>
-      <ArchivedTitle ctx={ctx} />
       {style === 'compact' ? <CompactSidebar ctx={ctx} /> : style === 'detailed' ? <DetailedSidebar ctx={ctx} /> : style === 'focus' ? <FocusSidebar ctx={ctx} /> : <ClassicSidebar ctx={ctx} />}
     </>
   )

@@ -111,6 +111,8 @@ export const TASK_TOOLS: Record<string, TaskTool> = {
   move_path: { group: 'files', class: 'write', label: `Move a file in the work folder${NO_FOLDER_NOTE}`, default: 'block' },
   delete_path: { group: 'files', class: 'write', label: `Delete a file in the work folder${NO_FOLDER_NOTE}`, default: 'block' },
   terminal: { group: 'terminal', class: 'write', label: 'Run terminal commands', default: 'block', unavailable: 'The terminal runs in your browser: not there for a run in the background' },
+  // Lists what the terminal can do (read-only), but the terminal is in the browser: a run has none.
+  terminal_capabilities: { group: 'terminal', class: 'read', label: "List the terminal's commands", default: 'block', unavailable: 'The terminal runs in your browser: not there for a run in the background' },
   ask_user: { group: 'chat', class: 'internal', label: 'Ask you with a form', default: 'block', unavailable: NOT_IN_TASKS },
   exit_plan_mode: { group: 'chat', class: 'internal', label: 'Show a plan', default: 'block', unavailable: NOT_IN_TASKS },
   create_task: { group: 'tasks', class: 'lasting', label: 'Make a task', default: 'block', unavailable: 'Tasks never make tasks' },
@@ -630,4 +632,28 @@ export const DEFAULT_REPORT: ReportTargets = { thread: 'none', threadId: null, n
 export const RETENTION = [20, 50, 100, 250, 500]
 /** How long a new task lasts before it expires by itself. */
 export const DEFAULT_EXPIRY_MS = 182 * 86400_000
+/**
+ * Whether a task is over: completed (a one-off after its run, or its done condition met) or
+ * expired, with nothing of it going now. The Tasks list shows these under Past, and "Clear past
+ * tasks" deletes them (server/agentTasks.ts clearPastTasks says the same in SQL). Paused tasks are
+ * not past: they can be resumed.
+ */
+export const taskIsPast = (t: Pick<Task, 'status' | 'active'>) => (t.status === 'completed' || t.status === 'expired') && t.active === 0
+/** A task's state for the list's badge (src/apps/AgentsTasks.tsx taskBadge words it). */
+export type TaskState = 'waiting' | 'queued' | 'running' | 'paused' | 'scheduled' | 'watching' | 'expired' | 'failed' | 'cancelled' | 'done'
+/**
+ * What a task is doing now (waiting for the user, queued, running), what it will do (scheduled,
+ * watching for mail, paused), or how it ended (expired, or its last run failed, was cancelled or
+ * succeeded), from its status and latest run.
+ */
+export function taskState(t: Pick<Task, 'status' | 'active' | 'schedule' | 'lastRun'>): TaskState {
+  const last = t.lastRun?.status
+  if (t.active > 0) return last === 'waiting' ? 'waiting' : last === 'queued' ? 'queued' : 'running'
+  if (t.status === 'paused') return 'paused'
+  if (t.status === 'active') return t.schedule.kind === 'mail' ? 'watching' : 'scheduled'
+  if (t.status === 'expired') return 'expired'
+  if (last === 'failed' || last === 'interrupted') return 'failed'
+  if (last === 'cancelled' || last === 'denied') return 'cancelled'
+  return 'done'
+}
 export const RUN_STATUS_LABEL: Record<RunStatus, string> = { queued: 'Queued', running: 'Running', waiting: 'Needs you', succeeded: 'Done', failed: 'Failed', cancelled: 'Cancelled', denied: 'Needs you (denied)', interrupted: 'Interrupted' }

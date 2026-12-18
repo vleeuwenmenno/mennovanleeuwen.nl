@@ -58,10 +58,12 @@ export function DetailedSidebar({ ctx }: { ctx: SideCtx }) {
   }
   return (
     <>
-      <div className="agt-side-head agt-dx-search">
-        <SearchBox ctx={ctx} />
-        <HideButton ctx={ctx} />
-      </div>
+      {!ctx.page && (
+        <div className="agt-side-head agt-dx-search">
+          <SearchBox ctx={ctx} />
+          <HideButton ctx={ctx} />
+        </div>
+      )}
       <List ctx={ctx}>
         <StudioLink ctx={ctx} />
         <ProjectsSection ctx={ctx} model={model} row={rowOf(false)} showCount />
@@ -69,7 +71,7 @@ export function DetailedSidebar({ ctx }: { ctx: SideCtx }) {
           ctx={ctx}
           model={model}
           row={rowOf(true)}
-          header={<GroupHeader title={ctx.archived ? 'Archived' : 'Threads'} count={model.loose.length} onAdd={ctx.archived ? undefined : ctx.newThread} addLabel="New thread" />}
+          header={<GroupHeader title="Threads" count={model.loose.length} onAdd={ctx.newThread} addLabel="New thread" />}
           day={(label, items) => (
             <h5 className="agt-day agt-dx-day">
               <span>{label}</span>
@@ -78,7 +80,7 @@ export function DetailedSidebar({ ctx }: { ctx: SideCtx }) {
           )}
         />
       </List>
-      <SideFoot ctx={ctx} />
+      {!ctx.page && <SideFoot ctx={ctx} />}
     </>
   )
 }

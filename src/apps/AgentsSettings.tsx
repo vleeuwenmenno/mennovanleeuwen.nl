@@ -1,6 +1,10 @@
 import { AgentsImageSettings } from './AgentsImageSettings'
 import { AgentsOpenAISettings } from './AgentsOpenAISettings'
-import { AgentsCustomOpenAISettings } from './AgentsCustomOpenAISettings'
+import { ProvidersSettings } from './AgentsProviders'
+import { NotifySourceRows, PushRow } from './NotifySettingsRows'
+import { agentsPageMode } from '../os/agentsPageMode'
+import { leaveLabel } from './agentsTarget'
+import { isOff, NOTIFY_SOURCES, useNotifyPrefs } from '../os/notifyPrefs'
 import { PluginsSettings } from './AgentsPlugins'
 import { listPlugins } from '../data/agentPlugins'
 import { getOpenAIImages } from '../data/openaiImages'
@@ -8,11 +12,11 @@ import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from
 import { AGENTS_MD } from '../data/agentsPrompt'
 import { allowSite, getMailReads, installSkills, listSites, listSkills, MAIL_READS_EVENT, removeSite, removeSkill, setMailReads, setSkillEnabled, type AllowedSite, type MailReadsMode, type Skill } from '../data/agents'
 import { ask } from '../os/Dialogs'
-import { makerOf, modelName, modelRawId, PROVIDER_NAMES } from '../data/agentModelNames'
-import { namedModels } from './AgentsModelPicker'
+import { modelName } from '../data/agentModelNames'
+import { ModelSelect } from './AgentsModelPicker'
 import { TASK_KEEP } from '../data/agents'
 import { MAIL_BUDGET_RUNS, MAIL_BUDGET_TOKENS } from '../data/agentTaskMail'
-import { agentModels, COMPACT_AT, getDefaults, getPrompt, listMemories, setAgentSettings, SIDEBAR_STYLES, TITLE_EVERY, TOOL_GROUPS, toolState, tokenCount, useAgentModelsVersion, useAgentSettings, type ModelInfo, type Mode, type PromptInfo } from '../data/agents'
+import { agentModels, COMPACT_AT, getDefaults, getPrompt, listMemories, setAgentSettings, SIDEBAR_STYLES, TITLE_EVERY, TOOL_GROUPS, toolState, useAgentModelsVersion, useAgentSettings, type ModelInfo, type Mode, type PromptInfo } from '../data/agents'
 import { useMounts, whereIs } from '../data/mounts'
 import { syncAgentPlaces } from '../data/agentPlaces'
 import { getWebSearch, PROVIDERS, resetWebSearch, saveWebSearch, testWebSearch, type Provider, type ResultMap, type SearchResult, type WebSearchInput, type WebSearchView } from '../data/websearch'
@@ -26,12 +30,14 @@ import { SharesSettings } from './AgentsShare'
 import { DictationSettings } from './AgentsDictationSettings'
 import { listTerms } from '../data/dictationTerms'
 import { WHISPER_LANGUAGES } from '../data/vocabulary'
+import { ArchivedSettings } from './AgentsArchived'
+import { MemorySettings } from './AgentsMemory'
 import { AlwaysOnSettings, AlwaysToggle } from './AgentsSkillRules'
 import { HOME } from '../terminal/vfs'
 import { SecretInput } from '../os/SecretInput'
 import { getImageSettings, getImageProfiles } from '../data/agentImages'
 import { IMAGE_PRESETS } from '../data/imageModels'
-import { listShares } from '../data/agents'
+import { listShares, listThreads } from '../data/agents'
 
 // The Agents app's settings, laid out like the rest of Settings: Ollama Cloud, the models, the web
 // search provider, what a new thread starts with, the system prompt in ~/AGENTS.md and the links
@@ -56,8 +62,13 @@ export function usePromptLocation() {
   useEffect(() => syncAgentPlaces(), [mountsVersion, libraries, promptFile])
 }
 
-/** The categories, in order: each a page of its own, picked from a sidebar or tabs. */
-export type SectionId = 'overview' | 'general' | 'models' | 'threads' | 'tasks' | 'permissions' | 'search' | 'images' | 'skills' | 'plugins' | 'dictation' | 'prompt' | 'shares'
+/**
+ * The sections, each a page of its own, in groups (GROUPS). To add one: its id here, a line in
+ * SECTIONS, its id in a group, its page in `pages` and, if it fits, an Overview card.
+ */
+export type SectionId = 'overview' | 'providers' | 'models' | 'threads' | 'sidebar' | 'prompt' | 'memory' | 'archived' | 'plugins' | 'images' | 'search' | 'skills' | 'dictation' | 'tasks' | 'permissions' | 'shares' | 'notifications'
+/** Older section ids that still arrive (addresses, links, showAgentsSection callers): where they land now. */
+const MOVED: Record<string, SectionId> = { general: 'providers' }
 const icon = (d: ReactNode) => (
   <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
     {d}
@@ -65,28 +76,33 @@ const icon = (d: ReactNode) => (
 )
 const SECTIONS: { id: SectionId; label: string; blurb: string; icon: ReactNode }[] = [
   { id: 'overview', label: 'Overview', blurb: 'What is set up, at a glance. Pick a card to change it.', icon: icon(<><rect x="3" y="3" width="7" height="7" /><rect x="14" y="3" width="7" height="7" /><rect x="3" y="14" width="7" height="7" /><rect x="14" y="14" width="7" height="7" /></>) },
-  { id: 'general', label: 'General', blurb: 'Model providers (Ollama Cloud and custom OpenAI-compatible APIs), what Agents remembers, and how its sidebar looks.', icon: icon(<><circle cx="12" cy="12" r="3" /><path d="M12 2v3M12 19v3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M2 12h3M19 12h3M4.9 19.1L7 17M17 7l2.1-2.1" /></>) },
+  { id: 'providers', label: 'Providers', blurb: 'Where the models come from: Ollama Cloud, an OpenAI API key, Sign in with ChatGPT, and your own OpenAI-compatible APIs. Add, test, change or remove each one here.', icon: icon(<><circle cx="7" cy="12" r="3" /><circle cx="17" cy="12" r="3" /><path d="M10 12h4" /></>) },
+  { id: 'sidebar', label: 'Sidebar', blurb: 'How the thread list looks, in the Agents window and on the Agents page. It follows your account.', icon: icon(<><rect x="3" y="4" width="18" height="16" /><path d="M9 4v16" /></>) },
+  { id: 'notifications', label: 'Notifications', blurb: 'What tells you when an answer comes in, a thread needs you, or a background task reports back: on this device and as push.', icon: icon(<><path d="M6 16V11a6 6 0 0 1 12 0v5l2 2H4z" /><path d="M10 21h4" /></>) },
   { id: 'models', label: 'Models', blurb: 'Which model a new Quick or Deep thread gets, which one names threads and keeps their titles up to date, and which one checks web addresses in Auto.', icon: icon(<><rect x="4" y="4" width="16" height="16" /><path d="M9 9h6v6H9zM9 1v3M15 1v3M9 20v3M15 20v3M20 9h3M20 14h3M1 9h3M1 14h3" /></>) },
   { id: 'threads', label: 'New threads', blurb: 'The mode and tools a new thread starts with, and how a long thread makes room in the model’s context window.', icon: icon(<path d="M4 5h16v11H9l-5 4z" />) },
   { id: 'tasks', label: 'Tasks', blurb: 'Background tasks: the model they run on unless a task names its own, where a new task’s reports go, how many runs each one keeps, and the budget of tasks started by new mail.', icon: icon(<><circle cx="12" cy="13" r="8" /><path d="M12 9v4l3 2M9 2h6" /></>) },
   { id: 'permissions', label: 'Permissions', blurb: 'What the agent may do without asking you: mail reads, and the web sites you allowed for good. Each thread picks its own mode in its toolbar (Ask first, Auto, Edits allowed, Plan, Bypass).', icon: icon(<path d="M12 3l7 3v5c0 5-3.5 8.5-7 10-3.5-1.5-7-5-7-10V6z" />) },
-  { id: 'images', label: 'Images', blurb: 'Pictures and diagram icons from OpenAI (an API key or Sign in with ChatGPT), and image generation with your own ComfyUI server.', icon: icon(<><rect x="3" y="3" width="18" height="18" /><path d="M3 17l6-6 4 4 3-3 5 5" /></>) },
+  { id: 'images', label: 'Images', blurb: 'Pictures and diagram icons from OpenAI (its key or sign-in is in Providers), and image generation with your own ComfyUI server.', icon: icon(<><rect x="3" y="3" width="18" height="18" /><path d="M3 17l6-6 4 4 3-3 5 5" /></>) },
   { id: 'search', label: 'Web search', blurb: 'Where the agent searches the web. Reading pages always goes through Ollama.', icon: icon(<><circle cx="11" cy="11" r="6" /><path d="M20 20l-4.5-4.5" /></>) },
   { id: 'skills', label: 'Skills', blurb: 'Instructions for kinds of tasks, in SKILL.md folders: the agent reads one when a task matches it, or you start one with /name. Skills can also be always on, per project, or turned on by rules.', icon: icon(<path d="M12 3l2.5 5.5L20 9l-4 4 1 6-5-3-5 3 1-6-4-4 5.5-.5z" />) },
   { id: 'plugins', label: 'Plugins', blurb: 'MCP servers you connect: their tools become available to your agents in threads with the Plugins tool group on. Anything a server does not mark read-only asks you first, every time.', icon: icon(<path d="M9 3v5M15 3v5M6 8h12v4a6 6 0 0 1-12 0zM12 18v3" />) },
   { id: 'dictation', label: 'Dictation', blurb: 'Speaking into the message box: the language, where it is written down, and your vocabulary of names and words it should get right.', icon: icon(<><path d="M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3z" /><path d="M5 11a7 7 0 0 0 14 0M12 18v3" /></>) },
   { id: 'prompt', label: 'System prompt', blurb: 'The instructions every thread starts with, from ~/AGENTS.md.', icon: icon(<path d="M6 3h9l4 4v14H6zM14 3v5h5M9 13h7M9 17h5" />) },
   { id: 'shares', label: 'Shared links', blurb: 'Threads and answers you shared: anyone with a link can read it, on a plain page, until it expires or you stop sharing.', icon: icon(<><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1" /><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1" /></>) },
+  { id: 'memory', label: 'Memory', blurb: 'What the agent remembers about you, and what each project remembers. Every thread starts with it; add, edit or forget memories here.', icon: icon(<path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8zM18.5 16l.8 2.2 2.2.8-2.2.8-.8 2.2-.8-2.2-2.2-.8 2.2-.8z" />) },
+  { id: 'archived', label: 'Archived', blurb: 'Threads you archived: out of the sidebar, kept until you delete them. Open one, move it back to the threads, or delete it for good.', icon: icon(<path d="M3 5h18v4H3zM5 9v10h14V9M10 13h4" />) },
 ]
-/** The sections in groups, for the navigation. Overview stands alone, first. */
+/** The sections in groups: the list on the left, or on a phone the group tabs. Overview stands alone, first. */
 const GROUPS: { label: string; ids: SectionId[] }[] = [
   { label: '', ids: ['overview'] },
-  { label: 'Models & threads', ids: ['general', 'models', 'threads', 'tasks', 'prompt'] },
-  { label: 'Safety', ids: ['permissions'] },
-  { label: 'Tools', ids: ['images', 'search', 'skills', 'plugins', 'dictation'] },
-  { label: 'Sharing', ids: ['shares'] },
+  { label: 'Models', ids: ['providers', 'models'] },
+  { label: 'Chats', ids: ['threads', 'sidebar', 'prompt', 'memory', 'archived'] },
+  { label: 'Tools', ids: ['plugins', 'images', 'search', 'skills', 'dictation'] },
+  { label: 'Automation', ids: ['tasks'] },
+  { label: 'Safety & sharing', ids: ['permissions', 'shares', 'notifications'] },
 ]
-const groupOf = (id: SectionId) => GROUPS.find((g) => g.ids.includes(id))?.label || undefined
+const groupOf = (id: SectionId) => GROUPS.find((g) => g.ids.includes(id)) ?? GROUPS[0]
 /** A section asked for by showAgentsSection, for settings that open right after: Overview otherwise. */
 let pendingSection: { id: SectionId; at: number } | null = null
 const takePending = (): SectionId | null => {
@@ -96,13 +112,26 @@ const takePending = (): SectionId | null => {
 }
 /** Said on window to show a section in the settings already open (openAgentsSettings). */
 const SECTION_EVENT = 'mvlos:agents-settings-section'
-/** Whether a word is one of the settings' sections (an address on the Agents page names one). */
-export const isSectionId = (v: unknown): v is SectionId => typeof v === 'string' && SECTIONS.some((x) => x.id === v)
+/** The section a word names, an older id included (general → providers), or null. */
+export const sectionOf = (v: unknown): SectionId | null => (typeof v !== 'string' ? null : (MOVED[v] ?? (SECTIONS.some((x) => x.id === v) ? (v as SectionId) : null)))
+/** Whether a word names one of the settings' sections (an address on the Agents page names one): older ids count. */
+export const isSectionId = (v: unknown): v is SectionId => sectionOf(v) !== null
 
-/** Shows `id` in any agents settings already open, or in the next one to open. */
-export function showAgentsSection(id: SectionId) {
+/** Shows `id` (or an older id) in any agents settings already open, or in the next one to open. */
+export function showAgentsSection(asked: SectionId | 'general') {
+  const id = sectionOf(asked) ?? 'overview'
   pendingSection = { id, at: Date.now() }
   window.dispatchEvent(new CustomEvent(SECTION_EVENT, { detail: id }))
+}
+
+/** Whose memory Memory shows (null: the user's, a number: that project's), asked for by showAgentsMemory. */
+let pendingScope: number | null = null
+const SCOPE_EVENT = 'mvlos:agents-memory-scope'
+/** Shows Memory, at the user's memory or a project's, in any agents settings already open or the next one to open. */
+export function showAgentsMemory(scope: number | null = null) {
+  pendingScope = scope
+  window.dispatchEvent(new CustomEvent(SCOPE_EVENT, { detail: scope }))
+  showAgentsSection('memory')
 }
 
 /**
@@ -112,13 +141,29 @@ export function showAgentsSection(id: SectionId) {
 export function AgentsSettings({ layout = 'tabs', onSection }: { layout?: 'sidebar' | 'tabs'; /** Told the section on screen (the Agents page puts it in the address) */ onSection?: (id: SectionId) => void }) {
   // Overview first, unless something asked for a section (showAgentsSection).
   const [section, setSection] = useState<SectionId>(() => takePending() ?? 'overview')
+  // On a phone or in a narrow window: the group whose sections are listed (its tab), and whether a
+  // section is open over that list (drilled in). Overview is a tab of its own and always open.
+  const [tab, setTab] = useState(() => groupOf(section).label)
+  const [drilled, setDrilled] = useState(section !== 'overview')
+  // A section asked for from elsewhere opens drilled in, under its own group's tab.
+  useEffect(() => setTab(groupOf(section).label), [section])
   useEffect(() => {
-    const on = (e: Event) => setSection((e as CustomEvent<SectionId>).detail)
+    const on = (e: Event) => (setSection((e as CustomEvent<SectionId>).detail), setDrilled(true))
     window.addEventListener(SECTION_EVENT, on)
     return () => window.removeEventListener(SECTION_EVENT, on)
   }, [])
   useEffect(() => onSection?.(section), [section, onSection])
-  const pick = (id: SectionId) => setSection(id)
+  const [memoryScope, setMemoryScope] = useState<number | null>(() => {
+    const s = pendingScope
+    pendingScope = null
+    return s
+  })
+  useEffect(() => {
+    const on = (e: Event) => ((pendingScope = null), setMemoryScope((e as CustomEvent<number | null>).detail))
+    window.addEventListener(SCOPE_EVENT, on)
+    return () => window.removeEventListener(SCOPE_EVENT, on)
+  }, [])
+  const pick = (id: SectionId) => (setSection(id), setDrilled(true))
   const wm = useWM()
   const account = useAccount()
   const { accounts: mailAccounts } = useMailAccounts()
@@ -179,35 +224,12 @@ export function AgentsSettings({ layout = 'tabs', onSection }: { layout?: 'sideb
   const open = (app: 'agents' | 'zed' | 'settings', props: Record<string, string>) => wm.open(app, { ...props, t: String(Date.now()) })
 
   /**
-   * A model picker: "Automatic" (with what that is now) or one of the models, by pretty name and
-   * maker (src/data/agentModelNames.ts). Titles and the safety check run on Ollama only.
+   * A model choice: "Automatic" (with what that is now) or one of the models, in the composer's
+   * searchable picker (AgentsModelPicker.tsx ModelSelect). Titles and the safety check run on Ollama only.
    */
-  const modelSelect = (value: string | null, fallback: string | undefined, onChange: (v: string | null) => void, label: string, ollamaOnly = false) => {
-    const offered = namedModels(ollamaOnly ? models.filter((m) => (m.provider ?? 'ollama') === 'ollama') : models)
-    const named = (raw: string) => {
-      const n = modelName(raw, models.find((m) => m.name === raw)?.label)
-      return `${n.name}${n.variant ? ` ${n.variant}` : ''}`
-    }
-    return (
-      <Select
-        className="set-select"
-        value={value ?? ''}
-        onChange={(v) => onChange(v || null)}
-        aria-label={label}
-        disabled={!offered.length}
-        options={[
-          { value: '', label: `Automatic${fallback ? ` (${named(fallback)})` : ''}` },
-          ...(value && !offered.some((r) => r.info.name === value) ? [{ value, label: named(value), hint: value, note: 'not offered now' }] : []),
-          ...offered.map(({ info: m, n }) => ({
-            value: m.name,
-            label: `${n.name}${n.variant ? ` ${n.variant}` : ''}`,
-            hint: `${makerOf(n.maker).name} · ${m.providerLabel || PROVIDER_NAMES[n.provider]} · ${n.provider === 'custom' ? modelRawId(m.name) : m.name}`,
-            note: [m.contextLength ? tokenCount(m.contextLength) : '', m.vision ? 'sees' : ''].filter(Boolean).join(' · ') || undefined,
-          })),
-        ]}
-      />
-    )
-  }
+  const modelSelect = (value: string | null, fallback: string | undefined, onChange: (v: string | null) => void, label: string, ollamaOnly = false) => (
+    <ModelSelect models={ollamaOnly ? models.filter((m) => (m.provider ?? 'ollama') === 'ollama') : models} value={value} automatic={fallback} onChange={onChange} label={label} />
+  )
 
   const status = !prompt
     ? 'Reading…'
@@ -221,37 +243,9 @@ export function AgentsSettings({ layout = 'tabs', onSection }: { layout?: 'sideb
 
   const pages: Record<SectionId, ReactNode> = {
     overview: <AgentsOverview pick={pick} models={models} auto={auto} prompt={prompt} memories={memories} />,
-    general: (
+    providers: <ProvidersSettings />,
+    sidebar: (
       <>
-      <h4 className="set-subhead">Ollama Cloud</h4>
-      <ul className="set-list">
-        <li className="set-row">
-          <span className="set-row-text">
-            <strong>{account.integrations.ollama ? 'Connected' : 'Not connected'}</strong>
-            <span className="muted">{account.integrations.ollama === 'server' ? 'With OLLAMA_API_KEY from the server' : account.integrations.ollama ? 'With a key saved in Integrations' : 'Add an Ollama API key to use Ollama Cloud models, titles and web search'}</span>
-          </span>
-          <button className="btn btn-small" onClick={() => open('settings', { section: 'integrations' })}>
-            {account.integrations.ollama ? 'Integrations…' : 'Add a key…'}
-          </button>
-        </li>
-      </ul>
-
-      <AgentsCustomOpenAISettings heading />
-
-      <h4 className="set-subhead">Memory</h4>
-      <ul className="set-list">
-        <li className="set-row">
-          <span className="set-row-text">
-            <strong>{memories === null ? 'Remembered things' : `${memories} ${memories === 1 ? 'thing' : 'things'} remembered`}</strong>
-            <span className="muted">Saved when you ask the agent to remember something; every thread starts with them</span>
-          </span>
-          <button className="btn btn-small" onClick={() => open('agents', { tab: 'memory' })}>
-            Show
-          </button>
-        </li>
-      </ul>
-
-      <h4 className="set-subhead">Sidebar</h4>
       <div className="set-radios agt-set-styles" role="radiogroup" aria-label="Sidebar style">
         {SIDEBAR_STYLES.map((s) => (
           <label key={s.id} className={`set-choice ${settings.sidebarStyle === s.id ? 'is-on' : ''}`}>
@@ -263,22 +257,11 @@ export function AgentsSettings({ layout = 'tabs', onSection }: { layout?: 'sideb
           </label>
         ))}
       </div>
-      <p className="muted set-help">How the thread list on the left looks. Also in the sidebar's right-click menu, to try them in turn. It follows your account.</p>
+      <p className="muted set-help">Also in the sidebar's right-click menu, to try them in turn. On the Agents page the menu, New chat and Tasks stay on top in every style.</p>
 
-      <h4 className="set-subhead">Notifications</h4>
-      <ul className="set-list">
-        <li className="set-row">
-          <span className="set-row-text">
-            <strong>When an answer comes in</strong>
-            <span className="muted">A pop-up, the notification center and the browser's own notifications: set in Settings → Notifications</span>
-          </span>
-          <button className="btn btn-small" onClick={() => open('settings', { section: 'notifications' })}>
-            Notifications…
-          </button>
-        </li>
-      </ul>
       </>
     ),
+    notifications: <AgentsNotifications />,
     models: (
       <>
       <ul className="set-list">
@@ -471,7 +454,7 @@ export function AgentsSettings({ layout = 'tabs', onSection }: { layout?: 'sideb
         <li className="set-row">
           <span className="set-row-text">
             <strong>Notification</strong>
-            <span className="muted">Through the notification center and push (“Agent tasks” in Settings → Notifications)</span>
+            <span className="muted">Through the notification center and push (“Agent tasks” in Notifications, under Safety &amp; sharing)</span>
           </span>
           <Toggle on={settings.taskReport.notify} onChange={(notify) => setAgentSettings({ taskReport: { ...settings.taskReport, notify } })} label="Notify about task reports" />
         </li>
@@ -497,6 +480,8 @@ export function AgentsSettings({ layout = 'tabs', onSection }: { layout?: 'sideb
     shares: <SharesSettings />,
     plugins: <PluginsSettings />,
     dictation: <DictationSettings />,
+    memory: <MemorySettings scope={memoryScope} onScope={setMemoryScope} />,
+    archived: <ArchivedSettings />,
     skills: <SkillsSettings />,
     prompt: (
       <>
@@ -512,7 +497,7 @@ export function AgentsSettings({ layout = 'tabs', onSection }: { layout?: 'sideb
             </button>
           ) : (
             <button className="btn btn-small" onClick={() => open('zed', { path: `${HOME}/AGENTS.md` })}>
-              Open in Xed
+              {leaveLabel('Open in Xed')}
             </button>
           )}
         </li>
@@ -537,9 +522,14 @@ export function AgentsSettings({ layout = 'tabs', onSection }: { layout?: 'sideb
   }
   const current = SECTIONS.find((x) => x.id === section)!
 
+  const group = groupOf(section)
+  const shown = section === 'overview' || drilled
+  const tabGroup = GROUPS.find((g) => g.label === tab) ?? GROUPS[0]
+
   return (
-    <div className={`agt-set is-${layout}`}>
-      {/* Wide: the sections as a grouped list on the left. Narrow (a phone, a small window): one dropdown. */}
+    <div className={`agt-set is-${layout} ${shown ? 'is-drilled' : ''}`}>
+      {/* Wide: the sections as a grouped list on the left. Narrow (a phone, a small window): the
+          groups as tabs, a group's sections listed under them, and a section opened over the list. */}
       <div className="agt-set-frame">
         <nav className="agt-set-nav" aria-label="Agents settings">
           {GROUPS.map((g) => (
@@ -548,7 +538,7 @@ export function AgentsSettings({ layout = 'tabs', onSection }: { layout?: 'sideb
               {g.ids.map((id) => {
                 const x = SECTIONS.find((s) => s.id === id)!
                 return (
-                  <button key={id} aria-current={id === section ? 'page' : undefined} className={id === section ? 'is-on' : ''} onClick={() => pick(id)}>
+                  <button key={id} type="button" aria-current={id === section ? 'page' : undefined} className={id === section ? 'is-on' : ''} onClick={() => pick(id)}>
                     {x.icon}
                     <span>{x.label}</span>
                   </button>
@@ -557,10 +547,50 @@ export function AgentsSettings({ layout = 'tabs', onSection }: { layout?: 'sideb
             </div>
           ))}
         </nav>
-        <div className="agt-set-picker">
-          <Select className="set-select" aria-label="Agents settings section" value={section} onChange={pick} options={GROUPS.flatMap((g) => g.ids).map((id) => ({ value: id, label: SECTIONS.find((s) => s.id === id)!.label, note: groupOf(id) }))} />
+        <div className="agt-set-tabs" role="tablist" aria-label="Agents settings groups">
+          {GROUPS.map((g) => {
+            const on = g.label === tab
+            return (
+              <button
+                key={g.label || 'top'}
+                type="button"
+                role="tab"
+                aria-selected={on}
+                className={on ? 'is-on' : ''}
+                onClick={() => (g.label ? (setTab(g.label), setDrilled(false)) : (setSection('overview'), setTab('')))}
+              >
+                {g.label || 'Overview'}
+              </button>
+            )
+          })}
         </div>
+        {!shown && (
+          <ul className="agt-set-list" aria-label={tabGroup.label}>
+            {tabGroup.ids.map((id) => {
+              const x = SECTIONS.find((s) => s.id === id)!
+              return (
+                <li key={id}>
+                  <button type="button" onClick={() => pick(id)}>
+                    <span className="agt-set-list-icon">{x.icon}</span>
+                    <span className="agt-set-list-text">
+                      <strong>{x.label}</strong>
+                      <span className="muted">{x.blurb}</span>
+                    </span>
+                    <span className="agt-ov-chev" aria-hidden>
+                      ›
+                    </span>
+                  </button>
+                </li>
+              )
+            })}
+          </ul>
+        )}
         <div className="agt-set-body">
+          {section !== 'overview' && (
+            <button type="button" className="btn btn-small agt-set-back" onClick={() => setDrilled(false)} aria-label={`Back to ${group.label}`}>
+              ‹ {group.label}
+            </button>
+          )}
           <h3 className="agt-set-title">{current.label}</h3>
           <p className="muted set-help">{current.blurb}</p>
           {pages[section]}
@@ -568,6 +598,38 @@ export function AgentsSettings({ layout = 'tabs', onSection }: { layout?: 'sideb
         </div>
       </div>
     </div>
+  )
+}
+
+// --- notifications ---------------------------------------------------------------------------------
+
+/**
+ * Notifications for Agents and Agent tasks: the same rows as Settings → Notifications (shared, in
+ * NotifySettingsRows.tsx), so the Agents page can change them. In MvL OS the rest (pop-ups, do not
+ * disturb, how long the bell keeps them) is a click away in Settings.
+ */
+function AgentsNotifications() {
+  const wm = useWM()
+  return (
+    <>
+      <ul className="set-list">
+        {NOTIFY_SOURCES.filter((src) => src.app === 'agents' || src.app === 'agenttasks').map((src) => (
+          <NotifySourceRows key={src.app} src={src} />
+        ))}
+        <PushRow />
+      </ul>
+      <p className="muted set-help">
+        Answers notify you when their thread is not on screen. With push on, they reach this device also with the page closed.
+        {agentsPageMode() ? '' : ' Pop-ups, do not disturb and the notification center are in Settings → Notifications.'}
+      </p>
+      {!agentsPageMode() && (
+        <div className="set-actions">
+          <button type="button" className="btn btn-small" onClick={() => wm.open('settings', { section: 'notifications', t: String(Date.now()) })}>
+            All notification settings…
+          </button>
+        </div>
+      )}
+    </>
   )
 }
 
@@ -598,6 +660,8 @@ type Card = { id: SectionId; summary: string; fix?: string; tone?: 'warn' | 'err
 function AgentsOverview({ pick, models, auto, prompt, memories }: { pick: (id: SectionId) => void; models: ModelInfo[]; auto: { quick: string; deep: string } | null; prompt: PromptInfo | null; memories: number | null }) {
   const account = useAccount()
   const settings = useAgentSettings()
+  const notify = useNotifyPrefs()
+  const notifyOff = (app: string) => isOff(notify, app)
   const canChat = hasAgentProvider(account)
   const providers = [
     account.integrations.ollama ? 'Ollama Cloud' : '',
@@ -610,6 +674,7 @@ function AgentsOverview({ pick, models, auto, prompt, memories }: { pick: (id: S
   const skills = useRead(() => listSkills())
   const shares = useRead(() => listShares())
   const plugins = useRead(() => listPlugins().then((r) => r.plugins))
+  const archived = useRead(() => listThreads(true))
   const mail = useRead(getMailReads)
   const vocab = useRead(() => listTerms())
   const sites = useRead(listSites)
@@ -627,8 +692,8 @@ function AgentsOverview({ pick, models, auto, prompt, memories }: { pick: (id: S
   const enabledSkills = skills && 'value' in skills ? skills.value.filter((s) => s.enabled).length : null
   const cards: Card[] = [
     {
-      id: 'general',
-      summary: canChat ? `${providers.join(' · ')}${memories === null ? '' : ` · ${plural(memories, 'thing')} remembered`}` : 'No model provider connected: add Ollama Cloud, OpenAI/ChatGPT, or a custom API',
+      id: 'providers',
+      summary: canChat ? providers.join(' · ') : 'No model provider connected: add Ollama Cloud, OpenAI/ChatGPT, or a custom API',
       ...(canChat ? {} : { fix: 'Set up', tone: 'error' as const }),
     },
     { id: 'models', summary: canChat && !models.length && !auto ? loading : `Quick: ${model(settings.quickModel, auto?.quick)} · Deep: ${model(settings.deepModel, auto?.deep)}` },
@@ -644,7 +709,13 @@ function AgentsOverview({ pick, models, auto, prompt, memories }: { pick: (id: S
     failed('plugins', plugins) ?? { id: 'plugins', summary: !plugins ? loading : 'value' in plugins && plugins.value.length ? `${plugins.value.filter((p) => p.status === 'connected' && p.enabled).length} of ${plural(plugins.value.length, 'server')} connected${plugins.value.some((p) => p.enabled && p.status !== 'connected') ? ' · some need attention' : ''}` : 'No MCP servers', ...(plugins && 'value' in plugins && plugins.value.some((p) => p.enabled && p.status !== 'connected') ? { tone: 'warn' as const } : {}) },
     failed('dictation', vocab) ?? { id: 'dictation', summary: `${settings.dictationLanguage ? WHISPER_LANGUAGES[settings.dictationLanguage] : 'Detects the language'}${vocab && 'value' in vocab ? ` · ${plural(vocab.value.length, 'word')} in your vocabulary` : ''}` },
     failed('shares', shares) ?? { id: 'shares', summary: !shares ? loading : shares && 'value' in shares && shares.value.length ? `${plural(shares.value.length, 'link')} shared` : 'Nothing shared' },
+    { id: 'sidebar', summary: SIDEBAR_STYLES.find((x) => x.id === settings.sidebarStyle)?.label ?? 'Classic' },
+    { id: 'notifications', summary: notifyOff('agents') ? 'Answers: off' : 'Answers: on' + (notifyOff('agenttasks') ? ' · task reports: off' : ' · task reports: on') },
+    { id: 'memory', summary: memories === null ? (canChat ? loading : 'Nothing remembered yet') : memories ? `${plural(memories, 'thing')} remembered` : 'Nothing remembered yet' },
+    failed('archived', archived) ?? { id: 'archived', summary: !archived ? loading : 'value' in archived && archived.value.length ? `${plural(archived.value.length, 'thread')} archived` : 'Nothing archived' },
   ]
+  const order = GROUPS.flatMap((g) => g.ids)
+  cards.sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id))
   return (
     <ul className="agt-ov">
       {cards.map((c) => {

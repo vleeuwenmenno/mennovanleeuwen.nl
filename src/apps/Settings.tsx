@@ -39,12 +39,12 @@ import { isDefaultDock, isLauncherId, launcherDockId, pinToDock, resetDock, setD
 import { DOCK_MODES, MOBILE_DOCK_APPS, getDockMode, mobileDockApps, setDockMode, snapReservePref, type DockMode } from '../os/dockPrefs'
 import { DRAG_KEYS, dragKeyPref } from '../os/modDrag'
 import { AppIcon } from '../os/icons'
+import { NotifySourceRows, PushRow } from './NotifySettingsRows'
 import { setStartupPrefs, START_WINDOWS, useStartupPrefs } from '../os/startup'
 import { tabWorkspacePrefs, tabWorkspacesSupported, useTabWorkspaces } from '../os/tabWorkspaces'
 import { openMaximizedPref, useTouchScreen } from '../os/windowPrefs'
 import { clearEntries, pruneEntries, useEntries } from '../os/notify'
-import { ACTIVITY_WINDOWS, CALENDAR_LEADS, isOff, KEEP, setNotifyPrefs, setOn, useNotifyPrefs, visibleSources, type NotifySource as NotifySourceDef } from '../os/notifyPrefs'
-import { disablePush, enablePush, pushState, sendTestPush, type PushState } from '../os/push'
+import { KEEP, setNotifyPrefs, useNotifyPrefs, visibleSources } from '../os/notifyPrefs'
 import { THEMES } from '../os/omarchyThemes'
 import { pullAll } from '../os/synced'
 import { ACCENTS, DARK_THEMES, LIGHT_THEMES, setAccent, setMode, setTheme, themeLabel, useTheme, type Mode } from '../os/theme'
@@ -427,61 +427,6 @@ function useDockMode(): DockMode {
   return mode
 }
 
-/**
- * Push on this device (src/os/push.ts): Agents answers and questions as system notifications, also
- * with MvL OS closed. iPhone and iPad only have it in the app added to the Home Screen.
- */
-function PushRow() {
-  const [state, setState] = useState<PushState | null>(null)
-  const [busy, setBusy] = useState(false)
-  const [note, setNote] = useState<string | null>(null)
-  useEffect(() => void pushState().then(setState), [])
-  const run = (job: () => Promise<PushState>) => {
-    setBusy(true)
-    setNote(null)
-    job()
-      .then(setState, (e: Error) => setNote(e.message))
-      .finally(() => setBusy(false))
-  }
-  const test = () => {
-    setBusy(true)
-    sendTestPush()
-      .then((r) => setNote(r.sent ? `Sent to ${r.sent} device${r.sent === 1 ? '' : 's'}: it should show in a moment.` : 'No device took it: turn push off and on again here.'), (e: Error) => setNote(e.message))
-      .finally(() => setBusy(false))
-  }
-  const text: Record<PushState, string> = {
-    on: 'On: Agents answers and questions reach this device, also with MvL OS closed',
-    off: 'Agents answers and questions as notifications on this device, also with MvL OS closed',
-    denied: "Blocked: allow notifications for this site in the browser's (or the phone's) settings",
-    install: 'On iPhone and iPad: Share → Add to Home Screen, open MvL OS from there, and turn this on in it',
-    unsupported: 'Not in this browser',
-  }
-  return (
-    <li className="set-row">
-      <span className="set-row-text">
-        <strong>Push notifications on this device</strong>
-        {/* Wraps: the iPhone steps, or what to do about a browser without push, take a sentence or two. */}
-        <span className="muted set-row-wrap">{note ?? (state ? text[state] : 'Checking…')}</span>
-      </span>
-      {state === 'on' && (
-        <>
-          <button className="btn btn-small" disabled={busy} onClick={test}>
-            Send a test
-          </button>
-          <button className="btn btn-small" disabled={busy} onClick={() => run(disablePush)}>
-            Turn off
-          </button>
-        </>
-      )}
-      {state === 'off' && (
-        <button className="btn btn-small" disabled={busy} onClick={() => run(enablePush)}>
-          Turn on
-        </button>
-      )}
-    </li>
-  )
-}
-
 function Notifications() {
   const prefs = useNotifyPrefs()
   const account = useAccount()
@@ -539,82 +484,6 @@ function Notifications() {
         </ul>
         <p className="muted set-help">{signedIn ? 'Signed in, the server watches all of these for you and keeps the list the same on every device: with push on, they reach this device even when MvL OS is closed. Do not disturb holds back pop-ups and push alike.' : 'These arrive while this page is open. Sign in to have the server watch for you, with push to your devices.'} Right-click one in the list to turn its kind off.</p>
       </SetGroup>
-    </>
-  )
-}
-
-/**
- * One app in Settings → Notifications: a switch for all of it, and for an app with several kinds
- * of notification, a fold-out list to pick single kinds (and, for Activity, how recent).
- */
-function NotifySourceRows({ src }: { src: NotifySourceDef }) {
-  const prefs = useNotifyPrefs()
-  const [open, setOpenRows] = useState(false)
-  const appOn = !isOff(prefs, src.app)
-  const kindOn = (id: string) => appOn && !isOff(prefs, `${src.app}.${id}`)
-  const single = src.kinds.length === 1
-  // Activity and Calendar have a setting of their own under Choose…, besides their kinds.
-  const extra = src.app === 'activity' || src.app === 'calendar'
-  const on = src.kinds.filter((k) => kindOn(k.id)).length
-  const summary = single ? src.kinds[0].hint : !appOn ? 'Off' : on === src.kinds.length ? `All ${src.kinds.length} kinds` : on ? `${on} of ${src.kinds.length} kinds: ${src.kinds.filter((k) => kindOn(k.id)).map((k) => k.label.toLowerCase()).join(', ')}` : 'No kinds chosen'
-  return (
-    <>
-      <li className="set-row">
-        {src.icon ? <AppIcon app={src.icon as AppId} size={22} tone /> : <span className="set-glyph">M</span>}
-        <span className="set-row-text">
-          <strong>{src.label}</strong>
-          <span className="muted">{summary}</span>
-        </span>
-        {(!single || extra) && (
-          <button className="btn btn-small set-fold" onClick={() => setOpenRows((o) => !o)} aria-expanded={open} disabled={!appOn}>
-            {open && appOn ? 'Done' : 'Choose…'}
-          </button>
-        )}
-        <Toggle on={appOn} onChange={(v) => setOn(src.app, v)} label={`${src.label} notifications`} />
-      </li>
-      {open && appOn && (
-        <>
-          {!single && src.kinds.map((k) => (
-            <li key={k.id} className="set-row set-row-sub">
-              <span className="set-row-text">
-                <strong>{k.label}</strong>
-                <span className="muted">{k.hint}</span>
-              </span>
-              <Toggle on={kindOn(k.id)} onChange={(v) => setOn(`${src.app}.${k.id}`, v)} label={`${src.label}: ${k.label}`} />
-            </li>
-          ))}
-          {src.app === 'calendar' && (
-            <li className="set-row set-row-sub set-row-stack">
-              <span className="set-row-text">
-                <strong>Remind me</strong>
-                <span className="muted">Events with a start time; the server reminds you, also with MvL OS closed</span>
-              </span>
-              <div className="seg set-seg" role="radiogroup" aria-label="Remind me">
-                {CALENDAR_LEADS.map((m) => (
-                  <button key={m} role="radio" aria-checked={prefs.calendarLead === m} className={prefs.calendarLead === m ? 'is-active' : ''} onClick={() => setNotifyPrefs({ calendarLead: m })}>
-                    {m ? `${m} min before` : 'When it starts'}
-                  </button>
-                ))}
-              </div>
-            </li>
-          )}
-          {src.app === 'activity' && (
-            <li className="set-row set-row-sub set-row-stack">
-              <span className="set-row-text">
-                <strong>How recent</strong>
-                <span className="muted">Older activity stays quiet when MvL OS opens</span>
-              </span>
-              <div className="seg set-seg" role="radiogroup" aria-label="Notify about activity from the last">
-                {ACTIVITY_WINDOWS.map(([id, label]) => (
-                  <button key={id} role="radio" aria-checked={prefs.activityWindow === id} className={prefs.activityWindow === id ? 'is-active' : ''} onClick={() => setNotifyPrefs({ activityWindow: id })}>
-                    {label}
-                  </button>
-                ))}
-              </div>
-            </li>
-          )}
-        </>
-      )}
     </>
   )
 }
@@ -2413,7 +2282,7 @@ const GROUPS: Group[] = [
   {
     title: 'Apps',
     panes: [
-      { id: 'agents', label: 'Agents', hue: 'var(--magenta)', account: true, icon: null, app: 'agents', keywords: 'plugins plugin mcp model context protocol server servers connectors tools oauth tasks background tasks scheduled schedule cron recurring one-off new mail trigger mail arrives incoming email filter inbox mail budget runs per hour tokens per day limit reminders watch report reports email report task model runs kept retention history past threads history search agents overview status ai assistant ollama openai compatible custom api endpoint strata local llm vllm litellm netbird images image generation openai gpt-image chatgpt codex sign in api key icons icon library image studio comfyui diffusion models quick deep research thinking effort reasoning favourites favorite gpt-5 chatgpt models deepseek glm kimi mistral title thread system prompt agents.md tools memory skills always on always-on skills caveman adhd personalize hooks rules per project instructions suggested reply suggestion tab complete answer composer autocomplete sidebar style layout look thread list classic compact detailed focus dense density rows filter chips running unread new thread button dictation dictate microphone mic speech to text speech-to-text voice talk push to talk whisper transcribe transcription language vocabulary words names glossary misheard', blurb: 'The Agents app: its models, what a new thread starts with, how its sidebar looks, and its system prompt.', render: () => <AgentsSettings /> },
+      { id: 'agents', label: 'Agents', hue: 'var(--magenta)', account: true, icon: null, app: 'agents', keywords: 'plugins plugin mcp model context protocol server servers connectors tools oauth tasks background tasks scheduled schedule cron recurring one-off new mail trigger mail arrives incoming email filter inbox mail budget runs per hour tokens per day limit reminders watch report reports email report task model runs kept retention history past threads history search agents overview status ai assistant ollama openai compatible custom api endpoint strata local llm vllm litellm netbird images image generation openai gpt-image chatgpt codex sign in api key icons icon library image studio comfyui diffusion models quick deep research thinking effort reasoning favourites favorite gpt-5 chatgpt models deepseek glm kimi mistral title thread system prompt agents.md tools memory remember remembered forget memories project memory archived archive unarchive restore deleted threads old threads skills always on always-on skills caveman adhd personalize hooks rules per project instructions suggested reply suggestion tab complete answer composer autocomplete sidebar style layout look thread list classic compact detailed focus dense density rows filter chips running unread new thread button dictation dictate microphone mic speech to text speech-to-text voice talk push to talk whisper transcribe transcription language vocabulary words names glossary misheard', blurb: 'The Agents app: its models, what a new thread starts with, how its sidebar looks, and its system prompt.', render: () => <AgentsSettings /> },
       { id: 'calendar', label: 'Calendar', hue: 'var(--red)', account: true, icon: null, app: 'calendar', keywords: 'calendar agenda events view week month day year default new events which calendars show google caldav accounts hide hidden calendar duplicate duplicates fastmail show in mvl os', blurb: 'Which calendars show, how the Calendar app opens, and where new events go. The accounts are in Integrations.', render: () => <CalendarSettings /> },
       { id: 'contacts', label: 'Contacts', hue: 'var(--orange)', account: true, icon: null, app: 'contacts', keywords: 'contacts people address book default new contacts carddav accounts vcard vcf birthdays groups', blurb: 'Where new contacts go. The address book accounts (Fastmail, iCloud…) are in Integrations.', render: () => <ContactsSettings /> },
       { id: 'files', label: 'Files', hue: 'var(--blue)', icon: null, app: 'files', keywords: 'files file manager view list grid compact gallery icon size zoom sort order hidden dotfiles sidebar preview pane quick look new windows remember', blurb: 'How Files shows a folder: the view, icon size, sort order, hidden files, the sidebar and the preview pane.', render: () => <FilesPane /> },

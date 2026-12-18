@@ -119,14 +119,21 @@ function saveSettings(user: User, body: { provider?: unknown; model?: unknown })
 }
 
 /** Checks the key with OpenAI (listing models costs nothing), then stores it encrypted. */
+/** Asks OpenAI whether a key works (its model list): null when it does, else why not. */
+async function keyProblem(key: string): Promise<string | null> {
+  const res = await fetch(`${OPENAI()}/v1/models`, { headers: { Authorization: `Bearer ${key}` }, signal: AbortSignal.timeout(10_000) }).catch(() => null)
+  if (!res) return 'OpenAI did not answer'
+  await res.body?.cancel()
+  if (res.status === 401 || res.status === 403) return 'OpenAI refused that key'
+  if (!res.ok) return `OpenAI answered ${res.status}`
+  return null
+}
+
 async function setKey(user: User, body: { key?: unknown }) {
   const key = typeof body.key === 'string' ? body.key.trim() : ''
   if (!key || key.length > 400 || /\s/.test(key)) throw new HttpError(400, 'Paste an OpenAI API key')
-  const res = await fetch(`${OPENAI()}/v1/models`, { headers: { Authorization: `Bearer ${key}` }, signal: AbortSignal.timeout(10_000) }).catch(() => null)
-  if (!res) throw new HttpError(502, 'OpenAI did not answer')
-  await res.body?.cancel()
-  if (res.status === 401 || res.status === 403) throw new HttpError(400, 'OpenAI refused that key')
-  if (!res.ok) throw new HttpError(502, `OpenAI answered ${res.status}`)
+  const problem = await keyProblem(key)
+  if (problem) throw new HttpError(problem === 'OpenAI refused that key' ? 400 : 502, problem)
   write(user, KEY, { key })
   const s = settings(user)
   if (s.provider === 'off') write(user, SETTINGS, { ...s, provider: 'apikey' })
@@ -605,6 +612,12 @@ export async function handleOpenAIApi(req: IncomingMessage, res: ServerResponse,
   const read = method === 'GET' || method === 'HEAD'
   if (path === '/api/agents/openai' && read) return json(res, 200, openaiImagesView(user)), true
   if (path === '/api/agents/openai' && method === 'PUT') return saveSettings(user, await readJson(req, 1024)), json(res, 200, openaiImagesView(user)), true
+  // Settings → Agents → Providers' Test: whether the key in use (saved, or the server's) still works.
+  if (path === '/api/agents/openai/key/test' && method === 'POST') {
+    const key = apiKey(user)
+    const problem = key ? await keyProblem(key) : 'No OpenAI API key is set'
+    return json(res, 200, problem ? { ok: false, error: problem } : { ok: true }), true
+  }
   if (path === '/api/agents/openai/key' && method === 'PUT') return await setKey(user, await readJson(req, 2048)), json(res, 200, openaiImagesView(user)), true
   if (path === '/api/agents/openai/key' && method === 'DELETE') {
     forget(user, KEY)

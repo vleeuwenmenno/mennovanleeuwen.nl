@@ -105,6 +105,34 @@
 .agt-tk-chip.is-off {
   color: var(--muted);
 }
+.agt-tk-chip.is-plan {
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--line-strong));
+  color: var(--fg);
+}
+/* The list's Active / Past / All, its title rows with a state badge, and Clear past tasks. */
+.agt-tk-filter {
+  margin: 0 0 4px;
+}
+.agt-tk-none {
+  margin: 12px 0;
+}
+.agt-tk-group h4 {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.agt-tk-clear {
+  text-transform: none;
+  letter-spacing: 0;
+}
+.agt-tk-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 8px;
+}
 .agt-tk-facts {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
@@ -460,7 +488,10 @@
   .agt-tk-day,
   .agt-tk-pname,
   .agt-tk-main,
-  .agt-tk-run {
+  .agt-tk-run,
+  .agt-tk-actions .btn,
+  .agt-tk-clear,
+  .agt-tk-filter .seg button {
     min-height: 44px;
   }
   .agt-tk-check input {

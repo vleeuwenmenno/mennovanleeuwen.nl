@@ -204,7 +204,7 @@ export function useBandSelect(ctx: SideCtx) {
 
 /** What to do with the selected threads, at the bottom of the list (above the foot) while one is going on. */
 export function BulkBar({ ctx }: { ctx: SideCtx }) {
-  const { selection: sel, bulk, archived } = ctx
+  const { selection: sel, bulk } = ctx
   if (!sel.active) return null
   const none = sel.size === 0 || bulk.busy
   return (
@@ -221,9 +221,9 @@ export function BulkBar({ ctx }: { ctx: SideCtx }) {
         </button>
       </div>
       <div className="agt-bulk-actions">
-        <button disabled={none} onClick={bulk.archive} title={archived ? 'Move the selected threads back to the list' : 'Archive the selected threads'}>
+        <button disabled={none} onClick={bulk.archive} title="Archive the selected threads">
           <Icon name="archive" size={14} />
-          <span>{archived ? 'Unarchive' : 'Archive'}</span>
+          <span>Archive</span>
         </button>
         <button disabled={none} onClick={(e) => openMenuAt(e.currentTarget, bulk.moveMenu(), 'above')} title="Move the selected threads to a project">
           <Icon name="folder" size={14} />

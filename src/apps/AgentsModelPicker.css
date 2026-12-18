@@ -297,3 +297,30 @@
     height: 40px;
   }
 }
+
+/* A model choice in Settings (ModelSelect): looks like the other selects, opens the picker above. */
+.amp-select {
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 12em;
+  max-width: 100%;
+  text-align: left;
+  cursor: pointer;
+}
+.amp-select-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.amp-select svg {
+  flex: none;
+  color: var(--muted);
+}
+@media (pointer: coarse) {
+  .amp-select {
+    min-height: 44px;
+  }
+}

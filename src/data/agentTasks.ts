@@ -21,6 +21,8 @@ export const createTask = (spec: Partial<TaskSpec>, from: string | null = null) 
 /** Any fields of the task, its state note, or `status` ('paused' or 'active') to pause and resume it. */
 export const updateTask = (id: string, patch: Partial<TaskSpec> & { stateNote?: string; status?: 'paused' | 'active' }) => api<Task>(`/api/agents/tasks/${id}`, { method: 'PATCH', json: patch })
 export const deleteTask = (id: string) => api(`/api/agents/tasks/${id}`, { method: 'DELETE' })
+/** Deletes every past task (completed or expired, nothing going): see taskIsPast. */
+export const clearPastTasks = () => api<{ deleted: number }>('/api/agents/tasks/clear-past', { method: 'POST', json: {} })
 /** Run now (a dry run: every change asks), on the task's model or, this once, on `model`. */
 export const runTask = (id: string, dry = false, model?: string | null) => api<TaskRunInfo>(`/api/agents/tasks/${id}/run`, { method: 'POST', json: { dry, ...(model ? { model } : {}) } })
 export const listRuns = (id: string, before?: number) => api<{ runs: TaskRunInfo[]; more: boolean }>(`/api/agents/tasks/${id}/runs${before ? `?before=${before}` : ''}`)

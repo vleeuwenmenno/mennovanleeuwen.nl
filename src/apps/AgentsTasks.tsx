@@ -5,8 +5,9 @@ import { MarkdownPreview } from './Zed'
 import { Select } from '../os/Select'
 import { ask, tell } from '../os/Dialogs'
 import { hasCalendar, useAccount } from '../os/account'
-import { agentModels, followThread, getThread, listThreads, useAgentModelsVersion, type AgentMessage, type Thread, type TurnEvent } from '../data/agents'
-import { approveRun, cancelRun, continueRun, createTask, deleteTask, getRun, getTask, listRuns, listTasks, runTask, taskOptions, updateTask, useTasksChanged, type TaskOptionsInfo, type TasksChange } from '../data/agentTasks'
+import { agentModels, followThread, getThread, listThreads, useAgentModelsVersion, type AgentMessage, type ModelInfo, type Thread, type TurnEvent } from '../data/agents'
+import { ModelSelect } from './AgentsModelPicker'
+import { approveRun, cancelRun, clearPastTasks, continueRun, createTask, deleteTask, getRun, getTask, listRuns, listTasks, runTask, taskOptions, updateTask, useTasksChanged, type TaskOptionsInfo, type TasksChange } from '../data/agentTasks'
 import {
   askArgLines,
   callVerdictKind,
@@ -20,6 +21,8 @@ import {
   RETENTION,
   RUN_STATUS_LABEL,
   samePolicy,
+  taskIsPast,
+  taskState,
   TASK_GROUPS,
   TASK_TOOLS,
   toolVerdict,
@@ -30,6 +33,7 @@ import {
   type TaskPolicy,
   type TaskRunInfo,
   type TaskSpec,
+  type TaskState,
   type ThreadTools,
   type Verdict,
 } from '../data/agentTaskPolicy'
@@ -51,6 +55,48 @@ const took = (ms: number) => (ms < 1000 ? `${ms} ms` : ms < 60_000 ? `${Math.rou
 const tokens = (n: number) => (n >= 10_000 ? `${Math.round(n / 1000)}k` : String(n))
 const STATUS_TONE: Record<RunStatus, string> = { queued: 'is-busy', running: 'is-busy', waiting: 'is-ask', succeeded: 'is-ok', failed: 'is-bad', cancelled: 'is-off', denied: 'is-ask', interrupted: 'is-off' }
 
+/**
+ * A task's state in one badge, for the list: what it is doing now (Waiting for you, Running), what
+ * it will do (Scheduled with its next run, Watching mail, Paused), or how it ended (Done, Failed,
+ * Cancelled, Expired). Read from the task's status and its latest run (src/data/agentTaskPolicy.ts).
+ */
+const STATE_BADGE: Record<TaskState, { label: string; tone: string }> = {
+  waiting: { label: 'Waiting for you', tone: 'is-ask' },
+  queued: { label: 'Queued', tone: 'is-busy' },
+  running: { label: 'Running', tone: 'is-busy' },
+  paused: { label: 'Paused', tone: 'is-off' },
+  scheduled: { label: 'Scheduled', tone: 'is-plan' },
+  watching: { label: 'Watching mail', tone: 'is-plan' },
+  expired: { label: 'Expired', tone: 'is-off' },
+  failed: { label: 'Failed', tone: 'is-bad' },
+  cancelled: { label: 'Cancelled', tone: 'is-off' },
+  done: { label: 'Done', tone: 'is-ok' },
+}
+function taskBadge(t: Task): { label: string; tone: string } {
+  const state = taskState(t)
+  const badge = STATE_BADGE[state]
+  return state === 'scheduled' && t.nextRunAt ? { ...badge, label: `Scheduled · ${when(t.nextRunAt, t.timezone)}` } : badge
+}
+
+/** Which tasks the list shows: the ones still going (scheduled, running, waiting, paused), the ones that are over, or all. */
+type TaskFilter = 'active' | 'past' | 'all'
+const FILTERS: [TaskFilter, string][] = [
+  ['active', 'Active'],
+  ['past', 'Past'],
+  ['all', 'All'],
+]
+
+/** Asks, then deletes a task: one that is going is stopped first (server/agentTasks.ts deleteTask). */
+async function confirmDelete(t: Task): Promise<boolean> {
+  const going = t.active > 0
+  return ask({
+    title: `Delete “${t.title}”?`,
+    body: going ? 'It is running now: that run is stopped first. The task and all its runs are gone for good.' : t.status === 'active' ? 'The task and all its runs are gone for good. Pause it instead to keep its history.' : 'The task and all its runs are gone for good.',
+    confirm: going ? 'Stop and delete' : 'Delete',
+    danger: true,
+  })
+}
+
 function RunChip({ run }: { run: TaskRunInfo }) {
   return (
     <span className={`agt-tk-chip ${STATUS_TONE[run.status]}`} title={run.reportReason ?? undefined}>
@@ -70,6 +116,7 @@ export function TasksView({ focus, fromThread, onBack, onOpenThread }: { focus: 
   const [run, setRun] = useState<string | null>(focus?.run ?? null)
   const [editing, setEditing] = useState<Task | 'new' | null>(null)
   const [version, setVersion] = useState(0)
+  const [filter, setFilter] = useState<TaskFilter>('active')
   useEffect(() => {
     if (!focus) return
     setTask(focus.task ?? null)
@@ -100,18 +147,31 @@ export function TasksView({ focus, fromThread, onBack, onOpenThread }: { focus: 
   if (task) return <TaskView id={task} version={version} onBack={() => setTask(null)} onRun={setRun} onEdit={(t) => setEditing(t)} onDeleted={() => (setTask(null), load())} onOpenThread={onOpenThread} />
 
   const list = tasks ?? []
-  const waiting = list.filter((t) => t.lastRun?.status === 'waiting')
-  const busy = list.filter((t) => t.active > 0 && t.lastRun?.status !== 'waiting')
-  const rest = list.filter((t) => !waiting.includes(t) && !busy.includes(t))
-  const groups: { title: string; items: Task[] }[] = [
+  const past = list.filter(taskIsPast)
+  const current = list.filter((t) => !taskIsPast(t))
+  const waiting = current.filter((t) => t.lastRun?.status === 'waiting')
+  const busy = current.filter((t) => t.active > 0 && t.lastRun?.status !== 'waiting')
+  const rest = current.filter((t) => !waiting.includes(t) && !busy.includes(t))
+  // Active first (what needs you, what runs, what will run), then Past.
+  const activeGroups: { title: string; items: Task[] }[] = [
     { title: 'Needs you', items: waiting },
     { title: 'Running', items: busy },
     { title: 'On new mail', items: rest.filter((t) => t.status === 'active' && t.schedule.kind === 'mail') },
     { title: 'Scheduled', items: rest.filter((t) => t.status === 'active' && t.schedule.kind !== 'once' && t.schedule.kind !== 'mail') },
     { title: 'One-off', items: rest.filter((t) => t.status === 'active' && t.schedule.kind === 'once') },
     { title: 'Paused', items: rest.filter((t) => t.status === 'paused') },
-    { title: 'Completed', items: rest.filter((t) => t.status === 'completed' || t.status === 'expired') },
+    // Not past yet, but over: a completed task whose run is still being cancelled, say.
+    { title: 'Ending', items: rest.filter((t) => t.status === 'completed' || t.status === 'expired') },
   ]
+  const groups: { title: string; items: Task[]; past?: boolean }[] = [...(filter === 'past' ? [] : activeGroups), ...(filter === 'active' ? [] : [{ title: 'Past', items: past, past: true }])]
+  const remove = async (t: Task) => {
+    if (!(await confirmDelete(t))) return
+    deleteTask(t.id).then(load, (e: Error) => void tell({ title: 'The task was not deleted', body: e.message }))
+  }
+  const clearPast = async () => {
+    if (!(await ask({ title: `Clear ${past.length === 1 ? 'the past task' : `${past.length} past tasks`}?`, body: 'Completed and expired tasks are deleted with all their runs, for good. Active and paused tasks stay.', confirm: 'Clear', danger: true }))) return
+    clearPastTasks().then(load, (e: Error) => void tell({ title: 'Past tasks were not cleared', body: e.message }))
+  }
   return (
     <>
       <div className="nb-toolbar agt-toolbar">
@@ -132,16 +192,39 @@ export function TasksView({ focus, fromThread, onBack, onOpenThread }: { focus: 
             <p className="muted">Make one here, or ask an agent in a thread to make one for you: it always asks you first.</p>
           </div>
         )}
+        {list.length > 0 && (
+          <div className="agt-tk-filter">
+            <div className="seg seg-small" role="radiogroup" aria-label="Show tasks">
+              {FILTERS.map(([v, label]) => {
+                const n = v === 'active' ? current.length : v === 'past' ? past.length : list.length
+                return (
+                  <button key={v} type="button" role="radio" aria-checked={filter === v} className={filter === v ? 'is-active' : ''} onClick={() => setFilter(v)}>
+                    {label} <span className="muted">{n}</span>
+                  </button>
+                )
+              })}
+            </div>
+          </div>
+        )}
+        {tasks && list.length > 0 && filter === 'active' && !current.length && <p className="muted agt-tk-none">Nothing active: no task is scheduled, running or waiting for you.</p>}
+        {tasks && list.length > 0 && filter === 'past' && !past.length && <p className="muted agt-tk-none">No past tasks. Finished one-off tasks and expired ones show here.</p>}
         {groups
           .filter((g) => g.items.length)
           .map((g) => (
-            <section key={g.title} className="agt-tk-group">
+            <section key={g.title} className={`agt-tk-group ${g.past ? 'is-past' : ''}`}>
               <h4>
-                {g.title} <span className="muted">{g.items.length}</span>
+                <span>
+                  {g.title} <span className="muted">{g.items.length}</span>
+                </span>
+                {g.past && (
+                  <button type="button" className="btn btn-small agt-tk-clear" onClick={() => void clearPast()}>
+                    Clear past tasks
+                  </button>
+                )}
               </h4>
               <ul className="agt-tk-list">
                 {g.items.map((t) => (
-                  <TaskRow key={t.id} task={t} onOpen={() => (t.lastRun?.status === 'waiting' ? setRun(t.lastRun.id) : setTask(t.id))} onChanged={load} enabled={enabled} />
+                  <TaskRow key={t.id} task={t} onOpen={() => (t.lastRun?.status === 'waiting' ? setRun(t.lastRun.id) : setTask(t.id))} onChanged={load} onDelete={() => void remove(t)} enabled={enabled} />
                 ))}
               </ul>
             </section>
@@ -159,14 +242,14 @@ function useTaskOptions(thread?: string | null): TaskOptionsInfo | null {
   return o
 }
 
-/** The models the account can pick, by name. */
-function useModelNames(): string[] {
+/** The models the account can pick. */
+function useModelInfos(): ModelInfo[] {
   const modelsVersion = useAgentModelsVersion()
-  const [models, setModels] = useState<string[]>([])
+  const [models, setModels] = useState<ModelInfo[]>([])
   useEffect(() => {
     let alive = true
     agentModels().then(
-      (m) => alive && setModels(m.map((x) => x.name)),
+      (m) => alive && setModels(m),
       () => alive && setModels([]),
     )
     return () => {
@@ -175,6 +258,8 @@ function useModelNames(): string[] {
   }, [modelsVersion])
   return models
 }
+/** The models the account can pick, by name. */
+const useModelNames = (): string[] => useModelInfos().map((m) => m.name)
 
 /** Run now on another model, this once: a picker that runs as soon as one is picked. */
 function RunOnModel({ task, disabled, onRun }: { task: Task; disabled: boolean; onRun: (model: string) => void }) {
@@ -187,15 +272,18 @@ function RunOnModel({ task, disabled, onRun }: { task: Task; disabled: boolean; 
 const reportsTo = (r: TaskSpec['report']) =>
   [r.thread === 'new' ? 'a new thread each run' : r.thread === 'origin' ? 'the thread it was made in: each run continues it' : r.thread === 'fixed' ? 'a thread' : '', r.notify ? 'a notification' : '', r.email === 'always' ? 'email to you' : r.email === 'unseen' ? 'email when the notification is not read in time' : ''].filter(Boolean)
 
-function TaskRow({ task: t, onOpen, onChanged, enabled }: { task: Task; onOpen: () => void; onChanged: () => void; enabled: boolean }) {
+function TaskRow({ task: t, onOpen, onChanged, onDelete, enabled }: { task: Task; onOpen: () => void; onChanged: () => void; onDelete: () => void; enabled: boolean }) {
   const act = (p: Promise<unknown>) => void p.then(onChanged, (e: Error) => void tell({ title: 'That did not work', body: e.message }))
+  const badge = taskBadge(t)
   return (
     <li className="agt-tk-row">
       <button className="agt-tk-main" onClick={onOpen}>
-        <strong>{t.title}</strong>
+        <span className="agt-tk-head">
+          <strong>{t.title}</strong>
+          <span className={`agt-tk-chip agt-tk-state ${badge.tone}`}>{badge.label}</span>
+        </span>
         <span className="muted">
           {describeSchedule(t.schedule, t.timezone)}
-          {t.status === 'active' && t.nextRunAt ? ` · next ${when(t.nextRunAt, t.timezone)}` : t.status === 'expired' ? ' · expired' : ''}
           {t.status === 'active' && t.mailPending > 0 ? ` · ${t.mailPending} new ${t.mailPending === 1 ? 'mail' : 'mails'} waiting` : ''}
         </span>
         {t.mailAccountGone && <span className="t-yellow">Mail account unlinked: edit the task to pick another</span>}
@@ -221,6 +309,9 @@ function TaskRow({ task: t, onOpen, onChanged, enabled }: { task: Task; onOpen: 
             {t.status === 'paused' ? 'Resume' : 'Renew'}
           </button>
         )}
+        <button className="btn btn-small agt-tk-delete" onClick={onDelete} aria-label={`Delete “${t.title}”`} title={t.active > 0 ? 'Stop and delete' : 'Delete'}>
+          <Icon name="trash" size={13} />
+        </button>
       </span>
     </li>
   )
@@ -257,7 +348,7 @@ function TaskView({ id, version, onBack, onRun, onEdit, onDeleted, onOpenThread 
       </>
     )
   const remove = async () => {
-    if (!(await ask({ title: `Delete “${task.title}”?`, body: 'The task and all its runs are gone for good. Pause it instead to keep its history.', confirm: 'Delete', danger: true }))) return
+    if (!(await confirmDelete(task))) return
     deleteTask(task.id).then(onDeleted, (e: Error) => setError(e.message))
   }
   const to = reportsTo(task.report)
@@ -738,7 +829,7 @@ export function TaskEditor({ initial, options, threadTools, busy, error, saveLab
   const set = <K extends keyof TaskSpec>(k: K, v: TaskSpec[K]) => setSpec((s) => ({ ...s, [k]: v }))
   const setPolicy = (p: Partial<TaskPolicy>) => setSpec((s) => ({ ...s, policy: { ...s.policy, ...p } }))
   const [threads, setThreads] = useState<Thread[]>([])
-  const models = useModelNames()
+  const modelInfos = useModelInfos()
   useEffect(() => void listThreads(false).then(setThreads, () => {}), [])
   // The thread a task continues or reports to: the one it was made in, kept as an option while it is set.
   const origin = spec.report.threadId ?? threadTools?.thread ?? null
@@ -959,7 +1050,7 @@ export function TaskEditor({ initial, options, threadTools, busy, error, saveLab
           </label>
           <label className="agt-tk-field">
             <span>Model</span>
-            <Select value={spec.model ?? ''} onChange={(m) => set('model', m || null)} aria-label="The model its runs use" options={[{ value: '', label: 'The task model from Settings' }, ...models.map((m) => ({ value: m, label: m })), ...(spec.model && !models.includes(spec.model) ? [{ value: spec.model, label: `${spec.model} (not offered now)` }] : [])]} />
+            <ModelSelect models={modelInfos} value={spec.model} automaticLabel="The task model from Settings" onChange={(m) => set('model', m)} label="The model its runs use" />
           </label>
           <label className="agt-tk-field">
             <span>Runs kept</span>

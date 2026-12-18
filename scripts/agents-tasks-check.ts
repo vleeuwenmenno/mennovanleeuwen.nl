@@ -27,7 +27,7 @@ import { join } from 'node:path'
 import { randomBytes, randomUUID } from 'node:crypto'
 import { Server, check, finish, sleep } from './empires-harness.ts'
 import { cleanSchedule, fromWall, nextCron, parseCron, shortestGap, upcoming, MIN_INTERVAL_MS } from '../src/data/agentTaskSchedule.ts'
-import { askArgLines, CALL_VERDICTS, defaultPolicy, normalizePolicy, policySummary, samePolicy, scopeResult, TASK_TOOLS, taskDecide, toolVerdict, widens, type TaskPolicy } from '../src/data/agentTaskPolicy.ts'
+import { askArgLines, CALL_VERDICTS, defaultPolicy, normalizePolicy, policySummary, samePolicy, scopeResult, TASK_TOOLS, taskDecide, taskIsPast, taskState, toolVerdict, widens, type TaskPolicy } from '../src/data/agentTaskPolicy.ts'
 import { cleanMailTrigger, describeMailTrigger, fromMatches, mailMatches, neverTrigger, promptText, type ArrivedMail, type MailTrigger } from '../src/data/agentTaskMail.ts'
 import { ME, startMockJmap } from './mail-mock.ts'
 
@@ -408,6 +408,44 @@ try {
     check('the owner can read their run thread', !refused(() => getThread(alice, run.thread_id)))
     tasks.cancelRun(alice, run.id)
     check('cancelling a waiting run ends it', runOf(run.id).status === 'cancelled')
+  }
+  {
+    // The Tasks list: Active (scheduled, running, waiting, paused) and Past (completed or expired,
+    // nothing going), a state badge each, deleting one that is going, and Clear past tasks.
+    const waits = await oneRun(alice, spec('ask-site', { title: 'Delete while it waits' }))
+    const listed = () => tasks.listTasks(alice).tasks
+    const waitingTask = listed().find((t) => t.id === waits.task.id)!
+    check('list: a task waiting for you is active, badged "waiting"', waits.run.status === 'waiting' && !taskIsPast(waitingTask) && taskState(waitingTask) === 'waiting')
+    tasks.deleteTask(alice, waits.task.id)
+    check('delete: a waiting task goes with its runs and run thread', !taskRow(waits.task.id) && !runsOf(waits.task.id).length && !db.prepare('SELECT 1 FROM agent_threads WHERE id = ?').get(waits.run.thread_id))
+    const done = await oneRun(alice, spec('report-true', { title: 'A finished one-off' }))
+    const failed = tasks.createTask(alice, spec('list-failed', { title: 'A failed one-off' }))
+    db.prepare("UPDATE agent_tasks SET status = 'completed', next_run_at = NULL WHERE id = ?").run(failed.id)
+    db.prepare("INSERT INTO agent_task_runs (id, task_id, user_id, status, trigger, policy_version, policy, queued_at, started_at, ended_at) VALUES (?, ?, 1, 'failed', 'schedule', 1, '{}', ?, ?, ?)").run(randomUUID(), failed.id, fake, fake, fake)
+    const expired = tasks.createTask(alice, spec('list-expired', { title: 'An expired task', schedule: { kind: 'daily', time: '08:00' } }))
+    db.prepare("UPDATE agent_tasks SET status = 'expired', next_run_at = NULL WHERE id = ?").run(expired.id)
+    const daily = tasks.createTask(alice, spec('list-daily', { title: 'A daily task', schedule: { kind: 'daily', time: '08:00' } }))
+    const paused = tasks.createTask(alice, spec('list-paused', { title: 'A paused task', schedule: { kind: 'daily', time: '09:00' } }))
+    tasks.updateTask(alice, paused.id, { status: 'paused' })
+    const bobs = tasks.createTask(bob, spec('list-bob', { title: "Bob's finished task" }))
+    db.prepare("UPDATE agent_tasks SET status = 'completed', next_run_at = NULL WHERE id = ?").run(bobs.id)
+    const byId = new Map(listed().map((t) => [t.id, t]))
+    const at = (id: string) => byId.get(id)!
+    check('list: a finished one-off is past, badged "done"', done.task.status === 'completed' && taskIsPast(at(done.task.id)) && taskState(at(done.task.id)) === 'done')
+    check('list: a completed task whose last run failed is past, badged "failed"', taskIsPast(at(failed.id)) && taskState(at(failed.id)) === 'failed')
+    check('list: an expired task is past, badged "expired"', taskIsPast(at(expired.id)) && taskState(at(expired.id)) === 'expired')
+    check('list: a recurring task is active, badged "scheduled" with its next run', !taskIsPast(at(daily.id)) && taskState(at(daily.id)) === 'scheduled' && at(daily.id).nextRunAt !== null)
+    check('list: a paused task is active (it can be resumed), badged "paused"', !taskIsPast(at(paused.id)) && taskState(at(paused.id)) === 'paused')
+    const pastBefore = listed().filter(taskIsPast).length
+    const cleared = tasks.clearPastTasks(alice)
+    const left = listed()
+    check('clear past: every past task goes, and says how many', cleared.deleted === pastBefore && pastBefore >= 3 && !left.some(taskIsPast))
+    check('clear past: active and paused tasks stay', left.some((t) => t.id === daily.id) && left.some((t) => t.id === paused.id))
+    check("clear past: another account's past tasks stay", !!taskRow(bobs.id))
+    check('clear past: the runs of cleared tasks go too', !runsOf(done.task.id).length && !runsOf(failed.id).length)
+    tasks.deleteTask(alice, daily.id)
+    tasks.deleteTask(alice, paused.id)
+    tasks.deleteTask(bob, bobs.id)
   }
   {
     // Review fix: a state note makes the run hold private data from its first round.

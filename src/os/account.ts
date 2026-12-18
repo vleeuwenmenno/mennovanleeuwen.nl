@@ -228,6 +228,9 @@ export async function setOllamaKey(key: string) {
   set({ ...account, integrations: { ...account.integrations, ollama: 'settings' } })
 }
 
+/** Whether the Ollama key in use still works (Settings → Agents → Providers' Test). */
+export const testOllamaKey = () => api<{ ok: boolean; error?: string }>('/api/integrations/ollama/test', { method: 'POST', json: {} })
+
 export async function removeOllamaKey() {
   await api('/api/integrations/ollama', { method: 'DELETE' })
   await loadAccount()

@@ -13,11 +13,11 @@ import { BulkBar, SelectCheck, useBandSelect, useRowSelect } from './select'
 
 /** The search field. */
 export function SearchBox({ ctx }: { ctx: SideCtx }) {
-  const { q, setQ, archived } = ctx
+  const { q, setQ } = ctx
   return (
     <label className="agt-search">
       <Icon name="search" />
-      <input value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => e.key === 'Escape' && q && (e.stopPropagation(), setQ(''))} placeholder={archived ? 'Search archived' : 'Search threads'} aria-label="Search threads" spellCheck={false} />
+      <input value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => e.key === 'Escape' && q && (e.stopPropagation(), setQ(''))} placeholder="Search threads" aria-label="Search threads" spellCheck={false} />
       {q && (
         <button type="button" className="agt-search-clear" onClick={() => setQ('')} title="Clear the search" aria-label="Clear the search">
           <Icon name="close" size={12} />
@@ -37,22 +37,10 @@ export function HideButton({ ctx }: { ctx: SideCtx }) {
   )
 }
 
-/** The way back from the archived view. */
-export function ArchivedTitle({ ctx }: { ctx: SideCtx }) {
-  if (!ctx.archived) return null
-  return (
-    <div className="agt-side-title">
-      <button className="agt-icon" onClick={ctx.leaveArchived} aria-label="Back to threads" title="Back to threads">
-        <Icon name="back" />
-      </button>
-      <strong>Archived</strong>
-    </div>
-  )
-}
-
 /** The Image Studio, as an entry at the top of the list. */
 export function StudioLink({ ctx }: { ctx: SideCtx }) {
-  if (ctx.archived) return null
+  // Not on the Agents page: the Image Studio lives in MvL OS.
+  if (ctx.page) return null
   return (
     <button className="agt-item agt-studio-link" onClick={ctx.openStudio} title="Generate pictures with your ComfyUI by hand, without an agent">
       <Icon name="studio" />
@@ -139,7 +127,7 @@ export function ThreadRow({ ctx, t, itemClass = '', rowClass = '', children }: {
   const active = t.id === ctx.selected && ctx.mainKind === 'thread'
   const rs = useRowSelect(ctx, t)
   const selecting = ctx.selection.active
-  const drag = ctx.archived ? {} : (ctx.dragging({ kind: 'thread', id: t.id }) as { onDragStart?: (e: React.DragEvent) => void })
+  const drag = (ctx.dragging({ kind: 'thread', id: t.id }) as { onDragStart?: (e: React.DragEvent) => void })
   const classes = ['agt-row', rowClass, selecting && 'is-selecting', ctx.selection.has(t.id) && 'is-selected']
   return (
     <li className={classes.filter(Boolean).join(' ')} data-thread={t.id}>
@@ -207,7 +195,6 @@ export function GroupHeader({ title, count, onAdd, addLabel, className = '' }: {
  * project's own header (what is running in it, say).
  */
 export function ProjectsSection({ ctx, model, row, showCount, badge }: { ctx: SideCtx; model: SidebarModel; row: (t: Thread) => ReactNode; showCount?: boolean; badge?: (p: Project, list: Thread[]) => ReactNode }) {
-  if (ctx.archived) return null
   const { projects, query, folded } = ctx
   return (
     <section>
@@ -279,12 +266,12 @@ export function ProjectsSection({ ctx, model, row, showCount, badge }: { ctx: Si
 }
 
 /**
- * The threads outside any project (all of them in the archived view): pinned first, then by day.
+ * The threads outside any project: pinned first, then by day.
  * A thread dropped here leaves its project. `header` is the group header (null: none), `day` draws
  * a day's heading, `empty` what shows when there is nothing.
  */
 export function ThreadsSection({ ctx, model, row, header, day, empty }: { ctx: SideCtx; model: SidebarModel; row: (t: Thread) => ReactNode; header?: ReactNode; day?: (label: string, items: Thread[]) => ReactNode; empty?: ReactNode }) {
-  const { archived, query, threads } = ctx
+  const { query, threads } = ctx
   return (
     <section
       className={ctx.dropAt === 'loose' ? 'agt-drop-loose is-drop' : 'agt-drop-loose'}
@@ -294,7 +281,7 @@ export function ThreadsSection({ ctx, model, row, header, day, empty }: { ctx: S
         (d) => d.kind === 'thread' && dropThread(ctx, d.id, null),
       )}
     >
-      {header === undefined ? <GroupHeader title={archived ? 'Archived' : 'Threads'} onAdd={archived ? undefined : ctx.newThread} addLabel="New thread" /> : header}
+      {header === undefined ? <GroupHeader title="Threads" onAdd={ctx.newThread} addLabel="New thread" /> : header}
       {model.loosePinned.length > 0 && <ul>{model.loosePinned.map(row)}</ul>}
       {model.looseByDay.map((g) => (
         <div key={g.label}>
@@ -302,7 +289,7 @@ export function ThreadsSection({ ctx, model, row, header, day, empty }: { ctx: S
           <ul>{g.items.map(row)}</ul>
         </div>
       ))}
-      {!model.loose.length && (empty ?? <p className="agt-list-empty muted">{ctx.listError ?? (query ? 'Nothing matches.' : archived ? 'Nothing archived.' : 'No threads yet. Ask something to start one.')}</p>)}
+      {!model.loose.length && (empty ?? <p className="agt-list-empty muted">{ctx.listError ?? (query ? 'Nothing matches.' : 'No threads yet. Ask something to start one.')}</p>)}
     </section>
   )
 }
@@ -317,14 +304,14 @@ export function TaskBadge({ badge }: { badge: { active: number; waiting: number 
   )
 }
 
-/** The classic foot: Archived, Memory, Tasks and Settings, with their names. */
+/** The classic foot: Archived, Memory (both sections of Settings), Tasks and Settings, with their names. */
 export function SideFoot({ ctx }: { ctx: SideCtx }) {
   return (
     <div className="agt-side-foot">
-      <button className={ctx.archived ? 'is-on' : ''} onClick={ctx.toggleArchived} title="Archived threads">
+      <button onClick={ctx.openArchived} title="Archived threads (in Settings)">
         <Icon name="archive" /> <span>Archived</span>
       </button>
-      <button className={ctx.mainKind === 'memory' ? 'is-on' : ''} onClick={() => ctx.openMemory(null)} title="What the agent remembers">
+      <button onClick={() => ctx.openMemory(null)} title="What the agent remembers (in Settings)">
         <Icon name="memory" /> <span>Memory</span>
       </button>
       <button className={ctx.mainKind === 'tasks' ? 'is-on' : ''} onClick={ctx.openTasks} title="Background tasks: agents that run on their own and report back">
