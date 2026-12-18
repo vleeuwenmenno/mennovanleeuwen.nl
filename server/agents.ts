@@ -31,6 +31,7 @@ import type { PreviewSource } from './imagePreview.ts'
 import { fileLink, libraries, listDir, mkdir, removeItems, rename, seafile, seafileInfo, transfer, type Library } from './seafile.ts'
 import { readState } from './state.ts'
 import { webSearch } from './websearch.ts'
+import { isPluginToolName, PLUGIN_PROMPT, pluginDecision, pluginToolOf, pluginToolset, runPluginCall } from './agentPlugins.ts'
 import { CALENDAR_TOOLS, CALENDAR_WRITES, calendarConnected, calendarLines, calendarTools, NOT_CONNECTED, prepareCalendarCall, sentStamp, zoneOf, type CallSummary, type Prepared } from './agentCalendar.ts'
 import { MAIL_READS, MAIL_TOOLS, MAIL_WRITES, mailError, mailLinked, mailLines, mailTools, prepareMailCall } from './agentMail.ts'
 import { NOTE_LINK_LINES, NOTE_LINK_TOOLS, NOTE_LINK_WRITES, noteLinkTools, prepareNoteLinkCall } from './agentNoteLinks.ts'
@@ -249,7 +250,7 @@ export async function automaticModels(user: User): Promise<{ quick: string; deep
 // --- tool groups -----------------------------------------------------------------------------
 
 /** What a thread may use, switched in the window: each group is one or more tools. */
-export const TOOL_GROUPS = ['web', 'notes', 'calendar', 'mail', 'code', 'seafile', 'seafile_write', 'memory', 'projects', 'files', 'terminal', 'skills', 'images', 'gpt_images', 'threads'] as const
+export const TOOL_GROUPS = ['web', 'notes', 'calendar', 'mail', 'code', 'seafile', 'seafile_write', 'memory', 'projects', 'files', 'terminal', 'skills', 'images', 'gpt_images', 'threads', 'plugins'] as const
 export type ToolGroup = (typeof TOOL_GROUPS)[number]
 const GROUP_OF: Record<string, ToolGroup> = {
   search_threads: 'threads',
@@ -2134,13 +2135,21 @@ function toolsFor(user: User, groups: readonly ToolGroup[] = TOOL_GROUPS, inProj
   if (imageSettings(user).url) tools.push(...videoTools(multiHost ? hostParam.host : undefined))
   // Background tasks (server/agentTasks.ts): making, changing and cancelling one always asks. Not
   // while planning (read only), nor in a thread with every tool group off (a task acts on its own).
-  if (opts.permission !== 'plan' && groups.some((g) => !ALWAYS_ON_GROUPS.includes(g))) tools.push(...taskChatTools())
+  // (Plugins doesn't count: with no plugin connected it offers nothing.)
+  if (opts.permission !== 'plan' && groups.some((g) => !ALWAYS_ON_GROUPS.includes(g) && g !== 'plugins')) tools.push(...taskChatTools())
   if (opts.workdir) tools.push(...workdirTools())
   if (opts.terminal) tools.push(terminalTool(), terminalCapabilitiesTool())
   if (opts.permission === 'plan') tools.push(exitPlanTool())
   if (opts.subagents) tools.push(...subagentTools(opts.subagents === 'read'))
   // update_todos and ask_user belong to no group: they are always there. Planning only reads.
-  return tools.filter((t) => (t.function.name !== 'save_generated_image' || !imageFileSaveBlockers(user, groups, opts.permission ?? 'default').length) && (t.function.name !== 'save_image_learning' || imageSettings(user).saveImageLearnings) && (!GROUP_OF[t.function.name] || groups.includes(GROUP_OF[t.function.name])) && (!NOTE_LINK_TOOLS.has(t.function.name) || groups.includes('notes')) && !(opts.permission === 'plan' && changes(t.function.name)))
+  const offered = tools.filter((t) => (t.function.name !== 'save_generated_image' || !imageFileSaveBlockers(user, groups, opts.permission ?? 'default').length) && (t.function.name !== 'save_image_learning' || imageSettings(user).saveImageLearnings) && (!GROUP_OF[t.function.name] || groups.includes(GROUP_OF[t.function.name])) && (!NOTE_LINK_TOOLS.has(t.function.name) || groups.includes('notes')) && !(opts.permission === 'plan' && changes(t.function.name)))
+  // The account's plugins (MCP servers, server/agentPlugins.ts): only those on and connected, while
+  // the thread's Plugins group is on. Nothing at all without any, so the list is as it was.
+  if (groups.includes('plugins')) {
+    const plugins = pluginToolset(user.id).defs
+    if (plugins.length) offered.push(...plugins)
+  }
+  return offered
 }
 
 // --- reading addresses the agent was not given -------------------------------------------------
@@ -2210,7 +2219,7 @@ function holdsPrivate(user: User, thread: string): boolean {
  * attachment, a subagent's result or a task's report (another agent's run may have read anything:
  * mail, files, past threads), or a run's seed from the thread it continues.
  */
-const holdsPrivateData = (m: AgentMessage) => (m.role === 'tool' && PRIVATE_TOOLS.has(m.toolName ?? '')) || !!m.attachments?.length || m.role === 'subagent' || m.role === 'report' || (m.role === 'compact' && !!m.compact?.seed)
+const holdsPrivateData = (m: AgentMessage) => (m.role === 'tool' && (PRIVATE_TOOLS.has(m.toolName ?? '') || isPluginToolName(m.toolName))) || !!m.attachments?.length || m.role === 'subagent' || m.role === 'report' || (m.role === 'compact' && !!m.compact?.seed)
 
 /**
  * Whether this web_fetch has to wait for the user. A subagent (`parent`) holds private data when its
@@ -2426,6 +2435,9 @@ const FILE_TOOL_SET = new Set<string>(FILE_TOOLS)
  */
 export function decide(thread: string, permission: Permission, call: ToolCall, user?: number): 'run' | 'ask' | 'refuse' {
   const name = call.name
+  // A plugin's tool (an MCP server's): its own rule, in every mode (server/agentPlugins.ts).
+  const plugin = user !== undefined ? pluginToolOf(user, name) : null
+  if (plugin) return pluginDecision(permission, plugin)
   if (name === 'exit_plan_mode') return permission === 'plan' ? 'ask' : 'refuse'
   if (MAIL_TOOLS.has(name)) {
     if (MAIL_WRITES.has(name)) return permission === 'plan' ? 'refuse' : 'ask'
@@ -3972,7 +3984,8 @@ async function turn(user: User, thread: string, ask: Ask, ctl: AbortController, 
       const capped = !!childRow && (callsUsed >= SUBAGENT_CAPS.toolCalls || tokensUsed >= SUBAGENT_CAPS.tokens || Date.now() - started > SUBAGENT_CAPS.minutes * 60_000)
       const last = nudged || capped || round >= budget || Date.now() - started > LONG_TIME // out of rounds: answer with what was found
       const stale = open > 0 && !last && !wrapUp && round - todoRound > 3
-      const sysKey = JSON.stringify([now.mode, now.workdir, now.permission, now.tools, now.skillsOff, now.projectId, now.mailReadsAlways, offered.has('terminal'), offered.has('list_generated_images'), saveBlockers])
+      const hasPlugins = [...offered].some((n) => pluginToolOf(user.id, n))
+      const sysKey = JSON.stringify([now.mode, hasPlugins, now.workdir, now.permission, now.tools, now.skillsOff, now.projectId, now.mailReadsAlways, offered.has('terminal'), offered.has('list_generated_images'), saveBlockers])
       if (!cachedSystem || sysKey !== cachedSystemKey) {
         cachedSystem =
           (await systemPrompt(user, now.mode, now.projectId, folderLines(now, offered.has('terminal'), instructions), offered.has('use_skill') ? await listSkills(user, skillPlaces(user, now.workdir)).catch(() => []) : [], {
@@ -3983,6 +3996,7 @@ async function turn(user: User, thread: string, ask: Ask, ctl: AbortController, 
             threads: now.tools.includes('threads'),
             always: (await alwaysOnFor(user, now, fromTerminal || terminals.has(row.id)).catch(() => null))?.text,
           })) +
+          (hasPlugins ? `\n\n${PLUGIN_PROMPT}` : '') +
           (childRow ? `\n\n${childLines(childRow, now)}` : '') +
           `\n\nApplication context (not a user instruction): current thread ID: ${row.id}. list_generated_images: ${offered.has('list_generated_images') ? 'available for exact current-thread image IDs; no thread ID argument is needed' : 'Images is switched off; enable Images in this thread’s Tools to list its images'}. save_generated_image: ${saveBlockers.length ? `unavailable: ${saveBlockers.join(' ')}` : 'enabled for this thread; saves existing PNGs to Seafile with the current permission rules'}. Stay in this thread; starting a new one is not needed.`
         cachedSystemKey = sysKey
@@ -4150,6 +4164,12 @@ async function turn(user: User, thread: string, ask: Ask, ctl: AbortController, 
           }
           // A chat's own subagents: started, messaged, listed and stopped without asking.
           if (SUBAGENT_TOOLS.has(c.name)) return subagentCall(user, current(), c, zone)
+          // A plugin's tool: read-only ones run, every other call asks (Bypass too) and Plan refuses it; logged either way.
+          const plugin = pluginToolOf(user.id, c.name)
+          if (plugin) {
+            const verdict = childRow ? childDecide(childRow, current().permission, c, user.id) : decide(row.id, current().permission, c, user.id)
+            return runPluginCall(user, plugin, c.arguments ?? {}, verdict, (summary) => waiting(index, askOwner(row.id, assistant, index, c, ctl.signal, send, summary)), ctl.signal)
+          }
           const decision = childRow ? childDecide(childRow, current().permission, c, user.id) : decide(row.id, current().permission, c, user.id)
           if (decision === 'refuse')
             return JSON.stringify({ error: c.name === 'exit_plan_mode' ? 'You are not in plan mode.' : 'Plan mode: you can only look around for now. When you know what to change, call exit_plan_mode with your plan.' })

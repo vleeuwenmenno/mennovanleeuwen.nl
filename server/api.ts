@@ -21,6 +21,7 @@ import { storageReport } from './quota.ts'
 import { assertSeafileLink, bindSeafileRequest, withSeafileLink } from './seafile.ts'
 import { handleOpenAIApi } from './agentOpenAI.ts'
 import { customOpenAICount, handleCustomOpenAIApi } from './agentCustomOpenAI.ts'
+import { finishPluginOAuth, handlePluginsApi, serveClientMetadata } from './agentPlugins.ts'
 import { handleTranscribeApi } from './agentTranscribe.ts'
 import { handleAgentTasksApi } from './agentTasks.ts'
 import { chatProviderReady } from './agentChatGPT.ts'
@@ -71,6 +72,8 @@ export async function handleApi(req: IncomingMessage, res: ServerResponse): Prom
   }
   const path = url.pathname
   if (path.startsWith('/s/')) return serveShare(req, res, path)
+  // The Agents plugins' OAuth client identity (a Client ID Metadata Document, server/agentPlugins.ts).
+  if (path === '/oauth/mcp-client.json' && (req.method === 'GET' || req.method === 'HEAD')) return serveClientMetadata(req, res), true
   if (!path.startsWith('/api/')) return false
   const method = req.method ?? 'GET'
   const head = method === 'HEAD'
@@ -147,6 +150,8 @@ export async function handleApi(req: IncomingMessage, res: ServerResponse): Prom
       return startGoogle(req, res), true
     }
     if (read && path === '/api/google/callback') return await finishGoogle(req, res, url, currentUser(req)), true
+    // Back from an Agents plugin's (MCP server's) sign-in page: checked against its sealed state (server/agentPlugins.ts).
+    if (read && path === '/api/agents/plugins/oauth/callback') return await finishPluginOAuth(req, res, url), true
 
     // OnlyOffice's document server saying a document was edited: not a browser, so no same-origin
     // check; its sealed ticket and OnlyOffice's signature are checked instead (server/office.ts).
@@ -532,6 +537,7 @@ export async function handleApi(req: IncomingMessage, res: ServerResponse): Prom
     if ((path.startsWith('/api/agents/openai') || path.startsWith('/api/agents/icons')) && (await handleOpenAIApi(req, res, path, method, requireUser(req)))) return true
     // Custom OpenAI-compatible API endpoints (server/agentCustomOpenAI.ts).
     if ((path === '/api/agents/custom-openai' || path.startsWith('/api/agents/custom-openai/')) && (await handleCustomOpenAIApi(req, res, path, method, requireUser(req)))) return true
+    if ((path === '/api/agents/plugins' || path.startsWith('/api/agents/plugins/')) && (await handlePluginsApi(req, res, url, method))) return true
     // Pictures find_image kept (server/findImage.ts): /api/agents/images/w…, the account's own only.
     if (path.startsWith('/api/agents/images/w') && handleFoundImageApi(req, res, path, method, requireUser(req))) return true
     if (path.startsWith('/api/agents/images') && (await handleImageApi(req, res, url, method, requireUser(req)))) return true

@@ -1,0 +1,36 @@
+/* Settings → Agents → Plugins (src/apps/AgentsPlugins.tsx). */
+.plg-list { margin-bottom: 10px; }
+.plg-item + .plg-item { border-top: 1px solid var(--line); }
+.plg-wrap > * { white-space: normal; }
+.plg-status.is-ok, .plg-kind.is-ok { color: var(--green); border-color: color-mix(in srgb, var(--green) 50%, transparent); }
+.plg-status.is-warn, .plg-kind.is-warn { color: var(--yellow); border-color: color-mix(in srgb, var(--yellow) 50%, transparent); }
+.plg-status.is-bad, .plg-kind.is-bad { color: var(--red); border-color: color-mix(in srgb, var(--red) 50%, transparent); }
+.plg-status.is-off { color: var(--muted); border-color: var(--line-strong); }
+.plg-more { padding: 0 10px 8px; }
+.plg-more > summary { cursor: pointer; padding: 6px 0; min-height: 28px; list-style-position: inside; }
+.plg-body { display: grid; gap: 8px; }
+.plg-error { margin: 0; overflow-wrap: anywhere; }
+.plg-facts { display: grid; gap: 4px; margin: 0; }
+.plg-facts > div { display: grid; grid-template-columns: 110px 1fr; gap: 8px; }
+.plg-facts dt { color: var(--muted); }
+.plg-facts dd { margin: 0; min-width: 0; overflow-wrap: anywhere; color: var(--fg); }
+.plg-scopes { font-family: var(--mono, monospace); font-size: 12px; }
+.plg-form { margin: 4px 0; }
+.plg-form textarea { width: 100%; min-width: 0; padding: 4px 6px; border: 1px solid var(--line-strong); background: var(--bg-dark); color: var(--fg-bright); font: inherit; font-family: var(--mono, monospace); font-size: 12px; resize: vertical; box-sizing: border-box; }
+.plg-form select { min-width: 0; }
+.plg-tools, .plg-calls { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.plg-tools > li { padding: 6px 8px; border: 1px solid var(--line); }
+.plg-tool-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; justify-content: space-between; }
+.plg-tool-head code { overflow-wrap: anywhere; color: var(--fg-bright); }
+.plg-tool-desc { margin: 4px 0 0; font-size: 12px; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
+.plg-calls-title { margin: 6px 0 0; font-size: 12px; color: var(--muted); font-weight: normal; text-transform: uppercase; letter-spacing: 0.04em; }
+.plg-calls > li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; font-size: 12px; }
+.plg-calls code { overflow-wrap: anywhere; }
+.plg-call-status { padding: 0 5px; border: 1px solid var(--line-strong); font-size: 11px; }
+.plg-call-status.is-ok { color: var(--green); }
+.plg-call-status.is-warn { color: var(--yellow); }
+.plg-call-status.is-bad { color: var(--red); }
+.plg-call-error { flex-basis: 100%; overflow-wrap: anywhere; }
+@media (max-width: 560px) {
+  .plg-facts > div { grid-template-columns: 1fr; gap: 0; }
+}

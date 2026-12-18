@@ -90,7 +90,7 @@ export const compactionText = (c: Compaction | undefined) =>
 export const isCompact = (text: string) => /^\/compact(?:\s|$)/i.test(text.trim())
 
 /** What a thread may use, switched in the composer. */
-export type ToolGroup = 'web' | 'notes' | 'calendar' | 'mail' | 'code' | 'seafile' | 'seafile_write' | 'memory' | 'projects' | 'files' | 'terminal' | 'skills' | 'images' | 'gpt_images' | 'threads'
+export type ToolGroup = 'web' | 'notes' | 'calendar' | 'mail' | 'code' | 'seafile' | 'seafile_write' | 'memory' | 'projects' | 'files' | 'terminal' | 'skills' | 'images' | 'gpt_images' | 'threads' | 'plugins'
 /** `seafile`, `calendar` and `mail`: only with Seafile linked, a calendar connected, or a mail account linked. */
 export const ALWAYS_ON_TOOLS: ToolGroup[] = ['web', 'skills']
 export const TOOL_GROUPS: { id: ToolGroup; name: string; detail: string; seafile?: boolean; calendar?: boolean; mail?: boolean }[] = [
@@ -107,6 +107,7 @@ export const TOOL_GROUPS: { id: ToolGroup; name: string; detail: string; seafile
   { id: 'projects', name: 'Projects', detail: 'Make and rename projects, move this thread; asks you first' },
   { id: 'files', name: 'Work folder', detail: "Read, search and edit files in the thread's work folder" },
   { id: 'terminal', name: 'Terminal', detail: 'Run msh commands and scripts in the work folder, from this app or the agents command' },
+  { id: 'plugins', name: 'Plugins', detail: 'Tools from the MCP servers you connected in Settings → Agents → Plugins; anything not marked read-only asks you first, every time' },
 ]
 /** How the Tools menu files the groups: one submenu each. Every group in TOOL_GROUPS is in exactly one. */
 export const TOOL_CATEGORIES: { name: string; groups: ToolGroup[] }[] = [
@@ -114,6 +115,7 @@ export const TOOL_CATEGORIES: { name: string; groups: ToolGroup[] }[] = [
   { name: 'Images', groups: ['images', 'gpt_images'] },
   { name: 'Personal', groups: ['notes', 'calendar', 'mail'] },
   { name: 'Files & code', groups: ['code', 'seafile', 'seafile_write', 'files', 'terminal'] },
+  { name: 'Plugins', groups: ['plugins'] },
 ]
 /** The groups a thread can switch: every one but the always-on ones. */
 export const ALL_TOOLS = TOOL_GROUPS.map((g) => g.id)
@@ -891,8 +893,11 @@ export function toolLabel(call: ToolCall, result?: string): string {
       return `Read the skill ${s('name')}`
     case 'read_skill_file':
       return `Read ${s('path')} from the skill ${s('name')}`
-    default:
-      return call.name
+    default: {
+      // A plugin's tool (an MCP server's), offered as <server>__<tool>: shown as "server: tool".
+      const at = call.name.indexOf('__')
+      return at > 0 ? `${call.name.slice(0, at)}: ${call.name.slice(at + 2)}` : call.name
+    }
   }
 }
 

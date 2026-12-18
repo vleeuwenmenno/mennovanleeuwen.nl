@@ -650,6 +650,43 @@ export function database(): DatabaseSync {
     created_at INTEGER NOT NULL
   )`)
   db.exec('CREATE INDEX IF NOT EXISTS agent_videos_user ON agent_videos (user_id, created_at)')
+  // Agents plugins (server/agentPlugins.ts): MCP servers an account added, the first kind of plugin.
+  // Everything about a connection (OAuth tokens, the registered client, a static header, stdio
+  // environment values) is in `secrets`, encrypted; `tools` is the server's cached tool list.
+  // Each account's own: nothing here is shared between accounts.
+  db.exec(`CREATE TABLE IF NOT EXISTS agent_plugins (
+    id TEXT PRIMARY KEY,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    kind TEXT NOT NULL DEFAULT 'mcp',
+    name TEXT NOT NULL,
+    url TEXT,
+    stdio TEXT,
+    transport TEXT,
+    enabled INTEGER NOT NULL DEFAULT 1,
+    auth TEXT,
+    status TEXT NOT NULL DEFAULT 'new',
+    secrets TEXT,
+    scopes TEXT,
+    tools TEXT,
+    server_info TEXT,
+    last_error TEXT,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    UNIQUE (user_id, name)
+  )`)
+  db.exec(`CREATE TABLE IF NOT EXISTS agent_plugin_calls (
+    id INTEGER PRIMARY KEY,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    plugin_id TEXT NOT NULL,
+    server TEXT NOT NULL,
+    tool TEXT NOT NULL,
+    args TEXT,
+    status TEXT NOT NULL,
+    error TEXT,
+    ms INTEGER NOT NULL DEFAULT 0,
+    created_at INTEGER NOT NULL
+  )`)
+  db.exec('CREATE INDEX IF NOT EXISTS agent_plugin_calls_user ON agent_plugin_calls (user_id, plugin_id, id)')
   migrateIdentities(db)
   key =Buffer.from(hkdfSync('sha256', secret(), 'mvlos', 'token-encryption', 32))
   db.prepare('DELETE FROM sessions WHERE expires_at < ?').run(Date.now())
