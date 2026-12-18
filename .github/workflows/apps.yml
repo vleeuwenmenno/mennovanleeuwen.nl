@@ -1,0 +1,164 @@
+name: Release apps
+
+# Publishing a GitHub release (tag v1.2.3) builds the MvL Agents app for Android and iOS and attaches
+# MvL-Agents-1.2.3.apk and MvL-Agents-1.2.3.ipa to it (README "MvL Agents app"). Run it by hand
+# with a release's tag to rebuild that release's files.
+#
+# Android is signed with the release keystore from the repository secrets ANDROID_KEYSTORE_BASE64,
+# ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS and ANDROID_KEY_PASSWORD. Without them the job
+# fails: a debug-signed or differently signed APK could not update the installed app.
+# iOS is an unsigned IPA, signed on the phone's side by the sideloading tool.
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag to build and attach to (for example v2.16.0)
+        required: true
+
+permissions:
+  contents: read
+
+env:
+  TAG: ${{ github.event.release.tag_name || inputs.tag }}
+
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Signing secrets
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          missing=""
+          for name in ANDROID_KEYSTORE_BASE64 ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD; do
+            [ -n "${!name}" ] || missing="$missing $name"
+          done
+          if [ -n "$missing" ]; then
+            echo "::error::Missing repository secrets:$missing. The APK is only built with the release keystore (README \"MvL Agents app\"): another key could not update the installed app."
+            exit 1
+          fi
+
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+
+      - name: Version from the tag
+        id: version
+        run: |
+          v="${TAG#v}"
+          if ! [[ "$v" =~ ^([0-9]+)\.([0-9]+)\.([0-9]+)$ ]] || [ "${BASH_REMATCH[2]}" -gt 99 ] || [ "${BASH_REMATCH[3]}" -gt 99 ]; then
+            echo "::error::Release tag '$TAG' is not vX.Y.Z with minor and patch at most 99"
+            exit 1
+          fi
+          echo "name=$v" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Android SDK
+        run: '{ yes || true; } | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;35.0.0" > /dev/null'
+
+      # MvL Agents loads the server's page and ships no bundled desktop, so Capacitor only needs a
+      # placeholder web folder to generate its Gradle files (the agents APK leaves it out anyway).
+      - name: Capacitor project files
+        working-directory: mobile
+        run: |
+          npm ci --no-audit --no-fund
+          mkdir -p www
+          echo '<!doctype html><title>MvL Agents</title>' > www/index.html
+          npx cap sync android
+
+      - name: Build the release APK
+        working-directory: mobile/android
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          export ANDROID_KEYSTORE_FILE="$RUNNER_TEMP/release.jks"
+          echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$ANDROID_KEYSTORE_FILE"
+          trap 'rm -f "$ANDROID_KEYSTORE_FILE"' EXIT
+          ./gradlew --no-daemon testAgentsReleaseUnitTest assembleAgentsRelease -PmvlosVersionName=${{ steps.version.outputs.name }}
+
+      - name: Check the signature and attach to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          apk=mobile/android/app/build/outputs/apk/agents/release/app-agents-release.apk
+          if [ ! -f "$apk" ]; then
+            echo "::error::No signed APK was built"
+            exit 1
+          fi
+          certs="$("$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs "$apk")"
+          echo "$certs" | grep -E 'certificate (DN|SHA-256)'
+          if echo "$certs" | grep -q 'CN=Android Debug'; then
+            echo "::error::The APK is debug-signed"
+            exit 1
+          fi
+          out="MvL-Agents-${{ steps.version.outputs.name }}.apk"
+          cp "$apk" "$out"
+          gh release upload "$TAG" "$out" --clobber
+
+  ios:
+    runs-on: macos-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+
+      - name: Version from the tag
+        id: version
+        run: |
+          v="${TAG#v}"
+          if ! [[ "$v" =~ ^([0-9]+)\.([0-9]+)\.([0-9]+)$ ]] || [ "${BASH_REMATCH[2]}" -gt 99 ] || [ "${BASH_REMATCH[3]}" -gt 99 ]; then
+            echo "::error::Release tag '$TAG' is not vX.Y.Z with minor and patch at most 99"
+            exit 1
+          fi
+          echo "name=$v" >> "$GITHUB_OUTPUT"
+          echo "code=$(( 10#${BASH_REMATCH[1]} * 10000 + 10#${BASH_REMATCH[2]} * 100 + 10#${BASH_REMATCH[3]} ))" >> "$GITHUB_OUTPUT"
+
+      - name: Generate the Xcode project
+        working-directory: mobile/ios
+        run: |
+          brew install xcodegen
+          xcodegen generate
+
+      - name: Build (unsigned)
+        working-directory: mobile/ios
+        run: |
+          xcodebuild -project MvLAgents.xcodeproj -scheme MvLAgents -configuration Release \
+            -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            MARKETING_VERSION=${{ steps.version.outputs.name }} CURRENT_PROJECT_VERSION=${{ steps.version.outputs.code }} \
+            build
+
+      - name: Package the IPA and attach to the release
+        working-directory: mobile/ios
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          app="build/Build/Products/Release-iphoneos/MvL Agents.app"
+          test -d "$app"
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' -c 'Print :CFBundleVersion' -c 'Print :CFBundleIdentifier' "$app/Info.plist"
+          rm -rf Payload
+          mkdir Payload
+          cp -R "$app" Payload/
+          out="MvL-Agents-${{ steps.version.outputs.name }}.ipa"
+          zip -qry "$out" Payload
+          gh release upload "$TAG" "$out" --clobber

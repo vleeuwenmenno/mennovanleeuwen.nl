@@ -35,8 +35,9 @@ uses the same `mvlos.u.<id>.` space (src/os/accountSpace.ts). That only matters 
 on-device mode needs no server; signing in to a cloud server from the app needs a server with
 *app sign-in* (below). This is an experiment, not a release-ready mobile client. Android 9/API 28
 or newer is required (the cloud desktop's separate WebView data needs it), with a current Android
-System WebView. iOS is not generated or tested yet; the shared
-frontend and Capacitor configuration can be reused on a Mac with Xcode.
+System WebView. This app is Android only. The same Android project also builds **MvL Agents**, a
+separate app for the server's Agents page, which also exists for iOS: see "MvL Agents app (Android
+and iOS)" below.
 
 The app (**MvL OS**, `nl.mvlos.experiment`) opens on a native chooser
 (`LauncherActivity`):
@@ -98,7 +99,11 @@ embedded user-agents; Google refuses it too). When the cloud desktop navigates t
 3. The normal GitHub or Google round trip runs there, with bans, registration limits and admin
    rules as always, but makes no session in the browser. It ends on a page naming the account and
    the server with an *Open the app* button: the fixed private-use redirect
-   `nl.mvlos.experiment:/oauth?code=…&state=…` (never taken from a request). The code works once,
+   `nl.mvlos.experiment:/oauth?code=…&state=…` (never taken from a request). The MvL Agents app
+   adds `app=agents` to the start and gets `nl.mvlos.agents:/oauth` instead: the server picks the
+   redirect by that name from a fixed list (`APP_REDIRECTS` in `server/auth.ts`), never from a URL,
+   refuses any other name with a plain error, and lists the names in `GET /api/auth/app`
+   (`clients`). The code works once,
    for two minutes, and is forgotten when the account is signed out everywhere, banned, deleted
    or a sign-in is removed. Refusals (closed, full, banned) go back to the app too.
 4. `AuthReturnActivity` (the only exported cloud component) accepts exactly that URI with a state
@@ -190,10 +195,13 @@ cd mobile
 npm ci
 npm run sync
 cd android
-./gradlew --no-daemon assembleDebug
-adb install -r app/build/outputs/apk/debug/app-debug.apk
+./gradlew --no-daemon assembleExperimentDebug
+adb install -r app/build/outputs/apk/experiment/debug/app-experiment-debug.apk
 adb shell am start -n nl.mvlos.experiment/.LauncherActivity
 ```
+
+The project has two product flavors: `experiment` (this app) and `agents` (MvL Agents, below).
+`assembleDebug` builds both.
 
 Alternatively transfer the debug APK to your phone and open it, allowing installation
 from that file app when Android asks. It appears as **MvL OS** (version 1.5), separately
@@ -201,8 +209,9 @@ from the website/PWA. On this device needs no server: try local notes, Terminal 
 Uninstalling clears its local guest data; Android backup is disabled. Debug APKs are signed with
 the building machine's debug key (`~/.android/debug.keystore`): an APK built with another key
 can't update an installed one, so uninstall the old one first (that clears its guest data).
-`./gradlew testDebugUnitTest` runs the server address, navigation and cookie checks
-(`ServerUrlTest`, `CloudPolicyTest`, `CloudLoginCookiesTest`, `NativeGoogleTest`, `NativeGoogleErrorsTest`). `-PmvlosTest` builds an emulator
+`./gradlew testExperimentDebugUnitTest testAgentsDebugUnitTest` runs the server address, navigation
+and cookie checks for both apps (`ServerUrlTest`, `CloudPolicyTest`, `AgentsPolicyTest`,
+`CloudLoginCookiesTest`, `NativeGoogleTest`, `NativeGoogleErrorsTest`). `-PmvlosTest` builds an emulator
 test variant (version `1.5-test`) that also trusts user-installed CAs in the debuggable build and
 lets Chrome DevTools inspect the cloud WebView, for testing against a local HTTPS server with a
 test CA; never hand that build to users. Without the flag the APK trusts system CAs only.
@@ -224,6 +233,136 @@ Official references: [Capacitor setup](https://capacitorjs.com/docs/getting-star
 [workflow](https://capacitorjs.com/docs/basics/workflow) and
 [configuration](https://capacitorjs.com/docs/config). The normal web frontend and
 its deployment are unchanged.
+
+## MvL Agents app (Android and iOS)
+
+**MvL Agents** is a thin native app around the server's Agents page (`https://<server>/agents`):
+it ships no frontend of its own and loads the live site, so it is always the deployed version. It
+exists because an installed web app on iPhone can't hide the keyboard's ^ ∨ ✓ accessory bar and
+leaves awkward empty space around the keyboard and at the bottom; a native shell controls both.
+The server defaults to `https://mennovanleeuwen.nl` and can be changed in the app's *Server
+settings* (long-press the app icon; also on the "can't reach the server" screen), with the same
+HTTPS and address checks as the MvL OS app. Changing the server, or *Sign out and clear*, signs
+the app out of the old server (best effort) and deletes everything the app kept for it first.
+The site recognises the app by the user agent suffix ` MvLAgentsApp/<version>`
+(`src/os/nativeApp.ts inAgentsApp`, and `<html data-native-app="agents">` on the page for
+styles); like ` MvLOSApp/` it grants nothing.
+
+- **Android** (`nl.mvlos.agents`): the `agents` flavor of the Android project in `mobile/android`,
+  sharing the MvL OS app's cloud WebView (`CloudActivity`) without the chooser or the bundled
+  desktop (Capacitor's staged web files and activity are left out of its APK). Edge to edge with the
+  status and navigation bars kept; their insets, the cutout's and the keyboard's reach the page as
+  `env(safe-area-inset-*)` and padding, so the composer sits right above the keyboard
+  (adjustResize behaviour). Back goes back within /agents and then leaves the app. Android 9 or
+  newer.
+- **iOS** (`nl.mvlos.agents`): a small native Swift app in `mobile/ios` (UIKit and WKWebView, no
+  Capacitor and no dependencies; for a remote page Capacitor would only add a bridge to disable).
+  The keyboard accessory bar is removed (WebKit's content view gets a run-time subclass whose
+  `inputAccessoryView` is nil), the web view adds no content insets of its own
+  (`contentInsetAdjustmentBehavior = .never`; the page pads with `viewport-fit=cover`), and it ends
+  right above the keyboard, with WebKit's own keyboard insets and scrolling switched off. The
+  status bar follows the page's colours, and swiping from the edge goes back. iOS 16 or newer.
+
+**Security model** (both platforms):
+
+- No JavaScript bridge, script message handler or injected script: the page gets what a website
+  gets. Android keeps the cloud desktop's rules (own `:cloud` process and WebView data, no file or
+  content access, uploads only through the system document picker, downloads not supported).
+- Only the configured server's exact origin (scheme, host, port) loads, and on it only `/agents`
+  and the places under it (`CloudPolicy.classify(…, "/agents")`, `Policy.swift`, unit-tested).
+  The rest of the same server (the desktop, "Open in MvL OS ↗" links, `/play/…`) opens in the
+  browser after a tap, like another site: the app is the Agents app, the desktop isn't built for
+  its keyboard and insets, Back stays simple, and the microphone grant never reaches other pages of
+  the server. Paths with dot segments or encoded dots and slashes never count as `/agents`. Other
+  sites, mail and phone links open in the browser or the system after a tap; redirects and scripts
+  open nothing.
+- Signing in uses the app sign-in above with `app=agents` and the redirect `nl.mvlos.agents:/oauth`:
+  a Custom Tab on Android, `ASWebAuthenticationSession` on iOS (which shares Safari's sign-ins with
+  GitHub and Google and catches the redirect itself, so iOS registers no URL scheme). The app
+  redeems the code itself and puts the checked cookies into its WebView (`WKHTTPCookieStore` on
+  iOS). GitHub's and Google's pages never load in the app; linking a sign-in or connecting Google
+  Calendar is done in a browser (the site already says so: `inCloudApp`). The app checks the
+  server lists `agents` in `GET /api/auth/app` first, so an older server is reported as needing an
+  update instead of sending the code to the MvL OS app.
+- **Microphone:** the Agents dictation records with `getUserMedia`. Unlike the MvL OS cloud
+  desktop (which denies it), MvL Agents grants audio capture only to the configured server's own
+  origin, only while one of its `/agents` pages is shown, and only after the system permission
+  (Android `RECORD_AUDIO`, asked on first use; iOS `NSMicrophoneUsageDescription`, main frame
+  only). Camera capture, protected media and location are always denied. On iOS a file input can
+  still offer the camera picker for attaching a photo (that needs `NSCameraUsageDescription`), which
+  hands the page only the photo taken.
+- **Native Google sign-in** (Android's account picker) is off in MvL Agents: it needs an Android
+  OAuth client for `nl.mvlos.agents` and the release key's SHA-1 in the server's Google Cloud
+  project (`keytool -list -v -keystore mvl-agents-release.jks -alias mvl-agents`), added to
+  `GOOGLE_SIGNIN_ANDROID_CLIENT_IDS` on the server, and the build property
+  `-PmvlosAgentsNativeGoogleOrigins=https://mennovanleeuwen.nl`. Until then Google and GitHub sign
+  in through the browser, which needs nothing extra.
+
+**Install.**
+
+- Android: download `MvL-Agents-<version>.apk` from the GitHub release and open it, allowing
+  installs from that app when Android asks. Later releases install over it (same signing key).
+- iPhone/iPad: `MvL-Agents-<version>.ipa` is unsigned. Sideload it with AltStore, SideStore or
+  Sideloadly, which sign it with your Apple ID. With a free Apple ID the signature lasts 7 days:
+  AltStore and SideStore refresh it in the background (Sideloadly by installing again), and a free
+  ID can have 3 sideloaded apps at a time. No Apple Developer account, TestFlight or App Store is
+  involved.
+
+**Release files.** Publishing a GitHub release runs
+[`.github/workflows/apps.yml`](.github/workflows/apps.yml) (also by hand, with a release's tag):
+it builds the signed release APK of the `agents` flavor on Ubuntu and an unsigned IPA on macOS
+(`xcodegen generate`, `xcodebuild … CODE_SIGNING_ALLOWED=NO`, `Payload/MvL Agents.app` zipped into
+the `.ipa`), and attaches both to the release as `MvL-Agents-<version>.apk` and
+`MvL-Agents-<version>.ipa`. The version is the tag's (`v2.16.0` → `2.16.0`), and the build number
+(Android `versionCode`, iOS `CFBundleVersion`) is `major*10000 + minor*100 + patch` (21600), so it
+only goes up; minor and patch must stay below 100.
+
+The APK is signed with the release keystore from four repository secrets. Without them the job
+fails rather than attaching a debug-signed APK, because an APK signed with another key can't update
+the installed app. Keep the keystore and its passwords safe outside the repository: losing them
+means every user has to uninstall and reinstall. Make the keystore once:
+
+```sh
+keytool -genkeypair -v -keystore mvl-agents-release.jks -alias mvl-agents \
+  -keyalg RSA -keysize 4096 -validity 10000 -dname "CN=MvL Agents"
+base64 -w0 mvl-agents-release.jks   # the value of ANDROID_KEYSTORE_BASE64
+```
+
+| Secret | Value |
+| --- | --- |
+| `ANDROID_KEYSTORE_BASE64` | the keystore file, base64 on one line |
+| `ANDROID_KEYSTORE_PASSWORD` | the keystore password |
+| `ANDROID_KEY_ALIAS` | `mvl-agents` |
+| `ANDROID_KEY_PASSWORD` | the key password (with a PKCS12 keystore, as keytool makes by default, the same as the keystore password) |
+
+**Build locally.** Android, after the setup in "Build and try" above (the agents flavor doesn't need
+`pnpm build`; `npm run sync` needs `dist/` or an empty `mobile/www/index.html`):
+
+```sh
+cd mobile/android
+./gradlew --no-daemon assembleAgentsDebug testAgentsDebugUnitTest
+adb install -r app/build/outputs/apk/agents/debug/app-agents-debug.apk
+```
+
+A release build reads the keystore from `ANDROID_KEYSTORE_FILE` (a path) and the three other
+variables above, with `-PmvlosVersionName=X.Y.Z`; without the keystore it makes an unsigned APK.
+`-PmvlosAgentsServer=https://…` changes the built-in default server.
+
+iOS, on a Mac with Xcode 16 or newer:
+
+```sh
+brew install xcodegen
+cd mobile/ios
+xcodegen generate        # makes MvLAgents.xcodeproj (not committed) from project.yml
+open MvLAgents.xcodeproj # choose your team under Signing to run it on a phone
+```
+
+What is verified: the Android flavor builds, its release signing and version, and its unit tests
+(navigation scope, microphone origin, sign-in redirect), and the server's allowlist in
+`pnpm check:auth-identities`; the iOS app's address and navigation logic was compiled and checked
+with Swift on Linux and its project generated with XcodeGen. Not yet verified: the iOS build itself
+(first run in the release workflow), and both apps on real phones (keyboard, insets, dictation,
+sign-in).
 
 ## Look and themes
 
@@ -7869,7 +8008,8 @@ Cached apps can open offline; sign-in, sync and other live services still need a
 Browsers that block service workers or storage require a connection to reopen the site.
 
 The Agents page (`/agents`) is a second installable app with its own manifest and share target:
-see "Agents as an app of its own" under Agents. The same worker serves both; it precaches `/agents`
+see "Agents as an app of its own" under Agents. On phones there is also a native MvL Agents app
+(see "MvL Agents app (Android and iOS)"), which can hide the iPhone keyboard's accessory bar. The same worker serves both; it precaches `/agents`
 too, and an `/agents` address offline falls back to that page rather than the desktop.
 
 Run `pnpm build && pnpm check:pwa-mobile` to check phone Notes navigation, maximize/rotation/restore
@@ -7886,6 +8026,8 @@ Publishing a GitHub release with a semver tag (`v1.2.3`) runs
 snapshot, builds the site, and pushes a multi-arch (amd64 + arm64) image to
 `ghcr.io/vleeuwenmenno/mennovanleeuwen.nl` tagged `1.2.3`, `1.2`, `1` and `latest`. Prereleases
 skip `latest`.
+The same release also gets the MvL Agents app's `MvL-Agents-1.2.3.apk` and `.ipa`
+([`.github/workflows/apps.yml`](.github/workflows/apps.yml), see "MvL Agents app (Android and iOS)").
 
 Run it with [`compose.yml`](compose.yml), on a server or locally: `docker compose up -d` pulls
 the released image, `docker compose up -d --build` builds this checkout instead. For working on the site,
