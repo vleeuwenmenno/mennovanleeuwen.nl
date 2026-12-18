@@ -2146,6 +2146,80 @@ textarea.agt-q-input {
     animation: none;
   }
 }
+/* Push-to-talk: a long press must not scroll, select or open the touch callout. */
+.agt-mic {
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+.agt-mic.is-blocked {
+  opacity: 0.45;
+}
+.agt-dict {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+}
+/* While recording, the model and effort pills make room for the cancel, meter and timer. */
+.agt-box-bar[data-dictating] .agt-model-pill,
+.agt-box-bar[data-dictating] .agt-effort-pill {
+  display: none;
+}
+.agt-dict-cancel {
+  color: var(--muted);
+}
+.agt-dict-meter {
+  position: relative;
+  width: 32px;
+  height: 6px;
+  overflow: hidden;
+  background: color-mix(in srgb, var(--text) 14%, transparent);
+}
+.agt-dict-meter > span {
+  position: absolute;
+  inset: 0;
+  background: var(--red);
+  transform-origin: left center;
+  transition: transform 0.06s linear;
+}
+.agt-dict-time {
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.agt-dict-spin {
+  width: 14px;
+  height: 14px;
+  border: 2px solid var(--muted);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  animation: agt-dict-spin 0.8s linear infinite;
+}
+@keyframes agt-dict-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+.agt-dict-note {
+  margin: 4px 2px 0;
+  font-size: 11.5px;
+}
+/* A narrow box: the cap goes, the timer and meter stay. */
+@container (max-width: 420px) {
+  .agt-dict-time .muted {
+    display: none;
+  }
+}
+@media (max-width: 480px) {
+  .agt-dict-time .muted {
+    display: none;
+  }
+  .agt-dict-meter {
+    width: 20px;
+  }
+}
 .agt-model-name {
   min-width: 0;
   overflow: hidden;
@@ -6250,4 +6324,43 @@ button.cal-day.is-picked:not(.is-today) {
   flex-direction: column;
   min-width: 0;
   min-height: 0;
+}
+
+/* Settings → Agents → Dictation: the vocabulary (src/apps/AgentsDictationSettings.tsx). */
+.agt-vocab-add,
+.agt-vocab-edit {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr) auto;
+  gap: 6px;
+  align-items: center;
+  width: 100%;
+  max-width: none;
+}
+.agt-vocab-add {
+  margin-bottom: 10px;
+}
+.agt-vocab-buttons {
+  display: flex;
+  flex: none;
+  gap: 6px;
+}
+@media (max-width: 560px) {
+  .agt-vocab-add,
+  .agt-vocab-edit {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .agt-vocab .set-row {
+    flex-wrap: wrap;
+  }
+}
+.usr-stt-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+@media (max-width: 480px) {
+  .usr-stt label {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 4px;
+  }
 }

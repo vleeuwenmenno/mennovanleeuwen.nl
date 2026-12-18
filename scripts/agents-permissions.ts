@@ -366,6 +366,7 @@ try {
   const cal = { name: 'calendar_create_event', arguments: { title: 'x', start: '2026-10-14T10:00' } }
   for (const mode of ['default', 'auto', 'acceptEdits', 'plan', 'bypass'] as const) check(`Image file saves: ${mode}`, decide(t, mode, { name: 'save_generated_image', arguments: { image_id: 'x', library: 'Home', path: '/Desktop/picture.png' } }) === (mode === 'plan' ? 'refuse' : mode === 'bypass' ? 'run' : 'ask'))
   check('Bypass: a calendar write still asks', decide(t, 'bypass', cal) === 'ask')
+  for (const mode of ['default', 'auto', 'acceptEdits', 'plan', 'bypass'] as const) check(`Dictation vocabulary: ${mode} ${mode === 'plan' ? 'refuses' : 'asks'}`, decide(t, mode, { name: 'add_vocabulary_term', arguments: { term: 'NetBird' } }, 1) === (mode === 'plan' ? 'refuse' : 'ask'))
   check('Bypass: a calendar delete still asks', decide(t, 'bypass', { name: 'calendar_delete_event', arguments: { id: 'x' } }) === 'ask')
   check('Bypass: a seafile write to AGENTS.md still asks', decide(t, 'bypass', { name: 'seafile_write', arguments: { library: 'Home', path: '/AGENTS.md', content: 'x' } }) === 'ask')
   check('Bypass: renaming a file to CLAUDE.md still asks', decide(t, 'bypass', { name: 'seafile_rename', arguments: { library: 'Home', path: '/notes.md', name: 'CLAUDE.md' } }) === 'ask')

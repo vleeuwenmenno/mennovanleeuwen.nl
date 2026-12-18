@@ -77,6 +77,7 @@ export const TASK_TOOLS: Record<string, TaskTool> = {
   save_generated_image: { group: 'seafile_write', class: 'write', label: 'Save a generated picture to Seafile', default: 'block', unavailable: NO_IMAGES },
   remember: { group: 'memory', class: 'lasting', label: 'Remember facts', default: 'block' },
   update_memory: { group: 'memory', class: 'lasting', label: 'Change a memory', default: 'block' },
+  add_vocabulary_term: { group: 'memory', class: 'lasting', label: 'Learn a dictation word (always asks)', default: 'block', cap: 'ask' },
   list_projects: { group: 'projects', class: 'read', label: 'List projects', default: 'allow' },
   create_project: { group: 'projects', class: 'lasting', label: 'Make a project', default: 'block' },
   rename_project: { group: 'projects', class: 'lasting', label: 'Rename a project', default: 'block' },

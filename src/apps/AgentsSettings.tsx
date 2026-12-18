@@ -23,6 +23,9 @@ import { Select } from '../os/Select'
 import { useWM } from '../os/wm'
 import { writeFile } from '../terminal/fs'
 import { SharesSettings } from './AgentsShare'
+import { DictationSettings } from './AgentsDictationSettings'
+import { listTerms } from '../data/dictationTerms'
+import { WHISPER_LANGUAGES } from '../data/vocabulary'
 import { AlwaysOnSettings, AlwaysToggle } from './AgentsSkillRules'
 import { HOME } from '../terminal/vfs'
 import { SecretInput } from '../os/SecretInput'
@@ -54,7 +57,7 @@ export function usePromptLocation() {
 }
 
 /** The categories, in order: each a page of its own, picked from a sidebar or tabs. */
-export type SectionId = 'overview' | 'general' | 'models' | 'threads' | 'tasks' | 'permissions' | 'search' | 'images' | 'skills' | 'plugins' | 'prompt' | 'shares'
+export type SectionId = 'overview' | 'general' | 'models' | 'threads' | 'tasks' | 'permissions' | 'search' | 'images' | 'skills' | 'plugins' | 'dictation' | 'prompt' | 'shares'
 const icon = (d: ReactNode) => (
   <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
     {d}
@@ -71,6 +74,7 @@ const SECTIONS: { id: SectionId; label: string; blurb: string; icon: ReactNode }
   { id: 'search', label: 'Web search', blurb: 'Where the agent searches the web. Reading pages always goes through Ollama.', icon: icon(<><circle cx="11" cy="11" r="6" /><path d="M20 20l-4.5-4.5" /></>) },
   { id: 'skills', label: 'Skills', blurb: 'Instructions for kinds of tasks, in SKILL.md folders: the agent reads one when a task matches it, or you start one with /name. Skills can also be always on, per project, or turned on by rules.', icon: icon(<path d="M12 3l2.5 5.5L20 9l-4 4 1 6-5-3-5 3 1-6-4-4 5.5-.5z" />) },
   { id: 'plugins', label: 'Plugins', blurb: 'MCP servers you connect: their tools become available to your agents in threads with the Plugins tool group on. Anything a server does not mark read-only asks you first, every time.', icon: icon(<path d="M9 3v5M15 3v5M6 8h12v4a6 6 0 0 1-12 0zM12 18v3" />) },
+  { id: 'dictation', label: 'Dictation', blurb: 'Speaking into the message box: the language, where it is written down, and your vocabulary of names and words it should get right.', icon: icon(<><path d="M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3z" /><path d="M5 11a7 7 0 0 0 14 0M12 18v3" /></>) },
   { id: 'prompt', label: 'System prompt', blurb: 'The instructions every thread starts with, from ~/AGENTS.md.', icon: icon(<path d="M6 3h9l4 4v14H6zM14 3v5h5M9 13h7M9 17h5" />) },
   { id: 'shares', label: 'Shared links', blurb: 'Threads and answers you shared: anyone with a link can read it, on a plain page, until it expires or you stop sharing.', icon: icon(<><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1" /><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1" /></>) },
 ]
@@ -79,7 +83,7 @@ const GROUPS: { label: string; ids: SectionId[] }[] = [
   { label: '', ids: ['overview'] },
   { label: 'Models & threads', ids: ['general', 'models', 'threads', 'tasks', 'prompt'] },
   { label: 'Safety', ids: ['permissions'] },
-  { label: 'Tools', ids: ['images', 'search', 'skills', 'plugins'] },
+  { label: 'Tools', ids: ['images', 'search', 'skills', 'plugins', 'dictation'] },
   { label: 'Sharing', ids: ['shares'] },
 ]
 const groupOf = (id: SectionId) => GROUPS.find((g) => g.ids.includes(id))?.label || undefined
@@ -492,6 +496,7 @@ export function AgentsSettings({ layout = 'tabs', onSection }: { layout?: 'sideb
     ),
     shares: <SharesSettings />,
     plugins: <PluginsSettings />,
+    dictation: <DictationSettings />,
     skills: <SkillsSettings />,
     prompt: (
       <>
@@ -606,6 +611,7 @@ function AgentsOverview({ pick, models, auto, prompt, memories }: { pick: (id: S
   const shares = useRead(() => listShares())
   const plugins = useRead(() => listPlugins().then((r) => r.plugins))
   const mail = useRead(getMailReads)
+  const vocab = useRead(() => listTerms())
   const sites = useRead(listSites)
   const loading = 'Checking…'
   const failed = (id: SectionId, ...reads: Read<unknown>[]): Card | null => {
@@ -636,6 +642,7 @@ function AgentsOverview({ pick, models, auto, prompt, memories }: { pick: (id: S
     failed('search', search) ?? { id: 'search', summary: !provider ? loading : search && 'value' in search && search.value.provider === 'ollama' ? 'Ollama web search (built in)' : provider },
     failed('skills', skills) ?? { id: 'skills', summary: enabledSkills === null ? loading : `${enabledSkills} of ${plural(skills && 'value' in skills ? skills.value.length : 0, 'skill')} on` },
     failed('plugins', plugins) ?? { id: 'plugins', summary: !plugins ? loading : 'value' in plugins && plugins.value.length ? `${plugins.value.filter((p) => p.status === 'connected' && p.enabled).length} of ${plural(plugins.value.length, 'server')} connected${plugins.value.some((p) => p.enabled && p.status !== 'connected') ? ' · some need attention' : ''}` : 'No MCP servers', ...(plugins && 'value' in plugins && plugins.value.some((p) => p.enabled && p.status !== 'connected') ? { tone: 'warn' as const } : {}) },
+    failed('dictation', vocab) ?? { id: 'dictation', summary: `${settings.dictationLanguage ? WHISPER_LANGUAGES[settings.dictationLanguage] : 'Detects the language'}${vocab && 'value' in vocab ? ` · ${plural(vocab.value.length, 'word')} in your vocabulary` : ''}` },
     failed('shares', shares) ?? { id: 'shares', summary: !shares ? loading : shares && 'value' in shares && shares.value.length ? `${plural(shares.value.length, 'link')} shared` : 'Nothing shared' },
   ]
   return (

@@ -5,7 +5,7 @@ import { api } from '../os/account'
 // only sees whether a header is set and which environment variables there are.
 
 export type PluginStatus = 'new' | 'connected' | 'needs_auth' | 'needs_reauth' | 'needs_credentials' | 'error' | 'disabled'
-export type PluginTool = { name: string; exposed: string | null; title?: string; description: string; readOnly: boolean; destructive: boolean }
+export type PluginTool = { name: string; exposed: string | null; title?: string; description: string; readOnly: boolean; destructive: boolean; /** Read-only, no required arguments: dictation can learn names from it */ learnable?: boolean }
 export type Plugin = {
   id: string
   kind: string
@@ -22,6 +22,9 @@ export type Plugin = {
   tools: PluginTool[]
   server: { name?: string; version?: string; protocol?: string } | null
   lastError: string | null
+  /** The tool dictation learns names from (Settings → Agents → Dictation's vocabulary), or null */
+  learnTool?: string | null
+  learnedAt?: number | null
   createdAt: number
   updatedAt: number
 }
@@ -34,7 +37,7 @@ const one = (id: string) => `/api/agents/plugins/${encodeURIComponent(id)}`
 
 export const listPlugins = () => api<{ plugins: Plugin[]; stdio: boolean; max: number }>('/api/agents/plugins')
 export const addPlugin = (input: PluginInput) => api<Plugin>('/api/agents/plugins', { method: 'POST', json: input })
-export const changePlugin = (id: string, change: { enabled?: boolean; name?: string; url?: string; header?: { name: string; value: string }; clearHeader?: boolean }) => api<Plugin>(one(id), { method: 'PUT', json: change })
+export const changePlugin = (id: string, change: { enabled?: boolean; name?: string; url?: string; header?: { name: string; value: string }; clearHeader?: boolean; learnTool?: string | null }) => api<Plugin>(one(id), { method: 'PUT', json: change })
 export const removePlugin = (id: string) => api<{ ok: true }>(one(id), { method: 'DELETE' })
 export const connectPlugin = (id: string) => api<Plugin>(`${one(id)}/connect`, { method: 'POST', json: {} })
 export const signOutPlugin = (id: string) => api<Plugin>(`${one(id)}/signout`, { method: 'POST', json: {} })

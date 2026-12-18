@@ -51,9 +51,47 @@ services:
       VAPID_PUBLIC_KEY: ${VAPID_PUBLIC_KEY:-}
       VAPID_PRIVATE_KEY: ${VAPID_PRIVATE_KEY:-}
       VAPID_SUBJECT: ${VAPID_SUBJECT:-}
+      # Self-hosted speech-to-text for dictation in Agents (server/stt.ts; README "Dictation"). Set
+      # STT_URL=http://stt:8000 and COMPOSE_PROFILES=stt to run the `stt` service below, or point it
+      # at another Speaches server (a GPU machine over NetBird). Unset: no self-hosted dictation.
+      # STT_MODEL (default Systran/faster-whisper-small), STT_API_KEY (optional), STT_HOTWORDS
+      # (on; "0" turns the hotwords hint off), STT_CONCURRENCY (default 1, recordings written down
+      # at once; a CPU host should keep 1). STT_DEBUG_KEEP_AUDIO=1 keeps admins' recordings in
+      # the data volume (stt-debug/) for 24 hours: for debugging only.
+      # Settings → Users can override the address, model and key.
+      STT_URL: ${STT_URL:-}
+      STT_MODEL: ${STT_MODEL:-}
+      STT_API_KEY: ${STT_API_KEY:-}
+      STT_HOTWORDS: ${STT_HOTWORDS:-}
+      STT_CONCURRENCY: ${STT_CONCURRENCY:-}
+      STT_DEBUG_KEEP_AUDIO: ${STT_DEBUG_KEEP_AUDIO:-}
     # Sign-in sessions, linked Gitea/Forgejo instances and synced notes.
     volumes:
       - site_data:/app/data
 
+  # Speech-to-text (Speaches: faster-whisper behind an OpenAI-compatible API), only with
+  # COMPOSE_PROFILES=stt. CPU, int8: Systran/faster-whisper-small writes down a few seconds of
+  # speech in about 2 s on two cores and needs under 1 GB of memory;
+  # deepdml/faster-whisper-large-v3-turbo-ct2 is far better but several times slower on a CPU.
+  # Always a multilingual model (never a ".en" one). The site fetches the model on first use
+  # (POST /v1/models/<id>); it is unloaded after WHISPER__TTL seconds idle. Reachable only on the
+  # compose network (no published port). On a machine with an NVIDIA GPU, see compose.stt-gpu.yml.
+  stt:
+    image: ghcr.io/speaches-ai/speaches:0.8.3-cpu
+    profiles: ["stt"]
+    restart: unless-stopped
+    environment:
+      WHISPER__INFERENCE_DEVICE: cpu
+      WHISPER__COMPUTE_TYPE: int8
+      WHISPER__TTL: ${STT_MODEL_TTL:-600}
+      API_KEY: ${STT_API_KEY:-}
+    volumes:
+      - stt_models:/home/ubuntu/.cache/huggingface/hub
+    deploy:
+      resources:
+        limits:
+          memory: 3g
+
 volumes:
   site_data:
+  stt_models:

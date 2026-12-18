@@ -2812,16 +2812,137 @@ share through the worker signed out and then signed in (message box filled, pict
 nothing sent, single use), an expired share, and the server's answer without a worker.
 
 **Dictation.** The message box (in the window, on the Agents page and in Xed's Agents panel) has a
-microphone button ([`src/data/dictation.ts`](src/data/dictation.ts)). Where the browser recognises
-speech itself (Chrome, Edge, Safari: the Web Speech API), the words appear in the box as they are
-heard, after what was typed, in the browser's language; tap again to stop. Firefox has no speech
-recognition: there, when the account has an OpenAI API key for Agents (Settings → Agents → Images),
-the microphone is recorded and `POST /api/agents/transcribe`
-([`server/agentTranscribe.ts`](server/agentTranscribe.ts)) has OpenAI's transcription API write it
-down with that key, which stays on the server. That is for signed-in accounts only, one recording
-at a time, up to two minutes and 10 MB (the page stops recording there). With neither, there is no
-button. While it listens the button is red and pulsing; a blocked microphone is said in a
-notification. The model button never shrinks to its arrow alone: its short name (or *Auto*)
+microphone button ([`src/data/dictation.ts`](src/data/dictation.ts),
+[`src/apps/AgentsDictation.tsx`](src/apps/AgentsDictation.tsx)). How it is written down, asked of
+`GET /api/agents/transcribe` once a page:
+
+1. **Self-hosted speech to text** ([`server/stt.ts`](server/stt.ts)), when the site has one: every
+   browser records the microphone (Chrome and Safari too, instead of their own recognition), and the
+   server has its own Whisper server write it down, with the account's vocabulary. The audio never
+   leaves our servers. For every signed-in account.
+2. Otherwise **the browser's own recognition** (Chrome, Edge, Safari: the Web Speech API): the
+   words appear as they are heard, in the browser's language; tap again to stop. The vocabulary does
+   not apply there.
+3. Otherwise (Firefox), with an **OpenAI API key** for Agents (Settings → Agents → Images): recorded,
+   and OpenAI's transcription API writes it down with that key (which stays on the server), with
+   the vocabulary as its `prompt`.
+4. With none of them there is no button. A browser that can't record where recording is the only
+   way (an `http` address, no MediaRecorder) shows the button dimmed, and a tap says why.
+
+*Recording* is push-to-talk: hold the button and let go to write it down; a quick tap (under
+300 ms) keeps it recording until the next tap. While held, `Ctrl+Shift+Space` (`⌘⇧Space` on a Mac)
+does the same with the keyboard, but only while focus is in the box's own window (or on the Agents
+page), never in another app or window. The ✕ next to it, Esc, or letting go away from the button
+cancels: the recording is dropped and never uploaded. While it records the button is red and
+pulsing, with an elapsed time against the 2-minute cap (it stops itself there), a small level meter
+(a WebAudio `AnalyserNode`) and then *Writing it down…*. The pointer is captured (touch too), the
+button has `touch-action: none` and no long-press callout, and a long touch that the browser cancels
+as a pointer still ends on the finger lifting (`touchend`). Recordings are WebM/Opus (Chrome,
+Firefox), Ogg (Firefox) or MP4/AAC (Safari on iOS and macOS). A blocked microphone, a missing one or
+another failure is said in a notification.
+
+The text goes into the box **at the cursor** (or after the text when the box wasn't focused), for
+review: dictation **never sends** by itself. Corrections the vocabulary made show for a few seconds
+under the box ("Vocabulary: savufo → Savuvo").
+
+`POST /api/agents/transcribe` ([`server/agentTranscribe.ts`](server/agentTranscribe.ts)) takes the
+recording as base64 with its type. Limits per account: one recording at a time, 10 MB (about two
+minutes; the page stops there). Self-hosted, at most `STT_CONCURRENCY` recordings are written down
+at once across the site (default 1, for a CPU host); others wait up to 20 seconds, then get *503:
+Dictation is busy, try again*. Audio is only ever held in memory; with `STT_DEBUG_KEEP_AUDIO=1`
+admins' recordings are also kept in `DATA_DIR/stt-debug/` (mode 0600) and deleted after 24 hours, and
+the server logs once at startup that the flag is on. The answer is the corrected text, the
+corrections, and the language (`verbose_json`'s, when the backend says).
+
+*Language*: detected by default (no `language` field is sent). **Settings → Agents → Dictation** can
+set one (Dutch, English, Japanese first, then every Whisper language); it is part of the synced
+Agents settings (`dictationLanguage`) and the server checks it against Whisper's codes before using
+it. The same page says which way dictation is written down in this browser (never the server's
+address).
+
+*Vocabulary* ([`src/data/vocabulary.ts`](src/data/vocabulary.ts), shared by the server and the page;
+[`server/dictationTerms.ts`](server/dictationTerms.ts), table `dictation_terms`). Per account, up to
+2,000 terms (1–64 characters, unique in any capitals), each with up to 10 spoken or misheard
+variants ("savufo", "safe vuvo") and where it came from: *Added* by hand, *Learned* from a
+correction, *Agent* (the agent's tool) or *Auto* (MCP plugins, below). Settings → Agents → Dictation
+lists them with search, add, edit, delete, the source and how often each was used, and *Remove all
+auto terms*. A variant made only of everyday words is refused (it would be replaced everywhere).
+- *Ranking*: a term's score is (1 + uses) halved for every 30 days since it was last used (since it
+  was added, when unused).
+- *Prompt*: the best-ranked terms go to Whisper's `prompt` as a glossary ("Hetzner, NetBird,
+  Savuvo."), within 200 of Whisper's 224 prompt tokens by a conservative estimate (Latin text 3
+  characters a token, CJK one a character). The best term is *last*: Whisper keeps the end of a
+  prompt that is too long. Self-hosted, the top terms also go as `hotwords` (Speaches 0.8.3 accepts
+  them; `STT_HOTWORDS=0` stops it); then the prompt and hotwords share the budget (70/30), since
+  faster-whisper puts both in front of the audio. Tested on the CPU: the clip in
+  `scripts/fixtures/dictation/` comes back as "NETBIRD on Hetzer" without the vocabulary and "NetBird
+  on Hetzner" with it.
+- *Correction* after transcription: a variant (or the term in other capitals) is always replaced,
+  as whole words, case ignored (in Chinese or Japanese text, as an exact substring). A close
+  mishearing is replaced only on Latin-script words, one to three in a row compared without spaces,
+  when it has the same sound-alike key (tuned for Dutch and English: diacritics, ph/f, v/w/f, z/s,
+  c/ck/q/k, ij/ei/y, a final d/dt as t, ch/g, doubled letters, vowel groups) **and** a
+  Damerau-Levenshtein similarity of at least 0.85, for terms of 4 characters or more. Never an
+  everyday Dutch or English word (one word; a phrase needs most of its words unusual, unless they
+  spell the term exactly, like "net bird"), never an address, number or code. The term keeps its
+  own capitals and the punctuation around it stays; each term used is counted.
+- *Learning*: when a message with dictated text is sent and the user changed a word in it, the
+  dictated piece is compared with what was sent, word by word (LCS). A replaced span (up to three
+  words) whose new words look like a name or term (capitalised mid-sentence, CamelCase, with digits,
+  already a term, or not an everyday word) and whose old ones sound or look like them is offered in
+  a notification: *Add "PicSeal" to your vocabulary?* with **Add** / **Not now**. Add saves it as
+  *Learned* with the misheard words as a variant (or adds the variant to an existing term). Nothing
+  is saved without the tap, and a pair is offered once a page.
+- *The agent*: `add_vocabulary_term(term, variants?)` (in the Memory tool group) is for when the user
+  asks it to learn a word. It shows the approval card every time, in every mode, Bypass included,
+  like a mail write; Plan refuses it; a task run can at most ask.
+- *MCP plugins*: see "Learn names for dictation" under Plugins.
+- *Everyday words* ([`src/data/commonWords.ts`](src/data/commonWords.ts)): compact lists of frequent
+  Dutch and English words, compiled by hand for this project (no outside list copied), so under this
+  repository's licence.
+
+```sh
+pnpm check:dictation-vocab   # ranking and decay, the token budget (CJK too), variants, sound-alikes, capitals and punctuation, 108 ordinary Dutch, English and Japanese sentences that must come back unchanged, near misses that must be fixed, what learning offers
+pnpm check:dictation         # headless Chromium with a fake microphone playing the clip, against a dev server (port 5282) and a stand-in STT server: the request (model, prompt, hotwords, no language), hold, tap-latch, the shortcut and a phone's touch, nothing sent, cancel uploads nothing, a blocked microphone, edit-then-send offers and Add stores the term, nothing on disk; plus term validation, auto-term seeding, the queue and admin-only settings
+STT_TEST_URL=http://127.0.0.1:8000 pnpm check:dictation-stt   # the clip through the real server and a real Speaches; skipped without STT_TEST_URL
+```
+
+The clip (`scripts/fixtures/dictation/clip.wav`, 3 s, 16 kHz mono, "Please deploy Net Bird on
+Hetzner today.") is synthetic: espeak-ng in a throwaway container, resampled to 16 kHz; the command
+is at the top of `scripts/dictation-e2e.ts`.
+
+**Running speech to text.** [Speaches](https://speaches.ai) (faster-whisper behind an
+OpenAI-compatible API) is the `stt` service in [`compose.yml`](compose.yml), pinned to
+`ghcr.io/speaches-ai/speaches:0.8.3-cpu`, under the compose profile `stt`: it only runs with
+`COMPOSE_PROFILES=stt`. It is on the compose network only (no published port), keeps its models in
+the `stt_models` volume, is limited to 3 GB of memory, and unloads the model after `WHISPER__TTL`
+seconds idle (`STT_MODEL_TTL`, default 600). The site's settings:
+
+| Variable | |
+| --- | --- |
+| `STT_URL` | The server, `http://stt:8000` for the compose service, or a NetBird address. Unset: no self-hosted dictation. |
+| `STT_MODEL` | Default `Systran/faster-whisper-small`. Always a multilingual model, never a `.en` one (Dutch and Japanese are needed). |
+| `STT_API_KEY` | Optional bearer key (Speaches' `API_KEY`). |
+| `STT_HOTWORDS` | On; `0` stops sending the top terms as `hotwords`. |
+| `STT_CONCURRENCY` | Recordings written down at once, default 1. |
+| `STT_DEBUG_KEEP_AUDIO` | `1` keeps admins' recordings for 24 hours, for debugging only. |
+
+An admin can override the address, model and key in **Settings → Users → Speech to text** (stored
+server-side, the key encrypted; **Test** checks the server and fetches the model). It is trusted
+server configuration, so it may be a private, LAN or NetBird address (a plain fetch with a timeout,
+not the egress guard); there is never a per-user address. Speaches 0.8 only uses a model after
+`POST /v1/models/<id>`: the site does that in the background at startup (never holding it up, and
+again on the first recording if the server was down) and on **Test**.
+
+*Which model*: on a CPU, `Systran/faster-whisper-small` with int8 is the default. Measured with
+the 3-second clip above and Speaches limited to 2 CPU cores: small about 2.3 s and under 1 GB of
+memory; `Systran/faster-whisper-tiny` about 0.6 s but noticeably worse (it misheard a word the small
+model got right); `deepdml/faster-whisper-large-v3-turbo-ct2` with int8 about 9 s and about 2.5 GB.
+large-v3-turbo is the more accurate one and fine on a CPU if that wait is acceptable. On a GPU, use
+large-v3-turbo: run [`compose.stt-gpu.yml`](compose.stt-gpu.yml) (`0.8.3-cuda`, float16) on the GPU
+machine and point `STT_URL` at it.
+
+The model button never shrinks to its arrow alone: its short name (or *Auto*)
 truncates, and in a very narrow box the mode and effort pills drop their arrows first.
 
 
@@ -3353,6 +3474,15 @@ the plugin).
   error. A plugin result counts as private data for the web-read rules. Every call (allowed,
   failed, declined, refused or needing re-auth) is logged with its arguments (to 4 KB) and time,
   the last 1,000 per account; each server's recent calls show in Settings.
+- *Learn names for dictation*: dictation's vocabulary (see Dictation) learns names from plugins,
+  as *Auto* terms with the origin `mcp:<plugin id>`. When a plugin connects, its own name and its
+  server's (`serverInfo` name or title, without "mcp"/"server") are added if they look like proper
+  nouns. In the plugin's details, **Learn names for dictation** can pick one of its read-only tools
+  that needs no arguments: it runs when picked, then on connecting at most once a day, through the
+  plugin's own connection and into its call log, and the `name`, `title` and `displayName` fields
+  of its answer that look like names (one to four words with capitals, not slugs, sentences or
+  addresses) are added, up to 50 a plugin. A term the user deleted is never added again
+  (`dictation_tombstones`); removing the plugin removes its terms.
 - *Local servers (stdio)*: only with `AGENTS_MCP_STDIO=1` on the server, and only for admins
   (checked on the server for adding, connecting and every call). A command, arguments, environment
   values (stored encrypted) and an optional folder; started without a shell when first needed,
@@ -3361,7 +3491,7 @@ the plugin).
   again after a crash with a growing wait.
 
 ```sh
-pnpm check:agents-mcp     # OAuth (discovery, path insertion, PKCE, CIMD vs DCR, scopes, encryption at rest, refresh ahead of expiry and after a 401, failed refresh, one refresh at a time), then end to end: Streamable HTTP (JSON, SSE, sessions), list_changed, HTTP+SSE fallback, header and OAuth servers, stdio and its flag, names, results, approvals in every mode, the call log, isolation between accounts, and the unchanged tool list without plugins
+pnpm check:agents-mcp     # OAuth (discovery, path insertion, PKCE, CIMD vs DCR, scopes, encryption at rest, refresh ahead of expiry and after a 401, failed refresh, one refresh at a time), then end to end: Streamable HTTP (JSON, SSE, sessions), list_changed, HTTP+SSE fallback, header and OAuth servers, stdio and its flag, names, results, approvals in every mode, the call log, names learned for dictation (tool choice, once a day, tombstones, removal), isolation between accounts, and the unchanged tool list without plugins
 ```
 
 **ChatGPT and OpenAI models** ([`server/agentChatGPT.ts`](server/agentChatGPT.ts)). With *Sign in
@@ -7717,6 +7847,10 @@ use `pnpm dev`: it reloads instantly and serves the live `/api` endpoints too. P
 `GITHUB_TOKEN=...` in a `.env` next to it (git-ignored) to give `git log` GitHub's signed-in rate
 limit; a fine-grained token with read-only access to public repositories is enough. `PORT=...` in the
 same file changes the host port (default 8080).
+Self-hosted speech to text for dictation is an optional second service, `stt`, behind the compose
+profile `stt`: set `COMPOSE_PROFILES=stt` and `STT_URL=http://stt:8000` in the same `.env` (see
+Dictation in the Agents section for the model and the other `STT_*` settings, and
+[`compose.stt-gpu.yml`](compose.stt-gpu.yml) for a GPU machine).
 
 The container runs [`server/index.ts`](server/index.ts), a Node server whose only npm packages are `tldts` and `tldts-core` (copied into the image as plain folders), as a
 non-root user on port 8080 (`PORT` changes it). Its API routes live in

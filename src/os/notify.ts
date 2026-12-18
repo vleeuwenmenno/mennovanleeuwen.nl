@@ -19,7 +19,7 @@ export type { Entry, NoticeAction } from '../data/notifySources'
 // Without a source, or `transient`, it is a pop-up only: feedback on what was just done, or an
 // offer that would go stale. `once` shows it only the first time ever.
 
-export type Notice = { id: number; title: string; body?: string; icon?: string; onClick?: () => void; action?: NoticeAction; source?: SourceId; at: number; /** Stays until dismissed. */ sticky?: boolean; /** Its entry in the center */ entry?: string }
+export type Notice = { id: number; title: string; body?: string; icon?: string; onClick?: () => void; action?: NoticeAction; source?: SourceId; at: number; /** Stays until dismissed. */ sticky?: boolean; /** Its entry in the center */ entry?: string; /** Buttons under the text (a pop-up only): each dismisses it after its own handler */ buttons?: { label: string; primary?: boolean; onClick: () => void }[] }
 
 export type NotifyInput = Omit<Notice, 'id' | 'at' | 'entry'> & {
   /** A key: shown the first time only, ever */

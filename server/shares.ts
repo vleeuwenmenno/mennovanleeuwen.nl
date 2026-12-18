@@ -77,6 +77,7 @@ export function stepLabel(name: string, args: Record<string, unknown>): string {
     }
     case 'remember':
     case 'update_memory':
+    case 'add_vocabulary_term':
       return 'Updated its memory'
     case 'ask_user':
       return 'Asked a question'

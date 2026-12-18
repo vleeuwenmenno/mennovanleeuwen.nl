@@ -29,6 +29,15 @@ export function Notifications() {
               {n.body && <span className="muted">{n.body}</span>}
             </span>
           </button>
+          {n.buttons?.length ? (
+            <div className="notice-buttons">
+              {n.buttons.map((b) => (
+                <button key={b.label} className={`btn btn-small ${b.primary ? 'btn-primary' : ''}`} onClick={() => { b.onClick(); dismiss(n.id) }}>
+                  {b.label}
+                </button>
+              ))}
+            </div>
+          ) : null}
           <button className="notice-close" onClick={() => dismiss(n.id)} aria-label="Dismiss notification" title="Dismiss">
             <svg viewBox="0 0 12 12" width="10" height="10" aria-hidden stroke="currentColor" strokeWidth="1.6" strokeLinecap="square">
               <path d="M2 2l8 8M10 2l-8 8" />

@@ -7,6 +7,8 @@
 //                       /legacy/sse  the 2024-11-05 HTTP+SSE transport (POST refused, GET stream)
 //                       /header/mcp  wants the header X-Api-Key: <key>
 //                       /header/away redirects (307) to `away` (another origin): nothing may follow
+//                       /names/mcp   a server called "Savuvo Cloud" whose `list_projects` (read-only, no
+//                                    arguments) answers names, for dictation's vocabulary (`names`)
 //   startAuthMock()     /mcp         wants a bearer token from its authorization server, which is
 //                                    on the same origin under /tenant (RFC 9728 and 8414 metadata,
 //                                    PKCE checked, Dynamic Client Registration, refresh tokens)
@@ -95,6 +97,8 @@ export type McpMock = {
   apiKey: string
   /** Where /header/away redirects to. */
   away: string
+  /** What /names/mcp's list_projects answers (as JSON text). */
+  names: unknown
   /** Tells every open GET stream the tools changed. */
   pushListChanged(): void
   close(): Promise<void>
@@ -113,6 +117,7 @@ export async function startMcpMock(): Promise<McpMock> {
     streams: [],
     apiKey: `key-${randomBytes(4).toString('hex')}`,
     away: '',
+    names: { projects: [{ name: 'Zorblax', displayName: 'Zorblax Platform', title: 'fix the login bug' }, { name: 'Quintavo' }, { name: 'https://example.com/x' }, { name: 'my-repo' }] },
     pushListChanged() {
       for (const s of mock.streams) s.write(`event: message\ndata: ${JSON.stringify({ jsonrpc: '2.0', method: 'notifications/tools/list_changed' })}\n\n`)
     },
@@ -124,6 +129,19 @@ export async function startMcpMock(): Promise<McpMock> {
   }
   const answer = (path: string, m: Rpc): Rpc | null => {
     if (m.id === undefined) return null
+    if (path === '/names/mcp') {
+      if (m.method === 'initialize') return { jsonrpc: '2.0', id: m.id, result: { protocolVersion: String(m.params?.protocolVersion ?? '2025-11-25'), capabilities: { tools: {} }, serverInfo: { name: 'savuvo-cloud-mcp', title: 'Savuvo Cloud', version: '1.0' } } }
+      if (m.method === 'tools/list')
+        return { jsonrpc: '2.0', id: m.id, result: { tools: [
+          { name: 'list_projects', description: 'Lists projects', inputSchema: { type: 'object', properties: {} }, annotations: ro },
+          { name: 'find', description: 'Finds one', inputSchema: { type: 'object', properties: { q: { type: 'string' } }, required: ['q'] }, annotations: ro },
+          { name: 'save', description: 'Saves', inputSchema: { type: 'object', properties: {} } },
+        ] } }
+      if (m.method === 'tools/call') {
+        mock.calls.push({ name: String(m.params?.name), args: (m.params?.arguments ?? {}) as Record<string, unknown> })
+        return { jsonrpc: '2.0', id: m.id, result: { content: [{ type: 'text', text: JSON.stringify(mock.names) }] } }
+      }
+    }
     if (m.method === 'initialize') {
       mock.initializes[path] = (mock.initializes[path] ?? 0) + 1
       return { jsonrpc: '2.0', id: m.id, result: { protocolVersion: String(m.params?.protocolVersion ?? '2025-11-25'), capabilities: { tools: { listChanged: true } }, serverInfo: { name: `mock${path}`, version: '1.0' } } }
@@ -146,7 +164,7 @@ export async function startMcpMock(): Promise<McpMock> {
     mock.seen.push({ path, method: req.method ?? '', headers: req.headers, body })
     const json = (status: number, v: unknown, h: Record<string, string> = {}) => res.writeHead(status, { 'Content-Type': 'application/json', ...h }).end(JSON.stringify(v))
 
-    if (path === '/json/mcp') {
+    if (path === '/json/mcp' || path === '/names/mcp') {
       if (req.method !== 'POST') return void res.writeHead(405).end()
       const m = JSON.parse(body) as Rpc
       const a = answer(path, m)
