@@ -89,6 +89,20 @@ export function registerServiceWorker() {
     void navigator.serviceWorker.getRegistrations().then((regs) => Promise.all(regs.map((r) => r.unregister())), () => {})
     return
   }
+  // A page from the cache (the apps, a slow network) can belong to a release the server no longer
+  // runs: an app it hasn't cached yet then fails to load, because that release's file is gone. Start
+  // again on the latest release instead, at most once a minute so an offline page doesn't loop.
+  window.addEventListener('vite:preloadError', (event) => {
+    const KEY = 'mvlos.chunkReload'
+    try {
+      if (Date.now() - Number(sessionStorage.getItem(KEY) ?? 0) < 60_000) return
+      sessionStorage.setItem(KEY, String(Date.now()))
+    } catch {
+      return // no session storage: no way to tell a loop, so leave the error as it is
+    }
+    event.preventDefault()
+    void reloadIntoLatest()
+  })
   window.addEventListener('load', async () => {
     let reg: ServiceWorkerRegistration
     try {
