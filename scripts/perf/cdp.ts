@@ -62,20 +62,31 @@ export async function launch(width: number, height: number, extraArgs: string[] 
   const [port, path] = readFileSync(portFile, 'utf8').trim().split('\n')
   const { send, on, ws } = await connect(`ws://127.0.0.1:${port}${path}`)
   const { product } = await send('Browser.getVersion')
-  return {
-    send,
-    on,
-    version: product,
-    close: async () => {
-      try {
-        await Promise.race([send('Browser.close'), sleep(1000)])
-      } catch {}
-      ws.close()
-      proc.kill('SIGKILL')
-      await sleep(200)
-      rmSync(dir, { recursive: true, force: true })
-    },
+  const close = async () => {
+    try {
+      await Promise.race([send('Browser.close'), sleep(1000)])
+    } catch {}
+    ws.close()
+    proc.kill('SIGKILL')
+    await sleep(200)
+    rmSync(dir, { recursive: true, force: true })
   }
+  // A browser that finds no fonts at all draws no text and never finishes laying out a page with an
+  // <input>, so every app with a search field looks frozen. Stop here instead, with the real reason.
+  if (!(await hasFonts(send))) {
+    await close()
+    throw new Error('Chromium found no fonts on this machine, and pages with an <input> would hang in it. Install fonts, or point FONTCONFIG_FILE at a fontconfig file that lists a font folder.')
+  }
+  return { send, on, version: product, close }
+}
+
+/** Whether the browser can draw text: a short run of sans-serif text has a width. */
+async function hasFonts(send: Send): Promise<boolean> {
+  const { targetId } = await send('Target.createTarget', { url: 'about:blank' })
+  const { sessionId } = await send('Target.attachToTarget', { targetId, flatten: true })
+  const r = await send('Runtime.evaluate', { expression: `(() => { const s = document.createElement('span'); s.style.font = '16px sans-serif'; s.textContent = 'xxxx'; document.body.append(s); return s.getBoundingClientRect().width })()`, returnByValue: true }, sessionId)
+  await send('Target.closeTarget', { targetId })
+  return r.result?.value > 0
 }
 
 async function connect(url: string) {
