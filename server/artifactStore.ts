@@ -1,4 +1,10 @@
-import type { ArtifactAuthor, ArtifactDetail, ArtifactFile, ArtifactFileInput, ArtifactSummary, ArtifactUsage } from '../src/data/artifacts.ts'
+import { randomBytes } from 'node:crypto'
+import type { ArtifactAuthor, ArtifactDetail, ArtifactFile, ArtifactFileInput, ArtifactSummary, ArtifactUsage, ArtifactVersion } from '../src/data/artifacts.ts'
+import { ARTIFACT_LIMITS } from '../src/data/artifacts.ts'
+import { checkArtifactPath, checkFileSet } from '../src/data/artifactPaths.ts'
+import { hashBytes, putBlob } from './artifactBlobs.ts'
+import { database } from './db.ts'
+import { HttpError } from './http.ts'
 
 // The artifacts' records in SQLite (server/db.ts `database()`), with their bytes in the blob
 // store (server/artifactBlobs.ts). Tables are created on first use by ensureArtifactTables().
@@ -19,28 +25,217 @@ import type { ArtifactAuthor, ArtifactDetail, ArtifactFile, ArtifactFileInput, A
 // src/data/artifactPaths.ts), 404 for an artifact or version that is not the user's or does not
 // exist, 413 for limits (ARTIFACT_LIMITS) and the account's quota.
 
+let tablesReady = false
+
 /** Creates the tables and indexes if missing. Idempotent; every function below calls it first. */
 export function ensureArtifactTables(): void {
-  throw new Error('not implemented')
+  if (tablesReady) return
+  database().exec(`
+    CREATE TABLE IF NOT EXISTS artifacts (
+      id TEXT PRIMARY KEY,
+      user_id INTEGER NOT NULL,
+      title TEXT NOT NULL,
+      icon TEXT,
+      current_version INTEGER NOT NULL,
+      epoch INTEGER NOT NULL DEFAULT 0,
+      network INTEGER NOT NULL DEFAULT 0,
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS artifact_versions (
+      artifact_id TEXT NOT NULL,
+      version INTEGER NOT NULL,
+      note TEXT NOT NULL,
+      author TEXT NOT NULL,
+      pinned INTEGER NOT NULL DEFAULT 0,
+      created_at INTEGER NOT NULL,
+      PRIMARY KEY (artifact_id, version)
+    );
+    CREATE TABLE IF NOT EXISTS artifact_files (
+      artifact_id TEXT NOT NULL,
+      version INTEGER NOT NULL,
+      path TEXT NOT NULL,
+      hash TEXT NOT NULL,
+      size INTEGER NOT NULL,
+      PRIMARY KEY (artifact_id, version, path)
+    );
+    CREATE TABLE IF NOT EXISTS artifact_shares (
+      token TEXT PRIMARY KEY,
+      artifact_id TEXT NOT NULL,
+      version INTEGER NOT NULL,
+      created_at INTEGER NOT NULL,
+      expires_at INTEGER
+    );
+    CREATE INDEX IF NOT EXISTS artifact_files_hash ON artifact_files (hash);
+    CREATE INDEX IF NOT EXISTS artifacts_user ON artifacts (user_id);
+  `)
+  tablesReady = true
 }
 
+const ID_RE = /^[0-9a-f]{16}$/
+
+function cleanTitle(title: unknown): string {
+  if (typeof title !== 'string') throw new HttpError(400, 'title is required')
+  const t = title.trim()
+  if (!t) throw new HttpError(400, 'title is empty')
+  if (t.length > ARTIFACT_LIMITS.titleChars) throw new HttpError(400, `title is longer than ${ARTIFACT_LIMITS.titleChars} characters`)
+  return t
+}
+
+function cleanIcon(icon: unknown): string | null {
+  if (icon === undefined || icon === null) return null
+  if (typeof icon !== 'string') throw new HttpError(400, 'icon must be a string')
+  const s = icon.trim()
+  if (!s || s.length > 16) throw new HttpError(400, 'icon must be 1 to 16 characters')
+  return s
+}
+
+function cleanNote(note: unknown): string {
+  if (typeof note !== 'string') return ''
+  return note.trim().slice(0, ARTIFACT_LIMITS.noteChars)
+}
+
+type DecodedFile = { path: string; hash: string; size: number; bytes: Buffer }
+
+function decodeFiles(inputs: unknown): DecodedFile[] {
+  if (!Array.isArray(inputs)) throw new HttpError(400, 'files must be an array')
+  const out: DecodedFile[] = []
+  const seen = new Set<string>()
+  for (const raw of inputs) {
+    if (!raw || typeof raw !== 'object') throw new HttpError(400, 'bad file input')
+    const input = raw as { path?: unknown; text?: unknown; base64?: unknown }
+    if (typeof input.path !== 'string') throw new HttpError(400, 'bad file path')
+    const checked = checkArtifactPath(input.path)
+    if (!checked.ok) throw new HttpError(400, `${input.path}: ${checked.reason}`)
+    const path = checked.path
+    if (seen.has(path)) throw new HttpError(400, `duplicate path: ${path}`)
+    seen.add(path)
+
+    const hasText = input.text !== undefined
+    const hasBase64 = input.base64 !== undefined
+    if (hasText === hasBase64) throw new HttpError(400, `${path}: give either text or base64`)
+    let bytes: Buffer
+    if (hasText) {
+      if (typeof input.text !== 'string') throw new HttpError(400, `${path}: text must be a string`)
+      bytes = Buffer.from(input.text, 'utf8')
+    } else {
+      if (typeof input.base64 !== 'string') throw new HttpError(400, `${path}: base64 must be a string`)
+      if (input.base64.length % 4 !== 0 || !/^[A-Za-z0-9+/]*={0,2}$/.test(input.base64)) {
+        throw new HttpError(400, `${path}: invalid base64`)
+      }
+      bytes = Buffer.from(input.base64, 'base64')
+    }
+    if (bytes.length > ARTIFACT_LIMITS.fileBytes) {
+      throw new HttpError(413, `${path} is larger than ${ARTIFACT_LIMITS.fileBytes} bytes`)
+    }
+    out.push({ path, hash: hashBytes(bytes), size: bytes.length, bytes })
+  }
+  return out
+}
+
+function checkVersionSize(files: { size: number }[]): void {
+  let total = 0
+  for (const f of files) total += f.size
+  if (total > ARTIFACT_LIMITS.versionBytes) {
+    throw new HttpError(413, `version is larger than ${ARTIFACT_LIMITS.versionBytes} bytes`)
+  }
+}
+
+function checkPaths(paths: string[]): void {
+  const reason = checkFileSet(paths)
+  if (reason) throw new HttpError(400, reason)
+}
+
+function summaryRow(row: Record<string, unknown>): ArtifactSummary {
+  return {
+    id: String(row.id),
+    title: String(row.title),
+    icon: row.icon === null ? null : String(row.icon),
+    currentVersion: Number(row.current_version),
+    versions: Number(row.versions),
+    bytes: Number(row.bytes),
+    network: Number(row.network) !== 0,
+    createdAt: Number(row.created_at),
+    updatedAt: Number(row.updated_at),
+  }
+}
+
+const SUMMARY_SQL = `
+  SELECT a.id, a.title, a.icon, a.current_version, a.network, a.created_at, a.updated_at,
+    (SELECT COUNT(*) FROM artifact_versions v WHERE v.artifact_id = a.id) AS versions,
+    (SELECT COALESCE(SUM(f.size), 0) FROM artifact_files f
+      WHERE f.artifact_id = a.id AND f.version = a.current_version) AS bytes
+  FROM artifacts a
+`
+
 export function listArtifacts(userId: number): ArtifactSummary[] {
-  void userId
-  throw new Error('not implemented')
+  ensureArtifactTables()
+  const rows = database().prepare(`${SUMMARY_SQL} WHERE a.user_id = ? ORDER BY a.updated_at DESC, a.id`).all(userId)
+  return (rows as unknown as Record<string, unknown>[]).map(summaryRow)
 }
 
 /** Null when it does not exist or is not this user's. versionList newest first. */
 export function getArtifact(userId: number, id: string): ArtifactDetail | null {
-  void userId, id
-  throw new Error('not implemented')
+  ensureArtifactTables()
+  if (!ID_RE.test(id)) return null
+  const db = database()
+  const row = db.prepare(`${SUMMARY_SQL} WHERE a.id = ? AND a.user_id = ?`).get(id, userId) as unknown as Record<string, unknown> | undefined
+  if (!row) return null
+  const versionRows = db.prepare(`
+    SELECT v.version, v.created_at, v.note, v.author, v.pinned,
+      (SELECT COUNT(*) FROM artifact_files f WHERE f.artifact_id = v.artifact_id AND f.version = v.version) AS files,
+      (SELECT COALESCE(SUM(f.size), 0) FROM artifact_files f WHERE f.artifact_id = v.artifact_id AND f.version = v.version) AS bytes
+    FROM artifact_versions v WHERE v.artifact_id = ? ORDER BY v.version DESC
+  `).all(id) as unknown as Record<string, unknown>[]
+  const versionList: ArtifactVersion[] = versionRows.map((v) => ({
+    version: Number(v.version),
+    createdAt: Number(v.created_at),
+    note: String(v.note),
+    author: String(v.author) as ArtifactAuthor,
+    files: Number(v.files),
+    bytes: Number(v.bytes),
+    pinned: Number(v.pinned) !== 0,
+  }))
+  return { ...summaryRow(row), versionList }
 }
 
 /**
  * Bytes: each distinct hash among all files of all versions of all this user's artifacts, counted once.
  */
 export function usage(userId: number): ArtifactUsage {
-  void userId
-  throw new Error('not implemented')
+  ensureArtifactTables()
+  const db = database()
+  const rows = db.prepare(`
+    SELECT DISTINCT f.hash, f.size
+    FROM artifact_files f JOIN artifacts a ON a.id = f.artifact_id
+    WHERE a.user_id = ?
+  `).all(userId) as unknown as { hash: string; size: number }[]
+  const seen = new Set<string>()
+  let bytes = 0
+  for (const row of rows) {
+    if (seen.has(row.hash)) continue
+    seen.add(row.hash)
+    bytes += Number(row.size)
+  }
+  const { n } = db.prepare('SELECT COUNT(*) AS n FROM artifacts WHERE user_id = ?').get(userId) as { n: number }
+  return { bytes, limit: ARTIFACT_LIMITS.userBytes, artifacts: Number(n) }
+}
+
+function ownedHashes(userId: number): Set<string> {
+  const rows = database().prepare(`
+    SELECT DISTINCT f.hash FROM artifact_files f JOIN artifacts a ON a.id = f.artifact_id
+    WHERE a.user_id = ?
+  `).all(userId) as unknown as { hash: string }[]
+  return new Set(rows.map((r) => String(r.hash)))
+}
+
+async function storeBlobs(files: DecodedFile[]): Promise<void> {
+  const done = new Set<string>()
+  for (const f of files) {
+    if (done.has(f.hash)) continue
+    done.add(f.hash)
+    await putBlob(f.bytes)
+  }
 }
 
 /**
@@ -51,8 +246,50 @@ export function usage(userId: number): ArtifactUsage {
  * id: 16 random lowercase hex characters.
  */
 export async function createArtifact(userId: number, input: { title: string; icon?: string | null; files: ArtifactFileInput[]; note?: string; author: ArtifactAuthor }): Promise<ArtifactDetail> {
-  void userId, input
-  throw new Error('not implemented')
+  ensureArtifactTables()
+  const title = cleanTitle(input.title)
+  const icon = cleanIcon(input.icon)
+  const note = cleanNote(input.note)
+  const files = decodeFiles(input.files)
+  checkPaths(files.map((f) => f.path))
+  checkVersionSize(files)
+
+  const db = database()
+  const { n: count } = db.prepare('SELECT COUNT(*) AS n FROM artifacts WHERE user_id = ?').get(userId) as { n: number }
+  if (Number(count) >= ARTIFACT_LIMITS.artifacts) {
+    throw new HttpError(413, `more than ${ARTIFACT_LIMITS.artifacts} artifacts`)
+  }
+
+  const owned = ownedHashes(userId)
+  const fresh = new Map<string, number>()
+  for (const f of files) if (!owned.has(f.hash)) fresh.set(f.hash, f.size)
+  let freshBytes = 0
+  for (const size of fresh.values()) freshBytes += size
+  if (usage(userId).bytes + freshBytes > ARTIFACT_LIMITS.userBytes) {
+    throw new HttpError(413, 'artifact storage quota exceeded')
+  }
+
+  await storeBlobs(files)
+
+  const id = randomBytes(8).toString('hex')
+  const now = Date.now()
+  db.exec('BEGIN IMMEDIATE')
+  try {
+    db.prepare(`INSERT INTO artifacts
+      (id, user_id, title, icon, current_version, epoch, network, created_at, updated_at)
+      VALUES (?, ?, ?, ?, 1, 0, 0, ?, ?)`).run(id, userId, title, icon, now, now)
+    db.prepare(`INSERT INTO artifact_versions
+      (artifact_id, version, note, author, pinned, created_at)
+      VALUES (?, 1, ?, ?, 0, ?)`).run(id, note, input.author, now)
+    const insertFile = db.prepare(`INSERT INTO artifact_files
+      (artifact_id, version, path, hash, size) VALUES (?, 1, ?, ?, ?)`)
+    for (const f of files) insertFile.run(id, f.path, f.hash, f.size)
+    db.exec('COMMIT')
+  } catch (err) {
+    db.exec('ROLLBACK')
+    throw err
+  }
+  return getArtifact(userId, id)!
 }
 
 /**
