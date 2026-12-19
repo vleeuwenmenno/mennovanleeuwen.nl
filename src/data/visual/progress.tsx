@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react'
-import type { ProgressRow, Visual } from './spec.ts'
+import { useState, type ComponentType } from 'react'
+import { withUnit, type VItem, type Visual } from './spec.ts'
 
 // Progress: values measured against a limit or goal (budgets, quotas, savings, storage, habits).
 // Each row is a label with an optional picture, a bar filled value/max and the numbers. The bar
@@ -7,54 +7,9 @@ import type { ProgressRow, Visual } from './spec.ts'
 
 type P = Extract<Visual, { type: 'progress' }>
 
-/** Pictures that came back missing, so they are not asked for again on every render. */
-const missing = new Set<string>()
-const pictureUrl = (key: string) => (key.startsWith('image:') ? `/api/agents/images/${encodeURIComponent(key.slice(6))}` : `/api/agents/icons/${encodeURIComponent(key)}`)
+/** Draws a row's picture (Visual.tsx passes VIcon, so the fallbacks match the other visuals). */
+type Picture = ComponentType<{ it: VItem; size: number }>
 
-function PIcon({ it, size = 18 }: { it: ProgressRow; size?: number }) {
-  const keys = [it.image && `image:${it.image}`, it.icon].filter((k): k is string => !!k)
-  const first = () => keys.find((k) => !missing.has(k))
-  const [key, setKey] = useState(first)
-  useEffect(() => setKey(first()), [it.image, it.icon])
-  if (key)
-    return (
-      <img
-        className="vis-img"
-        src={pictureUrl(key)}
-        width={size}
-        height={size}
-        alt={it.label}
-        loading="lazy"
-        draggable={false}
-        onError={() => {
-          missing.add(key)
-          setKey(first())
-        }}
-      />
-    )
-  if (it.emoji)
-    return (
-      <span className="vis-emoji" style={{ fontSize: Math.round(size * 0.82), width: size, height: size }} aria-hidden>
-        {it.emoji}
-      </span>
-    )
-  if (!it.icon && !it.image) return null
-  const letter = [...it.label.trim()][0]?.toUpperCase() ?? '?'
-  return (
-    <span className="vis-letter" style={{ width: size, height: size, fontSize: Math.round(size * 0.55), ['--hue' as string]: 'var(--accent)' }} aria-hidden>
-      {letter}
-    </span>
-  )
-}
-
-const nf = (n: number) => n.toLocaleString(undefined, { maximumFractionDigits: 2 })
-const suffixUnit = (u: string) => u === '%' || /^\p{L}/u.test(u)
-/** "€81.99", "75%", "12 GB", "10 h"; no unit is the bare number. */
-function withUnit(n: number, unit?: string) {
-  if (!unit) return nf(n)
-  if (unit === '%') return `${nf(n)}%`
-  return suffixUnit(unit) ? `${nf(n)} ${unit}` : `${unit}${nf(n)}`
-}
 const toneOf = (value: number, max: number) => (value > max ? 'over' : value / max >= 0.75 ? 'near' : 'ok')
 
 function Bar({ value, max, label }: { value: number; max: number; label: string }) {
@@ -108,7 +63,7 @@ function ProgressTable({ v, total }: { v: P; total: { value: number; max: number
   )
 }
 
-export function ProgressView({ v }: { v: P }) {
+export function ProgressView({ v, Picture }: { v: P; Picture: Picture }) {
   const [asTable, setAsTable] = useState(false)
   const total = v.total && v.items.length > 1 ? { value: v.items.reduce((a, it) => a + it.value, 0), max: v.items.reduce((a, it) => a + it.max, 0) } : null
   return (
@@ -124,7 +79,7 @@ export function ProgressView({ v }: { v: P }) {
               <li key={i} className={`vis-prog-row is-${toneOf(it.value, it.max)}`}>
                 <div className="vis-prog-head">
                   <span className="vis-prog-name">
-                    <PIcon it={it} />
+                    <Picture it={it} size={18} />
                     <span>{it.label}</span>
                   </span>
                   <span className="vis-prog-text">

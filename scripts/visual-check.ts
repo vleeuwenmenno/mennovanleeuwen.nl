@@ -4,7 +4,7 @@
 // nodes apart, every example in the Agents prompt is itself a valid spec, and the scene kind's SVG
 // sanitizer (svg.ts) lets no script, handler, outside reference or loading CSS through.
 
-import { parseLoose, parseVisual, visualBlockText, validateVisual, compareChange, type Visual, type VisualResult } from '../src/data/visual/spec.ts'
+import { parseLoose, parseVisual, visualBlockText, validateVisual, compareChange, withUnit, type Visual, type VisualResult } from '../src/data/visual/spec.ts'
 import { layered } from '../src/data/visual/layout.ts'
 import { VISUAL_PROMPT } from '../src/data/visual/prompt.ts'
 import { parseMarkdown } from '../src/data/markdown/parse.ts'
@@ -546,7 +546,7 @@ const bad = (name: string, src: string, path: string | RegExp, message?: RegExp)
   const wr = parseVisual('{"type":"calendar","month":"2026-12","days":{"1":{"value":1,"color":"chartreuse"}}}')
   check('calendar: an unknown colour warns and falls back to accent', warned?.type === 'calendar' && warned.months[0].days[0].color === undefined && wr.warnings.some((w) => /color/.test(w.path)), wr.ok ? wr.warnings : wr)
   const ct = visualBlockText('{"type":"calendar","month":"2026-12","unit":"€","days":{"2026-12-03":{"value":42.5,"label":"Groceries"},"2026-12-15":{"mark":"✓"},"2026-12-24":{"label":"Rent due"}}}')
-  check('calendar: text version lists the marked days', JSON.stringify(ct) === JSON.stringify(['2026-12-03  Groceries · 42.5 €', '2026-12-15  ✓', '2026-12-24  Rent due']), ct)
+  check('calendar: text version lists the marked days', JSON.stringify(ct) === JSON.stringify(['2026-12-03  Groceries · €42.50', '2026-12-15  ✓', '2026-12-24  Rent due']), ct)
   bad('calendar without days', '{"type":"calendar","month":"2026-12"}', 'days', /marked days/)
   const p = parseVisual('{"type":"calendar","month":"2026-12","days":{"1":{"value":1},"99":{"value":2}}}')
   check('calendar: an impossible day is a warning, not an error', p.ok && p.warnings.some((w) => /not a date/.test(w.message)), p.ok ? p.warnings : p.errors)
@@ -604,6 +604,46 @@ const bad = (name: string, src: string, path: string | RegExp, message?: RegExp)
   check('matrix: pros/cons text version', pcText?.slice(-2).join('\n') === 'A pros: Cheap\nB cons: Heavy', pcText)
   check('proscons: text version', visualBlockText('{"type":"proscons","pros":["Fast"],"cons":["No roof"]}')?.join('\n') === 'Pros:\n• Fast\nCons:\n• No roof')
   check('prompt: has a matrix example', VISUAL_PROMPT.includes('"type":"matrix"'))
+}
+
+// --- numbers with units (progress, compare, heatmap, calendar) ---------------------------------
+check('units: currency keeps cents unless whole', withUnit(125.5, '€') === '€125.50' && withUnit(125, '€') === '€125' && withUnit(1234.5, '$') === '$1,234.50' && withUnit(-3.1, '£') === '-£3.10', [withUnit(125.5, '€'), withUnit(125, '€'), withUnit(1234.5, '$'), withUnit(-3.1, '£')])
+{
+  const [m] = good('stats money', '{"type":"stats","stats":[{"label":"Left","value":1128.5,"prefix":"€"},{"label":"Spent","value":192,"unit":"$"}]}')
+  check('units: stats tiles with a currency keep cents unless whole', m?.type === 'stats' && m.stats[0].value === '€1,128.50' && m.stats[1].value === '$192', m)
+}
+check('units: percent, words and no unit', withUnit(12.345, '%') === '12.35%' && withUnit(12, 'GB') === '12 GB' && withUnit(2.5) === '2.5', [withUnit(12.345, '%'), withUnit(12, 'GB'), withUnit(2.5)])
+
+// --- type guessing without "type": new types and near-misses ------------------------------------
+{
+  const typeOf = (src: string) => {
+    const r = parseVisual(src)
+    return r.ok ? r.visuals[0]?.type : undefined
+  }
+  const cases: [string, string, string | undefined][] = [
+    ['calendar from ISO day keys', '{"days":{"2026-12-03":{"value":4},"2026-12-05":{"mark":"✓"}}}', 'calendar'],
+    ['calendar from day numbers with a month', '{"month":"2026-12","days":{"3":{"value":1},"24":{"label":"Rent"}}}', 'calendar'],
+    ['calendar from months', '{"months":["2026-11","2026-12"],"days":{"2026-12-01":{"value":1}}}', 'calendar'],
+    ['day numbers without a month are not a calendar', '{"days":{"1":"Arrive","2":"Museum"}}', undefined],
+    ['status from state words', '{"items":[{"label":"VPN","status":"down"},{"label":"Web","status":"ok"}]}', 'status'],
+    ['status from a state field', '{"items":[{"label":"Disk","state":"warn"}]}', 'status'],
+    ['task status words stay a list', '{"items":[{"title":"Buy milk","status":"done"},{"title":"Call mum","status":"todo"}]}', 'list'],
+    ['progress from value and max', '{"items":[{"label":"Food","value":82,"max":125}]}', 'progress'],
+    ['a text budget stays a list', '{"items":[{"title":"Gift for Sam","budget":"To decide"}]}', 'list'],
+    ['stats from stats', '{"stats":[{"label":"Spent","value":"€192"}]}', 'stats'],
+    ['compare from numbers before and after', '{"items":[{"label":"Food","before":312,"after":380}]}', 'compare'],
+    ['from/to text rows are not a compare', '{"items":[{"title":"Flight","from":"AMS","to":"NRT"}]}', 'list'],
+    ['heatmap from a grid of values', '{"rows":["A","B"],"columns":["Mon","Tue"],"values":[[1,2],[3,4]]}', 'heatmap'],
+    ['a flat list of values stays a chart', '{"labels":["Mon","Tue"],"values":[1,2]}', 'chart'],
+    ['matrix from options, criteria and scores', '{"options":["A","B"],"criteria":["Price"],"scores":[[1,2]]}', 'matrix'],
+    ['plain items stay a list', '{"items":[{"title":"Bread"},{"title":"Milk"}]}', 'list'],
+    ['grouped items stay a list', '{"groups":[{"title":"Clothes","items":["Socks"]}]}', 'list'],
+    ['columns and rows stay a table', '{"columns":["A","B"],"rows":[["1","2"]]}', 'table'],
+    ['events stay a timeline', '{"events":[{"when":"1969","label":"Moon landing"}]}', 'timeline'],
+  ]
+  for (const [name, src, want] of cases) check(`guess: ${name}`, typeOf(src) === want, typeOf(src))
+  const trip = parseVisual('{"days":[{"title":"Day 1","items":["Museum","Dinner"]},{"title":"Day 2","items":["Hike"]}]}')
+  check('guess: a days itinerary without type is not a calendar', !(trip.ok && trip.visuals.some((v) => v.type === 'calendar')), trip.ok ? trip.visuals.map((v) => v.type) : trip.errors)
 }
 
 // --- text version --------------------------------------------------------------------------------
@@ -681,7 +721,7 @@ const bad = (name: string, src: string, path: string | RegExp, message?: RegExp)
     }
     examples.push(VISUAL_PROMPT.slice(i, j + 1))
   }
-  check('prompt: has examples of every type', ['flow', 'grid', 'tree', 'timeline', 'chart', 'cards', 'list', 'table', 'scene', 'status', 'progress', 'calendar', 'compare', 'heatmap'].every((t) => examples.some((e) => e.includes(`"type":"${t}"`))), examples.length)
+  check('prompt: has examples of every type', ['flow', 'grid', 'tree', 'timeline', 'chart', 'cards', 'list', 'table', 'scene', 'status', 'progress', 'calendar', 'compare', 'heatmap', 'stats', 'matrix'].every((t) => examples.some((e) => e.includes(`"type":"${t}"`))), examples.length)
   for (const e of examples) {
     const r = parseVisual(e)
     check(`prompt example is valid: ${e.slice(0, 50)}…`, r.ok && !r.warnings.length, r.ok ? r.warnings : r.errors)
@@ -691,7 +731,7 @@ const bad = (name: string, src: string, path: string | RegExp, message?: RegExp)
   const listVisual = listExample?.ok ? listExample.visuals[0] : undefined
   const firstItem = listVisual?.type === 'list' ? listVisual.items[0] : undefined
   check('prompt: list example has quantity field and checked:false', !!firstItem?.fields.find(([k]) => k === 'Quantity') && firstItem.checked === false, firstItem)
-  check('prompt: short (under 9000 characters)', VISUAL_PROMPT.length < 9000, VISUAL_PROMPT.length)
+  check('prompt: short (under 5750 characters)', VISUAL_PROMPT.length < 5750, VISUAL_PROMPT.length)
 }
 
 console.log(`${passed} passed, ${failed} failed`)

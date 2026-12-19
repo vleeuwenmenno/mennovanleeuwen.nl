@@ -4,7 +4,7 @@
 // fg-bright for the mixed colour, so it holds in light and dark themes.
 
 import { useLayoutEffect, useState } from 'react'
-import type { Visual } from './spec.ts'
+import { withUnit, type Visual } from './spec.ts'
 import { useTheme } from '../../os/theme'
 import './heatmap.css'
 
@@ -60,16 +60,6 @@ function useHeatColours(): Colours | null {
     setColours(accent && green && red && panel && bg && fg ? { accent, green, red, panel, bg, fg } : null)
   }, [key])
   return colours
-}
-
-const CURRENCY = /^[€$£¥₹]$/
-
-/** "€12" for a currency symbol, "12 kg" for other units. */
-function withUnit(n: number, unit?: string) {
-  const num = n.toLocaleString(undefined, { maximumFractionDigits: 2 })
-  const u = unit?.trim()
-  if (!u) return num
-  return CURRENCY.test(u) ? `${u}${num}` : `${num} ${u}`
 }
 
 function HeatmapTable({ v }: { v: V }) {

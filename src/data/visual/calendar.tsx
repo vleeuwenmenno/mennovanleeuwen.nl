@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react'
-import type { CalendarDay, CalendarHue, CalendarMonth, Visual } from './spec.ts'
+import { withUnit, type CalendarDay, type CalendarHue, type CalendarMonth, type Visual } from './spec.ts'
 import './calendar.css'
 
 // A month grid with marked days: spending per day, habit streaks, bills due, a workout log.
@@ -34,7 +34,7 @@ function cellValue(n: number): string {
 }
 
 /** The full value for the tooltip and the detail line. */
-const fullValue = (n: number, unit?: string) => `${n.toLocaleString(undefined, { maximumFractionDigits: 2 })}${unit ? ` ${unit}` : ''}`
+const fullValue = withUnit
 
 function MonthGrid({
   m,

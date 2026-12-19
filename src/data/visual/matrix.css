@@ -146,17 +146,6 @@
 .vis .vis-matrix-bool.is-no {
   color: var(--red);
 }
-.vis .vis-sr-only {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  padding: 0;
-  margin: -1px;
-  overflow: hidden;
-  clip: rect(0 0 0 0);
-  white-space: nowrap;
-  border: 0;
-}
 
 /* Pros and cons lists: + in green, − in red. */
 .vis .vis-matrix-pc-list,

@@ -48,6 +48,7 @@ export function StatsView({ v }: { v: Extract<Visual, { type: 'stats' }> }) {
                 <span className={`vis-stat-change ${cls}`}>
                   {s.dir === 'up' && <span aria-hidden>▲</span>}
                   {s.dir === 'down' && <span aria-hidden>▼</span>}
+                  {s.dir && <span className="vis-sr-only">{s.dir === 'up' ? 'up ' : 'down '}</span>}
                   {s.change}
                 </span>
               )}

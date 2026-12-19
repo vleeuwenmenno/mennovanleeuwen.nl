@@ -69,59 +69,58 @@ export function ChecklistView({ v, Picture }: { v: ListVisual; Picture: Picture 
               </h5>
             )}
             <ol className={`vis-list ${anyPicture ? '' : 'no-pictures'}`}>
-              {rows.map(({ it, i }) => {
-                const done = isDone(it, i)
-                return (
-                  <li key={i} className={done ? 'is-done' : ''}>
-                    {anyPicture && (
-                      <span className="vis-list-pic" style={{ width: size, height: size }}>
-                        {it.picture ? <Picture it={it.picture} size={size} photo always /> : null}
-                      </span>
-                    )}
-                    <div className="vis-list-body">
-                      <div className="vis-list-head">
-                        {it.checked !== undefined && (
-                          <input
-                            type="checkbox"
-                            className="vis-list-check"
-                            checked={done}
-                            onChange={(e) => setTicked({ ...ticked, [i]: e.currentTarget.checked })}
-                            aria-label={`${it.title || `Item ${i + 1}`} done`}
-                          />
-                        )}
-                        <strong className="vis-list-title">
-                          {v.numbered ? `${i + 1}. ` : ''}
-                          {it.title}
-                        </strong>
-                        {it.value && <span className="vis-badge">{it.value}</span>}
-                      </div>
-                      {it.text && <p className="vis-list-text">{it.text}</p>}
-                      {it.fields.length > 0 && (
-                        <dl className="vis-list-fields">
-                          {it.fields.map(([l, val], j) => (
-                            <div key={j}>
-                              <dt>{l}:</dt>
-                              <dd>{val}</dd>
-                            </div>
-                          ))}
-                        </dl>
-                      )}
-                      {it.note && <p className="vis-list-note">{it.note}</p>}
-                      {it.tags.length > 0 && (
-                        <div className="vis-tags">
-                          {it.tags.map((t) => (
-                            <span key={t}>{t}</span>
-                          ))}
-                        </div>
-                      )}
-                    </div>
-                  </li>
-                )
-              })}
+              {rows.map(({ it, i }) => (
+                <ListRowItem key={i} it={it} i={i} numbered={v.numbered} done={it.checked !== undefined ? isDone(it, i) : undefined} onTick={(on) => setTicked({ ...ticked, [i]: on })} picture={anyPicture ? size : 0} Picture={Picture} />
+              ))}
             </ol>
           </div>
         )
       })}
     </div>
+  )
+}
+
+/**
+ * One list row: its picture column (when `picture` is a size), a checkbox when `done` is set, the
+ * title, value badge, text, fields, note and tags. The plain list (Visual.tsx) draws the same rows.
+ */
+export function ListRowItem({ it, i, numbered, done, onTick, picture, Picture }: { it: ListRow; i: number; numbered: boolean; done?: boolean; onTick: (on: boolean) => void; picture: number; Picture: Picture }) {
+  return (
+    <li className={done ? 'is-done' : ''}>
+      {picture > 0 && (
+        <span className="vis-list-pic" style={{ width: picture, height: picture }}>
+          {it.picture ? <Picture it={it.picture} size={picture} photo always /> : null}
+        </span>
+      )}
+      <div className="vis-list-body">
+        <div className="vis-list-head">
+          {done !== undefined && <input type="checkbox" className="vis-list-check" checked={done} onChange={(e) => onTick(e.currentTarget.checked)} aria-label={`${it.title || `Item ${i + 1}`} done`} />}
+          <strong className="vis-list-title">
+            {numbered ? `${i + 1}. ` : ''}
+            {it.title}
+          </strong>
+          {it.value && <span className="vis-badge">{it.value}</span>}
+        </div>
+        {it.text && <p className="vis-list-text">{it.text}</p>}
+        {it.fields.length > 0 && (
+          <dl className="vis-list-fields">
+            {it.fields.map(([l, val], j) => (
+              <div key={j}>
+                <dt>{l}:</dt>
+                <dd>{val}</dd>
+              </div>
+            ))}
+          </dl>
+        )}
+        {it.note && <p className="vis-list-note">{it.note}</p>}
+        {it.tags.length > 0 && (
+          <div className="vis-tags">
+            {it.tags.map((t) => (
+              <span key={t}>{t}</span>
+            ))}
+          </div>
+        )}
+      </div>
+    </li>
   )
 }

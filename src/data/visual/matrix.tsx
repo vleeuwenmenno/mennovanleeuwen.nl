@@ -1,5 +1,5 @@
-import { useLayoutEffect, useRef, useState } from 'react'
 import type { MatrixCell, MatrixOption, Visual } from './spec.ts'
+import { useWidth } from './useWidth.ts'
 import './matrix.css'
 
 // A decision matrix: options as columns (or cards in a narrow container), criteria as rows with
@@ -10,26 +10,6 @@ import './matrix.css'
 type MatrixVisual = Extract<Visual, { type: 'matrix' }>
 
 const numText = (n: number) => String(Math.round(n * 100) / 100)
-
-/** The container's width, so a narrow panel switches to cards without asking the window. */
-function useBoxWidth<T extends HTMLElement>() {
-  const ref = useRef<T>(null)
-  const [w, setW] = useState(0)
-  useLayoutEffect(() => {
-    const el = ref.current
-    if (!el) return
-    const measure = () => setW(el.clientWidth)
-    measure()
-    if (typeof ResizeObserver === 'undefined') {
-      window.addEventListener('resize', measure)
-      return () => window.removeEventListener('resize', measure)
-    }
-    const ro = new ResizeObserver(measure)
-    ro.observe(el)
-    return () => ro.disconnect()
-  }, [])
-  return [ref, w] as const
-}
 
 /** 1–5 whole numbers as five dots; anything else as the number itself. */
 function DotScore({ value }: { value: number }) {
@@ -250,7 +230,7 @@ function ProsCons({ v }: { v: MatrixVisual }) {
 }
 
 export function MatrixView({ v }: { v: MatrixVisual }) {
-  const [box, width] = useBoxWidth<HTMLDivElement>()
+  const [box, width] = useWidth<HTMLDivElement>()
   const best = v.best
   const narrow = width > 0 && width < 560
   return (

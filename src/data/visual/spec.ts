@@ -563,29 +563,49 @@ const direction = (v: unknown, fallback: Direction): Direction => (typeof v === 
 const SHAPES: Record<string, Shape> = { box: 'box', rect: 'box', square: 'box', round: 'round', rounded: 'round', pill: 'round', stadium: 'round', diamond: 'diamond', decision: 'diamond', rhombus: 'diamond', circle: 'circle', oval: 'circle', ellipse: 'circle', start: 'round', end: 'round' }
 
 /** What the fields say a spec without a `type` is. */
+/** Status words that mark a row as a status board row (not task words like done, todo or open). */
+const STATUS_GUESS_WORDS = new Set(['ok', 'up', 'down', 'healthy', 'unhealthy', 'degraded', 'warn', 'warning', 'error', 'fail', 'failed', 'failing', 'critical', 'offline', 'online', 'outage', 'operational', 'green', 'yellow', 'amber', 'red'])
+const ISO_DATE = /^\d{4}-\d{2}-\d{2}/
+
+/** True when `days` is keyed by (or lists) dates: ISO dates, or day numbers 1–31 next to a `month`. */
+function looksLikeDays(days: unknown, hasMonth: boolean): boolean {
+  const keyOf = (d: unknown): string | undefined =>
+    typeof d === 'string' || typeof d === 'number' ? String(d).trim() : isObj(d) ? (text(pick(d, 'date', 'day')) ?? '') : undefined
+  const keys = isObj(days) ? Object.keys(days) : Array.isArray(days) ? days.map(keyOf) : []
+  return keys.length > 0 && keys.every((k) => k !== undefined && (ISO_DATE.test(k) || (hasMonth && /^\d{1,2}$/.test(k) && +k >= 1 && +k <= 31)))
+}
+
 function guessType(o: Obj): VisualType | undefined {
-  const rows = pick(o, 'items', 'rows', 'data')
-  if (Array.isArray(rows) && rows.some((r) => isObj(r) && pick(r, 'a', 'before', 'from', 'old', 'previous', 'last') !== undefined && pick(r, 'b', 'after', 'to', 'new', 'current', 'this') !== undefined)) return 'compare'
   if (o.svg || o.drawing) return 'scene'
   if (o.edges || o.links || o.connections || o.nodes) return 'flow'
   if (o.grids || o.recipes || o.slots || o.pattern || o.ingredients || o.grid) return 'grid'
   if (o.root || o.children || o.tree) return 'tree'
   if (o.events || o.timeline || o.milestones) return 'timeline'
+  // Rows with a number before and after: {"label": "Food", "a": 312, "b": 380}.
+  const rows = pick(o, 'items', 'rows', 'data')
+  if (Array.isArray(rows) && rows.some((r) => isObj(r) && num(pick(r, 'a', 'before', 'from', 'old', 'previous', 'last')) !== null && num(pick(r, 'b', 'after', 'to', 'new', 'current', 'this')) !== null)) return 'compare'
   if (o.stats || o.kpis || o.metrics || o.tiles) return 'stats'
-  if (o.values && ((Array.isArray(o.values) && o.values.some(Array.isArray)) || (isObj(o.values) && Object.values(o.values).some(isObj)))) return 'heatmap'
+  // A grid of numbers (rows of values, or a map of maps) is a heatmap, not a chart.
+  if (!o.series && o.values && ((Array.isArray(o.values) && o.values.some(Array.isArray)) || (isObj(o.values) && Object.values(o.values).some(isObj)))) return 'heatmap'
   if (o.series || o.data || o.values) return 'chart'
-  if (o.months || o.days) return 'calendar'
+  if (o.months || looksLikeDays(o.days ?? o.dates, o.month !== undefined)) return 'calendar'
   if (o.cards) return 'cards'
   if (o.health || o.statuses || o.services || o.monitor || o.uptime || o.checks) return 'status'
-  if (Array.isArray(o.items) && o.items.some((x) => isObj(x) && pick(x, 'state', 'status', 'health') !== undefined)) return 'status'
-  if (Array.isArray(o.items) && o.items.some((x) => isObj(x) && ['max', 'limit', 'budget', 'goal', 'target'].some((k) => x[k] !== undefined))) return 'progress'
+  const isStatusRow = (x: unknown) => {
+    if (!isObj(x)) return false
+    if (pick(x, 'state', 'health') !== undefined) return true
+    const st = x.status
+    return typeof st === 'string' && STATUS_GUESS_WORDS.has(st.trim().toLowerCase())
+  }
+  if (Array.isArray(o.items) && o.items.some(isStatusRow)) return 'status'
+  if (Array.isArray(o.items) && o.items.some((x) => isObj(x) && num(pick(x, 'max', 'limit', 'budget', 'goal', 'target')) !== null)) return 'progress'
   if (o.items || o.products || o.groups || o.sections) return 'list'
   if (o.scores || o.criteria || o.pros || o.cons) return 'matrix'
   if (o.columns || o.rows || o.headers) return 'table'
   return undefined
 }
 
-const TYPE_ALIASES: Record<string, VisualType> = { status: 'status', statuses: 'status', health: 'status', monitor: 'status', uptime: 'status', services: 'status', checks: 'status', statusboard: 'status', status_board: 'status', flowchart: 'flow', diagram: 'flow', graph: 'flow', process: 'flow', recipe: 'grid', recipes: 'grid', crafting: 'grid', bar: 'chart', line: 'chart', pie: 'chart', card: 'cards', list: 'list', checklist: 'list', todo: 'list', todos: 'list', packing: 'list', tasks: 'list', shopping: 'list', shopping_list: 'list', shoppinglist: 'list', items: 'list', timeline: 'timeline', events: 'timeline', table: 'table', tree: 'tree', mindmap: 'tree', drawing: 'scene', svg: 'scene', picture: 'scene', illustration: 'scene', sketch: 'scene', kpi: 'stats', kpis: 'stats', metrics: 'stats', numbers: 'stats', stat: 'stats', summary: 'stats', tiles: 'stats', progress: 'progress', meter: 'progress', meters: 'progress', budget: 'progress', budgets: 'progress', gauge: 'progress', gauges: 'progress', goal: 'progress', goals: 'progress', quota: 'progress', quotas: 'progress', month: 'calendar', months: 'calendar', habits: 'calendar', habit: 'calendar', streak: 'calendar', streaks: 'calendar', heatcalendar: 'calendar', heatmap: 'calendar', dates: 'calendar', comparison: 'compare', versus: 'compare', vs: 'compare', delta: 'compare', diff: 'compare', change: 'compare', changes: 'compare', decision: 'matrix', decision_matrix: 'matrix', decisionmatrix: 'matrix', comparison_table: 'matrix', proscons: 'matrix', pros_cons: 'matrix', pros_and_cons: 'matrix', scorecard: 'matrix', score_card: 'matrix', versus_table: 'matrix', heat: 'heatmap', heat_map: 'heatmap', heat_map_chart: 'heatmap', matrixmap: 'heatmap', grid_values: 'heatmap', intensity: 'heatmap' }
+const TYPE_ALIASES: Record<string, VisualType> = { status: 'status', statuses: 'status', health: 'status', monitor: 'status', uptime: 'status', services: 'status', checks: 'status', statusboard: 'status', status_board: 'status', flowchart: 'flow', diagram: 'flow', graph: 'flow', process: 'flow', recipe: 'grid', recipes: 'grid', crafting: 'grid', bar: 'chart', line: 'chart', pie: 'chart', card: 'cards', list: 'list', checklist: 'list', todo: 'list', todos: 'list', packing: 'list', tasks: 'list', shopping: 'list', shopping_list: 'list', shoppinglist: 'list', items: 'list', timeline: 'timeline', events: 'timeline', table: 'table', tree: 'tree', mindmap: 'tree', drawing: 'scene', svg: 'scene', picture: 'scene', illustration: 'scene', sketch: 'scene', kpi: 'stats', kpis: 'stats', metrics: 'stats', numbers: 'stats', stat: 'stats', summary: 'stats', tiles: 'stats', progress: 'progress', meter: 'progress', meters: 'progress', budget: 'progress', budgets: 'progress', gauge: 'progress', gauges: 'progress', goal: 'progress', goals: 'progress', quota: 'progress', quotas: 'progress', month: 'calendar', months: 'calendar', habits: 'calendar', habit: 'calendar', streak: 'calendar', streaks: 'calendar', heatcalendar: 'calendar', dates: 'calendar', comparison: 'compare', versus: 'compare', vs: 'compare', delta: 'compare', diff: 'compare', change: 'compare', changes: 'compare', decision: 'matrix', decision_matrix: 'matrix', decisionmatrix: 'matrix', comparison_table: 'matrix', proscons: 'matrix', pros_cons: 'matrix', pros_and_cons: 'matrix', scorecard: 'matrix', score_card: 'matrix', versus_table: 'matrix', heat: 'heatmap', heat_map: 'heatmap', heat_map_chart: 'heatmap', matrixmap: 'heatmap', grid_values: 'heatmap', intensity: 'heatmap' }
 /** Aliases that make every row a checkbox (items without `checked` start unchecked). */
 const CHECKLIST_ALIASES = new Set(['checklist', 'todo', 'todos', 'packing', 'tasks'])
 
@@ -868,6 +888,9 @@ const STAT_GOOD: Record<string, Stat['good']> = {
 
 /** A tile's number with its optional prefix and unit: 1128, "€", "" -> "€1,128"; 14, "", "days" -> "14 days". */
 function formatStatNumber(n: number, prefix?: string, unit?: string): string {
+  // A currency prefix or unit formats as money everywhere else does (withUnit): "€1,128.50".
+  if (prefix && !unit && /^\p{Sc}+$/u.test(prefix)) return withUnit(n, prefix)
+  if (unit && !prefix && /^\p{Sc}+$/u.test(unit)) return withUnit(n, unit)
   const s = Math.abs(n) >= 1000 ? n.toLocaleString('en-US', { maximumFractionDigits: 2 }) : String(Math.round(n * 100) / 100)
   const pre = prefix ? (/^\p{L}+$/u.test(prefix) ? `${prefix} ` : prefix) : ''
   const u = unit ? (/^[%‰°]/.test(unit) || /^[\p{L}]/u.test(unit) ? `${/^[%‰°]/.test(unit) ? '' : ' '}${unit}` : unit) : ''
@@ -2438,14 +2461,22 @@ export function itemText(it: VItem | null): string {
   return `${it.count !== undefined && it.count !== 1 ? `${it.count}× ` : ''}${name}`
 }
 const fmt = (n: number) => (Math.abs(n) >= 1000 ? n.toLocaleString('en-US', { maximumFractionDigits: 1 }) : String(Math.round(n * 100) / 100))
-const SYMBOL_UNIT = /^[^\p{L}\p{N}]+$/u
-/** A compare value with its unit: "€312", "12%", "5 kg". */
-export const fmtCompare = (n: number, unit?: string) => {
-  const s = fmt(n)
-  if (!unit) return s
-  if (unit === '%') return `${s}%`
-  return SYMBOL_UNIT.test(unit) ? `${unit}${s}` : `${s} ${unit}`
+/**
+ * A number with its unit, as the progress, compare, heatmap and calendar visuals show it: a currency
+ * symbol goes before with cents unless the value is whole ("€125.50", "€125"), "%" sticks on
+ * ("12%"), other symbols go before and words after ("12 GB").
+ */
+export function withUnit(n: number, unit?: string): string {
+  const u = unit?.trim()
+  const money = !!u && /^\p{Sc}+$/u.test(u)
+  const s = Math.abs(n).toLocaleString('en-US', money && !Number.isInteger(n) ? { minimumFractionDigits: 2, maximumFractionDigits: 2 } : { maximumFractionDigits: 2 })
+  const sign = n < 0 ? '-' : ''
+  if (!u) return sign + s
+  if (/^[%‰°]/.test(u)) return `${sign}${s}${u}`
+  return /^[^\p{L}\p{N}]+$/u.test(u) ? `${sign}${u}${s}` : `${sign}${s} ${u}`
 }
+/** A compare value with its unit: "€312", "12%", "5 kg". */
+export const fmtCompare = withUnit
 const signedNum = (n: number, unit?: string) => `${n > 0 ? '+' : n < 0 ? '-' : ''}${fmtCompare(Math.abs(n), unit)}`
 const signedPct = (n: number) => `${n > 0 ? '+' : n < 0 ? '-' : ''}${fmt(Math.abs(n) >= 10 ? Math.round(Math.abs(n)) : Math.round(Math.abs(n) * 10) / 10)}%`
 export type CompareChange = { text: string; tone: 'good' | 'bad' | 'neutral' }
@@ -2528,9 +2559,7 @@ export function visualText(v: Visual): string[] {
       break
     }
     case 'progress': {
-      const u = v.unit ?? ''
-      const pre = !!u && u !== '%' && !/^\p{L}/u.test(u)
-      const fu = (n: number) => (pre ? `${u}${fmt(n)}` : `${fmt(n)}${u ? `${u === '%' ? '' : ' '}${u}` : ''}`)
+      const fu = (n: number) => withUnit(n, v.unit)
       const lw = Math.max(0, ...v.items.map((it) => it.label.length))
       const row = (label: string, value: number, max: number) => {
         const bar = '█'.repeat(Math.max(0, Math.min(10, Math.round((value / max) * 10))))
@@ -2545,10 +2574,8 @@ export function visualText(v: Visual): string[] {
       for (const c of v.cards) out.push(`• ${[itemText(c), c.value && `[${c.value}]`].filter(Boolean).join(' ')}${c.text || c.note ? ` — ${c.text ?? c.note}` : ''}${c.tags.length ? ` (${c.tags.join(', ')})` : ''}`)
       break
     case 'heatmap': {
-      const cur = v.unit && /^[€$£¥₹]$/.test(v.unit) ? v.unit : ''
-      const u = v.unit && !cur ? ` ${v.unit}` : ''
       out.push(['', ...v.columns].join(' | '))
-      v.rows.forEach((r, i) => out.push([r, ...v.columns.map((_, j) => (v.values[i]?.[j] === null || v.values[i]?.[j] === undefined ? '–' : cur + fmt(v.values[i]![j]!) + u))].join(' | ')))
+      v.rows.forEach((r, i) => out.push([r, ...v.columns.map((_, j) => (v.values[i]?.[j] === null || v.values[i]?.[j] === undefined ? '–' : withUnit(v.values[i]![j]!, v.unit)))].join(' | ')))
       break
     }
     case 'list': {
@@ -2643,7 +2670,7 @@ export function visualText(v: Visual): string[] {
         for (const d of m.days) {
           const parts: string[] = []
           if (d.label) parts.push(d.label)
-          if (d.value !== undefined) parts.push(`${fmt(d.value)}${v.unit ? ` ${v.unit}` : ''}`)
+          if (d.value !== undefined) parts.push(withUnit(d.value, v.unit))
           if (d.mark) parts.push(d.mark)
           out.push(`${d.date}  ${parts.join(' · ')}`)
         }
