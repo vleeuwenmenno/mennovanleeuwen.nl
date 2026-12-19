@@ -1,4 +1,8 @@
 import type { User } from './auth.ts'
+import { HttpError } from './http.ts'
+import { addVersion, createArtifact, getArtifact, listArtifacts, listFiles, readFile, usage } from './artifactStore.ts'
+import { checkArtifactPath } from '../src/data/artifactPaths.ts'
+import type { ArtifactFileInput } from '../src/data/artifacts.ts'
 
 // The agent's artifact tools (the "artifacts" tool group in server/agents.ts): list, read,
 // create and change the user's artifacts through server/artifactStore.ts. Writes make a new
@@ -6,6 +10,23 @@ import type { User } from './auth.ts'
 // the writes (server/agents.ts decides that, not this module).
 
 type ToolDef = { type: 'function'; function: { name: string; description: string; parameters: { type: 'object'; properties: Record<string, unknown>; required?: string[] } } }
+const tool = (name: string, description: string, properties: Record<string, unknown>, required: string[] = []): ToolDef => ({ type: 'function', function: { name, description, parameters: { type: 'object', properties, required } } })
+const str = (description: string) => ({ type: 'string', description })
+const int = (description: string) => ({ type: 'integer', description })
+
+const FILES = {
+  type: 'array',
+  description: 'Files to write: each path is relative and /-separated. content is UTF-8 text unless encoding is base64. A root index.html is required in every version.',
+  items: {
+    type: 'object',
+    properties: {
+      path: str('File path, like index.html or js/app.js'),
+      content: str('The file content: text, or base64 bytes when encoding is base64'),
+      encoding: { type: 'string', enum: ['text', 'base64'], description: "How content is encoded (default 'text')" },
+    },
+    required: ['path', 'content'],
+  },
+}
 
 /** Tools that change something: refused in Plan mode. */
 export const ARTIFACT_WRITES = new Set(['artifact_create', 'artifact_update'])
@@ -13,20 +34,154 @@ export const ARTIFACT_TOOLS = new Set(['artifact_list', 'artifact_read', ...ARTI
 
 /** The tool definitions, in the same shape as server/agentCalendar.ts calendarTools(). */
 export function artifactTools(): ToolDef[] {
-  throw new Error('not implemented')
+  const id = str('The artifact id, the 16-hex id from artifact_list or artifact_create')
+  const note = str('A short note about this version (optional)')
+  return [
+    tool(
+      'artifact_list',
+      "The user's artifacts (small self-contained web projects shown in the Artifacts app): each one's id, title, current version, number of versions, bytes and when it last changed, plus the account's storage usage.",
+      {},
+    ),
+    tool(
+      'artifact_read',
+      "Read one of the user's artifacts by id (default: the current version). Without `path`: its title, version and file list. With `path`: the file's text when it is UTF-8 text of at most 200 000 bytes; otherwise binary: true with no content. Read before artifact_update and send only the files that change. Artifacts run in a sandboxed frame with no access to the user's account, cookies or this site's API; they may load libraries only from cdn.jsdelivr.net, cdnjs.cloudflare.com, unpkg.com or esm.sh (for example three.js through an import map) and Google Fonts, other network access is off unless the user turns it on, and alert/confirm/prompt do not work there.",
+      { id, version: int('Version number (default: the current version)'), path: str('One file path to read (omit to list the files)') },
+      ['id'],
+    ),
+    tool(
+      'artifact_create',
+      "Create a new artifact: a self-contained web page with a root index.html plus any CSS, JS and asset files, shown in a sandboxed frame in the Artifacts app. The frame has no access to the user's account, cookies or this site's API. It may load libraries from cdn.jsdelivr.net, cdnjs.cloudflare.com, unpkg.com or esm.sh (for example three.js through an import map) and Google Fonts; any other network access is off unless the user turns it on for that artifact. alert/confirm/prompt do not work in the sandbox, so put messages in the page. Prefer one index.html with inline CSS and JS for small things. Returns the id and version.",
+      { title: str('A short title'), files: FILES, note },
+      ['title', 'files'],
+    ),
+    tool(
+      'artifact_update',
+      "Change an artifact by id: makes a new version with `files` written over `base` (default: the current version) and `remove` taken out; earlier versions stay. Use artifact_read first and send only the files that changed. Every version needs a root index.html; the frame is sandboxed with no access to the user's account, cookies or this site's API, libraries may load only from cdn.jsdelivr.net, cdnjs.cloudflare.com, unpkg.com or esm.sh and Google Fonts (other network access is off unless the user turns it on), and alert/confirm/prompt do not work there.",
+      {
+        id,
+        files: FILES,
+        remove: { type: 'array', items: { type: 'string' }, description: 'Paths to remove from the base version' },
+        note,
+        base: int('The version to start from (default: the current version)'),
+      },
+      ['id'],
+    ),
+  ]
 }
 
 /** One paragraph for the system prompt while the group is on: when and how to make artifacts. */
 export function artifactPrompt(): string {
-  throw new Error('not implemented')
+  return 'Artifacts are small self-contained web projects (HTML, CSS, JS and assets) that run in a sandboxed frame in the user\'s Artifacts app. Use them when the user asks for something interactive or visual to run: a small game, a chart, a simulation, a 3D scene or a tool. Make one with artifact_create (prefer one index.html with inline CSS and JS; external libraries only from the allowed CDNs), and when changing it read it first and send only changed files. Tell the user the title of the artifact you made.'
 }
 
-/**
- * Runs one artifact tool for the user and returns its result as a JSON string for the model.
+/** Runs one artifact tool for the user and returns its result as a JSON string for the model.
  * Errors from the store (HttpError) are returned as { error: message }, never thrown; an unknown
- * tool name throws.
- */
+ * tool name throws. */
 export async function runArtifactTool(user: User, name: string, args: Record<string, unknown>): Promise<string> {
-  void user, name, args
-  throw new Error('not implemented')
+  if (!ARTIFACT_TOOLS.has(name)) throw new Error(`There is no tool called ${name}`)
+  try {
+    return JSON.stringify(await run(user, name, args))
+  } catch (err) {
+    if (err instanceof HttpError) return JSON.stringify({ error: err.message })
+    throw err
+  }
+}
+
+async function run(user: User, name: string, args: Record<string, unknown>): Promise<unknown> {
+  switch (name) {
+    case 'artifact_list': {
+      const artifacts = listArtifacts(user.id).map((a) => ({
+        id: a.id,
+        title: a.title,
+        version: a.currentVersion,
+        versions: a.versions,
+        bytes: a.bytes,
+        updated: new Date(a.updatedAt).toISOString(),
+      }))
+      const use = usage(user.id)
+      return { artifacts, usage: { bytes: use.bytes, limit: use.limit } }
+    }
+    case 'artifact_read': {
+      const id = idArg(args)
+      const version = args.version === undefined ? undefined : intArg(args.version, 'version')
+      const path = args.path === undefined ? undefined : stringArg(args.path, 'path')
+      const detail = getArtifact(user.id, id)
+      if (!detail) throw new HttpError(404, 'Artifact not found')
+      const v = version ?? detail.currentVersion
+      if (path === undefined) {
+        const files = listFiles(user.id, id, v)
+        return { id: detail.id, title: detail.title, version: v, files: files.map((f) => ({ path: f.path, size: f.size })) }
+      }
+      const checked = checkArtifactPath(path)
+      if (!checked.ok) throw new HttpError(400, checked.reason)
+      const bytes = await readFile(user.id, id, v, checked.path)
+      if (!bytes) throw new HttpError(404, `No file '${checked.path}' in version ${v}`)
+      if (bytes.length > 200_000) return { path: checked.path, size: bytes.length, binary: true }
+      try {
+        const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes)
+        return { path: checked.path, size: bytes.length, text }
+      } catch {
+        return { path: checked.path, size: bytes.length, binary: true }
+      }
+    }
+    case 'artifact_create': {
+      const title = stringArg(args.title, 'title')
+      const files = fileArgs(args.files, 'files')
+      const note = args.note === undefined ? undefined : stringArg(args.note, 'note')
+      const detail = await createArtifact(user.id, { title, files, ...(note !== undefined ? { note } : {}), author: 'agent' })
+      return { id: detail.id, version: 1, open: 'Shown in the Artifacts app' }
+    }
+    case 'artifact_update': {
+      const id = idArg(args)
+      const files = args.files === undefined ? undefined : fileArgs(args.files, 'files')
+      const remove = args.remove === undefined ? undefined : removeArg(args.remove)
+      const note = args.note === undefined ? undefined : stringArg(args.note, 'note')
+      const base = args.base === undefined ? undefined : intArg(args.base, 'base')
+      const detail = await addVersion(user.id, id, {
+        ...(base !== undefined ? { base } : {}),
+        ...(files !== undefined ? { files } : {}),
+        ...(remove !== undefined ? { remove } : {}),
+        ...(note !== undefined ? { note } : {}),
+        author: 'agent',
+      })
+      const filesCount = listFiles(user.id, id, detail.currentVersion).length
+      return { id: detail.id, version: detail.currentVersion, files: filesCount }
+    }
+    default:
+      throw new Error(`There is no tool called ${name}`)
+  }
+}
+
+function stringArg(value: unknown, field: string): string {
+  if (typeof value !== 'string') throw new HttpError(400, `${field} must be a string`)
+  return value
+}
+
+function intArg(value: unknown, field: string): number {
+  if (typeof value !== 'number' || !Number.isInteger(value)) throw new HttpError(400, `${field} must be an integer`)
+  return value
+}
+
+function idArg(args: Record<string, unknown>): string {
+  return stringArg(args.id, 'id')
+}
+
+function fileArgs(value: unknown, field: string): ArtifactFileInput[] {
+  if (!Array.isArray(value)) throw new HttpError(400, `${field} must be an array`)
+  return value.map((raw, i): ArtifactFileInput => {
+    const at = `${field}[${i}]`
+    if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) throw new HttpError(400, `${at} must be an object`)
+    const file = raw as Record<string, unknown>
+    const path = stringArg(file.path, `${at}.path`)
+    const content = stringArg(file.content, `${at}.content`)
+    const encoding = file.encoding ?? 'text'
+    if (encoding === 'text') return { path, text: content }
+    if (encoding === 'base64') return { path, base64: content }
+    throw new HttpError(400, `${at}.encoding must be 'text' or 'base64'`)
+  })
+}
+
+function removeArg(value: unknown): string[] {
+  if (!Array.isArray(value) || !value.every((v) => typeof v === 'string')) throw new HttpError(400, 'remove must be an array of strings')
+  return value
 }
