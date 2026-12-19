@@ -229,8 +229,7 @@ export function ArtifactsEditor({ artifact, version, onSaved, onClose }: Props) 
     setSelected(path)
   }
 
-  const upload = async (list: FileList | null) => {
-    const picked = Array.from(list ?? [])
+  const upload = async (picked: File[]) => {
     if (picked.length === 0) return
     const nextChanges = new Map(changes)
     const nextRemoved = new Set(removed)
@@ -361,7 +360,8 @@ export function ArtifactsEditor({ artifact, version, onSaved, onClose }: Props) 
           type="file"
           multiple
           onChange={(e) => {
-            const list = e.target.files
+            // Copied before the field is cleared, which empties its file list.
+            const list = Array.from(e.target.files ?? [])
             e.target.value = ''
             void upload(list)
           }}
