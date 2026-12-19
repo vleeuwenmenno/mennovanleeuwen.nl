@@ -39,7 +39,7 @@
 .artifacts.is-mobile .art-list { grid-template-columns: minmax(0, 1fr); }
 .artifacts.is-mobile .art-bar { padding: 8px; }
 .artifacts.is-mobile .art-title { flex-basis: 100%; }
-.artifacts.is-mobile .art-select { flex: 1; min-width: 0; max-width: 100%; }
+.artifacts.is-mobile .art-select { flex: 1; min-width: 72px; max-width: 100%; }
 .artifacts.is-mobile .art-btn,
 .artifacts.is-mobile .art-select,
 .artifacts.is-mobile .art-card { min-height: 40px; }

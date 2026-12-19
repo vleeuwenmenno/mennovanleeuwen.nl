@@ -17,6 +17,7 @@ const PROPS: Partial<Record<AppId, string[]>> = {
   calendar: ['date', 'event'],
   contacts: ['contact'],
   settings: ['section'],
+  artifacts: ['artifact'],
 }
 
 /** Opens what the address asks for with `open` (wm.open); answers whether it asked for anything. */
@@ -40,6 +41,7 @@ export function openFromParams(params: URLSearchParams, open: (app: AppId, props
   if (props.tab && !/^[a-z]{1,20}$/.test(props.tab)) delete props.tab
   if (props.section && !/^[a-z]{1,20}$/.test(props.section)) delete props.section
   if (props.project && !/^[0-9a-f-]{36}$/.test(props.project)) delete props.project
+  if (props.artifact && !/^[0-9a-f]{16}$/.test(props.artifact)) delete props.artifact
   open(app, Object.keys(props).length ? { ...props, t: String(Date.now()) } : undefined)
   return true
 }

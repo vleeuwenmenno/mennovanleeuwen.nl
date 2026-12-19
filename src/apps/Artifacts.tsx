@@ -223,6 +223,7 @@ export function Artifacts({ win }: { win: WinState }) {
     const pick = await choose({
       title: d.title,
       buttons: [
+        ...(mobile && render.url ? [{ id: 'tab', label: 'Open in new tab' }] : []),
         { id: 'download', label: 'Download .zip' },
         { id: 'files', label: 'Save to Files…' },
         { id: 'network', label: d.network ? 'Turn network off' : 'Allow network…' },
@@ -231,7 +232,8 @@ export function Artifacts({ win }: { win: WinState }) {
       ],
     })
     try {
-      if (pick === 'download') await downloadArtifact(d, v)
+      if (pick === 'tab') window.open(render.url, '_blank', 'noopener,noreferrer')
+      else if (pick === 'download') await downloadArtifact(d, v)
       else if (pick === 'files') {
         const where = await exportToFolder(d, v)
         if (where) await tell({ title: 'Saved to Files', body: where })
@@ -311,7 +313,7 @@ export function Artifacts({ win }: { win: WinState }) {
           <button type="button" className="art-btn" onClick={reload}>
             Reload
           </button>
-          {render.url ? (
+          {render.url && !mobile ? (
             <a className="art-btn" href={render.url} target="_blank" rel="noopener noreferrer">
               Open in new tab
             </a>
