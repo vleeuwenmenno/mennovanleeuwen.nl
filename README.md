@@ -3301,11 +3301,14 @@ keys stay the admin's). The **Tasks** button at the bottom of the sidebar opens 
 ([`src/apps/AgentsTasks.tsx`](src/apps/AgentsTasks.tsx)), with a badge while runs go (a number) or
 wait for you (!). The terminal's `agents` command has the same as `/tasks`.
 
-- **The list**: *Active* (the default), *Past* or *All*. Active is what still goes: needing you,
-  running, on new mail, scheduled, one-off and paused tasks; Past is what is over (completed or
-  expired, nothing running: `taskIsPast` in
-  [`src/data/agentTaskPolicy.ts`](src/data/agentTaskPolicy.ts)). Each task has a state badge
-  (*Waiting for you*, *Running*, *Scheduled · next run*, *Watching mail*, *Paused*; and for a task
+- **The list**: *Scheduled* (the default), *Past* or *All*. Scheduled is every task with runs
+  still to come: needing you, running, on new mail, scheduled, one-off and paused tasks; Past is
+  what is over (completed or expired, nothing running: `taskIsPast` in
+  [`src/data/agentTaskPolicy.ts`](src/data/agentTaskPolicy.ts)). Each row's schedule line says
+  whether it runs again: "Next: Sat 20 Dec, 03:00 · Every day at 03:00", "Paused: no runs until
+  resumed · …", or for a past task "Was every day at 03:00 · no upcoming runs" (no cron line); the
+  task's own page shows "Schedule (stopped)" and "Next run: None" for it. Each task has a state badge
+  (*Waiting for you*, *Running*, *Scheduled*, *Watching mail*, *Paused*; and for a task
   that is over, how it ended: *Finished* (the agent reported its done condition met), *Cancelled*
   (`cancel_task`), *Ran once* (a one-off), *Failed* (a one-off whose run failed), *Expired*, or
   *Ended* for an older task that does not say; from `taskState`), with the date and one line on why
