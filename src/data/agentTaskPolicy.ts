@@ -38,6 +38,7 @@ const NO_FOLDER_NOTE = ' (only when the task has a work folder)'
 const NOT_IN_TASKS = 'Not in task runs: nobody is there to answer'
 const NO_IMAGES = 'Image generation is not available in task runs yet'
 const NO_SUBAGENTS = 'Task runs do not start subagents (yet): a run in the background fanning out costs too much unseen'
+const NO_CHAT_THREADS = 'Not in task runs: a run never starts or manages chat threads (nobody is there to ask)'
 
 export const TASK_TOOLS: Record<string, TaskTool> = {
   web_search: { group: 'web', class: 'read', label: 'Search the web', default: 'allow', untrusted: true },
@@ -45,6 +46,13 @@ export const TASK_TOOLS: Record<string, TaskTool> = {
   find_image: { group: 'web', class: 'lasting', label: 'Find and keep real photos from the web', default: 'block', untrusted: true },
   search_threads: { group: 'threads', class: 'private', label: 'Search your past threads', default: 'ask' },
   read_thread: { group: 'threads', class: 'private', label: 'Read a past thread', default: 'ask' },
+  list_threads: { group: 'threads', class: 'private', label: 'List your past threads', default: 'ask' },
+  create_thread: { group: 'threads', class: 'lasting', label: 'Start a new thread', default: 'block', unavailable: NO_CHAT_THREADS },
+  rename_thread: { group: 'threads', class: 'lasting', label: 'Rename a thread', default: 'block', unavailable: NO_CHAT_THREADS },
+  archive_thread: { group: 'threads', class: 'write', label: 'Archive or restore a thread', default: 'block', unavailable: NO_CHAT_THREADS },
+  pin_thread: { group: 'threads', class: 'write', label: 'Pin or unpin a thread', default: 'block', unavailable: NO_CHAT_THREADS },
+  stop_thread: { group: 'threads', class: 'write', label: 'Stop a thread', default: 'block', unavailable: NO_CHAT_THREADS },
+  delete_thread: { group: 'threads', class: 'write', label: 'Delete a thread', default: 'block', unavailable: NO_CHAT_THREADS },
   search_notes: { group: 'notes', class: 'private', label: 'Search your notes', default: 'allow' },
   create_note: { group: 'notes', class: 'lasting', label: 'Make a note', default: 'block' },
   update_note: { group: 'notes', class: 'write', label: 'Change a note', default: 'block' },
@@ -81,7 +89,7 @@ export const TASK_TOOLS: Record<string, TaskTool> = {
   list_projects: { group: 'projects', class: 'read', label: 'List projects', default: 'allow' },
   create_project: { group: 'projects', class: 'lasting', label: 'Make a project', default: 'block' },
   rename_project: { group: 'projects', class: 'lasting', label: 'Rename a project', default: 'block' },
-  move_thread: { group: 'projects', class: 'lasting', label: 'Move the thread', default: 'block', unavailable: 'A run has no thread of its own to move' },
+  move_thread: { group: 'projects', class: 'lasting', label: 'Move a thread', default: 'block', unavailable: NO_CHAT_THREADS },
   use_skill: { group: 'skills', class: 'read', label: 'Read a skill', default: 'allow' },
   read_skill_file: { group: 'skills', class: 'read', label: "Read a skill's file", default: 'allow' },
   gpt_image: { group: 'gpt_images', class: 'cost', label: 'Draw a picture with gpt-image (counts against your daily limit)', default: 'block' },

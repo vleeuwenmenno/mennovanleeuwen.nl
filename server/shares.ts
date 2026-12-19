@@ -63,7 +63,15 @@ export function stepLabel(name: string, args: Record<string, unknown>): string {
   switch (name) {
     case 'search_threads':
     case 'read_thread':
+    case 'list_threads':
       return 'Looked through past threads'
+    case 'create_thread':
+    case 'rename_thread':
+    case 'archive_thread':
+    case 'pin_thread':
+    case 'stop_thread':
+    case 'delete_thread':
+      return 'Managed threads'
     case 'web_search':
       return s('query') ? `Searched the web for “${clipped(s('query'), 120)}”` : 'Searched the web'
     case 'web_fetch': {

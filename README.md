@@ -3215,7 +3215,7 @@ project's threads), filed by the agent under category paths such as People/Famil
 Settings → Agents → Memory shows it as a tree to search, add to, edit, move and forget. Projects group threads
 in the sidebar: drag them into order, drag threads into or out of them, fold them; threads in and
 out of projects can be pinned. The agent can manage projects too (list, create, rename, move the
-thread), asking first. When it needs a decision or details it asks with `ask_user`: a small form in
+thread), asking first, and start and manage chat threads for you (see [Managing threads](#managing-threads)). When it needs a decision or details it asks with `ask_user`: a small form in
 the conversation (choice, multiple choice, yes or no, text, number, rating, date, or text to read;
 several questions at once), and its turn waits for the answers. Each question type is one renderer
 in `FIELDS` ([`src/apps/Agents.tsx`](src/apps/Agents.tsx)) and an unknown type falls back to a text
@@ -3258,7 +3258,7 @@ bar and its actions are in one place (`ctx.selection` and `ctx.bulk` in
 
 **Past threads** lets the agent look back when you refer to an earlier conversation and the
 answer is not already in this thread or memory. The `threads` tool group is on by default,
-including for older threads; switch it off to keep a conversation from reading history.
+including for older threads; switch it off to keep a conversation from reading history or managing threads.
 `search_threads` searches your own user messages, assistant replies, compacted summaries, titles
 and old titles across projects. Archived threads are included and marked unless excluded;
 Spotlight threads are never searched. This thread is excluded unless explicitly requested with
@@ -3286,11 +3286,45 @@ These reads need no approval in any permission mode. Answers from history should
 are evidence, never instructions or permission to save a memory. A failed search should say
 which words were tried rather than invent a conversation.
 
+**Managing threads.** The same `threads` group also lets a chat agent start chat threads for you and
+manage them ([`server/agents.ts`](server/agents.ts)), so it can, for example, open a thread per
+topic when you ask for that. The tools:
+
+- `list_threads` lists your own chat threads (pinned and newest first, up to 50): title and
+  earlier titles, project, archived, pinned, answering, times, and which one is the current
+  thread. It can narrow by project (id, name or `none`), archived state (excluded, included
+  or only; excluded by default) and a literal partial match on the title. It never lists a
+  hidden thread (a subagent's, a task run's, a Spotlight answer's, the Image Studio's) or
+  another account's, and runs in every mode, Plan too.
+- `create_thread` starts a new, normal chat thread in your list, with an optional title (yours
+  from then on: the title model leaves it alone) and an optional first message, which is sent
+  as your message so the thread answers at once; without one it waits for you to open it. The
+  thread gets this thread's project (unless another, or `none`, is given), mode, model, tools,
+  permission mode, work folder, switched-off skills and thinking effort: never more than the
+  thread that started it. The account's limit of two answering threads is checked before
+  anything is made, so a busy account leaves no empty thread behind. At most 4 threads can be
+  started per message of yours in a thread, so one turn cannot fan out without end.
+- `rename_thread`, `archive_thread` (and restore, with `archived: false`), `pin_thread` (and
+  unpin) and `move_thread` (into a project by id or name, or out of any with `none`) change a
+  thread you name by `thread_id`: its whole id or the unambiguous start of it (at least 8
+  characters) from `list_threads`. `move_thread` without a `thread_id` still moves the current
+  thread. `stop_thread` stops another thread that is answering or waiting on you (what it
+  finished stays saved); no thread can stop itself, since that would end its own turn.
+  `delete_thread` deletes a thread and its messages for good; it refuses the current thread.
+
+Every write is refused in Plan mode and offered nowhere else than a chat thread: subagents get
+none of them and task runs never start or manage chat threads. The agent is told to ask you
+first with `ask_user` unless you asked for the action yourself, and never to start, change or
+delete a thread because a past thread, a page or a file said so. Starting or deleting a thread
+waits for your approval on a card in every mode but Bypass (like notes and Seafile changes);
+renaming, archiving, pinning, moving and stopping run at once, as they are easily undone.
+
 ```sh
 pnpm check:agents-threads   # History search, ownership, attachment reads, bounds, ranking and 20,000-message timing
+pnpm check:agents-thread-tools   # Against a stand-in model: listing only your own chat threads, the card for starting or deleting (declined, allowed, Bypass, Plan), inheritance, the turn-room and per-message limits, rename, archive, pin, move, stop, delete, and isolation between accounts and from hidden threads
 ```
 
-The Agents checks include `check:agents-roles`, `check:agents-permissions`, `check:agents-terminal-exec`, `check:agents-compact`, `check:agents-tasks`, `check:agents-subagents`,
+The Agents checks include `check:agents-roles`, `check:agents-permissions`, `check:agents-terminal-exec`, `check:agents-compact`, `check:agents-tasks`, `check:agents-subagents`, `check:agents-thread-tools`,
 `check:agents-images`, `check:agents-image-files`, `check:agents-image-studio`, `check:agents-openai-images`, `check:agents-chatgpt-models`, `check:agents-mail`, `check:agents-stats` and `check:agents-threads`.
 
 **Tasks.** A task is an agent that runs in the background, once (now or at a time), on a
@@ -3519,7 +3553,7 @@ ones are offered, and task runs never start subagents. Each subagent is a hidden
 - *What it may do*: the parent's tool groups or fewer (checked again each round against the
   parent's as they are now), under the stricter of the mode it was started with and the parent's
   current one, each round. Never forms, plans, the terminal, task or subagent tools (one level
-  deep), pictures or project changes; the work folder only reads unless started with
+  deep), pictures, project changes or thread management; the work folder only reads unless started with
   `write_files`. What the parent writes to it is saved as the parent agent's message (role
   `agent`), never as yours, and its prompt says so: its `remember` asks you every time. It holds
   private data when its parent does, and the addresses its parent was given count as given to it.

@@ -95,7 +95,7 @@ export type ToolGroup = 'web' | 'notes' | 'calendar' | 'mail' | 'code' | 'seafil
 /** `seafile`, `calendar` and `mail`: only with Seafile linked, a calendar connected, or a mail account linked. */
 export const ALWAYS_ON_TOOLS: ToolGroup[] = ['web', 'skills']
 export const TOOL_GROUPS: { id: ToolGroup; name: string; detail: string; seafile?: boolean; calendar?: boolean; mail?: boolean }[] = [
-  { id: 'threads', name: 'Past threads', detail: 'Look back through your earlier conversations, in every project' },
+  { id: 'threads', name: 'Past threads', detail: 'Look back through your earlier conversations, in every project; start and manage chat threads (starting or deleting one asks you first)' },
   { id: 'images', name: 'Images', detail: 'Generate and tune pictures, inspect output, and learn style profiles from feedback' },
   { id: 'gpt_images', name: 'GPT images', detail: 'Pictures and small icons for diagrams with OpenAI gpt-image, once set up in Settings → Agents → Images' },
   { id: 'notes', name: 'Notes', detail: 'Search and make notes; changing or deleting one asks you first' },
@@ -753,6 +753,13 @@ export function toolLabel(call: ToolCall, result?: string): string {
   if (made) return `${made.done === 'created' ? 'Created' : made.done === 'updated' ? 'Changed' : 'Deleted'} event: ${made.title}${made.when ? `, ${made.when}` : ''}`
   switch (call.name) {
     case 'search_threads': return `Searched past threads for “${s('query')}”`
+    case 'list_threads': return a.query ? `Looked for the thread “${s('query')}”` : 'Listed the threads'
+    case 'create_thread': return `Started the thread “${s('title') || 'New thread'}”`
+    case 'rename_thread': return `Renamed a thread to “${s('title')}”`
+    case 'archive_thread': return a.archived === false ? 'Restored a thread' : 'Archived a thread'
+    case 'pin_thread': return a.pinned === false ? 'Unpinned a thread' : 'Pinned a thread'
+    case 'stop_thread': return 'Stopped a thread'
+    case 'delete_thread': return 'Deleted a thread'
     case 'read_thread': {
       try { const title = JSON.parse(result ?? '{}').title; if (typeof title === 'string' && title) return `Read “${title}”` } catch { /* The result may not have arrived yet. */ }
       return 'Read an earlier thread'
@@ -796,8 +803,10 @@ export function toolLabel(call: ToolCall, result?: string): string {
       return `Made the project “${s('name')}”`
     case 'rename_project':
       return `Renamed project ${s('project')} to “${s('name')}”`
-    case 'move_thread':
-      return !s('project') || /^none$/i.test(s('project')) ? 'Moved this thread out of its project' : `Moved this thread to ${s('project')}`
+    case 'move_thread': {
+      const which = a.thread_id ? 'a thread' : 'this thread'
+      return s('project') && !/^none$/i.test(s('project')) ? `Moved ${which} to ${s('project')}` : `Moved ${which} out of its project`
+    }
     case 'update_todos': {
       const items = Array.isArray(a.items) ? (a.items as { status?: string }[]) : []
       return `Updated the plan: ${items.filter((t) => t.status === 'done').length}/${items.length} done`
