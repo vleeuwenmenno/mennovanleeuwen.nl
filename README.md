@@ -1818,6 +1818,9 @@ On phones, Notebook opens to a full-height searchable note list. Tap a note (or 
 open its editor in a separate view; **← Notes** returns to the list without losing edits or search.
 Trash uses the same list/detail navigation. Links from stickies open the requested note directly.
 Desktop windows retain the side-by-side list and editor.
+`pnpm check:notebook-mobile` opens the Notebook at 390×844 with touch in headless Chromium (its own
+scratch server) and walks through new note, typing, Preview, back and reopening, checking that the
+page stays responsive at every step.
 
 A note opens in **Preview** by default; a brand-new note (**+ New**) opens in **Edit**, since there
 is nothing to preview yet. **Settings → Apps → Notebook** (also *Notebook settings…* in the
@@ -7958,6 +7961,12 @@ pnpm check:perf --fixtures           # rebuild the galaxy saves in scripts/perf/
 ```
 
 Set `PERF_PORT` to pin the isolated test server to a free port (otherwise it chooses one).
+
+Every headless check needs fonts. A Chromium that finds none draws no text and never finishes
+laying out a page with an `<input>`, so apps with a search field look frozen. The shared driver
+([`scripts/perf/cdp.ts`](scripts/perf/cdp.ts)) checks this when it starts the browser and stops
+with that reason instead. Install fonts, or set `FONTCONFIG_FILE` to a fontconfig file that lists a
+font folder.
 
 **The scenes.** A skirmish with 200 and with 300 ships fighting (spawned through the sim in the
 middle of the map, the camera panning across); six admirals on a huge map (Velkar Core), 40 craft
