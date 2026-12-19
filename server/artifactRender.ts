@@ -1,12 +1,171 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
+import { checkArtifactPath } from '../src/data/artifactPaths.ts'
+import { readBlob } from './artifactBlobs.ts'
+import { contentTypeFor, renderHeaders } from './artifactHeaders.ts'
+import { renderFile, renderInfo } from './artifactStore.ts'
+import { verifyRenderToken } from './artifactTokens.ts'
+import { publicOrigin } from './http.ts'
 
 // The render route: GET/HEAD /a/r/<token>/<path>, the files of one artifact version, sandboxed by
 // header (server/artifactHeaders.ts renderHeaders) so the bytes never run as this site, even when
 // opened outside the frame. Never reads cookies or the session, never redirects except
 // /a/r/<token> -> /a/r/<token>/ (301). `<path>` empty or ending in '/' means its index.html.
 
+const TOKEN_SHAPE = /^[0-9a-f]{16}\.[1-9][0-9]{0,8}\.[0-9a-f]{32}$/
+
+/** Decodes the path after the token; null for a malformed escape or an encoded slash/backslash. */
+function decodeFilePath(rest: string): string | null {
+  const parts: string[] = []
+  for (const raw of rest.slice(1).split('/')) {
+    let part: string
+    try {
+      part = decodeURIComponent(raw)
+    } catch {
+      return null
+    }
+    if (part.includes('/') || part.includes('\\')) return null
+    parts.push(part)
+  }
+  const joined = parts.join('/')
+  return joined === '' || joined.endsWith('/') ? `${joined}index.html` : joined
+}
+
+type ByteRange = { start: number; end: number }
+
+/**
+ * Parses one `Range` header value. Returns null when the header is absent or not one of the
+ * supported forms (the caller ignores it and sends 200), 'unsatisfiable' for 416, or the range.
+ */
+function parseRange(header: string | undefined, size: number): ByteRange | 'unsatisfiable' | null {
+  if (!header) return null
+  const match = /^bytes=(?:(\d+)-(\d*)|-(\d+))$/.exec(header)
+  if (!match) return null
+  if (match[3] === undefined) {
+    const start = Number(match[1])
+    if (match[2] === '') {
+      if (start >= size) return 'unsatisfiable'
+      return { start, end: size - 1 }
+    }
+    const end = Number(match[2])
+    if (start > end || start >= size) return 'unsatisfiable'
+    return { start, end: Math.min(end, size - 1) }
+  }
+  const suffix = Number(match[3])
+  if (suffix <= 0) return null
+  if (size === 0) return 'unsatisfiable'
+  return { start: Math.max(0, size - suffix), end: size - 1 }
+}
+
 /** Handles /a/r/… requests; false for every other path. */
 export async function handleArtifactRender(req: IncomingMessage, res: ServerResponse, path: string): Promise<boolean> {
-  void req, res, path
-  return false
+  if (!path.startsWith('/a/r/')) return false
+
+  const after = path.slice('/a/r/'.length)
+  const slash = after.indexOf('/')
+  const token = slash === -1 ? after : after.slice(0, slash)
+  const rest = slash === -1 ? '' : after.slice(slash)
+
+  const wellFormed = TOKEN_SHAPE.test(token)
+  const info = wellFormed ? renderInfo(token.slice(0, 16)) : null
+  let headers: Record<string, string>
+  try {
+    headers = renderHeaders({
+      base: `${publicOrigin(req)}/a/r/${wellFormed ? token : '-'}/`,
+      network: info?.network ?? false,
+    })
+  } catch {
+    res.writeHead(400, {
+      'Content-Type': 'text/plain',
+      'Content-Security-Policy': "sandbox; default-src 'none'",
+      'X-Content-Type-Options': 'nosniff',
+    })
+    res.end('Bad request\n')
+    return true
+  }
+
+  const method = req.method ?? 'GET'
+  const text = (status: number, message: string, extra: Record<string, string> = {}) => {
+    const body = Buffer.from(message)
+    res.writeHead(status, { ...headers, 'Content-Type': 'text/plain', 'Content-Length': String(body.length), ...extra })
+    res.end(method === 'HEAD' ? undefined : body)
+  }
+
+  if (method !== 'GET' && method !== 'HEAD') {
+    text(405, 'Method not allowed\n', { Allow: 'GET, HEAD' })
+    return true
+  }
+
+  const target = verifyRenderToken(token, (id) => renderInfo(id)?.epoch ?? null)
+  if (!target) {
+    text(404, 'Not found\n')
+    return true
+  }
+
+  if (rest === '') {
+    res.writeHead(301, { ...headers, Location: `/a/r/${token}/`, 'Content-Length': '0' })
+    res.end()
+    return true
+  }
+
+  const decoded = decodeFilePath(rest)
+  if (decoded === null) {
+    text(404, 'Not found\n')
+    return true
+  }
+  const checked = checkArtifactPath(decoded)
+  if (!checked.ok) {
+    text(404, 'Not found\n')
+    return true
+  }
+
+  const file = renderFile(target.id, target.version, checked.path)
+  if (!file) {
+    text(404, 'Not found\n')
+    return true
+  }
+  const blob = await readBlob(file.hash)
+  if (!blob) {
+    text(404, 'Not found\n')
+    return true
+  }
+
+  const type = contentTypeFor(checked.path) ?? 'application/octet-stream'
+  const etag = `"${file.hash}"`
+  const size = blob.length
+
+  if (req.headers['if-none-match'] === etag) {
+    res.writeHead(304, { ...headers, ETag: etag, 'Accept-Ranges': 'bytes' })
+    res.end()
+    return true
+  }
+
+  const range = parseRange(req.headers.range, size)
+  if (range === 'unsatisfiable') {
+    res.writeHead(416, { ...headers, 'Content-Range': `bytes */${size}`, 'Content-Length': '0' })
+    res.end()
+    return true
+  }
+  if (range) {
+    const body = blob.subarray(range.start, range.end + 1)
+    res.writeHead(206, {
+      ...headers,
+      'Content-Type': type,
+      'Content-Length': String(body.length),
+      'Accept-Ranges': 'bytes',
+      ETag: etag,
+      'Content-Range': `bytes ${range.start}-${range.end}/${size}`,
+    })
+    res.end(method === 'HEAD' ? undefined : body)
+    return true
+  }
+
+  res.writeHead(200, {
+    ...headers,
+    'Content-Type': type,
+    'Content-Length': String(size),
+    'Accept-Ranges': 'bytes',
+    ETag: etag,
+  })
+  res.end(method === 'HEAD' ? undefined : blob)
+  return true
 }
