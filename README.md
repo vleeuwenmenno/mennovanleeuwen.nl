@@ -3215,7 +3215,7 @@ project's threads), filed by the agent under category paths such as People/Famil
 Settings → Agents → Memory shows it as a tree to search, add to, edit, move and forget. Projects group threads
 in the sidebar: drag them into order, drag threads into or out of them, fold them; threads in and
 out of projects can be pinned. The agent can manage projects too (list, create, rename, move the
-thread), asking first, and start and manage chat threads for you (see [Managing threads](#managing-threads)). When it needs a decision or details it asks with `ask_user`: a small form in
+thread), asking first, and start and manage chat threads for you (see “Managing threads” below). When it needs a decision or details it asks with `ask_user`: a small form in
 the conversation (choice, multiple choice, yes or no, text, number, rating, date, or text to read;
 several questions at once), and its turn waits for the answers. Each question type is one renderer
 in `FIELDS` ([`src/apps/Agents.tsx`](src/apps/Agents.tsx)) and an unknown type falls back to a text

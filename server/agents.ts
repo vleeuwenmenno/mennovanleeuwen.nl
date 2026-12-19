@@ -2790,7 +2790,7 @@ async function spawnChatThread(user: User, parent: Thread, args: Record<string, 
   if (message) {
     ask = askFrom(user, { text: message, client: { timeZone: zone } })
     checkTurnRoom(user)
-    threadKey(user, parent.model)
+    requireKey(user, parent.model)
   }
   const made = await createThread(user, { mode: parent.mode, model: parent.model, tools: parent.tools, projectId: project, workdir: parent.workdir, permission: parent.permission, skillsOff: parent.skillsOff, effort: parent.effort })
   budget.count++
@@ -2798,7 +2798,7 @@ async function spawnChatThread(user: User, parent: Thread, args: Record<string, 
     if (title !== undefined) await updateThread(user, made.id, { title })
     if (ask) startChain(user, made.id, ask)
   } catch (e) {
-    if (ask && !running.has(made.id)) deleteThread(user, made.id)
+    if (!running.has(made.id)) deleteThread(user, made.id)
     budget.count--
     throw e
   }
