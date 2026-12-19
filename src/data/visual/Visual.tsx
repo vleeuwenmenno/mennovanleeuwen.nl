@@ -466,23 +466,34 @@ function OneGrid({ g, size }: { g: Grid; size: number }) {
 // --- timeline, cards, table ----------------------------------------------------------------------
 
 function TimelineView({ v }: { v: Extract<Visual, { type: 'timeline' }> }) {
+  const hasWhen = v.events.some((e) => e.when)
+  const hasCurrent = v.events.some((e) => e.current)
   return (
-    <ol className={`vis-timeline ${v.events.some((e) => e.when) ? '' : 'no-when'}`}>
-      {v.events.map((e: TimelineEvent, i) => (
-        <li key={i}>
-          {v.events.some((x) => x.when) && <span className="vis-when">{e.when ?? ''}</span>}
-          <span className="vis-rail" aria-hidden>
-            <span className="vis-dot" />
-          </span>
-          <span className="vis-event">
-            <span className="vis-event-head">
-              <VIcon it={e} size={20} />
-              <strong>{e.label}</strong>
+    <ol className={`vis-timeline ${hasWhen ? '' : 'no-when'}`}>
+      {v.events.map((e: TimelineEvent, i) => {
+        const state = e.current ? 'is-current' : e.done ? 'is-done' : hasCurrent ? 'is-upcoming' : ''
+        return (
+          <li key={i} className={state}>
+            {hasWhen && <span className="vis-when">{e.when ?? ''}</span>}
+            <span className="vis-rail" aria-hidden>
+              <span className="vis-dot" />
             </span>
-            {e.note && <span className="vis-muted">{e.note}</span>}
-          </span>
-        </li>
-      ))}
+            <span className="vis-event">
+              <span className="vis-event-head">
+                {e.done && !e.current && (
+                  <span className="vis-mark" aria-hidden>
+                    ✓
+                  </span>
+                )}
+                <VIcon it={e} size={20} />
+                <strong>{e.label}</strong>
+                {e.current && <span className="vis-now">Now</span>}
+              </span>
+              {e.note && <span className="vis-muted">{e.note}</span>}
+            </span>
+          </li>
+        )
+      })}
     </ol>
   )
 }

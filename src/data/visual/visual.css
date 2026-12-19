@@ -435,6 +435,45 @@
   gap: 6px;
   color: var(--fg-bright);
 }
+.vis-timeline li.is-current .vis-event {
+  outline: 1px solid color-mix(in srgb, var(--accent) 55%, transparent);
+  outline-offset: 3px;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--accent) 7%, transparent);
+}
+.vis-timeline li.is-current .vis-dot {
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 25%, transparent);
+}
+.vis-timeline li.is-done .vis-rail::before {
+  background: var(--accent);
+}
+.vis-timeline li.is-done .vis-dot {
+  background: var(--accent);
+}
+.vis-timeline li.is-upcoming .vis-dot {
+  background: var(--muted);
+  opacity: 0.55;
+}
+.vis-timeline li.is-upcoming .vis-event-head {
+  color: var(--muted);
+  font-weight: 400;
+}
+.vis-mark {
+  flex: none;
+  color: var(--accent);
+  font-weight: 700;
+  line-height: 1;
+}
+.vis-now {
+  flex: none;
+  padding: 0 6px;
+  border: 1px solid color-mix(in srgb, var(--accent) 55%, transparent);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  color: var(--accent);
+  font-size: 11px;
+  line-height: 1.5;
+}
 @media (max-width: 719px) {
   .vis-when {
     max-width: 7em;

@@ -287,6 +287,39 @@ const bad = (name: string, src: string, path: string | RegExp, message?: RegExp)
   check('prompt: mentions item rating', VISUAL_PROMPT.includes('"rating":4.5'))
 }
 
+// --- timeline: you are here -----------------------------------------------------------------------
+{
+  const [t] = good('timeline current event', JSON.stringify({ type: 'timeline', events: [
+    { label: 'Ordered' }, { label: 'Shipped', current: true }, { label: 'Delivered' },
+  ] }))
+  if (t?.type === 'timeline') {
+    check('timeline: event current:true marks it, earlier done, later upcoming', t.events[1].current === true && t.events[0].done === true && !t.events[0].current && !t.events[2].done && !t.events[2].current, t.events)
+  }
+  const [byIndex] = good('timeline current index', JSON.stringify({ type: 'timeline', events: ['Ordered', 'Shipped', 'Out for delivery', 'Delivered'], current: 2 }))
+  if (byIndex?.type === 'timeline') check('timeline: current index (0-based) marks that event and the earlier ones done', byIndex.events[2].current === true && byIndex.events[0].done === true && byIndex.events[1].done === true && !byIndex.events[3].done && !byIndex.events[3].current, byIndex.events)
+  const [byLabel] = good('timeline current label', JSON.stringify({ type: 'timeline', events: ['Ordered', 'Shipped', 'Delivered'], current: 'shipped' }))
+  check('timeline: current label matches an event case-insensitively', byLabel?.type === 'timeline' && byLabel.events[1].current === true && byLabel.events[0].done === true, byLabel)
+  const [byStringIndex] = good('timeline current string index', '{"type":"timeline","events":["a","b","c"],"current":"1"}')
+  check('timeline: current as a numeric string is an index', byStringIndex?.type === 'timeline' && byStringIndex.events[1].current === true, byStringIndex)
+  const [doneEvent] = good('timeline done event', '{"type":"timeline","events":[{"label":"Done","done":true},{"label":"Open"}]}')
+  check('timeline: done:true without a current marker', doneEvent?.type === 'timeline' && doneEvent.events[0].done === true && !doneEvent.events[1].done && !doneEvent.events[1].current, doneEvent)
+  const [doneAfter] = good('timeline done after current', JSON.stringify({ type: 'timeline', events: [{ label: 'A' }, { label: 'B', current: true }, { label: 'C', done: true }, { label: 'D' }] }))
+  if (doneAfter?.type === 'timeline') check('timeline: an explicit done after current stays done, later neutral', doneAfter.events[2].done === true && !doneAfter.events[3].done && !doneAfter.events[3].current, doneAfter.events)
+  const multi = parseVisual(JSON.stringify({ type: 'timeline', events: [{ label: 'A' }, { label: 'B', current: true }, { label: 'C', current: true }] }))
+  check('timeline: several current events warn and the first wins', multi.ok && multi.visuals[0].type === 'timeline' && multi.visuals[0].events[1].current === true && !multi.visuals[0].events[2].current && multi.warnings.some((w) => /current/.test(w.path)), multi.ok ? multi.warnings : multi)
+  const badRef = parseVisual(JSON.stringify({ type: 'timeline', events: ['A', 'B'], current: 'Nope' }))
+  check('timeline: an unknown current label warns and is ignored', badRef.ok && badRef.visuals[0].type === 'timeline' && !badRef.visuals[0].events.some((e) => e.current) && badRef.warnings.some((w) => w.path === 'current'), badRef.ok ? badRef.warnings : badRef)
+  const badIdx = parseVisual(JSON.stringify({ type: 'timeline', events: ['A', 'B'], current: 9 }))
+  check('timeline: an out-of-range current index warns and is ignored', badIdx.ok && badIdx.warnings.some((w) => w.path === 'current'), badIdx.ok ? badIdx.warnings : badIdx)
+  const badFlag = parseVisual(JSON.stringify({ type: 'timeline', events: [{ label: 'A', current: 'maybe' }] }))
+  check('timeline: an unreadable current flag warns', badFlag.ok && badFlag.warnings.some((w) => w.path === 'events[0].current'), badFlag.ok ? badFlag.warnings : badFlag)
+  const text = visualBlockText('{"type":"timeline","events":[{"label":"Ordered"},{"label":"Shipped","current":true},{"label":"Delivered"}]}')
+  check('timeline: text fallback uses ✓, ▶ (now) and ○', JSON.stringify(text) === JSON.stringify(['✓ Ordered', '▶ Shipped (now)', '○ Delivered']), text)
+  const plainText = visualBlockText('{"type":"timeline","events":[{"when":"1969","label":"Moon landing"}]}')
+  check('timeline: text fallback unchanged without markers', JSON.stringify(plainText) === JSON.stringify(['1969 · Moon landing']), plainText)
+  check('prompt: timeline example marks current', VISUAL_PROMPT.includes('"current":true'))
+}
+
 // --- list, and found pictures (image:<id>) --------------------------------------------------------
 {
   const ID = 'w0123456789abcdef01234567'

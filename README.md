@@ -637,7 +637,9 @@ model or a note can show a diagram instead of describing one ([`src/data/visual/
   `table`, `scene` (a free drawing, below) and the data kinds below: `progress`, `stats`, `compare`,
   `calendar`, `heatmap`, `status` and `matrix`. A list of specs in one block draws them one under
   the other. Table cells can hold a tiny sparkline: `"spark:1,4,2,6 €380"` or `{"spark": [1,4,2,6]}`.
-  The whole schema is the `VisualSpec` type in [`spec.ts`](src/data/visual/spec.ts).
+  A timeline marks the current step with `"current": true` on an event (or `"current": 2` on the
+  timeline); earlier events show as done and later ones muted. The whole schema is the `VisualSpec`
+  type in [`spec.ts`](src/data/visual/spec.ts).
 - **Forgiving.** Small models write it, so comments, trailing commas, single quotes, unquoted keys
   and missing commas are fine, fields have aliases (`edges`/`links`, `from`/`source`), a missing
   `type` is guessed from the fields (`days` makes a calendar only when keyed by dates, a row's

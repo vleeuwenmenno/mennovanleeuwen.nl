@@ -258,7 +258,7 @@ export type TreeNode = VItem & { children: TreeNode[] }
 export type Series = { name: string; values: (number | null)[] }
 export type Rating = { value: number; max: number }
 export type Card = VItem & { text?: string; value?: string; tags: string[]; rating?: Rating }
-export type TimelineEvent = VItem & { when?: string }
+export type TimelineEvent = VItem & { when?: string; done?: boolean; current?: boolean }
 export type ListRow = { title: string; picture?: VItem; text?: string; fields: [string, string][]; note?: string; checked?: boolean; value?: string; tags: string[]; group?: string; rating?: Rating }
 export type ProgressRow = VItem & { value: number; max: number }
 export type Stat = { label: string; value: string; change?: string; dir?: 'up' | 'down'; good: 'up' | 'down' | 'none'; trend?: number[]; note?: string }
@@ -2522,16 +2522,53 @@ function readOne(raw: unknown, c: Ctx, p: string): Visual | null {
         err(c, `${p}events`, 'A timeline needs a list of "events"')
         return null
       }
-      const events = capped(c, `${p}events`, raw, LIMITS.events)
-        .map((e): TimelineEvent | null => {
-          const it = readItem(e)
-          if (!it) return null
-          const when = isObj(e) ? text(pick(e, 'when', 'date', 'time', 'at', 'year', 'day')) : undefined
-          return when ? { ...it, when: clip(when, 40) } : it
-        })
-        .filter((x): x is TimelineEvent => !!x)
+      const events: TimelineEvent[] = []
+      const currentFlags: number[] = []
+      capped(c, `${p}events`, raw, LIMITS.events).forEach((e, i) => {
+        const it = readItem(e)
+        if (!it) return
+        const when = isObj(e) ? text(pick(e, 'when', 'date', 'time', 'at', 'year', 'day')) : undefined
+        const doneRaw = isObj(e) ? pick(e, 'done', 'completed', 'complete', 'finished') : undefined
+        const done = flagOf(doneRaw)
+        if (doneRaw !== undefined && done === undefined) warn(c, `${p}events[${i}].done`, 'Should be true or false; read as not done')
+        const currentRaw = isObj(e) ? pick(e, 'current', 'now', 'isCurrent', 'is_current', 'active') : undefined
+        const current = flagOf(currentRaw)
+        if (currentRaw !== undefined && current === undefined) warn(c, `${p}events[${i}].current`, 'Should be true or false; read as not current')
+        if (current === true) currentFlags.push(events.length)
+        events.push({ ...it, ...(when ? { when: clip(when, 40) } : {}), ...(done === true ? { done: true } : {}) })
+      })
       if (!events.length) return (err(c, `${p}events`, 'The timeline has no events'), null)
-      return { type: 'timeline', title, events }
+      if (currentFlags.length > 1) warn(c, `${p}events[${currentFlags[1]}].current`, 'Several events are marked current; the first one is used')
+      let currentIdx: number | undefined
+      const rawCurrent = pick(o, 'current', 'now')
+      if (rawCurrent !== undefined) {
+        let resolved: number | undefined
+        if (typeof rawCurrent === 'number' && Number.isFinite(rawCurrent)) {
+          if (Number.isInteger(rawCurrent) && rawCurrent >= 0 && rawCurrent < events.length) resolved = rawCurrent
+        } else if (typeof rawCurrent === 'string') {
+          const t = rawCurrent.trim()
+          if (/^\d+$/.test(t)) {
+            const n = Number(t)
+            if (n >= 0 && n < events.length) resolved = n
+          } else if (t) {
+            const lower = t.toLowerCase()
+            const idx = events.findIndex((ev) => ev.label.toLowerCase() === lower || (ev.when && ev.when.toLowerCase() === lower) || itemText(ev).toLowerCase() === lower)
+            if (idx >= 0) resolved = idx
+          }
+        }
+        if (resolved === undefined) warn(c, `${p}current`, `"${clip(String(rawCurrent), 40)}" is not an event index or label; ignored`)
+        else currentIdx = resolved
+      }
+      if (currentIdx === undefined && currentFlags.length) currentIdx = currentFlags[0]
+      const normalized = events.map((ev, i): TimelineEvent => {
+        if (currentIdx !== undefined && i === currentIdx) {
+          const { done: _done, ...rest } = ev
+          return { ...rest, current: true }
+        }
+        if ((currentIdx !== undefined && i < currentIdx) || ev.done === true) return { ...ev, done: true }
+        return ev
+      })
+      return { type: 'timeline', title, events: normalized }
     }
     case 'chart':
       return readChart(o, c, p)
@@ -2702,9 +2739,15 @@ export function visualText(v: Visual): string[] {
     case 'tree':
       v.roots.forEach((r) => treeLines(r, '', true, true, out))
       break
-    case 'timeline':
-      for (const e of v.events) out.push(`${e.when ? `${e.when} · ` : '• '}${itemText(e)}${e.note ? ` — ${e.note}` : ''}`)
+    case 'timeline': {
+      const hasCurrent = v.events.some((e) => e.current)
+      for (const e of v.events) {
+        const glyph = e.current ? '▶ ' : e.done ? '✓ ' : hasCurrent ? '○ ' : ''
+        const prefix = glyph ? `${glyph}${e.when ? `${e.when} · ` : ''}` : e.when ? `${e.when} · ` : '• '
+        out.push(`${prefix}${itemText(e)}${e.current ? ' (now)' : ''}${e.note ? ` — ${e.note}` : ''}`)
+      }
       break
+    }
     case 'chart': {
       const u = v.unit ? ` ${v.unit}` : ''
       if (v.chart === 'pie') {
