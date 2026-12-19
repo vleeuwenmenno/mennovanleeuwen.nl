@@ -5,8 +5,10 @@ import type { ArtifactAuthor, ArtifactDetail, ArtifactFile, ArtifactFileInput, A
 import { ARTIFACT_LIMITS } from '../src/data/artifacts.ts'
 import { checkArtifactPath, checkFileSet } from '../src/data/artifactPaths.ts'
 import { blobRoot, deleteBlob, hashBytes, putBlob, readBlob } from './artifactBlobs.ts'
-import { database } from './db.ts'
+import { database, onUserGone } from './db.ts'
 import { HttpError } from './http.ts'
+
+onUserGone((id) => void deleteUserArtifacts(id).catch(() => {}))
 
 // The artifacts' records in SQLite (server/db.ts `database()`), with their bytes in the blob
 // store (server/artifactBlobs.ts). Tables are created on first use by ensureArtifactTables().
@@ -419,8 +421,23 @@ export function setPinned(userId: number, id: string, version: number, pinned: b
 
 /** Removes the artifact, its versions, files and shares, then collects unused blobs. */
 export async function deleteArtifact(userId: number, id: string): Promise<void> {
-  void userId, id
-  throw new Error('not implemented')
+  ensureArtifactTables()
+  requireArtifact(userId, id)
+  const db = database()
+  const rows = db.prepare('SELECT DISTINCT hash FROM artifact_files WHERE artifact_id = ?').all(id) as unknown as { hash: string }[]
+  const hashes = rows.map((r) => String(r.hash))
+  db.exec('BEGIN IMMEDIATE')
+  try {
+    db.prepare('DELETE FROM artifact_shares WHERE artifact_id = ?').run(id)
+    db.prepare('DELETE FROM artifact_files WHERE artifact_id = ?').run(id)
+    db.prepare('DELETE FROM artifact_versions WHERE artifact_id = ?').run(id)
+    db.prepare('DELETE FROM artifacts WHERE id = ? AND user_id = ?').run(id, userId)
+    db.exec('COMMIT')
+  } catch (err) {
+    db.exec('ROLLBACK')
+    throw err
+  }
+  await collectBlobs(hashes)
 }
 
 /** Bumps the epoch: every render token made before stops working. */
@@ -483,6 +500,7 @@ export async function pruneVersions(id: string): Promise<void> {
       db.prepare('DELETE FROM artifact_files WHERE artifact_id = ? AND version = ?').run(id, version)
       db.prepare('DELETE FROM artifact_versions WHERE artifact_id = ? AND version = ?').run(id, version)
     }
+    db.prepare('UPDATE artifacts SET updated_at = ? WHERE id = ?').run(Date.now(), id)
     db.exec('COMMIT')
   } catch (err) {
     db.exec('ROLLBACK')
@@ -500,19 +518,21 @@ export async function collectBlobs(hashes?: string[]): Promise<void> {
     candidates = hashes
   } else {
     candidates = []
-    let shards: string[]
+    let shards
     try {
-      shards = await readdir(blobRoot())
+      shards = await readdir(blobRoot(), { withFileTypes: true })
     } catch (err) {
       if ((err as NodeJS.ErrnoException).code === 'ENOENT') return
       throw err
     }
-    for (const shard of shards) {
+    for (const entry of shards) {
+      if (!entry.isDirectory()) continue
       let names: string[]
       try {
-        names = await readdir(join(blobRoot(), shard))
+        names = await readdir(join(blobRoot(), entry.name))
       } catch (err) {
-        if ((err as NodeJS.ErrnoException).code === 'ENOENT') continue
+        const code = (err as NodeJS.ErrnoException).code
+        if (code === 'ENOENT' || code === 'ENOTDIR') continue
         throw err
       }
       for (const name of names) if (/^[0-9a-f]{64}$/.test(name)) candidates.push(name)
@@ -547,6 +567,7 @@ export function renderFile(id: string, version: number, path: string): { hash: s
 
 /** Removes every artifact of a user (registered with onUserGone from server/db.ts). */
 export async function deleteUserArtifacts(userId: number): Promise<void> {
-  void userId
-  throw new Error('not implemented')
+  ensureArtifactTables()
+  const rows = database().prepare('SELECT id FROM artifacts WHERE user_id = ?').all(userId) as unknown as { id: string }[]
+  for (const row of rows) await deleteArtifact(userId, String(row.id))
 }

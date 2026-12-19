@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { randomBytes } from 'node:crypto'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -23,7 +24,12 @@ try {
     readFile,
     renderInfo,
     renderFile,
+    deleteArtifact,
+    deleteUserArtifacts,
+    collectBlobs,
   } = await import('../server/artifactStore.ts')
+  const { putBlob, readBlob, hashBytes } = await import('../server/artifactBlobs.ts')
+  const { userGone } = await import('../server/db.ts')
   const { HttpError } = await import('../server/http.ts')
   const hasStatus = (status: number) => (err: unknown) => {
     assert.ok(err instanceof HttpError)
@@ -165,7 +171,20 @@ try {
     }),
     hasStatus(413),
   )
-  console.log('validation: bad path, duplicate, bad base64, remove index.html, fileBytes 413')
+  const nineMb = 'x'.repeat(9 * 1024 * 1024)
+  await assert.rejects(
+    createArtifact(1, {
+      title: 'Version too big',
+      author: 'user',
+      files: [
+        { path: 'index.html', text: nineMb },
+        { path: 'a.txt', text: nineMb },
+        { path: 'b.txt', text: nineMb },
+      ],
+    }),
+    hasStatus(413),
+  )
+  console.log('validation: bad path, duplicate, bad base64, remove index.html, fileBytes/versionBytes 413')
 
   const pinned = setPinned(1, a.id, 1, true)
   assert.equal(pinned.versionList.find((v) => v.version === 1)!.pinned, true)
@@ -195,6 +214,98 @@ try {
   assert.equal(renderFile('0000000000000000', 1, 'index.html'), null)
   assert.throws(() => rotateEpoch(2, a.id), hasStatus(404))
   console.log('rotateEpoch/renderInfo/renderFile: epoch bump, render lookup, missing null')
+
+  await assert.rejects(deleteArtifact(2, a.id), hasStatus(404))
+  assert.ok(getArtifact(1, a.id))
+  await assert.rejects(deleteArtifact(1, '0000000000000000'), hasStatus(404))
+
+  const sharedBytes = Buffer.from('shared-keep')
+  const sharedHash = hashBytes(sharedBytes)
+  const uniqueBytes = Buffer.from('unique-c')
+  const uniqueHash = hashBytes(uniqueBytes)
+  const c = await createArtifact(6, {
+    title: 'C',
+    author: 'user',
+    files: [
+      { path: 'index.html', text: sharedBytes.toString() },
+      { path: 'unique.txt', text: uniqueBytes.toString() },
+    ],
+  })
+  const d = await createArtifact(6, {
+    title: 'D',
+    author: 'user',
+    files: [{ path: 'index.html', text: sharedBytes.toString() }],
+  })
+  await deleteArtifact(6, c.id)
+  assert.equal(getArtifact(6, c.id), null)
+  assert.equal(listArtifacts(6).length, 1)
+  assert.ok(await readBlob(sharedHash))
+  assert.equal(await readBlob(uniqueHash), null)
+  assert.equal(await readFile(6, d.id, 1, 'index.html').then((b) => b?.toString()), sharedBytes.toString())
+  console.log('deleteArtifact: removes rows, keeps blob used elsewhere, removes unreferenced')
+
+  const orphanBytes = Buffer.from('orphan-content')
+  const orphanHash = await putBlob(orphanBytes)
+  assert.deepEqual(await readBlob(orphanHash), orphanBytes)
+  await collectBlobs()
+  assert.equal(await readBlob(orphanHash), null)
+  assert.ok(await readBlob(sharedHash))
+  console.log('collectBlobs: removes orphan put directly, keeps referenced')
+
+  const u7a = await createArtifact(7, { title: 'U7 a', author: 'user', files: [{ path: 'index.html', text: 'u7-a' }] })
+  const u7b = await createArtifact(7, { title: 'U7 b', author: 'user', files: [{ path: 'index.html', text: 'u7-b' }] })
+  const h7a = hashBytes(Buffer.from('u7-a'))
+  const h7b = hashBytes(Buffer.from('u7-b'))
+  await deleteUserArtifacts(7)
+  assert.equal(listArtifacts(7).length, 0)
+  assert.deepEqual(usage(7), { bytes: 0, limit: ARTIFACT_LIMITS.userBytes, artifacts: 0 })
+  assert.equal(await readBlob(h7a), null)
+  assert.equal(await readBlob(h7b), null)
+  void u7a, u7b
+  console.log('deleteUserArtifacts: clears all artifacts and blobs of a user')
+
+  await createArtifact(8, { title: 'U8', author: 'user', files: [{ path: 'index.html', text: 'u8' }] })
+  userGone(8)
+  for (let i = 0; i < 100 && listArtifacts(8).length > 0; i++) await new Promise((r) => setTimeout(r, 10))
+  assert.equal(listArtifacts(8).length, 0)
+  console.log('onUserGone: account deletion removes artifacts')
+
+  const p = await createArtifact(9, { title: 'Prune', author: 'user', files: [{ path: 'index.html', text: 'prune-v1' }] })
+  setPinned(9, p.id, 1, true)
+  for (let v = 2; v <= 55; v++) {
+    await addVersion(9, p.id, { files: [{ path: 'index.html', text: `prune-v${v}` }], author: 'user' })
+  }
+  const pruned = getArtifact(9, p.id)!
+  assert.equal(pruned.versions, 51)
+  assert.equal(pruned.versionList.length, 51)
+  assert.equal(pruned.versionList[0].version, 55)
+  assert.equal(pruned.currentVersion, 55)
+  assert.equal(pruned.versionList.some((v) => v.version === 1 && v.pinned), true)
+  assert.equal(pruned.versionList.some((v) => v.version >= 2 && v.version <= 5), false)
+  assert.equal(pruned.versionList.some((v) => v.version === 6), true)
+  assert.ok(await readFile(9, p.id, 1, 'index.html'))
+  assert.ok(await readBlob(hashBytes(Buffer.from('prune-v1'))))
+  assert.ok(await readBlob(hashBytes(Buffer.from('prune-v6'))))
+  for (const v of [2, 3, 4, 5]) assert.equal(await readBlob(hashBytes(Buffer.from(`prune-v${v}`))), null)
+  console.log('pruneVersions: keeps 50 newest + pinned old, pruned blobs gone from disk')
+
+  for (let i = 0; i < 5; i++) {
+    await createArtifact(10, {
+      title: `Quota ${i}`,
+      author: 'user',
+      files: [
+        { path: 'index.html', base64: randomBytes(ARTIFACT_LIMITS.fileBytes).toString('base64') },
+        { path: 'asset.bin', base64: randomBytes(ARTIFACT_LIMITS.fileBytes).toString('base64') },
+      ],
+    })
+  }
+  assert.equal(usage(10).bytes, ARTIFACT_LIMITS.userBytes)
+  assert.equal(usage(10).artifacts, 5)
+  await assert.rejects(
+    createArtifact(10, { title: 'Over quota', author: 'user', files: [{ path: 'index.html', text: 'x' }] }),
+    hasStatus(413),
+  )
+  console.log('quota: 5 x 20 MB fills quota, next create is 413')
 } finally {
   rmSync(dir, { recursive: true, force: true })
 }
