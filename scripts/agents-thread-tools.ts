@@ -25,6 +25,7 @@ import { createServer as httpServer, type ServerResponse } from 'node:http'
 import { join } from 'node:path'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
+import { DEFERRED_TOOLS } from '../server/agentToolLoad.ts'
 import { Server, check, finish, sleep } from './empires-harness.ts'
 import { defaultPolicy, TASK_TOOLS, taskDecide, toolVerdict } from '../src/data/agentTaskPolicy.ts'
 
@@ -108,7 +109,13 @@ try {
     try { parsed = JSON.parse(text) } catch { parsed = { text } }
     return { status: res.status, body: parsed }
   }
-  const newThread = async (extra: J = {}, who = sid) => (await api('POST', '/api/agents/threads', { model: MODEL, permission: 'default', ...extra }, who)).body as J
+  // The deferred tools (server/agentToolLoad.ts) count as loaded already, as after load_tools (that
+  // itself is checked in scripts/agents-deferred-tools.ts).
+  const newThread = async (extra: J = {}, who = sid) => {
+    const t = (await api('POST', '/api/agents/threads', { model: MODEL, permission: 'default', ...extra }, who)).body as J
+    if (t?.id) db.prepare('UPDATE agent_threads SET loaded_tools = ? WHERE id = ?').run(JSON.stringify(Object.keys(DEFERRED_TOOLS)), t.id)
+    return t
+  }
   const get = async (thread: string, who = sid) => (await api('GET', `/api/agents/threads/${thread}`, undefined, who)).body as J
   const view = async (thread: string, who = sid) => (await get(thread, who)).thread as J | undefined
   const sleep100 = () => sleep(100)

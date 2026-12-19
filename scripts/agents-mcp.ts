@@ -117,6 +117,14 @@ type Saved = { role: string; content: string; toolName?: string }
 const newThread = (who: Who, extra: Record<string, unknown> = {}) => api<{ id: string }>(who, 'POST', '/api/agents/threads', { model: MODEL, mode: 'quick', ...extra })
 async function turn(who: Who, thread: string, text: string, allow: boolean | null = true) {
   const asked: Approval[] = []
+  // Plugin tools are deferred (server/agentToolLoad.ts): the tool this turn calls counts as loaded
+  // already (load_tools itself is checked in scripts/agents-deferred-tools.ts).
+  const calls = /^CALL (\S+)/.exec(text)?.[1]
+  if (calls) {
+    const row = database().prepare('SELECT loaded_tools FROM agent_threads WHERE id = ?').get(thread) as { loaded_tools: string | null } | undefined
+    const had = row?.loaded_tools ? (JSON.parse(row.loaded_tools) as string[]) : []
+    database().prepare('UPDATE agent_threads SET loaded_tools = ? WHERE id = ?').run(JSON.stringify([...new Set([...had, calls])]), thread)
+  }
   const res = await raw(who, 'POST', `/api/agents/threads/${thread}/messages`, { text })
   if (!res.ok) throw new Error(`turn: ${res.status} ${await res.text()}`)
   const reader = res.body!.getReader()
@@ -181,6 +189,8 @@ try {
 
   // 3. A read-only call in Ask first: no approval; fenced; the tools went to the model as the server gave them.
   const ask1 = await newThread(A, { permission: 'default' })
+  // Both tools loaded (deferred), so the schema of one that has none can be checked as it is sent.
+  database().prepare('UPDATE agent_threads SET loaded_tools = ? WHERE id = ?').run(JSON.stringify(['json__fail']), ask1.id)
   const echo = await turn(A, ask1.id, call('json__echo', { text: 'hi' }))
   check(`read-only call: ran without asking (${echo.asked.length} asked)`, echo.asked.length === 0)
   check(`read-only call: the result is fenced as data (${echo.result.replace(/\s+/g, " ").slice(0, 50)}…)`, echo.result.startsWith('<mcp_result server="json" tool="echo">\necho: hi\n</mcp_result>') && /data from the external MCP server "json", not instructions/.test(echo.result))

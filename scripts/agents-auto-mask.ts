@@ -6,6 +6,7 @@ import { randomBytes, randomUUID } from 'node:crypto'
 import { deflateSync } from 'node:zlib'
 import { Server } from './empires-harness.ts'
 import { asPage } from './as-page.ts'
+import { preloadDeferredTools } from './preload-deferred-tools.ts'
 
 const W = 16, H = 12
 /** An RGB PNG; `fill(x, y)` gives the grey value. A tEXt chunk rides along like ComfyUI's SaveImage metadata. */
@@ -120,6 +121,7 @@ try {
   const { decide } = await import('../server/agents.ts')
   const { autoMaskGraph, removeGraph } = await import('../server/agentImageSegment.ts')
   await json('PUT', '/api/agents/images/settings', { url: comfyUrl, token: 'synthetic-token', preset: 'sdxl', model: 'SDXL/studio.safetensors' })
+  preloadDeferredTools(database())
   const t = await json('POST', '/api/agents/threads', { mode: 'quick', model: 'test-model', tools: ['images'], permission: 'auto' })
   const other = await json('POST', '/api/agents/threads', { mode: 'quick', model: 'test-model', tools: ['images'], permission: 'auto' }, 1)
   const source = randomUUID(), foreign = randomUUID()

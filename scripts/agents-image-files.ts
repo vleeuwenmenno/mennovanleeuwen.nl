@@ -4,6 +4,7 @@ import { createServer } from 'node:http'
 import { randomBytes, randomUUID } from 'node:crypto'
 import { Server } from './empires-harness.ts'
 import { asPage } from './as-page.ts'
+import { preloadDeferredTools } from './preload-deferred-tools.ts'
 
 type J = Record<string, any>
 const REPO = '11111111-1111-4111-8111-111111111111', OTHER = '22222222-2222-4222-8222-222222222222'
@@ -149,6 +150,7 @@ async function turn(id: string, args: J, allow = true, hook?: () => void, text =
 const until = async (test: () => boolean) => { for (let i = 0; i < 300 && !test(); i++) await new Promise((r) => setTimeout(r, 20)); assert.ok(test(), 'Timed out') }
 try {
   await server.start()
+  preloadDeferredTools(database())
   const makeThread = (who = 0, permission = 'default') => api('POST', '/api/agents/threads', { model: 'file-test', permission, tools: ['images', 'seafile', 'seafile_write'] }, who)
   const source = await makeThread(), current = await makeThread(), foreign = await makeThread(1)
   const image = randomUUID(), alien = randomUUID()

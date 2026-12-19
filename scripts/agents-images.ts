@@ -21,6 +21,7 @@ const { applyComfyMessage, frameReader, progressState, queuePosition, throttlePr
 import { createHash } from 'node:crypto'
 import { crc32 } from 'node:zlib'
 import type { Duplex } from 'node:stream'
+import { preloadDeferredTools } from './preload-deferred-tools.ts'
 
 // CLI art helpers run without a browser; PNG decoding itself is checked in the browser.
 assert.deepEqual(artSize(1024, 1024, 80), { width: 48, height: 48, rows: 24 })
@@ -375,6 +376,7 @@ const json = async (method: string, path: string, body?: unknown, account = 0) =
   assert.equal(res.status, 200, await res.clone().text())
   return res.json() as Promise<any>
 }
+preloadDeferredTools(database())
 const thread = (permission = 'bypass') => json('POST', '/api/agents/threads', { mode: 'quick', model: 'test-model', permission })
 const approvalSummaries: any[] = []
 let approvalHook: (() => Promise<void>) | undefined

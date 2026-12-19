@@ -83,6 +83,7 @@
     "check:agents-subagents": "node scripts/agents-subagents.ts",
     "check:agents-thread-tools": "node scripts/agents-thread-tools.ts",
     "check:agents-tool-categories": "node scripts/agents-tool-categories.ts",
+    "check:agents-deferred-tools": "node scripts/agents-deferred-tools.ts",
     "check:agents-executor-lifecycle": "node scripts/agents-executor-lifecycle.ts",
     "check:agents-terminal-exec": "node scripts/agents-terminal-exec.ts",
     "check:video-studio": "node scripts/video-studio-check.ts",
