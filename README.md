@@ -634,7 +634,7 @@ model or a note can show a diagram instead of describing one ([`src/data/visual/
   nodes together), `grid` (rows × cols of slots, an arrow with `via` on it, the result with counts:
   a Minecraft recipe, cooking or smelting; several in `grids` for a chain; `pattern` and `key` as
   Minecraft writes them), `tree`, `timeline`, `chart` (bar, line or pie), `cards`, `list` (below),
-  `table` and `scene` (a free drawing, below). A list of specs in one block draws them one under the other. The whole schema is the
+  `table`, `matrix` (below) and `scene` (a free drawing, below). A list of specs in one block draws them one under the other. The whole schema is the
   `VisualSpec` type in [`spec.ts`](src/data/visual/spec.ts).
 - **Forgiving.** Small models write it, so comments, trailing commas, single quotes, unquoted keys
   and missing commas are fine, fields have aliases (`edges`/`links`, `from`/`source`), a missing
@@ -673,6 +673,16 @@ model or a note can show a diagram instead of describing one ([`src/data/visual/
   `"checked": false` adds a checkbox; ticking it only changes what is shown (the answer itself is
   not edited, so a reload shows it as written). The old `"type": "list"` that meant cards still
   reads, as a list.
+- **Matrices.** `{"type": "matrix", "title": "Which laptop", "options": ["Framework 13", …],
+  "criteria": [{"label": "Price", "weight": 2}, …], "scores": [[4, 3], …], "best": "Framework 13",
+  "notes": {"Framework 13": "Repairable"}}` compares options against criteria. Options are
+  columns on a wide screen (criteria rows; scores as 1–5 dots, raw numbers outside 1–5, yes/no as
+  green ✓ and red ✗, or short text), with a weighted Total row when every score is a number. The
+  pick (`best`, else the highest total) gets the accent colour and a *Best pick* badge; optional
+  `pros`/`cons` per option show under it. A narrow container switches to one card per option, the
+  pick first. `scores` may be `{"Option": {"Criterion": 4}}` or transposed rows (detected by
+  lengths); a bare `{"pros": [...], "cons": [...]}` draws a two-column pros/cons card. The text
+  version is a table plus `Best pick: X`.
 - **Pictures.** Any item can be `"icon:<slug>"` (the account's icon library,
   `/api/agents/icons/<slug>`), `"image:<id>"` (a real photo `find_image` kept, below), an emoji
   (`"🍞 Bread"`) or `"app:<id>"` (an MvL OS app's icon), with `"4x Stick"` for a count; cards,
@@ -687,7 +697,7 @@ model or a note can show a diagram instead of describing one ([`src/data/visual/
 - **Elsewhere.** The terminal's `agents` and shared answer links (`/s/<token>`) show a text
   version: `a → b` lines, grids as `[slots] ─ via ─▶ result`, trees with branches, charts as bars,
   a scene as its title, caption and `(drawing: its labels)`, a list as numbered lines with its
-  text, `Label: value` rows and `[ ]` for a checkbox.
+  text, `Label: value` rows and `[ ]` for a checkbox, a matrix as a table plus `Best pick: X`.
 - **Cost.** The renderer is its own chunk (about 30 KB), loaded the first time a visual block shows;
   it draws once, and zooming only sets two styles. `pnpm check:visual` checks good and bad specs,
   the loose JSON, the text version, the layout, the scene sanitizer against a list of XSS tricks
