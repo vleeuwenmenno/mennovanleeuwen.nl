@@ -1,4 +1,5 @@
 import { api } from '../os/account'
+import type { EffectiveLimit, LimitDefaults, LimitId, LimitTier } from './limits'
 
 // Settings → Users, for admins (server/admin.ts): the accounts, with what they link and how
 // much they store (never what), and whether new accounts may sign up.
@@ -15,9 +16,12 @@ export type AdminUser = {
   services: string[]
   storageBytes: number
   threads: number
+  /** Only from adminUser (one account): every limit, where it comes from, and its use. */
+  limits?: EffectiveLimit[]
 }
 
-export type AdminStats = { count: number; max: number; open: boolean; banned: number; storageMb: number }
+/** `storageMb`: the regular accounts' Storage default (null: Unlimited). */
+export type AdminStats = { count: number; max: number; open: boolean; banned: number; storageMb: number | null }
 
 export const adminStats = () => api<AdminStats>('/api/admin/stats')
 export const setAdminSettings = (body: { registration?: 'open' | 'closed'; maxUsers?: number; storageMb?: number }) => api<AdminStats>('/api/admin/settings', { method: 'PUT', json: body })
@@ -26,6 +30,15 @@ export function adminUsers(q: string, cursor: string | null) {
   const params = new URLSearchParams({ q, ...(cursor ? { cursor } : {}) })
   return api<{ users: AdminUser[]; next: string | null }>(`/api/admin/users?${params}`)
 }
+
+export const adminUser = (id: number) => api<AdminUser>(`/api/admin/users/${id}`)
+
+/** Per-account limits (server/limits.ts): the defaults per tier, and one account's overrides. A value is a number, null (Unlimited) or "default" (remove the setting). */
+export type LimitPatch = Partial<Record<LimitId, number | null | 'default'>>
+export const getLimitDefaults = () => api<{ defaults: LimitDefaults }>('/api/admin/limits')
+export const setLimitDefaults = (body: Partial<Record<LimitTier, LimitPatch>>) => api<{ defaults: LimitDefaults }>('/api/admin/limits', { method: 'PUT', json: body })
+export const setUserLimits = (id: number, body: LimitPatch) => api<AdminUser>(`/api/admin/users/${id}/limits`, { method: 'PUT', json: body })
+export const clearUserLimits = (id: number) => api<AdminUser>(`/api/admin/users/${id}/limits`, { method: 'DELETE' })
 
 export const banUser = (id: number, reason: string) => api<AdminUser>(`/api/admin/users/${id}/ban`, { method: 'POST', json: { reason } })
 export const unbanUser = (id: number) => api<AdminUser>(`/api/admin/users/${id}/unban`, { method: 'POST', json: {} })

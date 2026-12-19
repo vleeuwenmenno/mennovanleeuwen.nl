@@ -35,7 +35,7 @@ export type PluginInput =
 
 const one = (id: string) => `/api/agents/plugins/${encodeURIComponent(id)}`
 
-export const listPlugins = () => api<{ plugins: Plugin[]; stdio: boolean; max: number }>('/api/agents/plugins')
+export const listPlugins = () => api<{ plugins: Plugin[]; stdio: boolean; max: number | null }>('/api/agents/plugins')
 export const addPlugin = (input: PluginInput) => api<Plugin>('/api/agents/plugins', { method: 'POST', json: input })
 export const changePlugin = (id: string, change: { enabled?: boolean; name?: string; url?: string; header?: { name: string; value: string }; clearHeader?: boolean; learnTool?: string | null }) => api<Plugin>(one(id), { method: 'PUT', json: change })
 export const removePlugin = (id: string) => api<{ ok: true }>(one(id), { method: 'DELETE' })

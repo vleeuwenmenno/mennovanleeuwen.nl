@@ -54,6 +54,7 @@ import { prepareTaskCall, stopTasksOf, TASK_CHAT_TOOLS, taskChatTools } from './
 import { CALL_VERDICTS, defaultPolicy, MAX_TRUSTED_SITES, normalizePolicy, TASK_TOOLS, TOOL_NAMES, type CallScope, type Decision, type RunVerdict, type ThreadTools, type Verdict as TaskVerdict } from '../src/data/agentTaskPolicy.ts'
 import { CONTINUATIONS_PER_MESSAGE, findSubagent, overviewLine, SPAWNS_PER_MESSAGE, SUBAGENT_CAPS, SUBAGENTS_KEPT, SUBAGENTS_PER_THREAD, SUBAGENTS_PER_USER, SUBAGENTS_TOTAL, type SubagentInfo, type SubagentOverview, type SubagentStatus } from '../src/data/agentSubagents.ts'
 import { commandNames, exitPlanTool, FILE_DELETE, readBody, STEERING, FILE_TOOLS, FILE_WRITES, PERMISSIONS, projectInstructions, readOnlyCommand, runFileTool, DELETE_COMMANDS, NETWORK_COMMANDS, STEERING_IN_LINE, terminalCapabilitiesTool, terminalGrant, terminalResourceGrants, terminalNeedsNetwork, terminalTool, workdirOf, workdirTools, type ClientGrant, type Permission, type TerminalAccess, type Workdir } from './workdir.ts'
+import { atLimit, limitFor } from './limits.ts'
 
 // The Agents app: a research assistant on Ollama Cloud, for the signed-in user. Threads and their
 // messages live in SQLite; each turn runs here, on the server, calling Ollama's chat API with a
@@ -1740,7 +1741,6 @@ export async function contextOf(user: User, id: string, terminal = terminals.has
  */
 export type Memory = { id: number; text: string; category: string; projectId: number | null; threadId: string | null; createdAt: number; updatedAt: number | null; imageLearning?: boolean; imageProfile?: boolean }
 type MemoryRow = { id: number; text: string; category: string; project_id: number | null; thread_id: string | null; created_at: number; updated_at: number | null; image_learning: string | null; image_profile: string | null }
-const MAX_MEMORIES = 1000
 
 const toMemory = (r: MemoryRow): Memory => ({ id: r.id, text: r.text, category: r.category ?? '', projectId: r.project_id ?? null, threadId: r.thread_id, createdAt: r.created_at, updatedAt: r.updated_at ?? null, imageLearning: !!r.image_learning, imageProfile: !!r.image_profile })
 
@@ -1772,7 +1772,8 @@ function ownMemory(user: User, id: unknown): MemoryRow {
 export function addMemory(user: User, body: { text?: unknown; category?: unknown; projectId?: unknown }, thread: string | null = null): Memory {
   const db = database()
   const { n } = db.prepare('SELECT COUNT(*) AS n FROM agent_memories WHERE user_id = ?').get(user.id) as { n: number }
-  if (n >= MAX_MEMORIES) throw new HttpError(409, `Memory is full (${MAX_MEMORIES} items): delete some in the Memory view`)
+  const max = limitFor(user, 'memories')
+  if (n >= max) throw atLimit('memories', max, 409, 'Memory is full', 'Delete some in the Memory view')
   const r = db
     .prepare('INSERT INTO agent_memories (user_id, text, category, project_id, thread_id, created_at) VALUES (?, ?, ?, ?, ?, ?)')
     .run(user.id, cleanText(body.text), cleanCategory(body.category), projectRef(user, body.projectId), thread, Date.now())

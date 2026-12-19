@@ -11,6 +11,7 @@ import { withoutPrivateRequest } from './privateRequest.ts'
 import { onShutdown } from './shutdown.ts'
 import { removeAutoTerms, seedAutoTerms } from './dictationTerms.ts'
 import { AUTO_PER_ORIGIN, nameOfServer, namesIn } from '../src/data/vocabulary.ts'
+import { atLimit, limitFor } from './limits.ts'
 
 // The Agents app's plugins: things an account adds that give its agents more tools. MCP servers
 // are the first kind (`kind` = 'mcp'); the table has room for others. Every plugin, its
@@ -36,7 +37,6 @@ import { AUTO_PER_ORIGIN, nameOfServer, namesIn } from '../src/data/vocabulary.t
 //
 // stdio servers (local processes) are for admins only, and only with AGENTS_MCP_STDIO=1.
 
-const MAX_PLUGINS = 50
 const MAX_TOOLS_JSON = 1024 * 1024
 const MAX_LOG = 1000
 const ID = /^p[0-9a-f]{12}$/
@@ -713,7 +713,8 @@ type AddBody = { kind?: unknown; url?: unknown; name?: unknown; header?: unknown
 
 export async function addPlugin(user: User, body: AddBody): Promise<PluginView> {
   const db = database()
-  if ((db.prepare('SELECT COUNT(*) AS n FROM agent_plugins WHERE user_id = ?').get(user.id) as { n: number }).n >= MAX_PLUGINS) throw new HttpError(400, `At most ${MAX_PLUGINS} plugins per account`)
+  const max = limitFor(user, 'plugins')
+  if ((db.prepare('SELECT COUNT(*) AS n FROM agent_plugins WHERE user_id = ?').get(user.id) as { n: number }).n >= max) throw atLimit('plugins', max, 400, 'No more plugins', 'Remove one first')
   const stdio = body.kind === 'stdio'
   if (stdio) assertStdio(user)
   const id = `p${randomBytes(6).toString('hex')}`
@@ -914,7 +915,7 @@ export async function handlePluginsApi(req: IncomingMessage, res: ServerResponse
   const read = method === 'GET' || method === 'HEAD'
   if (path === '/api/agents/plugins') {
     const user = requireUser(req)
-    if (read) return json(res, 200, { plugins: listPlugins(user), stdio: stdioAllowed(user), max: MAX_PLUGINS }), true
+    if (read) return json(res, 200, { plugins: listPlugins(user), stdio: stdioAllowed(user), max: Number.isFinite(limitFor(user, 'plugins')) ? limitFor(user, 'plugins') : null }), true
     if (method === 'POST') return json(res, 200, await addPlugin(user, await readJson<AddBody>(req, 64 * 1024))), true
     return false
   }

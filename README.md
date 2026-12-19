@@ -2282,28 +2282,67 @@ dropped on an app's icon opens in that app if it opens that kind of file, and an
 Trash goes in the trash.
 
 Anyone with a GitHub account can sign up for a desktop of their own, up to `MAX_USERS` accounts
-(default 100). Each account may store as much as the admin allows: `USER_STORAGE_MB` sets the
-starting room (default 2048, 2 GB) and Settings → Users → *Room per account* changes it without a
-release ([`server/quota.ts`](server/quota.ts)). That room covers synced desktop state, Agents
-threads with their attachments, generated images and memories. Over it, reading and deleting keep
-working and a save is refused with a 413 that names the limit, so the account can free space first.
+(default 100). Each account may store as much as its **Storage** limit allows (below): 2 GB by
+default for regular accounts (`USER_STORAGE_MB` changes that starting value), Unlimited for admins
+([`server/quota.ts`](server/quota.ts)). Storage covers synced desktop state, Agents threads with
+their attachments, generated images and memories, the Video Studio's projects, keyframes and
+videos, artifacts (each distinct file once), the Tasks app's lists kept on this site, shared links'
+snapshots, notifications, background tasks with their runs and waiting mail, and Agents plugins
+with their call log. Over it, reading and deleting keep working and a save is refused with a 413
+that names the limit, so the account can free space first.
 Settings → Sync → **Storage** shows the signed-in account how much of its room is used, with a bar
 and, read only, what uses it: desktop and app settings, Agents conversations and the files kept in
 them, generated pictures (with pictures uploaded to Image Studio), selection masks, picture references, the icon library, found pictures,
-memories, video projects, keyframes and videos, each with its size and how many. The figures are
+memories, video projects, keyframes and videos, artifacts, tasks, shared links, notifications,
+background tasks and plugins, each with its size and how many; *Your other limits* lists the
+account's count limits with what it uses of each. The figures are
 the quota's own, from one read of the database (`GET /api/account/storage`, the session's own
 account only, `private, no-store`; [`server/quota.ts`](server/quota.ts) `storageReport`): they add
 up exactly to what Settings → Users shows and what a save is checked against, counted as the quota
 counts (text by its characters, so a picture kept as base64 counts at that size; blobs by their
-bytes; videos by their recorded size). Over the limit the real figure shows, with nothing left. A
+bytes; videos by their recorded size). Each part is one sum over an index that starts with the
+account, so checking a save stays a handful of indexed reads of the account's own rows. Over the
+limit the real figure shows, with nothing left. A
 part that can't be read shows as unknown, and so does the total, never as zero. It names what
 isn't counted: what is kept only in this browser, the Seafile library (on its own server), and
 server records the quota leaves out (sign-ins, linked accounts, the thread list). Nothing is
 deleted from there; that is done where the things are. `pnpm check:account-storage` covers it.
+
+**Limits per account** ([`src/data/limits.ts`](src/data/limits.ts), [`server/limits.ts`](server/limits.ts)).
+Admins set them in Settings → Users → **Limits**, each as a whole number or Unlimited, with one
+default for regular accounts and one for admins:
+
+| Limit | Regular accounts | Admins |
+| --- | --- | --- |
+| Storage | 2 GB (`USER_STORAGE_MB`) | Unlimited |
+| Artifacts | 200 | 200 |
+| Artifact versions kept (per artifact; pinned, current and shared ones always stay) | 50 | 50 |
+| Agents memories | 1,000 | 1,000 |
+| Tasks / task lists kept on this site | 5,000 / 50 | 5,000 / 50 |
+| Active background tasks | 20 | 20 |
+| Shared links | 500 | 500 |
+| Agents plugins | 50 | 50 |
+| Mail accounts | 5 | 5 |
+
+An account's page in Settings → Users shows each of its limits with what it uses and where the
+limit comes from, and can give that account its own value (*Change…*) or put it back on the
+default (*Use default*, *Use defaults for all*). That works on any account, admins and your own
+included; banning, signing out and deleting still don't. An account's limit is its own value, else
+its tier's default as set, else (Storage for regular accounts) the older single *Room per account*
+setting, then `USER_STORAGE_MB`, else the built-in value above. Every check reads it again, so a
+change applies on the next save without a restart; lowering a limit below what an account has
+deletes nothing, it only refuses adding more. Per-item sizes and safety caps (a file in an
+artifact, a task's size, uploads) stay fixed in the code. The server checks everything: only
+admins reach `GET`/`PUT /api/admin/limits` (`{user, admin}` of `{limit: number | null}`, `"default"`
+removes a setting) and `PUT`/`DELETE /api/admin/users/<id>/limits` (`{limit: number | null |
+"default"}`); `GET /api/admin/users/<id>` includes the account's limits. Overrides are rows of
+`user_limits`, defaults the `limits_user` and `limits_admin` app settings; an older database gets
+the table on start, with every account on the defaults. `pnpm check:admin-limits` covers the
+resolution, the admin-only routes, limits applying at once, the storage parts and an older database.
 Over the cap, or with sign-up closed, a new account gets a "We're full" (or
 "Sign-up is closed") dialog instead; existing accounts and admins can always sign in. GitHub accounts whose numeric id is in
 `ADMIN_GITHUB_IDS` (comma-separated, default `46482143`) are admins (the id never changes, a login can be renamed and taken by someone else; the old `ADMIN_USERS` is retired and grants nothing): Settings → Users lists the accounts (counts and
-sizes only, never their contents), bans, signs out and deletes them, and opens or closes sign-up.
+sizes only, never their contents), sets their limits, bans, signs out and deletes them, and opens or closes sign-up.
 Keys set on the server (`OLLAMA_API_KEY`, `UPDOWN_API_KEY`, `OPENAI_API_KEY`) are only used for admins; everyone
 else saves their own in Settings → Integrations.
 
@@ -2332,7 +2371,7 @@ Setup:
    URL `https://<your site>/api/auth/github/callback`. Local dev needs its own app with
    `http://localhost:5173/api/auth/github/callback`.
 2. Put `GITHUB_CLIENT_ID` and `GITHUB_CLIENT_SECRET` in `.env`. Optional: `ADMIN_GITHUB_IDS`
-   (comma-separated numeric GitHub ids; find yours at `https://api.github.com/users/<login>`), `MAX_USERS` (the starting cap; Settings → Users changes it), `AGENTS_MCP_STDIO` (`1` lets admins add local stdio MCP servers in Settings → Agents → Plugins), `USER_STORAGE_MB` (the starting room per account, default 2048, 2 GB; Settings → Users changes it), `PUBLIC_URL` (the site's
+   (comma-separated numeric GitHub ids; find yours at `https://api.github.com/users/<login>`), `MAX_USERS` (the starting cap; Settings → Users changes it), `AGENTS_MCP_STDIO` (`1` lets admins add local stdio MCP servers in Settings → Agents → Plugins), `USER_STORAGE_MB` (regular accounts' starting Storage limit in MB, default 2048, 2 GB; Settings → Users → Limits changes it), `PUBLIC_URL` (the site's
    address, e.g. `https://mennovanleeuwen.nl`; set it in production, since without it the server
    takes `Host` and `X-Forwarded-*` from each request, and logs a warning at startup), `SESSION_SECRET` (otherwise a random key is generated once into
    `DATA_DIR/secret.key`), `GITHUB_SCOPES` (what "Allow private" in Settings → Code hosts asks
@@ -5194,7 +5233,7 @@ Artifacts are small web projects (HTML, CSS, JavaScript and assets) that you or 
 - **Install as app.** *More… → Install as app…* makes a launcher for the artifact (`X-MvL-App=artifacts`, `X-MvL-Props=installed=<id>`), so it is in All apps and Spotlight and can go in the dock. It opens in its own window (one per artifact) that shows only the frame, at the current version; the window menu's *Open in Artifacts* opens it in the app to edit or share. Settings → Launchers removes it.
 - **Export.** *More… → Download .zip* gives the files plus `mvlos-artifact.json` (title, icon, network switch, version), so the zip imports back. *Save to Files…* writes the plain files into a folder you pick, in Seafile or this browser's files. An imported manifest never turns the network on by itself.
 - **Sharing.** Admins can share one version publicly at `/a/s/<token>`, for a day, a week or until removed. The page has no script of its own and shows the version in a sandboxed frame under a "User-made content" bar.
-- **Limits** (`src/data/artifacts.ts`): 300 files and 25 MB per version, 10 MB per file, 200 artifacts and 100 MB per account. Each distinct file content counts once, however many versions or artifacts use it. The newest 50 versions are kept, plus pinned, current and shared ones.
+- **Limits** (`src/data/artifacts.ts`): 300 files and 25 MB per version, 10 MB per file. How many artifacts an account may have (200) and how many versions each keeps (the newest 50, plus pinned, current and shared ones) are per-account limits (Settings → Users → Limits). Artifacts count toward the account's Storage with everything else, each distinct file content once, however many versions or artifacts use it; there is no separate artifacts quota. The app shows what artifacts use next to the account's storage.
 
 **How it is contained.** An artifact's files are served from `/a/r/<token>/…` (`server/artifactRender.ts`) on the site's own origin. Every response from that route, errors included, carries a `Content-Security-Policy` with a `sandbox` directive (scripts, forms, popups and pointer lock, never `allow-same-origin`, modals or top navigation), so the code runs in an opaque origin even when the URL is opened directly in a tab. It can't read the session cookie or call `/api`. The policy only lets the frame load from its own folder, the library CDNs (jsDelivr, cdnjs, unpkg, esm.sh) and Google Fonts. The per-artifact **network** switch adds `https:` for fetches and media. That switch is about privacy, not containment: a frame can always navigate itself. Set `PUBLIC_URL` in production: the policy names the site's address, which otherwise follows the request's Host headers. `Permissions-Policy` turns off the camera, microphone, location, screen capture, USB, payment and passkeys, and the OS frame adds `allow=""`. The route never reads cookies and never redirects (except adding the trailing slash).
 

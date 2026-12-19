@@ -468,8 +468,8 @@ export function Artifacts({ win, onBack }: { win: WinState; /** When shown insid
           />
         </span>
         {data && (
-          <span className="muted art-usage">
-            {formatBytes(data.usage.bytes)} of {formatBytes(data.usage.limit)}
+          <span className="muted art-usage" title="Artifacts count toward your account's storage (Settings → Sync)">
+            {formatBytes(data.usage.bytes)} used{data.usage.limit !== null ? ` · ${formatBytes(data.usage.limit)} account storage` : ''}
           </span>
         )}
       </header>

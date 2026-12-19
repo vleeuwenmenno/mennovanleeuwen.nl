@@ -6091,6 +6091,67 @@ button.cal-day.is-picked:not(.is-today) {
 .usr-ban {
   flex: 1;
 }
+/* Limits: each limit's defaults (Users, Admins) beside its name; under it on a narrow pane. */
+.usr-limit {
+  flex-wrap: wrap;
+  align-items: flex-start;
+}
+.usr-limit > .set-row-text {
+  flex: 1 1 220px;
+}
+.usr-limit-fields {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+}
+.usr-limit-field {
+  display: grid;
+  grid-template-columns: auto auto;
+  align-items: center;
+  gap: 2px 8px;
+}
+.usr-limit-tier {
+  grid-column: 1 / -1;
+  font-size: 11px;
+  color: var(--muted);
+}
+.usr-limit-input {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.usr-limit-input input {
+  width: 7em;
+  padding: 4px 6px;
+  border: 1px solid var(--line-strong);
+  background: var(--bg-dark);
+  color: var(--fg-bright);
+  font: inherit;
+}
+.usr-limit-input input:disabled {
+  opacity: 0.5;
+}
+.usr-limit-unlimited {
+  margin: 0;
+}
+.usr-limit-edit {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 8px;
+}
+.usr-limit-actions {
+  flex: none;
+}
+@media (pointer: coarse) {
+  .usr-limit-input input {
+    min-height: 36px;
+    font-size: 16px;
+  }
+  .usr-limit-unlimited {
+    min-height: 36px;
+  }
+}
 
 /* Settings: what needs you, under your name (src/os/alerts.ts), and the count on a pane */
 .set-alerts {

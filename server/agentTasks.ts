@@ -47,6 +47,7 @@ import {
 } from '../src/data/agentTaskPolicy.ts'
 import { cleanSchedule, describeSchedule, MIN_INTERVAL_MS, nextRun, rawCron, shortestGap, validZone, type Schedule } from '../src/data/agentTaskSchedule.ts'
 import { CAPPED_HOURS, DEFAULT_BUDGET_RUNS, DEFAULT_BUDGET_TOKENS, MAIL_BUDGET_RUNS, MAIL_BUDGET_TOKENS, MAIL_TASK_TOKENS, mailMatches, neverTrigger, NEVER_ROLES, PROMPT_MAILS, promptText, type ArrivedMail, type MailTrigger, type RunMail, type RunMailItem } from '../src/data/agentTaskMail.ts'
+import { atLimit, limitFor } from './limits.ts'
 
 // Background agent tasks: an agent that runs on its own, once (now or at a time) or on a schedule,
 // and reports back. Each account's tasks use only that account's own integrations and keys (an
@@ -149,7 +150,6 @@ type RunRow = {
 
 const RUNS_PER_USER = 1
 const RUNS_TOTAL = 4
-const MAX_ACTIVE = 20
 const TICK_MS = Math.max(200, Number(process.env.AGENT_TASKS_TICK_MS) || 30_000)
 /** Due while the server restarted (a deploy): not missed, it runs as usual. */
 const GRACE_MS = 10 * 60_000
@@ -428,9 +428,15 @@ export function getTask(user: User, id: string): Task {
 
 const activeCount = (userId: number) => (database().prepare("SELECT COUNT(*) AS n FROM agent_tasks WHERE user_id = ? AND status = 'active'").get(userId) as { n: number }).n
 
+/** Refuses one more active task past the account's limit (server/limits.ts). */
+function checkActive(user: User) {
+  const max = limitFor(user, 'backgroundTasks')
+  if (activeCount(user.id) >= max) throw atLimit('backgroundTasks', max, 409, 'Too many active tasks', 'Pause or delete one first')
+}
+
 export function createTask(user: User, raw: unknown, from: string | null = null): Task {
   const spec = cleanSpec(user, raw, undefined, from)
-  if (activeCount(user.id) >= MAX_ACTIVE) throw new HttpError(409, `At most ${MAX_ACTIVE} active tasks: pause or delete one first`)
+  checkActive(user)
   const id = randomUUID()
   const now = clock()
   const next = planNext(id, spec, now)
@@ -472,7 +478,7 @@ export function updateTask(user: User, id: string, raw: unknown): Task {
     db.prepare('DELETE FROM agent_task_mail WHERE task_id = ? AND run_id IS NULL').run(row.id)
   }
   if (v.status === 'active' && row.status !== 'active') {
-    if (activeCount(user.id) >= MAX_ACTIVE) throw new HttpError(409, `At most ${MAX_ACTIVE} active tasks: pause or delete one first`)
+    checkActive(user)
     // Resumed (or renewed when expired or completed): from now on, and for six more months when it had expired.
     const expires = row.status === 'expired' || (spec.expiresAt !== null && spec.expiresAt <= now) ? now + DEFAULT_EXPIRY_MS : spec.expiresAt
     const fresh = spec.schedule.kind === 'once' && row.status === 'completed' ? { ...spec, schedule: { kind: 'once' as const, at: null } } : spec

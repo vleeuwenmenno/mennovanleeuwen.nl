@@ -1318,10 +1318,10 @@ try {
   for (let i = imageCount; i < 100; i++) extraLearningIds.push(Number(database().prepare('INSERT INTO agent_memories (user_id, text, category, created_at, image_learning) SELECT user_id, text, category, created_at, image_learning FROM agent_memories WHERE id = ?').run(visionNote.id).lastInsertRowid))
   assert.throws(() => saveImageLearning(owner, visionThread.id, generationArgs), /100 image notes/)
   for (const id of extraLearningIds) await json('DELETE', `/api/agents/memories/${id}`)
-  const oldQuota = process.env.USER_STORAGE_MB
-  process.env.USER_STORAGE_MB = '1'
+  // The owner is an admin: the admins' Storage default (server/limits.ts) is what limits it.
+  database().prepare(`INSERT INTO app_settings (key, value) VALUES ('limits_admin', '{"storageMb":1}') ON CONFLICT (key) DO UPDATE SET value = excluded.value`).run()
   assert.throws(() => saveImageLearning(owner, visionThread.id, { ...generationArgs, note: 'Quota test' }), /storage is full/)
-  if (oldQuota === undefined) delete process.env.USER_STORAGE_MB; else process.env.USER_STORAGE_MB = oldQuota
+  database().prepare("DELETE FROM app_settings WHERE key = 'limits_admin'").run()
   for (let i = 0; i < 6; i++) saveImageLearning(owner, visionThread.id, { ...generationArgs, note: `Suggestion ${i}` })
   const capped = imageLearnings(owner, visionThread.id, lastVisionImage.settings)
   assert.equal(capped.evidence.notes.length, 5)

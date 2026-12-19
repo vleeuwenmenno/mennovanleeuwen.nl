@@ -255,6 +255,14 @@ export function database(): DatabaseSync {
   if (!cols('users').includes('ban_reason')) db.exec('ALTER TABLE users ADD COLUMN ban_reason TEXT')
   if (!cols('users').includes('github_scopes')) db.exec('ALTER TABLE users ADD COLUMN github_scopes TEXT')
   db.exec('CREATE TABLE IF NOT EXISTS app_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)')
+  // Per-account limits an admin set (server/limits.ts): one row per account and limit; value NULL is Unlimited.
+  // No row: the account follows its tier's default.
+  db.exec(`CREATE TABLE IF NOT EXISTS user_limits (
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    limit_id TEXT NOT NULL,
+    value INTEGER,
+    PRIMARY KEY (user_id, limit_id)
+  )`)
   // Added later: a thread's work folder (JSON {repo, path, label}) and its permission mode, for
   // the terminal's agents command and the file tools.
   if (!cols('agent_threads').includes('workdir')) db.exec('ALTER TABLE agent_threads ADD COLUMN workdir TEXT')
@@ -698,6 +706,10 @@ export function database(): DatabaseSync {
     created_at INTEGER NOT NULL
   )`)
   db.exec('CREATE INDEX IF NOT EXISTS agent_plugin_calls_user ON agent_plugin_calls (user_id, plugin_id, id)')
+  // Storage sums per account (server/quota.ts) on tables whose other indexes don't start with the account.
+  db.exec('CREATE INDEX IF NOT EXISTS task_lists_user ON task_lists (user_id)')
+  db.exec('CREATE INDEX IF NOT EXISTS agent_task_runs_user ON agent_task_runs (user_id)')
+  db.exec('CREATE INDEX IF NOT EXISTS agent_task_mail_user ON agent_task_mail (user_id)')
   // Added later: the read-only tool a plugin's names are learned from for dictation (server/agentPlugins.ts learnNames), and when it last ran.
   if (!cols('agent_plugins').includes('learn_tool')) db.exec('ALTER TABLE agent_plugins ADD COLUMN learn_tool TEXT')
   if (!cols('agent_plugins').includes('learned_at')) db.exec('ALTER TABLE agent_plugins ADD COLUMN learned_at INTEGER')

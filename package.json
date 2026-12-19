@@ -73,6 +73,7 @@
     "check:agents-image-hosts": "node scripts/agents-image-hosts.ts",
     "check:agents-image-previews": "node scripts/agents-image-previews.ts",
     "check:account-storage": "node scripts/account-storage-check.ts",
+    "check:admin-limits": "node scripts/admin-limits-check.ts",
     "check:agents-upscale": "node scripts/agents-upscale.ts",
     "check:agents-images": "node scripts/agents-images.ts && node scripts/agents-auto-mask.ts && node scripts/agents-model-intel.ts",
     "check:agents-model-intel": "node scripts/agents-model-intel.ts",

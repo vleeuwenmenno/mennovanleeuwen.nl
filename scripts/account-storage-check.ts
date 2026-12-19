@@ -6,7 +6,7 @@ import assert from 'node:assert/strict'
 import { randomBytes, randomUUID } from 'node:crypto'
 import { Server } from './empires-harness.ts'
 
-const server = new Server({ GITHUB_CLIENT_ID: 'x', GITHUB_CLIENT_SECRET: 'x', ADMIN_GITHUB_IDS: '1', NOTIFY_WATCH: 'off' })
+const server = new Server({ GITHUB_CLIENT_ID: 'x', GITHUB_CLIENT_SECRET: 'x', ADMIN_GITHUB_IDS: '2', NOTIFY_WATCH: 'off' })
 process.env.DATA_DIR = server.data
 const { database, encrypt, sha256, setAppSetting } = await import('../server/db.ts')
 const { checkRoom, usedBytes } = await import('../server/quota.ts')
@@ -88,7 +88,8 @@ try {
   assert.equal(report.remaining, report.limit - total)
   ok(`breakdown = usedBytes = ${total} B: Unicode text in characters, blobs in bytes, mask details as bytes, references +16, base64 as stored, recorded video size`)
 
-  const admin = await call('/api/admin/users')
+  // Account 2 is the admin (account 1 a regular account, so it has the regular 2 GB default).
+  const admin = await call('/api/admin/users', sid[1])
   assert.equal(admin.status, 200)
   const listed = (admin.body.users ?? admin.body).find((u: { id: number }) => u.id === 1)
   assert.equal(listed.storageBytes, report.used, 'Settings → Users shows the same figure')
@@ -96,7 +97,7 @@ try {
 
   const text = JSON.stringify(report)
   for (const leak of ['SECRET', secret, 'xq-private', 'attachment:1:0', 'example.test', 'cup', picture.slice(0, 40), 'Title']) assert.ok(!text.includes(leak), `does not show ${leak}`)
-  assert.deepEqual(Object.keys(report).sort(), ['complete', 'limit', 'over', 'parts', 'remaining', 'used'])
+  assert.deepEqual(Object.keys(report).sort(), ['complete', 'limit', 'limits', 'over', 'parts', 'remaining', 'used'])
   for (const p of report.parts) assert.deepEqual(Object.keys(p).sort(), ['bytes', 'count', 'id', 'label', 'purpose', 'unit'])
   ok('only fixed labels, purposes, units and numbers: no keys, values, titles, URLs or picture data')
 

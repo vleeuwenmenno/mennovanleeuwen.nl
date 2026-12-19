@@ -6,6 +6,7 @@ import { HttpError, publicOrigin, SECURITY } from './http.ts'
 import { parseMarkdown, safeImage, type Block, type Inline } from '../src/data/markdown/parse.ts'
 import { highlight, knownLanguage } from '../src/data/markdown/highlight.ts'
 import { isVisualLang, visualBlockText } from '../src/data/visual/spec.ts'
+import { atLimit, limitFor } from './limits.ts'
 
 // Shared links for the Agents app: a whole thread, or one answer with the message it answers, as
 // a page anyone with the link can read (GET /s/<token>), without MvL OS and without an account.
@@ -39,7 +40,6 @@ type MessageRow = { id: number; role: string; content: string; tool_calls: strin
 
 /** How long a link may live; "never" is the default. */
 const EXPIRY: Record<string, number | null> = { never: null, '1h': 3600_000, '1d': 864e5, '7d': 7 * 864e5, '30d': 30 * 864e5 }
-const MAX_SHARES = 500
 /** A snapshot's text in all; a longer thread keeps its start and says the rest was left out. */
 const MAX_TEXT = 1_500_000
 const TOKEN = /^[A-Za-z0-9_-]{24}$/
@@ -217,7 +217,8 @@ export function createShare(req: IncomingMessage, user: User, threadId: string, 
   const expiresKey = body.expires === undefined || body.expires === null ? 'never' : String(body.expires)
   if (!(expiresKey in EXPIRY)) throw new HttpError(400, 'expires is never, 1h, 1d, 7d or 30d')
   const { n } = db.prepare('SELECT COUNT(*) AS n FROM agent_shares WHERE user_id = ?').get(user.id) as { n: number }
-  if (n >= MAX_SHARES) throw new HttpError(409, `You have ${MAX_SHARES} shared links already: stop sharing some first (Settings → Agents → Shared links)`)
+  const max = limitFor(user, 'sharedLinks')
+  if (n >= max) throw atLimit('sharedLinks', max, 409, 'Too many shared links', 'Stop sharing some first (Settings → Agents → Shared links)')
 
   let rows = db.prepare('SELECT id, role, content, tool_calls, attachments, created_at FROM agent_messages WHERE thread_id = ? ORDER BY id').all(thread.id) as MessageRow[]
   let messageId: number | null = null

@@ -547,8 +547,8 @@ async function download(user: User, s: ImageSettings, filename: string, subfolde
     await res.body?.cancel().catch(() => {})
     throw new HttpError(502, `ComfyUI answered ${res.status} for the video`)
   }
-  const room = roomLeft(user.id)
-  const full = (bytes: number) => new HttpError(413, `Your storage is full (${limitLabel()}): delete old videos or threads first. The finished video (${Math.ceil(bytes / 1024 / 1024)} MB) was not kept.`)
+  const room = roomLeft(user)
+  const full = (bytes: number) => new HttpError(413, `Your storage is full (${limitLabel(user)}): delete old videos or threads first. The finished video (${Math.ceil(bytes / 1024 / 1024)} MB) was not kept.`)
   const announced = Number(res.headers.get('content-length'))
   if (Number.isFinite(announced) && announced > OUTPUT_MAX) {
     await res.body.cancel().catch(() => {})

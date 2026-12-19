@@ -72,7 +72,7 @@ try {
   assert.ok(list.artifacts[0].bytes > 0)
   assert.ok(!Number.isNaN(Date.parse(list.artifacts[0].updated)))
   assert.ok(list.usage.bytes > 0)
-  assert.ok(list.usage.limit > list.usage.bytes)
+  assert.ok(list.usage.accountLimit > list.usage.bytes && list.usage.accountBytes >= list.usage.bytes)
   console.log('artifact_list: artifact and usage shown')
 
   const files = await call('artifact_read', { id })

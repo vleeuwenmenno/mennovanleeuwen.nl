@@ -89,6 +89,8 @@ for (let i = 1; i <= 2; i++) {
   database().prepare('INSERT INTO users (id, github_id, login, github_token, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)').run(i, i, i === 1 ? 'upscale-admin' : 'other', encrypt('none'), Date.now(), Date.now())
   database().prepare('INSERT INTO sessions (id, user_id, created_at, expires_at) VALUES (?, ?, ?, ?)').run(sha256(sessions[i - 1]), i, Date.now(), Date.now() + 86400000)
 }
+// Account 1 is an admin: the admins' Storage default (server/limits.ts) matches USER_STORAGE_MB for the quota checks.
+database().prepare(`INSERT INTO app_settings (key, value) VALUES ('limits_admin', '{"storageMb":2}')`).run()
 const api = async (method: string, path: string, body?: unknown, owner = 0) => fetch(server.origin + path, { method, headers: { Cookie: `mvlos_sid=${sessions[owner]}`, ...await asPage(sessions[owner]), 'Content-Type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) })
 const json = async (method: string, path: string, body?: unknown, owner = 0) => { const res = await api(method, path, body, owner); assert.equal(res.status, 200, await res.clone().text()); return res.json() as Promise<any> }
 const events = async (path: string, body?: unknown) => { const res = await api('POST', path, body); assert.equal(res.status, 200, await res.clone().text()); return (await res.text()).trim().split('\n').filter(Boolean).map(x => JSON.parse(x)) }

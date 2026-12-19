@@ -5,6 +5,8 @@
 // src/data/artifactsClient.ts) and the server (server/artifact*.ts). The server imports this
 // file, so it is in the Dockerfile's COPY list. No browser or Node APIs here.
 
+// How many artifacts an account may have, how many versions each keeps, and how much it may store
+// (artifacts count toward the account's Storage) are per-account limits (src/data/limits.ts).
 export const ARTIFACT_LIMITS = {
   /** Files in one version */
   files: 300,
@@ -12,12 +14,6 @@ export const ARTIFACT_LIMITS = {
   fileBytes: 10 * 1024 * 1024,
   /** Bytes of all files of one version together */
   versionBytes: 25 * 1024 * 1024,
-  /** Unique bytes (each distinct file content once) one account may keep over all its artifacts */
-  userBytes: 100 * 1024 * 1024,
-  /** Artifacts one account may have */
-  artifacts: 200,
-  /** Versions kept per artifact: older ones are pruned, except pinned, current and shared ones */
-  keepVersions: 50,
   /** Characters of a title */
   titleChars: 80,
   /** Characters of a file path */
@@ -75,7 +71,9 @@ export type ArtifactFile = {
 /** A file to write: text (UTF-8) or base64 bytes. */
 export type ArtifactFileInput = { path: string; text: string } | { path: string; base64: string }
 
-export type ArtifactUsage = { bytes: number; limit: number; artifacts: number }
+/** `bytes`: the artifacts' own unique bytes; `used`/`limit`: the whole account's storage (limit null
+ * when Unlimited); `maxArtifacts`: the account's Artifacts limit (null when Unlimited). */
+export type ArtifactUsage = { bytes: number; used: number; limit: number | null; artifacts: number; maxArtifacts: number | null }
 
 export type ArtifactShare = {
   /** The share's own token (never a render token) */
