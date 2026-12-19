@@ -435,6 +435,45 @@
   gap: 6px;
   color: var(--fg-bright);
 }
+.vis-timeline li.is-current .vis-event {
+  outline: 1px solid color-mix(in srgb, var(--accent) 55%, transparent);
+  outline-offset: 3px;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--accent) 7%, transparent);
+}
+.vis-timeline li.is-current .vis-dot {
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 25%, transparent);
+}
+.vis-timeline li.is-done .vis-rail::before {
+  background: var(--accent);
+}
+.vis-timeline li.is-done .vis-dot {
+  background: var(--accent);
+}
+.vis-timeline li.is-upcoming .vis-dot {
+  background: var(--muted);
+  opacity: 0.55;
+}
+.vis-timeline li.is-upcoming .vis-event-head {
+  color: var(--muted);
+  font-weight: 400;
+}
+.vis-mark {
+  flex: none;
+  color: var(--accent);
+  font-weight: 700;
+  line-height: 1;
+}
+.vis-now {
+  flex: none;
+  padding: 0 6px;
+  border: 1px solid color-mix(in srgb, var(--accent) 55%, transparent);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  color: var(--accent);
+  font-size: 11px;
+  line-height: 1.5;
+}
 @media (max-width: 719px) {
   .vis-when {
     max-width: 7em;
@@ -1035,6 +1074,68 @@
   cursor: default;
 }
 
+/* Ratings: stars (max 5) or a number with a small bar; theme colours only. */
+.vis-rating {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+.vis-rating-stars {
+  display: inline-flex;
+  gap: 1px;
+  font-size: 14px;
+  line-height: 1;
+}
+.vis-star {
+  position: relative;
+  display: inline-block;
+  width: 1em;
+  text-align: center;
+}
+.vis-star.is-full {
+  color: var(--yellow);
+}
+.vis-star.is-empty,
+.vis-star.is-half {
+  color: var(--muted);
+}
+.vis-star-half {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 50%;
+  overflow: hidden;
+  color: var(--yellow);
+  white-space: nowrap;
+}
+.vis-rating-num {
+  color: var(--fg-bright);
+  font-weight: 700;
+}
+.vis-rating-track {
+  display: inline-block;
+  width: 48px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--panel-2);
+  border: 1px solid var(--line);
+  overflow: hidden;
+}
+.vis-rating-fill {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+  border-radius: inherit;
+}
+.vis-card-rating,
+.vis-list-rating {
+  margin-top: 4px;
+}
+
 /* Stats: a row of KPI tiles (big number, change arrow, sparkline, note); up to 4 across, 2 on a
    phone. Colours follow the theme: green when the change goes the good way, red when it does not. */
 .vis .vis-stats {
@@ -1103,6 +1204,12 @@
   height: 16px;
   margin: 1px 0;
   overflow: visible;
+}
+.vis .vis-cell-sparkline {
+  flex: none;
+  width: 44px;
+  height: 14px;
+  margin: 0;
 }
 .vis-stat-spark .vis-stat-line {
   fill: none;

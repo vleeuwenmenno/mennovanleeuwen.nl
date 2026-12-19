@@ -2,7 +2,8 @@ import { Fragment, useEffect, useId, useLayoutEffect, useMemo, useRef, useState,
 import { parseVisual, type Card, type Direction, type FlowEdge, type FlowNode, type Grid, type Series, type TimelineEvent, type TreeNode, type VItem, type Visual } from './spec.ts'
 import { ChecklistView, ListRowItem } from './checklist.tsx'
 import { edgeMid, edgePath, layered } from './layout.ts'
-import { StatsView } from './stats.tsx'
+import { Sparkline, StatsView } from './stats.tsx'
+import { RatingView } from './rating.tsx'
 import { StatusView } from './status.tsx'
 import { ProgressView } from './progress.tsx'
 import { CompareView } from './compare.tsx'
@@ -465,23 +466,37 @@ function OneGrid({ g, size }: { g: Grid; size: number }) {
 // --- timeline, cards, table ----------------------------------------------------------------------
 
 function TimelineView({ v }: { v: Extract<Visual, { type: 'timeline' }> }) {
+  const hasWhen = v.events.some((e) => e.when)
+  const hasCurrent = v.events.some((e) => e.current)
   return (
-    <ol className={`vis-timeline ${v.events.some((e) => e.when) ? '' : 'no-when'}`}>
-      {v.events.map((e: TimelineEvent, i) => (
-        <li key={i}>
-          {v.events.some((x) => x.when) && <span className="vis-when">{e.when ?? ''}</span>}
-          <span className="vis-rail" aria-hidden>
-            <span className="vis-dot" />
-          </span>
-          <span className="vis-event">
-            <span className="vis-event-head">
-              <VIcon it={e} size={20} />
-              <strong>{e.label}</strong>
+    <ol className={`vis-timeline ${hasWhen ? '' : 'no-when'}`}>
+      {v.events.map((e: TimelineEvent, i) => {
+        const state = e.current ? 'is-current' : e.done ? 'is-done' : hasCurrent ? 'is-upcoming' : ''
+        return (
+          <li key={i} className={state}>
+            {hasWhen && <span className="vis-when">{e.when ?? ''}</span>}
+            <span className="vis-rail" aria-hidden>
+              <span className="vis-dot" />
             </span>
-            {e.note && <span className="vis-muted">{e.note}</span>}
-          </span>
-        </li>
-      ))}
+            <span className="vis-event">
+              <span className="vis-event-head">
+                {e.done && !e.current && (
+                  <>
+                    <span className="vis-mark" aria-hidden>
+                      ✓
+                    </span>
+                    <span className="vis-sr-only">Done:</span>
+                  </>
+                )}
+                <VIcon it={e} size={20} />
+                <strong>{e.label}</strong>
+                {e.current && <span className="vis-now">Now</span>}
+              </span>
+              {e.note && <span className="vis-muted">{e.note}</span>}
+            </span>
+          </li>
+        )
+      })}
     </ol>
   )
 }
@@ -496,6 +511,11 @@ function CardsView({ v }: { v: Extract<Visual, { type: 'cards' }> }) {
             {c.label && <strong>{c.count !== undefined && c.count !== 1 ? `${c.count}× ` : ''}{c.label}</strong>}
             {c.value && <span className="vis-badge">{c.value}</span>}
           </div>
+          {c.rating && (
+            <div className="vis-card-rating">
+              <RatingView rating={c.rating} />
+            </div>
+          )}
           {(c.text || c.note) && <p>{c.text ?? c.note}</p>}
           {c.text && c.note && <p className="vis-muted">{c.note}</p>}
           {c.tags.length > 0 && (
@@ -541,13 +561,19 @@ function Cell({ it }: { it: VItem | null }) {
     <span className="vis-cell" title={it.note}>
       <VIcon it={it} size={18} />
       {it.count !== undefined && it.count !== 1 ? `${it.count}× ` : ''}
+      {it.spark && it.spark.length > 1 && (
+        <>
+          <Sparkline points={it.spark} width={44} height={14} className="vis-stat-spark vis-cell-sparkline" />
+          <span className="vis-sr-only">{`Trend: ${it.spark.join(', ')}`}</span>
+        </>
+      )}
       {it.label}
     </span>
   )
 }
 
 function TableView({ v }: { v: Extract<Visual, { type: 'table' }> }) {
-  const numeric = v.columns.map((_, j) => v.rows.length > 0 && v.rows.every((r) => !r[j] || (/^[-+]?[\d.,]+\s*\S{0,4}$/.test(r[j]!.label) && !hasPicture(r[j]!))))
+  const numeric = v.columns.map((_, j) => v.rows.length > 0 && v.rows.every((r) => !r[j] || (/^[-+]?[\d.,]+\s*\S{0,4}$/.test(r[j]!.label) && !hasPicture(r[j]!) && !r[j]!.spark)))
   return (
     <div className="vis-table md-table">
       <table>

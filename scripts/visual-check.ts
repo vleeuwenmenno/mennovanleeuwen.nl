@@ -4,7 +4,7 @@
 // nodes apart, every example in the Agents prompt is itself a valid spec, and the scene kind's SVG
 // sanitizer (svg.ts) lets no script, handler, outside reference or loading CSS through.
 
-import { parseLoose, parseVisual, visualBlockText, validateVisual, compareChange, withUnit, type Visual, type VisualResult } from '../src/data/visual/spec.ts'
+import { parseLoose, parseVisual, visualBlockText, validateVisual, compareChange, withUnit, sparkText, ratingText, type Visual, type VisualResult } from '../src/data/visual/spec.ts'
 import { layered } from '../src/data/visual/layout.ts'
 import { VISUAL_PROMPT } from '../src/data/visual/prompt.ts'
 import { parseMarkdown } from '../src/data/markdown/parse.ts'
@@ -215,6 +215,109 @@ const bad = (name: string, src: string, path: string | RegExp, message?: RegExp)
   bad('json error', '{"type": "flow", "edges": [}', /^line 1, column \d+$/)
   bad('error in the second of several', '[{"type":"cards","cards":["x"]},{"type":"flow","edges":[{"from":"a"}]}]', '[1].edges[0].to')
   check('aliases: "kind": "flowchart"', good('kind alias', '{"kind":"flowchart","links":[["a","b"]]}')[0]?.type === 'flow')
+}
+
+// --- table sparklines -----------------------------------------------------------------------------
+{
+  const src = JSON.stringify({ type: 'table', title: 'Sales', columns: ['Month', 'Trend', 'Note'], rows: [
+    ['Jan', 'spark:1,4,2,6 €380', 'ok'],
+    ['Feb', 'spark: 1, 4, 2, 6', null],
+    ['Mar', { spark: [1, 4, 2, 6], label: 'Sales' }, 'x'],
+    ['Apr', { spark: '1, 4, 2', text: 'near miss' }, 'y'],
+  ] })
+  const [t] = good('table sparklines', src)
+  if (t?.type === 'table') {
+    check('spark: string cell has numbers and trailing label', t.rows[0][1]?.spark?.join() === '1,4,2,6' && t.rows[0][1]?.label === '€380', t.rows[0][1])
+    check('spark: spaces after commas are accepted', t.rows[1][1]?.spark?.join() === '1,4,2,6' && t.rows[1][1]?.label === '', t.rows[1][1])
+    check('spark: object cell with array and label', t.rows[2][1]?.spark?.join() === '1,4,2,6' && t.rows[2][1]?.label === 'Sales', t.rows[2][1])
+    check('spark: near-miss object string form and text label', t.rows[3][1]?.spark?.join() === '1,4,2' && t.rows[3][1]?.label === 'near miss', t.rows[3][1])
+  }
+  const near = parseVisual('{"type":"table","columns":["A"],"rows":[[{"spark":[1,4,2]}],[{"sparkline":"2 3 4","label":"x"}],[{"spark":[5,6],"name":"n"}]]}')
+  check('spark: near-miss aliases read without warnings', near.ok && near.visuals[0].type === 'table' && near.visuals[0].rows[0][0]?.spark?.join() === '1,4,2' && near.visuals[0].rows[1][0]?.spark?.join() === '2,3,4' && near.visuals[0].rows[2][0]?.label === 'n' && near.warnings.length === 0, near.ok ? near.warnings : near)
+  const badNum = parseVisual('{"type":"table","columns":["A","B"],"rows":[["spark:1,x,3","spark:5"]]}')
+  check('spark: invalid numbers warn and the cell stays text', badNum.ok && badNum.visuals[0].type === 'table' && !badNum.visuals[0].rows[0][0]?.spark && badNum.visuals[0].rows[0][0]?.label === 'spark:1,x,3' && badNum.visuals[0].rows[0][1]?.label === 'spark:5' && badNum.warnings.some((w) => w.path === 'rows[0][0].spark') && badNum.warnings.some((w) => w.path === 'rows[0][1].spark'), badNum.ok ? badNum.warnings : badNum)
+  const badObj = parseVisual('{"type":"table","columns":["A"],"rows":[[{"spark":[1,"x",3],"label":"Bad"}]]}')
+  check('spark: invalid object numbers warn and show the label', badObj.ok && badObj.visuals[0].type === 'table' && !badObj.visuals[0].rows[0][0]?.spark && badObj.visuals[0].rows[0][0]?.label === 'Bad' && badObj.warnings.some((w) => w.path === 'rows[0][0].spark'), badObj.ok ? badObj.warnings : badObj)
+  const many = parseVisual(JSON.stringify({ type: 'table', columns: ['A'], rows: [['spark:' + Array.from({ length: 30 }, (_, i) => i).join(',')]] }))
+  check('spark: over the point limit warns and cuts', many.ok && many.visuals[0].type === 'table' && many.visuals[0].rows[0][0]?.spark?.length === 24 && many.warnings.some((w) => /spark/.test(w.path)), many.ok ? many.warnings : many)
+  check('spark: text fallback uses block bars then the label', sparkText([1, 4, 2, 6]) === '▁▅▂█' && JSON.stringify(visualBlockText('{"type":"table","columns":["Month","Trend"],"rows":[["Jan","spark:1,4,2,6 €380"],["Feb","plain"]]}')) === JSON.stringify(['Month | Trend', 'Jan | ▁▅▂█ €380', 'Feb | plain']), visualBlockText('{"type":"table","columns":["Month","Trend"],"rows":[["Jan","spark:1,4,2,6 €380"],["Feb","plain"]]}'))
+  check('prompt: mentions spark table cells', VISUAL_PROMPT.includes('"spark:1,4,2,6"'))
+}
+
+// --- ratings on list rows and cards ---------------------------------------------------------------
+{
+  const src = JSON.stringify({ type: 'list', items: [
+    { title: 'Phone', rating: 4.5 },
+    { title: 'Laptop', rating: { value: 8, max: 10 } },
+    { title: 'Mouse', rating: '4/5' },
+    { title: 'Keyboard', rating: '8/10' },
+    { title: 'Near miss', stars: '3', rating: undefined },
+  ] })
+  const [l] = good('list ratings', src)
+  if (l?.type === 'list') {
+    check('rating: number defaults to out of 5', l.items[0].rating?.value === 4.5 && l.items[0].rating?.max === 5, l.items[0].rating)
+    check('rating: object value and max', l.items[1].rating?.value === 8 && l.items[1].rating?.max === 10, l.items[1].rating)
+    check('rating: "4/5" string', l.items[2].rating?.value === 4 && l.items[2].rating?.max === 5, l.items[2].rating)
+    check('rating: "8/10" string', l.items[3].rating?.value === 8 && l.items[3].rating?.max === 10, l.items[3].rating)
+    check('rating: stars near-miss alias', l.items[4].rating?.value === 3 && l.items[4].rating?.max === 5, l.items[4].rating)
+  }
+  const cardRes = parseVisual(JSON.stringify({ type: 'cards', cards: [
+    { label: 'A', rating: 4.5 },
+    { label: 'B', rating: { score: '8', outOf: 10 } },
+    { label: 'C', rating: '7 out of 10' },
+    { label: 'D', rating: '4.5 stars' },
+  ] }))
+  check('rating: cards accept number, object aliases and loose strings', cardRes.ok && cardRes.visuals[0].type === 'cards' && cardRes.visuals[0].cards[0].rating?.value === 4.5 && cardRes.visuals[0].cards[1].rating?.value === 8 && cardRes.visuals[0].cards[1].rating?.max === 10 && cardRes.visuals[0].cards[2].rating?.value === 7 && cardRes.visuals[0].cards[2].rating?.max === 10 && cardRes.visuals[0].cards[3].rating?.value === 4.5 && cardRes.warnings.length === 0, cardRes.ok ? cardRes : cardRes.warnings)
+  const clamp = parseVisual(JSON.stringify({ type: 'list', items: [
+    { title: 'High', rating: 7 },
+    { title: 'Low', rating: -1 },
+    { title: 'Over', rating: { value: 12, max: 10 } },
+  ] }))
+  check('rating: out-of-range values clamp with a warning', clamp.ok && clamp.visuals[0].type === 'list' && clamp.visuals[0].items[0].rating?.value === 5 && clamp.visuals[0].items[1].rating?.value === 0 && clamp.visuals[0].items[2].rating?.value === 10 && clamp.warnings.filter((w) => /rating/.test(w.path)).length === 3, clamp.ok ? clamp.warnings : clamp)
+  const bad = parseVisual(JSON.stringify({ type: 'cards', cards: [
+    { label: 'Bad', rating: 'great' },
+    { label: 'Zero max', rating: { value: 4, max: 0 } },
+  ] }))
+  check('rating: unreadable and zero-max ratings warn and are left out', bad.ok && bad.visuals[0].type === 'cards' && !bad.visuals[0].cards[0].rating && !bad.visuals[0].cards[1].rating && bad.warnings.some((w) => w.path === 'cards[0].rating') && bad.warnings.some((w) => w.path === 'cards[1].rating'), bad.ok ? bad.warnings : bad)
+  check('rating: text fallback', ratingText({ value: 4.5, max: 5 }) === '★★★★½ 4.5/5' && ratingText({ value: 8, max: 10 }) === '8/10', [ratingText({ value: 4.5, max: 5 }), ratingText({ value: 8, max: 10 })])
+  const cardText = visualBlockText('{"type":"cards","cards":[{"label":"Iron","rating":4.5},{"label":"Gold","rating":{"value":8,"max":10}}]}')
+  check('rating: cards text version includes it', JSON.stringify(cardText) === JSON.stringify(['• Iron ★★★★½ 4.5/5', '• Gold 8/10']), cardText)
+  const listText = visualBlockText('{"type":"list","items":[{"title":"Phone","rating":"4/5"}]}')
+  check('rating: list text version includes it', listText?.join('\n') === '1. Phone ★★★★ 4/5', listText)
+  check('prompt: mentions item rating', VISUAL_PROMPT.includes('"rating":4.5'))
+}
+
+// --- timeline: you are here -----------------------------------------------------------------------
+{
+  const [t] = good('timeline current event', JSON.stringify({ type: 'timeline', events: [
+    { label: 'Ordered' }, { label: 'Shipped', current: true }, { label: 'Delivered' },
+  ] }))
+  if (t?.type === 'timeline') {
+    check('timeline: event current:true marks it, earlier done, later upcoming', t.events[1].current === true && t.events[0].done === true && !t.events[0].current && !t.events[2].done && !t.events[2].current, t.events)
+  }
+  const [byIndex] = good('timeline current index', JSON.stringify({ type: 'timeline', events: ['Ordered', 'Shipped', 'Out for delivery', 'Delivered'], current: 2 }))
+  if (byIndex?.type === 'timeline') check('timeline: current index (0-based) marks that event and the earlier ones done', byIndex.events[2].current === true && byIndex.events[0].done === true && byIndex.events[1].done === true && !byIndex.events[3].done && !byIndex.events[3].current, byIndex.events)
+  const [byLabel] = good('timeline current label', JSON.stringify({ type: 'timeline', events: ['Ordered', 'Shipped', 'Delivered'], current: 'shipped' }))
+  check('timeline: current label matches an event case-insensitively', byLabel?.type === 'timeline' && byLabel.events[1].current === true && byLabel.events[0].done === true, byLabel)
+  const [byStringIndex] = good('timeline current string index', '{"type":"timeline","events":["a","b","c"],"current":"1"}')
+  check('timeline: current as a numeric string is an index', byStringIndex?.type === 'timeline' && byStringIndex.events[1].current === true, byStringIndex)
+  const [doneEvent] = good('timeline done event', '{"type":"timeline","events":[{"label":"Done","done":true},{"label":"Open"}]}')
+  check('timeline: done:true without a current marker', doneEvent?.type === 'timeline' && doneEvent.events[0].done === true && !doneEvent.events[1].done && !doneEvent.events[1].current, doneEvent)
+  const [doneAfter] = good('timeline done after current', JSON.stringify({ type: 'timeline', events: [{ label: 'A' }, { label: 'B', current: true }, { label: 'C', done: true }, { label: 'D' }] }))
+  if (doneAfter?.type === 'timeline') check('timeline: an explicit done after current stays done, later neutral', doneAfter.events[2].done === true && !doneAfter.events[3].done && !doneAfter.events[3].current, doneAfter.events)
+  const multi = parseVisual(JSON.stringify({ type: 'timeline', events: [{ label: 'A' }, { label: 'B', current: true }, { label: 'C', current: true }] }))
+  check('timeline: several current events warn and the first wins', multi.ok && multi.visuals[0].type === 'timeline' && multi.visuals[0].events[1].current === true && !multi.visuals[0].events[2].current && multi.warnings.some((w) => /current/.test(w.path)), multi.ok ? multi.warnings : multi)
+  const badRef = parseVisual(JSON.stringify({ type: 'timeline', events: ['A', 'B'], current: 'Nope' }))
+  check('timeline: an unknown current label warns and is ignored', badRef.ok && badRef.visuals[0].type === 'timeline' && !badRef.visuals[0].events.some((e) => e.current) && badRef.warnings.some((w) => w.path === 'current'), badRef.ok ? badRef.warnings : badRef)
+  const badIdx = parseVisual(JSON.stringify({ type: 'timeline', events: ['A', 'B'], current: 9 }))
+  check('timeline: an out-of-range current index warns and is ignored', badIdx.ok && badIdx.warnings.some((w) => w.path === 'current'), badIdx.ok ? badIdx.warnings : badIdx)
+  const badFlag = parseVisual(JSON.stringify({ type: 'timeline', events: [{ label: 'A', current: 'maybe' }] }))
+  check('timeline: an unreadable current flag warns', badFlag.ok && badFlag.warnings.some((w) => w.path === 'events[0].current'), badFlag.ok ? badFlag.warnings : badFlag)
+  const text = visualBlockText('{"type":"timeline","events":[{"label":"Ordered"},{"label":"Shipped","current":true},{"label":"Delivered"}]}')
+  check('timeline: text fallback uses ✓, ▶ (now) and ○', JSON.stringify(text) === JSON.stringify(['✓ Ordered', '▶ Shipped (now)', '○ Delivered']), text)
+  const plainText = visualBlockText('{"type":"timeline","events":[{"when":"1969","label":"Moon landing"}]}')
+  check('timeline: text fallback unchanged without markers', JSON.stringify(plainText) === JSON.stringify(['1969 · Moon landing']), plainText)
+  check('prompt: timeline example marks current', VISUAL_PROMPT.includes('"current":true'))
 }
 
 // --- list, and found pictures (image:<id>) --------------------------------------------------------
