@@ -6354,7 +6354,7 @@ button.cal-day.is-picked:not(.is-today) {
 @media (max-width: 560px) { .icon-library { grid-template-columns: minmax(0, 1fr); } .icon-library-actions { flex-direction: row; } .icon-library li { flex-wrap: wrap; } }
 @media (pointer: coarse) { .icon-library .btn, .openai-signin .btn { min-height: 40px; } }
 
-/* A gpt_image call's picture or icon, under its tool card (AgentsGptImage.tsx). */
+/* A gpt_image call's picture or icon, under its tool card (AgentsGptImage.tsx); also the pictures a plugin tool returned (ToolPictures in AgentsImages.tsx). */
 .agt-gpt-picture { margin-top: 6px; }
 /* A made picture at the size its drawing had, in its own shape. */
 .agt-gpt-picture .agt-thumbs li { width: min(520px, 100%); }

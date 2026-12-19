@@ -793,15 +793,60 @@ export async function callTool(conn: McpConnection, name: string, args: Record<s
   return result && typeof result === 'object' ? result : {}
 }
 
-/** A tool's result as text for the model: text parts, else structured content, and placeholders for the rest; head and tail kept past `max`. */
-export function resultText(result: CallResult, max = 24_000): string {
+/** A picture a tool answered with, checked: base64 bytes of a raster type the app can show. */
+export type McpImage = { mime: string; data: string; size: number }
+/** Pictures kept per result, per picture and per result in all (decoded bytes). */
+export const MAX_RESULT_IMAGES = 4
+export const MAX_IMAGE_BYTES = 4 * 1024 * 1024
+export const MAX_RESULT_IMAGE_BYTES = 8 * 1024 * 1024
+
+/**
+ * The picture type from the first bytes (never from what the server said it was): only these
+ * raster types are kept, and only with their real signature, so what is stored and later shown is
+ * what it says it is. SVG and anything else is never kept (it could carry script).
+ */
+function pictureType(b: Buffer): string | null {
+  if (b.length >= 8 && b.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) return 'image/png'
+  if (b.length >= 3 && b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) return 'image/jpeg'
+  if (b.length >= 6 && (b.subarray(0, 6).toString('latin1') === 'GIF87a' || b.subarray(0, 6).toString('latin1') === 'GIF89a')) return 'image/gif'
+  if (b.length >= 12 && b.subarray(0, 4).toString('latin1') === 'RIFF' && b.subarray(8, 12).toString('latin1') === 'WEBP') return 'image/webp'
+  return null
+}
+
+/**
+ * A tool's result as the model reads it, and the pictures in it. The text: text parts, else
+ * structured content, and placeholders for the rest (a kept picture is "[image 1: image/png, 12 KB]",
+ * one left out says why); head and tail kept past `max`. The pictures: the image parts that are
+ * a safe raster type and fit the limits, at most MAX_RESULT_IMAGES, in order. Audio stays a placeholder.
+ */
+export function resultParts(result: CallResult, max = 24_000): { text: string; images: McpImage[] } {
   const parts: string[] = []
+  const images: McpImage[] = []
+  let total = 0
   for (const c of Array.isArray(result.content) ? result.content : []) {
     if (!c || typeof c !== 'object') continue
-    const x = c as { type?: unknown; text?: unknown; mimeType?: unknown; uri?: unknown; name?: unknown; resource?: { uri?: unknown; mimeType?: unknown; text?: unknown } }
+    const x = c as { type?: unknown; text?: unknown; data?: unknown; mimeType?: unknown; uri?: unknown; name?: unknown; resource?: { uri?: unknown; mimeType?: unknown; text?: unknown } }
     const str = (v: unknown) => (typeof v === 'string' ? v.slice(0, 500) : '')
     if (x.type === 'text' && typeof x.text === 'string') parts.push(x.text)
-    else if (x.type === 'image' || x.type === 'audio') parts.push(`[${x.type}${str(x.mimeType) ? `: ${str(x.mimeType)}` : ''}]`)
+    else if (x.type === 'image') {
+      const declared = str(x.mimeType)
+      const label = (why: string) => `[image${declared ? `: ${declared}` : ''}, not kept: ${why}]`
+      const data = typeof x.data === 'string' ? x.data.replace(/\s+/g, '') : ''
+      if (data.length > Math.ceil((MAX_IMAGE_BYTES * 4) / 3) + 8) parts.push(label('too big'))
+      else if (!data || !/^[A-Za-z0-9+/]+={0,2}$/.test(data)) parts.push(label('not a picture'))
+      else {
+        const bytes = Buffer.from(data, 'base64')
+        const mime = pictureType(bytes)
+        if (!mime) parts.push(label('not a PNG, JPEG, WebP or GIF'))
+        else if (bytes.length > MAX_IMAGE_BYTES || total + bytes.length > MAX_RESULT_IMAGE_BYTES) parts.push(label('too big'))
+        else if (images.length >= MAX_RESULT_IMAGES) parts.push(label(`only the first ${MAX_RESULT_IMAGES} are kept`))
+        else {
+          images.push({ mime, data: bytes.toString('base64'), size: bytes.length })
+          total += bytes.length
+          parts.push(`[image ${images.length}: ${mime}, ${bytes.length < 1024 * 1024 ? `${Math.max(1, Math.round(bytes.length / 1024))} KB` : `${(bytes.length / 1024 / 1024).toFixed(1)} MB`}]`)
+        }
+      }
+    } else if (x.type === 'audio') parts.push(`[audio${str(x.mimeType) ? `: ${str(x.mimeType)}` : ''}]`)
     else if (x.type === 'resource' && x.resource) parts.push(typeof x.resource.text === 'string' ? `[resource ${str(x.resource.uri)}]\n${x.resource.text}` : `[resource: ${str(x.resource.uri)}${str(x.resource.mimeType) ? ` (${str(x.resource.mimeType)})` : ''}]`)
     else if (x.type === 'resource_link') parts.push(`[resource link: ${str(x.uri)}${str(x.name) ? ` "${str(x.name)}"` : ''}${str(x.mimeType) ? ` (${str(x.mimeType)})` : ''}]`)
     else parts.push(`[${str(x.type) || 'content'}]`)
@@ -809,8 +854,11 @@ export function resultText(result: CallResult, max = 24_000): string {
   let text = parts.join('\n')
   if (!parts.some((p) => !p.startsWith('[')) && result.structuredContent !== undefined) text = [JSON.stringify(result.structuredContent), text].filter(Boolean).join('\n')
   if (!text) text = '(no content)'
-  return truncateMiddle(text, max)
+  return { text: truncateMiddle(text, max), images }
 }
+
+/** A tool's result as text for the model (see resultParts). */
+export const resultText = (result: CallResult, max = 24_000): string => resultParts(result, max).text
 
 /** Text at most `max` characters: the head and the tail, with how much was cut between them. */
 export function truncateMiddle(text: string, max: number): string {
