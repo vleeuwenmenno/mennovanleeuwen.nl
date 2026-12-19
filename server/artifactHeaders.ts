@@ -1,3 +1,5 @@
+import { ARTIFACT_SANDBOX } from '../src/data/artifacts.ts'
+
 // Response headers for artifact files served from /a/r/<token>/… (server/artifactRender.ts).
 // Built from scratch: never spread SECURITY (server/http.ts) into these.
 
@@ -5,7 +7,7 @@
 export const LIBRARY_HOSTS = ['https://cdn.jsdelivr.net', 'https://cdnjs.cloudflare.com', 'https://unpkg.com', 'https://esm.sh'] as const
 
 /** The sandbox flags, both for the CSP sandbox directive and the iframe's sandbox attribute. Never allow-same-origin, allow-modals, allow-top-navigation or allow-popups-to-escape-sandbox. */
-export const SANDBOX_FLAGS = 'allow-scripts allow-forms allow-popups allow-pointer-lock allow-downloads'
+export const SANDBOX_FLAGS = ARTIFACT_SANDBOX
 
 const CONTENT_TYPES: Record<string, string> = {
   html: 'text/html; charset=utf-8',
@@ -57,7 +59,7 @@ export function contentTypeFor(path: string): string | null {
 }
 
 // Characters that could break out of a CSP source or header value.
-const UNSAFE_BASE = /[\s;,\'"]/
+const UNSAFE_BASE = /[\s;,'"\\]/
 
 function checkBase(base: string) {
   if (!base.endsWith('/')) throw new Error('Artifact base URL must end with a slash')
