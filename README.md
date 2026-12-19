@@ -634,7 +634,8 @@ model or a note can show a diagram instead of describing one ([`src/data/visual/
   nodes together), `grid` (rows × cols of slots, an arrow with `via` on it, the result with counts:
   a Minecraft recipe, cooking or smelting; several in `grids` for a chain; `pattern` and `key` as
   Minecraft writes them), `tree`, `timeline`, `chart` (bar, line or pie), `cards`, `list` (below),
-  `table` and `scene` (a free drawing, below). A list of specs in one block draws them one under the other. The whole schema is the
+  `table`, `compare` (before/after or this vs last per category, below) and `scene` (a free drawing,
+  below). A list of specs in one block draws them one under the other. The whole schema is the
   `VisualSpec` type in [`spec.ts`](src/data/visual/spec.ts).
 - **Forgiving.** Small models write it, so comments, trailing commas, single quotes, unquoted keys
   and missing commas are fine, fields have aliases (`edges`/`links`, `from`/`source`), a missing
@@ -673,6 +674,15 @@ model or a note can show a diagram instead of describing one ([`src/data/visual/
   `"checked": false` adds a checkbox; ticking it only changes what is shown (the answer itself is
   not edited, so a reload shows it as written). The old `"type": "list"` that meant cards still
   reads, as a list.
+- **Compare.** `{"type": "compare", "title": "Groceries", "a": "November", "b": "December",
+  "unit": "€", "good": "down", "items": [{"label": "Groceries", "a": 312, "b": 380}]}` compares
+  two periods (or A and B) per category: each row has two thin bars on one shared scale (a muted,
+  b accent, with a legend naming them) and the change written out (`€312 → €380 (+€68, +22%)`).
+  `"good"` is `"up"` or `"down"` to colour a rise or fall green/red (neutral when left out); a
+  missing or zero a shows *new*, a missing or zero b *gone*. A *Table* toggle shows the numbers.
+  Aliases: `comparison`/`versus`/`vs`/`delta`/`diff`/`change` for the type, `rows`/`data` for
+  `items`, item keys `a`/`before`/`from`/`old`/`previous`/`last` and
+  `b`/`after`/`to`/`new`/`current`/`this`, and period names `from`/`to` or `"labels": [a, b]`.
 - **Pictures.** Any item can be `"icon:<slug>"` (the account's icon library,
   `/api/agents/icons/<slug>`), `"image:<id>"` (a real photo `find_image` kept, below), an emoji
   (`"🍞 Bread"`) or `"app:<id>"` (an MvL OS app's icon), with `"4x Stick"` for a count; cards,
@@ -687,7 +697,7 @@ model or a note can show a diagram instead of describing one ([`src/data/visual/
 - **Elsewhere.** The terminal's `agents` and shared answer links (`/s/<token>`) show a text
   version: `a → b` lines, grids as `[slots] ─ via ─▶ result`, trees with branches, charts as bars,
   a scene as its title, caption and `(drawing: its labels)`, a list as numbered lines with its
-  text, `Label: value` rows and `[ ]` for a checkbox.
+  text, `Label: value` rows and `[ ]` for a checkbox, a comparison as `Label: €312 → €380 (+€68, +22%)`.
 - **Cost.** The renderer is its own chunk (about 30 KB), loaded the first time a visual block shows;
   it draws once, and zooming only sets two styles. `pnpm check:visual` checks good and bad specs,
   the loose JSON, the text version, the layout, the scene sanitizer against a list of XSS tricks

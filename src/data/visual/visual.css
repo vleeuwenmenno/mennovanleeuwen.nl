@@ -730,6 +730,103 @@
   font-weight: 700;
 }
 
+/* Compare: this vs last per category, two thin bars on a shared scale, the change written out. */
+.vis .vis-cmp {
+  container-type: inline-size;
+}
+.vis .vis-cmp-legend {
+  margin: 0 0 8px;
+}
+.vis .vis-cmp-legend .vis-swatch.is-a {
+  background: var(--muted);
+}
+.vis .vis-cmp-legend .vis-swatch.is-b {
+  background: var(--accent);
+}
+.vis .vis-cmp-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.vis .vis-cmp-row {
+  display: grid;
+  grid-template-columns: 140px minmax(60px, 1fr) 184px;
+  align-items: center;
+  gap: 4px 10px;
+  padding: 7px 0;
+  border-top: 1px solid var(--line);
+}
+.vis .vis-cmp-row:first-child {
+  border-top: 0;
+  padding-top: 2px;
+}
+.vis .vis-cmp-label {
+  color: var(--fg-bright);
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+.vis .vis-cmp-bars {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+.vis .vis-cmp-track {
+  display: block;
+  width: 100%;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--bg-dark);
+  overflow: hidden;
+}
+.vis .vis-cmp-fill {
+  display: block;
+  height: 100%;
+  min-width: 2px;
+  border-radius: 999px;
+}
+.vis .vis-cmp-fill.is-a {
+  background: var(--muted);
+}
+.vis .vis-cmp-fill.is-b {
+  background: var(--accent);
+}
+.vis .vis-cmp-fill.is-empty {
+  min-width: 0;
+}
+.vis .vis-cmp-change {
+  color: var(--fg);
+  font-size: 12px;
+  text-align: right;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+.vis .vis-cmp-change.is-good {
+  color: var(--green);
+}
+.vis .vis-cmp-change.is-bad {
+  color: var(--red);
+}
+@container (max-width: 460px) {
+  .vis .vis-cmp-row {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 5px;
+  }
+  .vis .vis-cmp-change {
+    text-align: left;
+  }
+}
+@media (max-width: 480px) {
+  .vis .vis-cmp-row {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 5px;
+  }
+  .vis .vis-cmp-change {
+    text-align: left;
+  }
+}
+
 /* Touch: the buttons always show and are easier to hit. */
 @media (pointer: coarse) {
   .vis .vis-tools,
