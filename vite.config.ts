@@ -8,16 +8,22 @@ import zlib, { brotliCompress, gzip } from 'node:zlib'
 import { defineConfig, loadEnv, type Plugin } from 'vite'
 import react from '@vitejs/plugin-react'
 import { handleApi } from './server/api.ts'
+import { handleArtifactRender } from './server/artifactRender.ts'
+import { handleArtifactShare } from './server/artifactShares.ts'
 import { empiresUpgrade, startEmpires } from './server/empires.ts'
 import { startAgents } from './server/agents.ts'
 import { startAgentTasks } from './server/agentTasks.ts'
 import { startMinecraftWatch } from './server/minecraft.ts'
 import { startNotifications } from './server/watchers.ts'
 
-/** The /api routes during `pnpm dev` and `pnpm preview`, like server/index.ts in production. */
+/** The /api routes and the artifacts' /a/ routes during `pnpm dev` and `pnpm preview`, like server/index.ts in production. */
 const liveApi = (): Plugin => {
+  const artifacts = async (req: import('node:http').IncomingMessage, res: import('node:http').ServerResponse) => {
+    const path = new URL(req.url ?? '/', 'http://localhost').pathname
+    return path.startsWith('/a/') && ((await handleArtifactRender(req, res, path)) || (await handleArtifactShare(req, res, path)))
+  }
   const handler = (req: import('node:http').IncomingMessage, res: import('node:http').ServerResponse, next: () => void) => {
-    handleApi(req, res).then((handled) => handled || next(), next)
+    artifacts(req, res).then((done) => done || handleApi(req, res)).then((handled) => handled || next(), next)
   }
   // The Empires At War multiplayer socket; other upgrades (Vite's hot reload) are left alone.
   const upgrade = (req: import('node:http').IncomingMessage, socket: import('node:stream').Duplex, head: Buffer) => {

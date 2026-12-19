@@ -256,6 +256,17 @@ const tiles: Record<AppId, { bg: string; fg: string; glyph: ReactElement }> = {
       </>
     ),
   },
+  artifacts: {
+    bg: 'linear-gradient(160deg,#9ece6a,#2ac3de)',
+    fg: '#0f1a12',
+    glyph: (
+      <>
+        <rect x="8" y="10" width="32" height="28" rx="3" />
+        <path d="M8 17h32" />
+        <path d="M19 23l-4 4 4 4M29 23l4 4-4 4M26 22l-4 10" />
+      </>
+    ),
+  },
   imagestudio: {
     bg: 'linear-gradient(160deg,#bb9af7,#e0537a 60%,#ff9e64)',
     fg: '#fff',
@@ -430,6 +441,7 @@ const HUES: Record<AppId, string> = {
   contacts: 'var(--orange)',
   tasks: 'var(--orange)',
   agents: 'var(--magenta)',
+  artifacts: 'var(--green)',
   imagestudio: 'var(--magenta)',
   videostudio: 'var(--orange)',
   photos: 'var(--orange)',

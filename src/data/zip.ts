@@ -269,9 +269,10 @@ function dosStamp(ms: number): { date: number; time: number } {
   return { date: ((d.getFullYear() - 1980) << 9) | ((d.getMonth() + 1) << 5) | d.getDate(), time: (d.getHours() << 11) | (d.getMinutes() << 5) | (d.getSeconds() >> 1) }
 }
 
-/** Names made unique within the archive: a second "a.jpg" becomes "a (2).jpg". */
-function uniqueName(name: string, taken: Set<string>): string {
-  const clean = name.replace(/[\\/]+/g, '_').replace(/^\.*$/, '_')
+/** Names made unique within the archive: a second "a.jpg" becomes "a (2).jpg". With `folders`,
+ * '/' stays (a relative path the caller has already checked); otherwise it becomes '_'. */
+function uniqueName(name: string, taken: Set<string>, folders = false): string {
+  const clean = folders ? name.replace(/\\+/g, '_') : name.replace(/[\\/]+/g, '_').replace(/^\.*$/, '_')
   let out = clean
   const dot = clean.lastIndexOf('.')
   const [stem, ext] = dot > 0 ? [clean.slice(0, dot), clean.slice(dot)] : [clean, '']
@@ -285,7 +286,7 @@ function uniqueName(name: string, taken: Set<string>): string {
  * left out and listed in a "Not included.txt" at the end. A file whose size was not known up
  * front and turns out to be over 4 GB throws, as the archive would be wrong.
  */
-export async function* writeZip(files: Iterable<ZipInput> | AsyncIterable<ZipInput>, opts: { crc?: (data: Uint8Array, crc: number) => number } = {}): AsyncGenerator<Uint8Array> {
+export async function* writeZip(files: Iterable<ZipInput> | AsyncIterable<ZipInput>, opts: { crc?: (data: Uint8Array, crc: number) => number; /** Keep '/' in names: entries in folders */ folders?: boolean } = {}): AsyncGenerator<Uint8Array> {
   const crcOf = opts.crc ?? crc32
   const taken = new Set<string>()
   const central: Uint8Array[] = []
@@ -387,7 +388,7 @@ export async function* writeZip(files: Iterable<ZipInput> | AsyncIterable<ZipInp
       skipped.push(`${f.name}: ${why}`)
       continue
     }
-    yield* entry(uniqueName(opened.name ?? f.name, taken), opened.mtime ?? f.mtime, opened.body, opened.size)
+    yield* entry(uniqueName(opened.name ?? f.name, taken, opts.folders), opened.mtime ?? f.mtime, opened.body, opened.size)
   }
   if (skipped.length) {
     const note = encoder.encode(`These were not included:\n\n${skipped.join('\n')}\n`)

@@ -26,6 +26,7 @@ import { handleTranscribeApi } from './agentTranscribe.ts'
 import { handleDictationTermsApi } from './dictationTerms.ts'
 import { setSttAdmin, sttAdminView, testStt } from './stt.ts'
 import { handleAgentTasksApi } from './agentTasks.ts'
+import { handleArtifactsApi } from './artifactApi.ts'
 import { chatProviderReady } from './agentChatGPT.ts'
 import { addMemory, allowSite, listSites, removeSite, agentsPrompt, messagePicture, messagePictureSource, gptPreview, answer, approve, retryTurn, rewind, branchThread, generateAnother, upscaleImage, inpaintImage, enqueue, override, editQueued, removeQueued, moveQueued, sendQueued, automaticModels, clientResult, claimClientCall, mentionTools, skillInfo, skillsInstall, skillsList, skillsRemove, createProject, deleteProject, followThread, listProjects, orderProjects, renameProject, updateMemory, contextOf, threadStats, createThread, listQuick, clearQuick, suggestTitle, regenerateTitle, deleteMemory, deleteThread, getThread, getMailReads, revokeMailReads, setMailReads, listMemories, listThreads, allModels, ollamaSource, removeOllamaKey, runTurn, setOllamaKey, testOllamaKey, stopThread, updateThread, listSubagents, messageSubagentAsUser, stopSubagentAsUser, watchSubagents } from './agents.ts'
 import { adminStats, adminUser, banUser, listUsers, removeUser, signOutUser, unbanUser, updateSettings } from './admin.ts'
@@ -310,6 +311,7 @@ export async function handleApi(req: IncomingMessage, res: ServerResponse): Prom
     }
     // The Tasks app (server/tasks.ts): CalDAV task lists and the ones on this site.
     if ((path === '/api/tasks' || path.startsWith('/api/tasks/')) && (await handleTasksApi(req, res, url, method, requireUser(req)))) return true
+    if ((path === '/api/artifacts' || path.startsWith('/api/artifacts/')) && (await handleArtifactsApi(req, res, url, method, requireUser(req)))) return true
     if (path === '/api/integrations/updown' && method === 'PUT') return await setUpdownKey(requireUser(req), await readJson(req, 4096)), json(res, 200, { ok: true }), true
     if (path === '/api/integrations/updown' && method === 'DELETE') return removeUpdownKey(requireUser(req)), json(res, 200, { ok: true }), true
     // Seafile, for the Files app (server/seafile.ts): link with { url, username, password, otp? }.

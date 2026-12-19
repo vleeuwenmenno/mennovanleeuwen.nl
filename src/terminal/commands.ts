@@ -140,6 +140,7 @@ const APPS: Record<string, AppId> = {
   notebook: 'notebook',
   agents: 'agents',
   imagestudio: 'imagestudio',
+  artifacts: 'artifacts',
   'image-studio': 'imagestudio',
   videostudio: 'videostudio',
   'video-studio': 'videostudio',
@@ -189,6 +190,7 @@ const APP_NAMES: Record<AppId, string> = {
   git: 'git',
   about: 'about',
   imagestudio: 'image-studio',
+  artifacts: 'artifacts',
   videostudio: 'video-studio',
 }
 

@@ -72,6 +72,11 @@ export function stepLabel(name: string, args: Record<string, unknown>): string {
     case 'stop_thread':
     case 'delete_thread':
       return 'Managed threads'
+    case 'artifact_list':
+    case 'artifact_read':
+    case 'artifact_create':
+    case 'artifact_update':
+      return 'Worked on an artifact'
     case 'web_search':
       return s('query') ? `Searched the web for “${clipped(s('query'), 120)}”` : 'Searched the web'
     case 'web_fetch': {
