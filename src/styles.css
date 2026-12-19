@@ -7011,6 +7011,8 @@ button.fm-dd-row:hover {
 }
 .dlg-actions {
   display: flex;
+  /* Many choices (a menu of actions) wrap inside the box instead of running past it. */
+  flex-wrap: wrap;
   justify-content: flex-end;
   gap: 6px;
   margin-top: 4px;
