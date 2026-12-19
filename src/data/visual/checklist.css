@@ -1,0 +1,99 @@
+/* Checklists (checklist.tsx): the done header and progress bar, group headings and their
+   counts, and done rows. Colours only from the theme's variables, so light/dark and accents follow. */
+.vis .vis-list-progress {
+  margin: 0 0 8px;
+}
+.vis .vis-list-progress-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 10px;
+  margin-bottom: 4px;
+}
+.vis .vis-list-progress-label {
+  color: var(--fg-bright);
+  font-size: 12px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+.vis .vis-list-toggle {
+  padding: 2px 8px;
+  border: 1px solid var(--line-strong);
+  border-radius: 6px;
+  background: var(--panel-solid);
+  color: var(--muted);
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+.vis .vis-list-toggle:hover,
+.vis .vis-list-toggle:focus-visible {
+  color: var(--fg-bright);
+  border-color: var(--accent);
+}
+.vis .vis-list-progress-bar {
+  height: 4px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--line);
+}
+.vis .vis-list-progress-bar > span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--accent);
+  transition: width 0.18s ease;
+}
+.vis .vis-list-group + .vis-list-group {
+  margin-top: 6px;
+}
+.vis .vis-list-group-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 10px 0 0;
+  padding: 0 0 4px;
+  border-bottom: 1px solid var(--line);
+  color: var(--fg-bright);
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+}
+.vis .vis-list-group.is-first > .vis-list-group-head {
+  margin-top: 0;
+}
+.vis .vis-list-group-count {
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0;
+  text-transform: none;
+}
+.vis .vis-checklist .vis-list > li.is-done .vis-list-body,
+.vis .vis-checklist .vis-list > li.is-done .vis-list-text,
+.vis .vis-checklist .vis-list > li.is-done .vis-list-fields,
+.vis .vis-checklist .vis-list > li.is-done .vis-list-fields dd,
+.vis .vis-checklist .vis-list > li.is-done .vis-list-note {
+  color: var(--muted);
+}
+.vis .vis-checklist .vis-list > li.is-done .vis-list-title,
+.vis .vis-checklist .vis-list > li.is-done .vis-list-text {
+  text-decoration: line-through;
+}
+.vis .vis-checklist .vis-list > li.is-done .vis-list-fields dd {
+  text-decoration: line-through;
+}
+.vis .vis-checklist .vis-list > li.is-done .vis-list-pic {
+  opacity: 0.55;
+}
+@media (pointer: coarse) {
+  .vis .vis-list-toggle {
+    min-height: 32px;
+    padding: 4px 12px;
+    font-size: 12px;
+  }
+}

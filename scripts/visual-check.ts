@@ -179,7 +179,7 @@ const bad = (name: string, src: string, path: string | RegExp, message?: RegExp)
     check('list: a string item', l.items[3].title === 'Stick' && l.items[3].picture?.icon === 'stick', l.items[3])
   }
   const lt = visualBlockText(JSON.stringify({ type: 'list', items: [{ image: `image:${ID}`, title: 'Jagabee', text: 'Sticks', fields: { Quantity: 'Lots!' }, note: 'Big', checked: false }] }))
-  check('list: text version', lt?.join('\n') === '1. [ ] Jagabee\n   Sticks\n   Quantity: Lots!\n   Note: Big', lt)
+  check('list: text version', lt?.join('\n') === '0 of 1 done\n1. [ ] Jagabee\n   Sticks\n   Quantity: Lots!\n   Note: Big', lt)
   check('list: "numbered": false', good('unnumbered', '{"type":"list","numbered":false,"items":["a"]}')[0]?.type === 'list' && visualBlockText('{"type":"list","numbered":false,"items":["a"]}')?.[0] === '• a')
   check('list: guessed from items, and "shopping_list" is a list', good('list guessed', '{"items":[{"title":"a"}]}')[0]?.type === 'list' && good('list alias', '{"type":"shopping_list","items":["a"]}')[0]?.type === 'list')
   check('list: the old "list" written with cards still reads', (() => {
@@ -188,6 +188,33 @@ const bad = (name: string, src: string, path: string | RegExp, message?: RegExp)
   })())
   bad('list without items', '{"type":"list","title":"x"}', 'items')
   bad('list of empty items', '{"type":"list","items":[{}]}', 'items', /no items/)
+
+  // Checklists: aliases force checkboxes, groups, hidden done, and the text version's count line.
+  for (const alias of ['checklist', 'todo', 'todos', 'packing', 'tasks']) {
+    const [x] = good(`list alias ${alias}`, JSON.stringify({ type: alias, items: ['Milk', { title: 'Eggs', checked: true }] }))
+    check(`list alias ${alias}: every item has a checkbox`, x?.type === 'list' && x.items[0].checked === false && x.items[1].checked === true, x)
+  }
+  const [plainList] = good('plain list keeps no checkboxes', '{"type":"list","items":["a",{"title":"b"}]}')
+  check('list: plain list items have no checkbox', plainList?.type === 'list' && plainList.items.every((it) => it.checked === undefined), plainList)
+  const [grouped] = good('checklist item groups', JSON.stringify({ type: 'checklist', items: [{ title: 'Socks', group: 'Clothes', checked: true }, { title: 'Passport' }, { title: 'Shirt', group: 'Clothes' }, { title: 'Charger', group: 'Tech', checked: false }] }))
+  if (grouped?.type === 'list') {
+    check('checklist: items with a group stay together in first-seen order', grouped.items.map((it) => it.title).join() === 'Socks,Shirt,Passport,Charger', grouped.items)
+    check('checklist: group kept on the row', grouped.items[0].group === 'Clothes' && grouped.items[2].group === undefined, grouped.items)
+    check('checklist: items without checked become unchecked', grouped.items[2].checked === false && grouped.items[0].checked === true)
+  }
+  const [groupSpec] = good('checklist groups shape', JSON.stringify({ type: 'packing', title: 'Trip', hideDone: true, groups: [{ title: 'Clothes', items: ['Socks', { title: 'Shirt', checked: true }] }, { title: 'Tech', items: [{ title: 'Charger', done: 'no' }] }] }))
+  if (groupSpec?.type === 'list') {
+    check('checklist: groups:[{title, items}] flattens with group headings', groupSpec.items.map((it) => `${it.group}:${it.title}:${it.checked}`).join('|') === 'Clothes:Socks:false|Clothes:Shirt:true|Tech:Charger:false', groupSpec.items)
+    check('checklist: hideDone is read', groupSpec.hideDone === true)
+  }
+  const guessed = good('list guessed from groups', '{"groups":[{"title":"A","items":["x"]}]}')
+  check('list: type guessed from groups, rows grouped', guessed[0]?.type === 'list' && guessed[0].items[0].title === 'x', guessed)
+  const [near] = good('checklist near-miss shapes', '{"type":"list","checkboxes":true,"items":[{"title":"a","done":"yes"},{"title":"b","bought":"no"}]}')
+  check('checklist: loose yes/no and checkboxes:true are accepted', near?.type === 'list' && near.items[0].checked === true && near.items[1].checked === false, near)
+  const warnNear = parseVisual('{"type":"list","items":[{"title":"a","checked":"maybe"}]}')
+  check('checklist: an unreadable checked value warns and is not done', warnNear.ok && warnNear.warnings.some((w) => w.path === 'items[0].checked') && warnNear.visuals[0].type === 'list' && warnNear.visuals[0].items[0].checked === false, warnNear)
+  const checklistText = visualBlockText(JSON.stringify({ type: 'checklist', groups: [{ title: 'Clothes', items: [{ title: 'Socks', checked: true }, { title: 'Shirt' }] }, { title: 'Tech', items: [{ title: 'Charger', checked: false }] }] }))
+  check('checklist: text version has the count line, group counts, [x] and [ ]', checklistText?.join('\n') === '1 of 3 done\nClothes (1/2)\n1. [x] Socks\n2. [ ] Shirt\nTech (0/1)\n3. [ ] Charger', checklistText)
   // image:<id> wherever icon:<slug> goes.
   const [cards] = good('cards with a found picture', `{"type":"cards","cards":[{"label":"Jagabee","image":"image:${ID}","icon":"chips"}]}`)
   check('cards: image:<id> beside an icon keeps both (the icon is the fallback)', cards?.type === 'cards' && cards.cards[0].image === ID && cards.cards[0].icon === 'chips', cards)
