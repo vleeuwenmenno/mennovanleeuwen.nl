@@ -57,6 +57,8 @@ COPY src/data/agentTaskPolicy.ts src/data/agentTaskSchedule.ts src/data/agentTas
 COPY src/data/videoModels.ts src/data/videoPlan.ts ./src/data/
 # Dictation: the vocabulary's matching and prompt, and the everyday words it never changes.
 COPY src/data/vocabulary.ts src/data/commonWords.ts ./src/data/
+# Artifacts (server/artifact*.ts): the shared contract and path rules
+COPY src/data/artifacts.ts src/data/artifactPaths.ts ./src/data/
 # Sign-in sessions, linked instances and synced notes live here (a volume in compose.yml).
 RUN mkdir -p /app/data && chown node:node /app/data
 ENV DATA_DIR=/app/data

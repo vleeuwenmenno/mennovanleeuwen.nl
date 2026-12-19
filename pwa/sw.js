@@ -8,7 +8,7 @@
 // - Hashed /assets/: cache first (they never change under the same name). A release reuses the
 //   ones already cached and downloads only those that changed.
 // - Data snapshots (*.json) and Google Fonts: network first / stale-while-revalidate.
-// - /api/*, Agents shared links (/s/*) and other sites: always the network, never cached (a link
+// - /api/*, Agents shared links (/s/*), artifacts (/a/*) and other sites: always the network, never cached (a link
 //   that was revoked must stop showing, offline too).
 // - A share to the installed Agents app (POST /agents/share, the share_target in
 //   public/agents.webmanifest) is kept here for the page, which opens a new chat with it.
@@ -200,7 +200,7 @@ self.addEventListener('fetch', (event) => {
   if (request.method !== 'GET') return
 
   if (url.origin === self.location.origin) {
-    if (url.pathname.startsWith('/api/') || url.pathname.startsWith('/s/') || url.pathname === '/healthz') return
+    if (url.pathname.startsWith('/api/') || url.pathname.startsWith('/s/') || url.pathname.startsWith('/a/') || url.pathname === '/healthz') return
     // The Agents page offline (and the installed Agents app's start) falls back to its own page, which
     // links its own manifest; everything else to the desktop.
     if (request.mode === 'navigate') return event.respondWith(networkFirst(request, SHELL, /^\/agents(\/|$)/.test(url.pathname) ? '/agents' : '/'))

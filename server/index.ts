@@ -13,6 +13,8 @@ import { startMinecraftWatch } from './minecraft.ts'
 import { startNotifications } from './watchers.ts'
 import { SECURITY, cachePurge, documentCsp } from './http.ts'
 import { GAME_CATALOG } from '../src/apps/games/catalog.ts'
+import { handleArtifactRender } from './artifactRender.ts'
+import { handleArtifactShare } from './artifactShares.ts'
 
 // Serves the built site and the /api routes in server/api.ts: live status, GitHub sign-in,
 // synced desktop state and code search, plus the Empires At War multiplayer WebSocket
@@ -182,6 +184,9 @@ async function serve(req: IncomingMessage, res: ServerResponse) {
   }
 
   if (await handleApi(req, res)) return
+
+  // Artifacts: their files, sandboxed by header (/a/r/<token>/…), and public share pages (/a/s/<token>).
+  if (path.startsWith('/a/') && ((await handleArtifactRender(req, res, path)) || (await handleArtifactShare(req, res, path)))) return
 
   // A share from the phone's share sheet to the installed Agents app (the share_target in
   // public/agents.webmanifest). The service worker takes it (pwa/sw.js) and keeps it for the page,
