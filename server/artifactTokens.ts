@@ -1,3 +1,4 @@
+import { randomBytes, timingSafeEqual } from 'node:crypto'
 import { privateDigest } from './db.ts'
 
 // Render tokens for /a/r/<token>/…: `<id>.<version>.<mac>`, where mac is the first 32 hex
@@ -7,11 +8,15 @@ import { privateDigest } from './db.ts'
 
 export type RenderTarget = { id: string; version: number }
 
+const TOKEN_RE = /^([0-9a-f]{16})\.([1-9][0-9]{0,8})\.([0-9a-f]{32})$/
+
+function macFor(id: string, version: number | string, epoch: number): string {
+  return privateDigest(`artifact-render:${id}:${version}:${epoch}`).slice(0, 32)
+}
+
 /** The token for a version of an artifact at its current epoch. */
 export function renderToken(id: string, version: number, epoch: number): string {
-  void privateDigest
-  void id, version, epoch
-  throw new Error('not implemented')
+  return `${id}.${version}.${macFor(id, version, epoch)}`
 }
 
 /**
@@ -21,11 +26,18 @@ export function renderToken(id: string, version: number, epoch: number): string 
  * gone, or the mac does not match (compared in constant time).
  */
 export function verifyRenderToken(token: string, epochOf: (id: string) => number | null): RenderTarget | null {
-  void token, epochOf
-  throw new Error('not implemented')
+  const match = TOKEN_RE.exec(token)
+  if (!match) return null
+  const [, id, versionText, mac] = match
+  const epoch = epochOf(id)
+  if (epoch === null) return null
+  const expected = Buffer.from(macFor(id, versionText, epoch))
+  const given = Buffer.from(mac)
+  if (!timingSafeEqual(expected, given)) return null
+  return { id, version: Number(versionText) }
 }
 
 /** A new random share token: 32 base64url characters (24 random bytes). */
 export function newShareToken(): string {
-  throw new Error('not implemented')
+  return randomBytes(24).toString('base64url')
 }
