@@ -730,6 +730,257 @@
   font-weight: 700;
 }
 
+/* Progress: values measured against a limit or goal (progress.tsx). */
+.vis-progress {
+  position: relative;
+}
+.vis .vis-prog-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.vis-prog-row {
+  min-width: 0;
+}
+.vis-prog-row.is-total {
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+}
+.vis-prog-row.is-total .vis-prog-name {
+  font-weight: 700;
+}
+.vis-prog-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 10px;
+  margin-bottom: 4px;
+}
+.vis-prog-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  color: var(--fg-bright);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.vis-prog-text {
+  margin-left: auto;
+  color: var(--fg);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.vis-prog-track {
+  position: relative;
+  height: 9px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: var(--bg-dark);
+  overflow: hidden;
+}
+.vis-prog-fill {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  border-radius: 4px;
+  background: var(--green);
+}
+.vis-prog-fill.is-near {
+  background: var(--yellow);
+}
+.vis-prog-fill.is-over {
+  background: var(--red);
+}
+/* When the value is past the max (the bar is scaled to the value): the line where the max sits. */
+.vis-prog-goal {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  margin-left: -1px;
+  background: var(--bg);
+}
+@media (max-width: 719px) {
+  .vis-prog-text {
+    flex-basis: 100%;
+    margin-left: 0;
+    white-space: normal;
+  }
+}
+
+/* Horizontal bars: a bar chart whose labels would not fit under vertical bars. */
+.vis-hbars {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.vis-hbar-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.vis-hbar-label {
+  flex: none;
+  width: 30%;
+  max-width: 180px;
+  min-width: 0;
+  color: var(--fg);
+  font-size: 12px;
+  text-align: right;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.vis-hbar-tracks {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.vis-hbar-line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.vis-hbar-track {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  height: 10px;
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--fg) 7%, transparent);
+  overflow: hidden;
+}
+.vis-hbar-fill {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  border-radius: 2px;
+}
+.vis-hbar-val {
+  flex: none;
+  min-width: 3em;
+  color: var(--muted);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.vis-hbars .vis-legend {
+  margin-top: 4px;
+}
+@media (max-width: 719px) {
+  .vis-hbar-label {
+    width: 36%;
+    max-width: 130px;
+    font-size: 11px;
+  }
+}
+/* Compare: this vs last per category, two thin bars on a shared scale, the change written out. */
+.vis .vis-cmp {
+  container-type: inline-size;
+}
+.vis .vis-cmp-legend {
+  margin: 0 0 8px;
+}
+.vis .vis-cmp-legend .vis-swatch.is-a {
+  background: var(--muted);
+}
+.vis .vis-cmp-legend .vis-swatch.is-b {
+  background: var(--accent);
+}
+.vis .vis-cmp-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.vis .vis-cmp-row {
+  display: grid;
+  grid-template-columns: 140px minmax(60px, 1fr) 184px;
+  align-items: center;
+  gap: 4px 10px;
+  padding: 7px 0;
+  border-top: 1px solid var(--line);
+}
+.vis .vis-cmp-row:first-child {
+  border-top: 0;
+  padding-top: 2px;
+}
+.vis .vis-cmp-label {
+  color: var(--fg-bright);
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+.vis .vis-cmp-bars {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+.vis .vis-cmp-track {
+  display: block;
+  width: 100%;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--bg-dark);
+  overflow: hidden;
+}
+.vis .vis-cmp-fill {
+  display: block;
+  height: 100%;
+  min-width: 2px;
+  border-radius: 999px;
+}
+.vis .vis-cmp-fill.is-a {
+  background: var(--muted);
+}
+.vis .vis-cmp-fill.is-b {
+  background: var(--accent);
+}
+.vis .vis-cmp-fill.is-empty {
+  min-width: 0;
+}
+.vis .vis-cmp-change {
+  color: var(--fg);
+  font-size: 12px;
+  text-align: right;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+.vis .vis-cmp-change.is-good {
+  color: var(--green);
+}
+.vis .vis-cmp-change.is-bad {
+  color: var(--red);
+}
+@container (max-width: 460px) {
+  .vis .vis-cmp-row {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 5px;
+  }
+  .vis .vis-cmp-change {
+    text-align: left;
+  }
+}
+@media (max-width: 480px) {
+  .vis .vis-cmp-row {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 5px;
+  }
+  .vis .vis-cmp-change {
+    text-align: left;
+  }
+}
+
 /* Touch: the buttons always show and are easier to hit. */
 @media (pointer: coarse) {
   .vis .vis-tools,
@@ -782,4 +1033,107 @@
 .vis .vis-zoom button:disabled {
   opacity: 0.5;
   cursor: default;
+}
+
+/* Stats: a row of KPI tiles (big number, change arrow, sparkline, note); up to 4 across, 2 on a
+   phone. Colours follow the theme: green when the change goes the good way, red when it does not. */
+.vis .vis-stats {
+  display: grid;
+  grid-template-columns: repeat(var(--stat-cols, 4), minmax(0, 1fr));
+  gap: 8px;
+}
+.vis .vis-stat {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  padding: 9px 10px;
+  border: 1px solid var(--line);
+  background: var(--bg-light);
+}
+.vis-stat-label {
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.25;
+  overflow-wrap: break-word;
+}
+.vis-stat-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 7px;
+  min-width: 0;
+}
+.vis-stat-value {
+  color: var(--fg-bright);
+  font-size: 22px;
+  font-weight: 700;
+  line-height: 1.15;
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: 'tnum';
+  overflow-wrap: anywhere;
+}
+.vis-stat-change {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+  font-size: 12px;
+  line-height: 1.2;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.vis-stat-change.is-good {
+  color: var(--green);
+}
+.vis-stat-change.is-bad {
+  color: var(--red);
+}
+.vis-stat-change.is-neutral {
+  color: var(--muted);
+}
+.vis-stat-note {
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
+}
+.vis-stat-spark {
+  display: block;
+  width: 100%;
+  height: 16px;
+  margin: 1px 0;
+  overflow: visible;
+}
+.vis-stat-spark .vis-stat-line {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 1.5;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+  vector-effect: non-scaling-stroke;
+}
+.vis-stat-spark .vis-stat-area {
+  fill: color-mix(in srgb, var(--accent) 12%, transparent);
+  stroke: none;
+}
+@media (max-width: 719px) {
+  .vis .vis-stats {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .vis-stat-value {
+    font-size: 19px;
+  }
+}
+
+/* Text for screen readers only (a state or direction that is otherwise a symbol or colour). */
+.vis .vis-sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
 }

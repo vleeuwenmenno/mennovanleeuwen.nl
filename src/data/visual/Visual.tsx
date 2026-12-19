@@ -1,6 +1,15 @@
 import { Fragment, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type PointerEvent, type ReactNode } from 'react'
-import { parseVisual, type Card, type Direction, type FlowEdge, type FlowNode, type Grid, type ListRow, type Series, type TimelineEvent, type TreeNode, type VItem, type Visual } from './spec.ts'
+import { parseVisual, type Card, type Direction, type FlowEdge, type FlowNode, type Grid, type Series, type TimelineEvent, type TreeNode, type VItem, type Visual } from './spec.ts'
+import { ChecklistView, ListRowItem } from './checklist.tsx'
 import { edgeMid, edgePath, layered } from './layout.ts'
+import { StatsView } from './stats.tsx'
+import { StatusView } from './status.tsx'
+import { ProgressView } from './progress.tsx'
+import { CompareView } from './compare.tsx'
+import HeatmapView from './heatmap.tsx'
+import { CalendarView } from './calendar.tsx'
+import MatrixView from './matrix.tsx'
+import { useWidth } from './useWidth.ts'
 import { AppIcon, hasAppIcon } from '../../os/icons'
 import { useIsMobile } from '../../os/useIsMobile'
 import { useTheme } from '../../os/theme'
@@ -502,57 +511,26 @@ function CardsView({ v }: { v: Extract<Visual, { type: 'cards' }> }) {
   )
 }
 
+function ListView({ v }: { v: Extract<Visual, { type: 'list' }> }) {
+  if (v.items.some((it) => it.checked !== undefined || it.group) || v.hideDone) return <ChecklistView v={v} Picture={VIcon} />
+  return <PlainList v={v} />
+}
+
 /**
  * A list: a picture on the left (a found photo, an icon or an emoji), a bold numbered title, a line
  * of text, bold label rows and a note, with thin lines between the rows. A checkbox, when the spec
  * gives `checked`, only changes what is shown here (the answer itself stays as written).
  */
-function ListView({ v }: { v: Extract<Visual, { type: 'list' }> }) {
+function PlainList({ v }: { v: Extract<Visual, { type: 'list' }> }) {
   const mobile = useIsMobile()
   const size = mobile ? 72 : 104
   const [ticked, setTicked] = useState<Record<number, boolean>>({})
   const anyPicture = v.items.some((it) => it.picture)
   return (
     <ol className={`vis-list ${anyPicture ? '' : 'no-pictures'}`}>
-      {v.items.map((it: ListRow, i) => {
-        const done = ticked[i] ?? it.checked
-        return (
-          <li key={i} className={done ? 'is-done' : ''}>
-            {anyPicture && <span className="vis-list-pic" style={{ width: size, height: size }}>{it.picture ? <VIcon it={it.picture} size={size} photo always /> : null}</span>}
-            <div className="vis-list-body">
-              <div className="vis-list-head">
-                {done !== undefined && (
-                  <input type="checkbox" className="vis-list-check" checked={done} onChange={(e) => setTicked({ ...ticked, [i]: e.currentTarget.checked })} aria-label={`${it.title || `Item ${i + 1}`} done`} />
-                )}
-                <strong className="vis-list-title">
-                  {v.numbered ? `${i + 1}. ` : ''}
-                  {it.title}
-                </strong>
-                {it.value && <span className="vis-badge">{it.value}</span>}
-              </div>
-              {it.text && <p className="vis-list-text">{it.text}</p>}
-              {it.fields.length > 0 && (
-                <dl className="vis-list-fields">
-                  {it.fields.map(([l, val], j) => (
-                    <div key={j}>
-                      <dt>{l}:</dt>
-                      <dd>{val}</dd>
-                    </div>
-                  ))}
-                </dl>
-              )}
-              {it.note && <p className="vis-list-note">{it.note}</p>}
-              {it.tags.length > 0 && (
-                <div className="vis-tags">
-                  {it.tags.map((t) => (
-                    <span key={t}>{t}</span>
-                  ))}
-                </div>
-              )}
-            </div>
-          </li>
-        )
-      })}
+      {v.items.map((it, i) => (
+        <ListRowItem key={i} it={it} i={i} numbered={v.numbered} done={ticked[i] ?? it.checked} onTick={(on) => setTicked({ ...ticked, [i]: on })} picture={anyPicture ? size : 0} Picture={VIcon} />
+      ))}
     </ol>
   )
 }
@@ -630,21 +608,6 @@ function barPath(x: number, w: number, y0: number, y1: number) {
   if (h < 0.5) return ''
   if (y1 <= y0) return `M${x},${y0} V${top + r} Q${x},${top} ${x + r},${top} H${x + w - r} Q${x + w},${top} ${x + w},${top + r} V${y0} Z`
   return `M${x},${y0} V${y1 - r} Q${x},${y1} ${x + r},${y1} H${x + w - r} Q${x + w},${y1} ${x + w},${y1 - r} V${y0} Z`
-}
-
-function useWidth<T extends HTMLElement>() {
-  const ref = useRef<T>(null)
-  const [w, setW] = useState(0)
-  useLayoutEffect(() => {
-    const el = ref.current
-    if (!el) return
-    setW(el.clientWidth)
-    if (typeof ResizeObserver === 'undefined') return
-    const ro = new ResizeObserver(() => setW(el.clientWidth))
-    ro.observe(el)
-    return () => ro.disconnect()
-  }, [])
-  return [ref, w] as const
 }
 
 function Legend({ items }: { items: { name: string; color: string; extra?: string }[] }) {
@@ -728,6 +691,8 @@ function XYChart({ v }: { v: Extract<Visual, { type: 'chart' }> }) {
   // Every k-th x label, so they never collide.
   const longest = Math.max(...v.labels.map((l) => textW(l, 11)))
   const every = Math.max(1, Math.ceil((longest + 10) / band))
+  // Bar labels that would be skipped every k-th get horizontal bars instead, with every label shown.
+  if (v.chart === 'bar' && width > 0 && every > 1) return <div className="vis-xy" ref={box}><HBarChart v={v} /></div>
   const k = v.series.length
   const barW = Math.max(2, Math.min(36, (band * 0.72 - (k - 1) * 2) / k))
   const groupW = barW * k + (k - 1) * 2
@@ -806,6 +771,42 @@ function XYChart({ v }: { v: Extract<Visual, { type: 'chart' }> }) {
           ))}
         </div>
       )}
+      {k > 1 && <Legend items={v.series.map((s: Series, i) => ({ name: s.name, color: HUES[i] }))} />}
+    </div>
+  )
+}
+
+function HBarChart({ v }: { v: Extract<Visual, { type: 'chart' }> }) {
+  const values = v.series.flatMap((s) => s.values.filter((x): x is number => x !== null))
+  const lo = Math.min(0, ...values)
+  const hi = Math.max(0, ...values)
+  const span = hi - lo || 1
+  const k = v.series.length
+  return (
+    <div className="vis-hbars" role="img" aria-label={v.title ?? 'Bar chart'}>
+      {v.labels.map((l, i) => (
+        <div key={i} className="vis-hbar-row">
+          <div className="vis-hbar-label" title={l}>
+            {l}
+          </div>
+          <div className="vis-hbar-tracks">
+            {v.series.map((s, si) => {
+              const val = s.values[i]
+              const start = val === null ? 0 : (Math.min(0, val) - lo) / span
+              const len = val === null ? 0 : Math.abs(val) / span
+              const txt = val === null ? '–' : full(val, v.unit)
+              return (
+                <div key={si} className="vis-hbar-line" title={`${k > 1 ? `${s.name}: ` : ''}${l}: ${txt}`}>
+                  <div className="vis-hbar-track">
+                    {val !== null && <span className="vis-hbar-fill" style={{ left: `${start * 100}%`, width: `${len * 100}%`, background: HUES[si] }} />}
+                  </div>
+                  <span className="vis-hbar-val">{txt}</span>
+                </div>
+              )
+            })}
+          </div>
+        </div>
+      ))}
       {k > 1 && <Legend items={v.series.map((s: Series, i) => ({ name: s.name, color: HUES[i] }))} />}
     </div>
   )
@@ -1022,6 +1023,12 @@ function One({ v }: { v: Visual }) {
     case 'chart':
       body = <ChartView v={v} />
       break
+    case 'progress':
+      body = <ProgressView v={v} Picture={VIcon} />
+      break
+    case 'heatmap':
+      body = <HeatmapView v={v} />
+      break
     case 'cards':
       body = <CardsView v={v} />
       break
@@ -1031,8 +1038,23 @@ function One({ v }: { v: Visual }) {
     case 'list':
       body = <ListView v={v} />
       break
+    case 'compare':
+      body = <CompareView v={v} />
+      break
+    case 'matrix':
+      body = <MatrixView v={v} />
+      break
     case 'scene':
       body = <SceneView v={v} />
+      break
+    case 'stats':
+      body = <StatsView v={v} />
+      break
+    case 'status':
+      body = <StatusView v={v} Icon={VIcon} />
+      break
+    case 'calendar':
+      body = <CalendarView v={v} />
       break
   }
   return (

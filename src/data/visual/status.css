@@ -1,0 +1,154 @@
+/* Status boards (status.tsx): a coloured summary, optional group headings, rows with a state dot,
+   a visible state word (never colour alone), optional picture, label and a note that wraps. Colours
+   come from the theme's variables. */
+.vis-status-row.is-ok,
+.vis-status-count.is-ok {
+  --status: var(--green);
+}
+.vis-status-row.is-warn,
+.vis-status-count.is-warn {
+  --status: var(--yellow);
+}
+.vis-status-row.is-down,
+.vis-status-count.is-down {
+  --status: var(--red);
+}
+.vis-status-row.is-info,
+.vis-status-count.is-info {
+  --status: var(--blue);
+}
+.vis-status-row.is-off,
+.vis-status-count.is-off {
+  --status: var(--muted);
+}
+.vis-status-row.is-pending,
+.vis-status-count.is-pending {
+  --status: var(--accent);
+}
+
+.vis .vis-status-summary {
+  margin: 0 0 8px;
+  color: var(--muted);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.vis-status-count {
+  color: var(--status, var(--muted));
+  font-weight: 600;
+}
+.vis-status-sep {
+  color: var(--muted);
+}
+
+.vis .vis-status-section + .vis-status-section {
+  margin-top: 10px;
+}
+.vis .vis-status-group {
+  margin: 0 0 2px;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  overflow-wrap: anywhere;
+}
+.vis .vis-status-rows {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.vis .vis-status-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  min-width: 0;
+  margin: 0;
+  padding: 6px 0;
+  border-top: 1px solid var(--line);
+}
+.vis .vis-status-row:first-child {
+  border-top: 0;
+}
+.vis-status-dot {
+  flex: none;
+  width: 9px;
+  height: 9px;
+  margin-top: 4px;
+  border-radius: 50%;
+  background: var(--status, var(--muted));
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--status, var(--muted)) 22%, transparent);
+}
+.vis-status-row.is-pending .vis-status-dot {
+  animation: vis-status-pulse 1.4s ease-in-out infinite;
+}
+.vis-status-icon {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  margin-top: 1px;
+}
+.vis-status-body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+.vis-status-label {
+  color: var(--fg-bright);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.vis-status-note {
+  color: var(--muted);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.vis-status-state {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 3px;
+  margin-left: auto;
+  padding-top: 1px;
+  color: var(--status, var(--muted));
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+.vis-status-glyph {
+  font-size: 11px;
+}
+
+@keyframes vis-status-pulse {
+  0%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.4;
+    transform: scale(0.8);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .vis-status-row.is-pending .vis-status-dot {
+    animation: none;
+  }
+}
+
+@media (max-width: 719px) {
+  .vis .vis-status-row {
+    gap: 6px;
+  }
+  .vis-status-state {
+    font-size: 10px;
+  }
+}

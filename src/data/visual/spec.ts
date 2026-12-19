@@ -1,5 +1,6 @@
 // Visual blocks: a fenced ```visual block in Markdown holding a small JSON spec that renders as a
-// flow diagram, crafting grids, a tree, a timeline, a chart, cards, a list, a table or a free drawing
+// flow diagram, crafting grids, a tree, a timeline, a chart, cards, a list, a table, a decision
+// matrix or a free drawing
 // (Visual.tsx draws them, the terminal and shared pages show visualText's lines). This file reads
 // and checks the spec and turns it into one normalised shape; it imports only lang.ts and svg.ts
 // (the drawing's sanitizer), so the server (server/shares.ts) and the check script
@@ -78,6 +79,28 @@ export type VisualSpec =
       y?: string
     }
   | {
+      type: 'progress'
+      title?: string
+      /** Shown before ("€") or after ("GB", "%", "h") the numbers */
+      unit?: string
+      /** Each a row: a label/picture, its value and the max (limit or goal) it is measured against */
+      items: (string | (ItemObject & { value?: number | string; max?: number | string; percent?: number | boolean }))[]
+      /** A total row under the list (default when two or more rows share the unit) */
+      total?: boolean
+    }
+  | {
+      type: 'heatmap'
+      title?: string
+      rows: string[]
+      columns: string[]
+      /** One number (or null) per row × column */
+      values: (number | null)[][]
+      unit?: string
+      /** sequential (default) or diverging (centred on 0 or mid) */
+      scale?: string
+      mid?: number | string
+    }
+  | {
       type: 'cards'
       title?: string
       cards: (string | (ItemObject & { text?: string; value?: string | number; tags?: string[] }))[]
@@ -89,6 +112,10 @@ export type VisualSpec =
       numbered?: boolean
       /** Rows with a picture on the left: a shopping list, places to visit, mods to install */
       items: (string | ListItemSpec)[]
+      /** Grouped rows: `{"title": "Clothes", "items": [...]}`; items may carry `group` instead */
+      groups?: { title?: string; items: (string | ListItemSpec)[] }[]
+      /** Start with done items hidden (the header's Hide/Show done button toggles it) */
+      hideDone?: boolean
     }
   | {
       type: 'table'
@@ -116,6 +143,58 @@ export type VisualSpec =
       /** Icon library pictures on top of the drawing */
       icons?: { icon: string; x: number; y: number; size?: number; width?: number; height?: number }[]
     }
+  | {
+      type: 'stats'
+      title?: string
+      /** Big-number tiles: `[{ "label": "Spent", "value": "€192.27", "change": "+12%", "good": "down", "trend": [120,150,192], "note": "vs November" }]`; a map `{ "Spent": "€192" }` works too */
+      stats: (string | StatSpec)[] | Record<string, string | number | StatSpec>
+    }
+  | {
+      type: 'status'
+      title?: string
+      /** Rows: `{ "label": "Backups", "state": "ok", "note": "Last run 03:00", "icon": "💾", "group": "Servers" }`; an object map `{"Backups": "ok"}` works too */
+      items?: (string | (ItemObject & { state?: string; status?: string; health?: string; group?: string; section?: string }))[]
+      /** Sections: `[{ "label": "Servers", "items": [...] }]` or `{"Servers": [...]}`; rows may name one with `group` */
+      groups?: string[] | { label?: string; name?: string; id?: string; items?: unknown }[] | Record<string, unknown>
+    }
+
+  | {
+      type: 'calendar'
+      title?: string
+      /** "2026-12" or "December 2026"; inferred from the dates when left out */
+      month?: string
+      /** "monday" (default) or "sunday" */
+      weekStart?: string
+      /** Shown after numeric values ("€", "h") */
+      unit?: string
+      /**
+       * Marked days: an object keyed by date ("2026-12-03" or "3" for a day of `month`), a list of
+       * {date, value, mark, label, color}, or a plain list of date strings (all marked ✓).
+       */
+      days?: Record<string, unknown> | unknown[]
+      /** Several months, each "2026-12" or {month, days, title}; or an object keyed by month */
+      months?: unknown
+    }
+
+  | {
+      type: 'matrix'
+      title?: string
+      /** Options to compare (the columns) */
+      options?: (string | (ItemObject & { pros?: string[]; cons?: string[] }))[]
+      /** What they are compared on; `weight` defaults to 1 */
+      criteria?: (string | { label?: string; name?: string; title?: string; weight?: number })[]
+      /** [criterion][option] rows, or { "Option": { "Criterion": 4 } }; cells may be numbers, yes/no/✓/✗ or short text */
+      scores?: (number | boolean | string | null)[][] | Record<string, Record<string, number | boolean | string | null> | (number | boolean | string | null)[]>
+      /** Name (or 1-based number) of the pick; otherwise the highest weighted total */
+      best?: string | number
+      notes?: Record<string, string>
+      /** Pros and cons per option, or (with no options) a plain pros/cons card */
+      pros?: Record<string, string[]> | string[][] | string[]
+      cons?: Record<string, string[]> | string[][] | string[]
+    }
+
+/** One tile of a stats row. `value` may be a number (with optional `prefix`/`unit`) or preformatted text. */
+export type StatSpec = { label?: string; name?: string; title?: string; value?: string | number; change?: string | number; delta?: string | number; diff?: string | number; good?: string; trend?: (number | string)[]; note?: string; prefix?: string; unit?: string }
 
 /** One grid: rows × cols of slots, an arrow (with `via` on it) and what comes out. */
 export type GridSpec = {
@@ -144,6 +223,8 @@ export type ListItemSpec = {
   note?: string
   /** Shows a checkbox (ticking it changes only what is shown, not the answer) */
   checked?: boolean
+  /** Section heading this row falls under ("Clothes") */
+  group?: string
   /** A short badge after the title ("¥398") */
   value?: string | number
 }
@@ -175,7 +256,20 @@ export type TreeNode = VItem & { children: TreeNode[] }
 export type Series = { name: string; values: (number | null)[] }
 export type Card = VItem & { text?: string; value?: string; tags: string[] }
 export type TimelineEvent = VItem & { when?: string }
-export type ListRow = { title: string; picture?: VItem; text?: string; fields: [string, string][]; note?: string; checked?: boolean; value?: string; tags: string[] }
+export type ListRow = { title: string; picture?: VItem; text?: string; fields: [string, string][]; note?: string; checked?: boolean; value?: string; tags: string[]; group?: string }
+export type ProgressRow = VItem & { value: number; max: number }
+export type Stat = { label: string; value: string; change?: string; dir?: 'up' | 'down'; good: 'up' | 'down' | 'none'; trend?: number[]; note?: string }
+
+export type StatusState = 'ok' | 'warn' | 'down' | 'info' | 'off' | 'pending'
+export type StatusRow = VItem & { state: StatusState; group?: string }
+export type CalendarHue = 'accent' | 'red' | 'orange' | 'yellow' | 'green' | 'cyan' | 'blue' | 'magenta'
+export type CalendarDay = { date: string; value?: number; label?: string; mark?: string; color?: CalendarHue }
+export type CalendarMonth = { title?: string; year: number; month: number; days: CalendarDay[] }
+export type CompareRow = { label: string; a: number | null; b: number | null }
+export type MatrixCell = { kind: 'num'; value: number } | { kind: 'bool'; value: boolean } | { kind: 'text'; text: string }
+export type MatrixCriterion = { label: string; weight: number }
+export type MatrixOption = VItem & { pros: string[]; cons: string[] }
+export type Heatmap = { type: 'heatmap'; title?: string; rows: string[]; columns: string[]; values: (number | null)[][]; unit?: string; scale: 'sequential' | 'diverging'; mid?: number }
 
 export type Visual =
   | { type: 'flow'; title?: string; direction: Direction; nodes: FlowNode[]; edges: FlowEdge[]; groups: { id: string; label: string }[] }
@@ -183,19 +277,26 @@ export type Visual =
   | { type: 'tree'; title?: string; direction: Direction; roots: TreeNode[] }
   | { type: 'timeline'; title?: string; events: TimelineEvent[] }
   | { type: 'chart'; title?: string; chart: 'bar' | 'line' | 'pie'; labels: string[]; series: Series[]; unit?: string; x?: string; y?: string }
+  | Heatmap
+  | { type: 'progress'; title?: string; unit?: string; items: ProgressRow[]; total: boolean }
   | { type: 'cards'; title?: string; cards: Card[] }
-  | { type: 'list'; title?: string; numbered: boolean; items: ListRow[] }
+  | { type: 'list'; title?: string; numbered: boolean; items: ListRow[]; hideDone?: boolean }
   | { type: 'table'; title?: string; columns: string[]; rows: (VItem | null)[][] }
+  | { type: 'compare'; title?: string; a?: string; b?: string; unit?: string; good?: 'up' | 'down'; items: CompareRow[] }
+  | { type: 'matrix'; title?: string; options: MatrixOption[]; criteria: MatrixCriterion[]; scores: (MatrixCell | null)[][]; best?: number; totals?: number[]; pros?: string[]; cons?: string[]; note?: string }
   | { type: 'scene'; title?: string; caption?: string; scene: SceneSvg }
+  | { type: 'stats'; title?: string; stats: Stat[] }
+  | { type: 'status'; title?: string; items: StatusRow[]; groups: { id: string; label: string }[] }
+  | { type: 'calendar'; title?: string; weekStart: 0 | 1; unit?: string; months: CalendarMonth[] }
 
 export type VisualType = Visual['type']
-export const VISUAL_TYPES: VisualType[] = ['flow', 'grid', 'tree', 'timeline', 'chart', 'cards', 'list', 'table', 'scene']
+export const VISUAL_TYPES: VisualType[] = ['flow', 'grid', 'tree', 'timeline', 'chart', 'cards', 'list', 'table', 'scene', 'stats', 'status', 'progress', 'calendar', 'compare', 'matrix', 'heatmap']
 
 export type VisualProblem = { path: string; message: string }
 export type VisualResult = { ok: true; visuals: Visual[]; warnings: VisualProblem[] } | { ok: false; errors: VisualProblem[]; warnings: VisualProblem[] }
 
 /** Limits that keep a spec cheap to lay out and draw; past them the rest is left out (a warning). */
-export const LIMITS = { visuals: 12, nodes: 150, edges: 300, gridSide: 12, grids: 24, results: 6, series: 8, points: 400, cards: 100, items: 100, fields: 12, events: 200, treeNodes: 300, columns: 20, rows: 300, text: 200 }
+export const LIMITS = { visuals: 12, nodes: 150, edges: 300, gridSide: 12, grids: 24, results: 6, series: 8, points: 400, cards: 100, items: 100, fields: 12, events: 200, treeNodes: 300, columns: 20, rows: 300, text: 200, stats: 12, trend: 24, calendarMonths: 12, calendarDays: 400, heatmapRows: 60, heatmapCols: 24 }
 
 import { sanitizeSvg, type IconPlacement, type SceneSvg } from './svg.ts'
 
@@ -462,20 +563,51 @@ const direction = (v: unknown, fallback: Direction): Direction => (typeof v === 
 const SHAPES: Record<string, Shape> = { box: 'box', rect: 'box', square: 'box', round: 'round', rounded: 'round', pill: 'round', stadium: 'round', diamond: 'diamond', decision: 'diamond', rhombus: 'diamond', circle: 'circle', oval: 'circle', ellipse: 'circle', start: 'round', end: 'round' }
 
 /** What the fields say a spec without a `type` is. */
+/** Status words that mark a row as a status board row (not task words like done, todo or open). */
+const STATUS_GUESS_WORDS = new Set(['ok', 'up', 'down', 'healthy', 'unhealthy', 'degraded', 'warn', 'warning', 'error', 'fail', 'failed', 'failing', 'critical', 'offline', 'online', 'outage', 'operational', 'green', 'yellow', 'amber', 'red'])
+const ISO_DATE = /^\d{4}-\d{2}-\d{2}/
+
+/** True when `days` is keyed by (or lists) dates: ISO dates, or day numbers 1–31 next to a `month`. */
+function looksLikeDays(days: unknown, hasMonth: boolean): boolean {
+  const keyOf = (d: unknown): string | undefined =>
+    typeof d === 'string' || typeof d === 'number' ? String(d).trim() : isObj(d) ? (text(pick(d, 'date', 'day')) ?? '') : undefined
+  const keys = isObj(days) ? Object.keys(days) : Array.isArray(days) ? days.map(keyOf) : []
+  return keys.length > 0 && keys.every((k) => k !== undefined && (ISO_DATE.test(k) || (hasMonth && /^\d{1,2}$/.test(k) && +k >= 1 && +k <= 31)))
+}
+
 function guessType(o: Obj): VisualType | undefined {
   if (o.svg || o.drawing) return 'scene'
   if (o.edges || o.links || o.connections || o.nodes) return 'flow'
   if (o.grids || o.recipes || o.slots || o.pattern || o.ingredients || o.grid) return 'grid'
   if (o.root || o.children || o.tree) return 'tree'
   if (o.events || o.timeline || o.milestones) return 'timeline'
+  // Rows with a number before and after: {"label": "Food", "a": 312, "b": 380}.
+  const rows = pick(o, 'items', 'rows', 'data')
+  if (Array.isArray(rows) && rows.some((r) => isObj(r) && num(pick(r, 'a', 'before', 'from', 'old', 'previous', 'last')) !== null && num(pick(r, 'b', 'after', 'to', 'new', 'current', 'this')) !== null)) return 'compare'
+  if (o.stats || o.kpis || o.metrics || o.tiles) return 'stats'
+  // A grid of numbers (rows of values, or a map of maps) is a heatmap, not a chart.
+  if (!o.series && o.values && ((Array.isArray(o.values) && o.values.some(Array.isArray)) || (isObj(o.values) && Object.values(o.values).some(isObj)))) return 'heatmap'
   if (o.series || o.data || o.values) return 'chart'
+  if (o.months || looksLikeDays(o.days ?? o.dates, o.month !== undefined)) return 'calendar'
   if (o.cards) return 'cards'
-  if (o.items || o.products) return 'list'
+  if (o.health || o.statuses || o.services || o.monitor || o.uptime || o.checks) return 'status'
+  const isStatusRow = (x: unknown) => {
+    if (!isObj(x)) return false
+    if (pick(x, 'state', 'health') !== undefined) return true
+    const st = x.status
+    return typeof st === 'string' && STATUS_GUESS_WORDS.has(st.trim().toLowerCase())
+  }
+  if (Array.isArray(o.items) && o.items.some(isStatusRow)) return 'status'
+  if (Array.isArray(o.items) && o.items.some((x) => isObj(x) && num(pick(x, 'max', 'limit', 'budget', 'goal', 'target')) !== null)) return 'progress'
+  if (o.items || o.products || o.groups || o.sections) return 'list'
+  if (o.scores || o.criteria || o.pros || o.cons) return 'matrix'
   if (o.columns || o.rows || o.headers) return 'table'
   return undefined
 }
 
-const TYPE_ALIASES: Record<string, VisualType> = { flowchart: 'flow', diagram: 'flow', graph: 'flow', process: 'flow', recipe: 'grid', recipes: 'grid', crafting: 'grid', bar: 'chart', line: 'chart', pie: 'chart', card: 'cards', list: 'list', checklist: 'list', shopping: 'list', shopping_list: 'list', shoppinglist: 'list', items: 'list', timeline: 'timeline', events: 'timeline', table: 'table', tree: 'tree', mindmap: 'tree', drawing: 'scene', svg: 'scene', picture: 'scene', illustration: 'scene', sketch: 'scene' }
+const TYPE_ALIASES: Record<string, VisualType> = { status: 'status', statuses: 'status', health: 'status', monitor: 'status', uptime: 'status', services: 'status', checks: 'status', statusboard: 'status', status_board: 'status', flowchart: 'flow', diagram: 'flow', graph: 'flow', process: 'flow', recipe: 'grid', recipes: 'grid', crafting: 'grid', bar: 'chart', line: 'chart', pie: 'chart', card: 'cards', list: 'list', checklist: 'list', todo: 'list', todos: 'list', packing: 'list', tasks: 'list', shopping: 'list', shopping_list: 'list', shoppinglist: 'list', items: 'list', timeline: 'timeline', events: 'timeline', table: 'table', tree: 'tree', mindmap: 'tree', drawing: 'scene', svg: 'scene', picture: 'scene', illustration: 'scene', sketch: 'scene', kpi: 'stats', kpis: 'stats', metrics: 'stats', numbers: 'stats', stat: 'stats', summary: 'stats', tiles: 'stats', progress: 'progress', meter: 'progress', meters: 'progress', budget: 'progress', budgets: 'progress', gauge: 'progress', gauges: 'progress', goal: 'progress', goals: 'progress', quota: 'progress', quotas: 'progress', month: 'calendar', months: 'calendar', habits: 'calendar', habit: 'calendar', streak: 'calendar', streaks: 'calendar', heatcalendar: 'calendar', dates: 'calendar', comparison: 'compare', versus: 'compare', vs: 'compare', delta: 'compare', diff: 'compare', change: 'compare', changes: 'compare', decision: 'matrix', decision_matrix: 'matrix', decisionmatrix: 'matrix', comparison_table: 'matrix', proscons: 'matrix', pros_cons: 'matrix', pros_and_cons: 'matrix', scorecard: 'matrix', score_card: 'matrix', versus_table: 'matrix', heat: 'heatmap', heat_map: 'heatmap', heat_map_chart: 'heatmap', matrixmap: 'heatmap', grid_values: 'heatmap', intensity: 'heatmap' }
+/** Aliases that make every row a checkbox (items without `checked` start unchecked). */
+const CHECKLIST_ALIASES = new Set(['checklist', 'todo', 'todos', 'packing', 'tasks'])
 
 type Ctx = { errors: VisualProblem[]; warnings: VisualProblem[] }
 const warn = (c: Ctx, path: string, message: string) => void c.warnings.push({ path, message })
@@ -673,6 +805,18 @@ function num(v: unknown): number | null {
   return null
 }
 
+/** A loose true/false: booleans, 1/0 and words like yes/no or done/todo. */
+function flagOf(v: unknown): boolean | undefined {
+  if (typeof v === 'boolean') return v
+  if (typeof v === 'number') return v === 1 ? true : v === 0 ? false : undefined
+  if (typeof v === 'string') {
+    const s = v.trim().toLowerCase()
+    if (['true', 'yes', 'y', 'done', 'bought', 'got', 'x', '1'].includes(s)) return true
+    if (['false', 'no', 'n', 'todo', 'open', 'pending', '0'].includes(s)) return false
+  }
+  return undefined
+}
+
 function readChart(o: Obj, c: Ctx, p: string): Visual | null {
   const kind = String(pick(o, 'chart', 'kind', 'style', 'mark') ?? (o.type === 'bar' || o.type === 'line' || o.type === 'pie' ? o.type : 'bar')).toLowerCase()
   const chart = kind.startsWith('line') || kind === 'area' ? 'line' : kind.startsWith('pie') || kind === 'donut' || kind === 'doughnut' ? 'pie' : 'bar'
@@ -736,6 +880,394 @@ function readChart(o: Obj, c: Ctx, p: string): Visual | null {
   return { type: 'chart', title: text(o.title), chart, labels, series, ...(unit ? { unit: clip(unit, 12) } : {}), ...(x ? { x } : {}), ...(y ? { y } : {}) }
 }
 
+const STAT_GOOD: Record<string, Stat['good']> = {
+  up: 'up', higher: 'up', rise: 'up', rising: 'up', increase: 'up', increasing: 'up', more: 'up', positive: 'up', gain: 'up', '↑': 'up', '▲': 'up', '+': 'up',
+  down: 'down', lower: 'down', fall: 'down', falling: 'down', decrease: 'down', decreasing: 'down', less: 'down', drop: 'down', negative: 'down', loss: 'down', inverted: 'down', invert: 'down', reverse: 'down', reversed: 'down', '↓': 'down', '▼': 'down', '-': 'down',
+  none: 'none', neutral: 'none', flat: 'none', unknown: 'none', off: 'none',
+}
+
+/** A tile's number with its optional prefix and unit: 1128, "€", "" -> "€1,128"; 14, "", "days" -> "14 days". */
+function formatStatNumber(n: number, prefix?: string, unit?: string): string {
+  // A currency prefix or unit formats as money everywhere else does (withUnit): "€1,128.50".
+  if (prefix && !unit && /^\p{Sc}+$/u.test(prefix)) return withUnit(n, prefix)
+  if (unit && !prefix && /^\p{Sc}+$/u.test(unit)) return withUnit(n, unit)
+  const s = Math.abs(n) >= 1000 ? n.toLocaleString('en-US', { maximumFractionDigits: 2 }) : String(Math.round(n * 100) / 100)
+  const pre = prefix ? (/^\p{L}+$/u.test(prefix) ? `${prefix} ` : prefix) : ''
+  const u = unit ? (/^[%‰°]/.test(unit) || /^[\p{L}]/u.test(unit) ? `${/^[%‰°]/.test(unit) ? '' : ' '}${unit}` : unit) : ''
+  return `${pre}${s}${u}`
+}
+
+/** A change as text + direction: 12 -> "12%" up, "+12%" -> "12%" up, "down 3%" -> "3%" down. */
+function readChange(v: unknown): { text: string; dir?: 'up' | 'down' } | null {
+  if (v === undefined || v === null) return null
+  if (typeof v === 'number') {
+    if (!Number.isFinite(v)) return null
+    const abs = Math.abs(v).toLocaleString('en-US', { maximumFractionDigits: 2 })
+    return { text: `${abs}%`, ...(v > 0 ? { dir: 'up' as const } : v < 0 ? { dir: 'down' as const } : {}) }
+  }
+  if (typeof v !== 'string') return null
+  let rest = v.trim()
+  if (!rest) return null
+  let dir: 'up' | 'down' | undefined
+  // Leading signs, arrows and words: "+12%", "▲ 12%", "down 3%".
+  for (let k = 0; k < 4; k++) {
+    const m = /^([+▲↑△]|[-−▼↓▽])\s*/.exec(rest)
+    if (!m) break
+    dir ??= /[+▲↑△]/.test(m[1]) ? 'up' : 'down'
+    rest = rest.slice(m[0].length)
+  }
+  for (let k = 0; k < 2; k++) {
+    const m = /^(up|higher|rise|rising|increase|increasing|gain|down|lower|fall|falling|decrease|decreasing|drop|loss)\b[\s:]*/i.exec(rest)
+    if (!m) break
+    dir ??= /^(up|higher|rise|rising|increase|increasing|gain)$/i.test(m[1]) ? 'up' : 'down'
+    rest = rest.slice(m[0].length)
+  }
+  // Trailing arrows or words: "12% up", "12% ▲".
+  for (let k = 0; k < 2; k++) {
+    const m = /\s*([▲↑△]|[▼↓▽]|\b(?:up|higher|rise|rising|increase|gain|down|lower|fall|falling|decrease|drop|loss))\s*$/i.exec(rest)
+    if (!m) break
+    dir ??= /[▲↑△]|^(up|higher|rise|rising|increase|gain)$/i.test(m[1]) ? 'up' : 'down'
+    rest = rest.slice(0, m.index).trim()
+  }
+  rest = rest.trim()
+  if (!rest) return null
+  if (/^[\d.,]+$/.test(rest)) rest = `${rest}%`
+  return { text: clip(rest, 24), ...(dir ? { dir } : {}) }
+}
+
+/** A sparkline's numbers: a list (or map) of at least two numbers. */
+function readTrend(v: unknown, c: Ctx, path: string): number[] | undefined {
+  if (v === undefined || v === null) return undefined
+  const arr = list(v) ?? (isObj(v) ? Object.values(v) : undefined)
+  if (!arr) return (warn(c, path, 'Trend should be a list of numbers; left out'), undefined)
+  const vals = arr.map((x) => (isObj(x) ? num(pick(x, 'value', 'y', 'v', 'count')) : num(x)))
+  const nums = vals.filter((x): x is number => x !== null)
+  if (nums.length !== vals.length) warn(c, path, 'Some trend values are not numbers and are left out')
+  if (nums.length < 2) return (warn(c, path, 'A sparkline needs at least two numbers; left out'), undefined)
+  if (nums.length > LIMITS.trend) {
+    warn(c, path, `Only the first ${LIMITS.trend} points of the sparkline are shown`)
+    return nums.slice(0, LIMITS.trend)
+  }
+  return nums
+}
+
+function readStats(o: Obj, c: Ctx, p: string): Visual | null {
+  const raw = pick(o, 'stats', 'items', 'tiles', 'metrics', 'data', 'kpis', 'numbers', 'figures')
+  if (raw === undefined) return (err(c, `${p}stats`, 'Stats need a list of tiles: "stats": [{"label": "Spent", "value": "€192.27"}]'), null)
+  if (!isObj(raw) && !list(raw)) return (err(c, `${p}stats`, 'Stats should be a list of tiles (or a map of label to value)'), null)
+  const entries: [string | undefined, unknown][] = isObj(raw) ? Object.entries(raw) : (raw as unknown[]).map((x) => [undefined, x])
+  if (entries.length > LIMITS.stats) warn(c, `${p}stats`, `Only the first ${LIMITS.stats} of ${entries.length} tiles are shown`)
+  const allPrefix = text(pick(o, 'prefix', 'pre', 'symbol'))
+  const allUnit = text(pick(o, 'unit', 'units', 'suffix'))
+  const stats: Stat[] = []
+  entries.slice(0, LIMITS.stats).forEach(([key, rawTile], i) => {
+    const path = `${p}stats[${i}]`
+    let r: Obj = {}
+    let labelRaw: unknown = key
+    let valueRaw: unknown
+    if (isObj(rawTile)) {
+      r = rawTile
+      labelRaw = pick(r, 'label', 'name', 'title', 'metric', 'stat', 'key') ?? key
+      valueRaw = pick(r, 'value', 'val', 'amount', 'number', 'figure', 'total')
+    } else {
+      valueRaw = rawTile
+      if (key === undefined && typeof rawTile === 'string') {
+        const colon = rawTile.indexOf(':')
+        if (colon > 0 && colon < rawTile.length - 1) {
+          labelRaw = rawTile.slice(0, colon)
+          valueRaw = rawTile.slice(colon + 1)
+        } else labelRaw = undefined
+      }
+    }
+    const label = clip(text(labelRaw) ?? '', 60)
+    let value = ''
+    if (typeof valueRaw === 'number' && Number.isFinite(valueRaw)) {
+      const prefix = text(pick(r, 'prefix', 'pre', 'symbol')) ?? allPrefix
+      const unit = text(pick(r, 'unit', 'units', 'suffix')) ?? allUnit
+      value = formatStatNumber(valueRaw, prefix, unit)
+    } else if (typeof valueRaw === 'boolean') value = valueRaw ? 'Yes' : 'No'
+    else {
+      const t = text(valueRaw)
+      if (t !== undefined) value = clip(t, 60)
+    }
+    if (!value) {
+      if (!label) warn(c, path, 'Empty tile left out')
+      else warn(c, `${path}.value`, 'Missing: the value')
+      return
+    }
+    const rawChange = pick(r, 'change', 'delta', 'diff', 'difference', 'pct', 'percent', 'percentage')
+    let change: ReturnType<typeof readChange> = null
+    if (rawChange !== undefined) {
+      change = readChange(rawChange)
+      if (!change) warn(c, `${path}.change`, 'Change should be a number or text like "+12%"; left out')
+    }
+    let good: Stat['good'] = 'up'
+    const rawGood = pick(r, 'good', 'goodDirection', 'good_direction', 'better', 'desirable')
+    const invert = pick(r, 'invert', 'inverted', 'reverse', 'reversed')
+    if (rawGood !== undefined) {
+      const k = typeof rawGood === 'string' ? rawGood.trim().toLowerCase() : typeof rawGood === 'boolean' ? (rawGood ? 'up' : 'down') : ''
+      const mapped = STAT_GOOD[k]
+      if (mapped) good = mapped
+      else warn(c, `${path}.good`, 'good should be "up" or "down"; "up" is used')
+    } else if (invert === true || invert === 'true' || invert === 'yes' || invert === 1) good = 'down'
+    const trend = readTrend(pick(r, 'trend', 'spark', 'sparkline', 'history', 'series', 'values', 'points'), c, `${path}.trend`)
+    const note = text(pick(r, 'note', 'notes', 'sub', 'subtitle', 'caption', 'detail', 'description', 'footer'))
+    stats.push({
+      label,
+      value,
+      ...(change ? { change: change.text, ...(change.dir ? { dir: change.dir } : {}) } : {}),
+      good,
+      ...(trend ? { trend } : {}),
+      ...(note ? { note: clip(note, 120) } : {}),
+    })
+  })
+  if (!stats.length) {
+    if (!c.errors.length) err(c, `${p}stats`, 'Stats need at least one tile with a value')
+    return null
+  }
+  return { type: 'stats', title: text(o.title), stats }
+}
+
+function readProgress(o: Obj, c: Ctx, p: string): Visual | null {
+  const raw = list(pick(o, 'items', 'data', 'entries', 'rows', 'goals', 'budgets'))
+  if (!raw) return (err(c, `${p}items`, 'Progress needs "items": [{"label": "Entertainment", "value": 81.99, "max": 125}]'), null)
+  let unit = text(pick(o, 'unit', 'units', 'suffix'))
+  let percent = false
+  const items: ProgressRow[] = []
+  for (const [i, x] of capped(c, `${p}items`, raw, LIMITS.items).entries()) {
+    const path = `${p}items[${i}]`
+    if (!isObj(x)) {
+      warn(c, path, 'A progress row is {"label": "...", "value": 81.99, "max": 125}; left out')
+      continue
+    }
+    const it = readItem(x)
+    if (!it) {
+      warn(c, path, 'Empty progress row left out')
+      continue
+    }
+    const pct = num(pick(x, 'percent', 'percentage'))
+    const isPct = pct !== null || x.percent === true || x.isPercent === true
+    let value = num(pick(x, 'value', 'spent', 'used', 'current', 'done', 'progress', 'filled'))
+    if (value === null && pct !== null) value = pct
+    if (value === null) {
+      warn(c, path, 'Needs a number: "value" (or "percent"); left out')
+      continue
+    }
+    const rawMax = pick(x, 'max', 'limit', 'budget', 'goal', 'target', 'total')
+    let max = num(rawMax)
+    if (max === null) {
+      if (isPct || (rawMax === undefined && value >= 0 && value <= 100)) {
+        max = 100
+        percent = true
+      } else {
+        warn(c, path, 'Needs a "max" to measure against; left out')
+        continue
+      }
+    }
+    if (max <= 0) {
+      warn(c, path, '"max" must be above zero; left out')
+      continue
+    }
+    if (value < 0) warn(c, path, 'A negative value is shown as zero')
+    items.push({ ...it, value: Math.max(0, value), max })
+  }
+  if (!items.length) {
+    if (!c.errors.length) err(c, `${p}items`, 'The progress list has no rows with a value')
+    return null
+  }
+  if (percent && !unit) unit = '%'
+  const t = pick(o, 'total', 'showTotal', 'grandTotal')
+  const total = t === true || t === 'true' ? true : t === false || t === 'false' ? false : items.length >= 2 && unit !== '%'
+  return { type: 'progress', title: text(o.title), ...(unit ? { unit: clip(unit, 12) } : {}), items, total }
+}
+
+function readHeatmap(o: Obj, c: Ctx, p: string): Visual | null {
+  const labelOf = (v: unknown, fallback: string): string => {
+    if (isObj(v)) return clip(text(pick(v, 'label', 'name', 'id', 'key', 'title')) ?? fallback, 40)
+    return clip(text(v) ?? fallback, 40)
+  }
+  const labelsOf = (raw: unknown, what: string, fallback: string): string[] => {
+    if (raw === undefined) return []
+    if (Array.isArray(raw)) return raw.map((x, i) => labelOf(x, `${fallback} ${i + 1}`))
+    if (isObj(raw)) return Object.keys(raw).map((k, i) => labelOf(k, `${fallback} ${i + 1}`))
+    warn(c, `${p}${what}`, 'Should be a list of labels; left out')
+    return []
+  }
+  let rows = labelsOf(pick(o, 'rows', 'y', 'yLabels', 'y_labels', 'ylabels', 'rowLabels', 'row_labels', 'rowlabels'), 'rows', 'Row')
+  let columns = labelsOf(pick(o, 'columns', 'cols', 'x', 'xLabels', 'x_labels', 'xlabels', 'colLabels', 'col_labels', 'collabels'), 'columns', 'Column')
+  const rawVals = pick(o, 'values', 'data', 'matrix', 'cells', 'numbers', 'scores', 'table')
+  if (rawVals === undefined) {
+    err(c, `${p}values`, 'A heatmap needs "values": [[12, 0], [0, 25]] with "rows" and "columns"')
+    return null
+  }
+  let bad = 0
+  const cellNum = (v: unknown): number | null => {
+    if (v === null || v === undefined) return null
+    let x: unknown = v
+    if (isObj(v)) x = pick(v, 'value', 'v', 'val', 'amount', 'n', 'count', 'score')
+    if (x === null || x === undefined) return null
+    if (typeof x === 'string') {
+      const s = x.trim().toLowerCase()
+      if (s === '' || s === '-' || s === '–' || s === '.' || s === 'null' || s === 'n/a' || s === 'na') return null
+    }
+    const n = num(x)
+    if (n === null) {
+      bad++
+      return null
+    }
+    return n
+  }
+  let grid: (number | null)[][] = []
+  const ensureRow = (raw: unknown): number => {
+    const label = labelOf(raw, '')
+    if (!label) return -1
+    const key = label.trim().toLowerCase()
+    const found = rows.findIndex((r) => r.trim().toLowerCase() === key)
+    if (found >= 0) return found
+    if (rows.length >= LIMITS.heatmapRows) return -1
+    rows.push(label)
+    return rows.length - 1
+  }
+  const ensureCol = (raw: unknown): number => {
+    const label = labelOf(raw, '')
+    if (!label) return -1
+    const key = label.trim().toLowerCase()
+    const found = columns.findIndex((col) => col.trim().toLowerCase() === key)
+    if (found >= 0) return found
+    if (columns.length >= LIMITS.heatmapCols) return -1
+    columns.push(label)
+    return columns.length - 1
+  }
+  const tripleArrays =
+    Array.isArray(rawVals) &&
+    rawVals.length > 0 &&
+    rawVals.every((r) => Array.isArray(r) && r.length === 3 && num(r[0]) === null && num(r[1]) === null) &&
+    !(rows.length && columns.length && rawVals.length === rows.length && rawVals.every((r) => Array.isArray(r) && r.length === columns.length))
+  const tripleObjects = Array.isArray(rawVals) && rawVals.length > 0 && rawVals.every(isObj)
+  if (tripleObjects || tripleArrays) {
+    const entries: { row: unknown; col: unknown; val: unknown }[] = tripleObjects
+      ? (rawVals as Obj[]).map((t) => ({
+          row: pick(t, 'row', 'r', 'y', 'rowLabel', 'row_label', 'rowlabel', 'name', 'label'),
+          col: pick(t, 'column', 'col', 'c', 'x', 'columnLabel', 'column_label', 'columnlabel', 'column'),
+          val: pick(t, 'value', 'v', 'val', 'amount', 'count', 'n', 'score'),
+        }))
+      : (rawVals as unknown[][]).map((t) => ({ row: t[0], col: t[1], val: t[2] }))
+    const cells = new Map<number, Map<number, number | null>>()
+    let badTriples = 0
+    entries.forEach((e, i) => {
+      const ri = ensureRow(e.row)
+      const ci = ensureCol(e.col)
+      if (ri < 0 || ci < 0) {
+        if (badTriples++ < 3) warn(c, `${p}values[${i}]`, 'A cell needs a row, a column and a value')
+        return
+      }
+      let line = cells.get(ri)
+      if (!line) cells.set(ri, (line = new Map()))
+      line.set(ci, cellNum(e.val))
+    })
+    grid = rows.map((_, ri) => columns.map((_, ci) => cells.get(ri)?.get(ci) ?? null))
+  } else if (Array.isArray(rawVals) && !isObj(rawVals[0]) && rawVals.every((v) => !Array.isArray(v) && !isObj(v))) {
+    // A flat list of numbers: reshape it into rows × columns.
+    const nums = rawVals.map(cellNum)
+    if (!columns.length && rows.length) {
+      const nc = Math.max(1, Math.ceil(nums.length / rows.length))
+      columns = Array.from({ length: nc }, (_, i) => `Column ${i + 1}`)
+    } else if (!columns.length) columns = nums.length <= LIMITS.heatmapCols ? nums.map((_, i) => `Column ${i + 1}`) : []
+    if (!columns.length) {
+      err(c, `${p}values`, 'A heatmap of numbers needs "columns" (or rows of values)')
+      return null
+    }
+    if (!rows.length) rows = Array.from({ length: Math.ceil(nums.length / columns.length) }, (_, i) => `Row ${i + 1}`)
+    grid = rows.map((_, ri) => columns.map((_, ci) => nums[ri * columns.length + ci] ?? null))
+  } else if (Array.isArray(rawVals)) {
+    const matrix = rawVals.map((r) => (Array.isArray(r) ? r : [r]))
+    if (!rows.length) rows = matrix.map((_, i) => `Row ${i + 1}`)
+    if (!columns.length) columns = Array.from({ length: Math.max(0, ...matrix.map((r) => r.length)) }, (_, i) => `Column ${i + 1}`)
+    if (matrix.length > rows.length) warn(c, `${p}rows`, `Only ${rows.length} row labels for ${matrix.length} rows of values; the rest are left out`)
+    if (matrix.some((r) => r.length > columns.length)) warn(c, `${p}columns`, `Only ${columns.length} column labels for the widest row of values; the rest are left out`)
+    grid = rows.map((_, ri) => columns.map((_, ci) => cellNum(matrix[ri]?.[ci])))
+  } else if (isObj(rawVals) && Object.values(rawVals).some(isObj)) {
+    // { "Groceries": { "Mon": 12, "Tue": 0 }, "Dining": { "Mon": 0, "Tue": 25 } }
+    const entries = Object.entries(rawVals).filter(([, v]) => isObj(v)) as [string, Obj][]
+    const lookup = new Map(entries.map(([k, v]) => [k.trim().toLowerCase(), v]))
+    let rowKeys: string[] = []
+    if (!rows.length) {
+      rowKeys = entries.map(([k]) => k)
+      rows = rowKeys.map((k) => clip(k, 40))
+    } else rowKeys = rows.map((r) => entries.find(([k]) => k.trim().toLowerCase() === r.trim().toLowerCase())?.[0] ?? r)
+    let colKeys: string[] = []
+    if (!columns.length) {
+      for (const [, inner] of entries) for (const k of Object.keys(inner)) if (!colKeys.some((x) => x.trim().toLowerCase() === k.trim().toLowerCase())) colKeys.push(k)
+      columns = colKeys.map((k) => clip(k, 40))
+    } else colKeys = columns.map((col) => {
+      for (const [, inner] of entries) for (const k of Object.keys(inner)) if (k.trim().toLowerCase() === col.trim().toLowerCase()) return k
+      return col
+    })
+    grid = rows.map((_, ri) => {
+      const inner = lookup.get((rowKeys[ri] ?? '').trim().toLowerCase()) ?? (isObj(rawVals[rowKeys[ri]]) ? (rawVals[rowKeys[ri]] as Obj) : undefined)
+      if (!inner) return columns.map(() => null)
+      const keys = new Map(Object.keys(inner).map((k) => [k.trim().toLowerCase(), k]))
+      return columns.map((_, ci) => {
+        const k = keys.get((colKeys[ci] ?? '').trim().toLowerCase()) ?? colKeys[ci]
+        return k === undefined ? null : cellNum(inner[k])
+      })
+    })
+  } else if (isObj(rawVals) && Object.values(rawVals).some(Array.isArray)) {
+    const entries = Object.entries(rawVals).filter(([, v]) => Array.isArray(v)) as [string, unknown[]][]
+    if (!rows.length) rows = entries.map(([k]) => clip(k, 40))
+    if (!columns.length) columns = Array.from({ length: Math.max(0, ...entries.map(([, v]) => v.length)) }, (_, i) => `Column ${i + 1}`)
+    const lookup = new Map(entries.map(([k, v]) => [k.trim().toLowerCase(), v]))
+    grid = rows.map((r, ri) => {
+      const arr = lookup.get(r.trim().toLowerCase()) ?? entries[ri]?.[1] ?? []
+      return columns.map((_, ci) => cellNum(arr[ci]))
+    })
+  } else {
+    err(c, `${p}values`, 'A heatmap needs numbers: rows of values, an object of objects or a list of {row, column, value}')
+    return null
+  }
+  if (bad) warn(c, `${p}values`, `${bad} value${bad === 1 ? '' : 's'} could not be read as numbers and are left out`)
+  if (!rows.length || !columns.length || grid.length === 0) {
+    if (!c.errors.length) err(c, `${p}values`, 'The heatmap has no numbers to draw')
+    return null
+  }
+  if (rows.length > LIMITS.heatmapRows) {
+    warn(c, `${p}rows`, `Only the first ${LIMITS.heatmapRows} rows are shown`)
+    rows = rows.slice(0, LIMITS.heatmapRows)
+    grid = grid.slice(0, LIMITS.heatmapRows)
+  }
+  if (columns.length > LIMITS.heatmapCols) {
+    warn(c, `${p}columns`, `Only the first ${LIMITS.heatmapCols} columns are shown`)
+    columns = columns.slice(0, LIMITS.heatmapCols)
+    grid = grid.map((r) => r.slice(0, LIMITS.heatmapCols))
+  }
+  grid = grid.map((r) => Array.from({ length: columns.length }, (_, i) => r[i] ?? null))
+  if (!grid.some((r) => r.some((v) => v !== null))) {
+    err(c, `${p}values`, 'The heatmap has no numbers to draw')
+    return null
+  }
+  const rawScale = pick(o, 'scale', 'colorScale', 'color_scale', 'colorscale', 'palette', 'mode')
+  const scaleText = String(rawScale ?? 'sequential').trim().toLowerCase()
+  const DIVERGING = new Set(['diverging', 'div', 'divergent', 'diverging_scale', 'signed', 'rdbu', 'redgreen', 'greenred', 'red_green', 'green_red', 'red-green', 'green-red', 'balance', 'balanced', 'bipolar', 'positive_negative'])
+  const SEQUENTIAL = new Set(['sequential', 'seq', 'linear', 'mono', 'monochrome', 'blues', 'reds', 'greens', 'viridis', 'heat', 'single', 'accent', 'absolute', 'one', 'default'])
+  let scale: Heatmap['scale'] = DIVERGING.has(scaleText) || scaleText.startsWith('div') ? 'diverging' : 'sequential'
+  if (rawScale !== undefined && !scaleText.startsWith('div') && !DIVERGING.has(scaleText) && !SEQUENTIAL.has(scaleText)) {
+    warn(c, `${p}scale`, `Unknown scale "${clip(scaleText, 20)}"; using sequential`)
+    scale = 'sequential'
+  }
+  let mid: number | undefined
+  if (scale === 'diverging') {
+    const m = pick(o, 'mid', 'center', 'centre', 'midpoint', 'zero')
+    const n = num(m)
+    if (n !== null) mid = n
+    else if (typeof m === 'string' && /^(mid|middle|mean|avg|average|median|auto)$/i.test(m.trim())) {
+      const ns = grid.flat().filter((x): x is number => x !== null)
+      if (ns.length) mid = (Math.min(...ns) + Math.max(...ns)) / 2
+    }
+  }
+  const unit = text(pick(o, 'unit', 'units', 'suffix'))
+  return { type: 'heatmap', title: text(pick(o, 'title', 'name', 'label')), rows, columns, values: grid, ...(unit ? { unit: clip(unit, 12) } : {}), scale, ...(mid !== undefined ? { mid } : {}) }
+}
+
 function readScene(o: Obj, c: Ctx, p: string): Visual | null {
   const raw = pick(o, 'svg', 'drawing', 'markup', 'content', 'code')
   const src = typeof raw === 'string' ? raw : Array.isArray(raw) && raw.every((l) => typeof l === 'string') ? raw.join('\n') : undefined
@@ -764,6 +1296,342 @@ function readScene(o: Obj, c: Ctx, p: string): Visual | null {
   if (!r.ok) return (err(c, `${p}svg`, r.message), null)
   const caption = text(pick(o, 'caption', 'note', 'description', 'subtitle'))
   return { type: 'scene', title: text(o.title), ...(caption ? { caption: clip(caption, 400) } : {}), scene: r.scene }
+}
+
+// --- calendars -----------------------------------------------------------------------------------
+
+type MonthRef = { year: number; month: number }
+type DayFields = Omit<CalendarDay, 'date'>
+const MONTH_LABELS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December']
+const CALENDAR_HUES = ['accent', 'red', 'orange', 'yellow', 'green', 'cyan', 'blue', 'magenta'] as const
+const pad2 = (n: number) => String(n).padStart(2, '0')
+const isoOf = (y: number, m: number, d: number) => `${y}-${pad2(m + 1)}-${pad2(d)}`
+const daysInMonth = (y: number, m: number) => new Date(Date.UTC(y, m + 1, 0)).getUTCDate()
+
+/** A month name (full or a 3+ letter start, "sept" included) as 0-11, or null. */
+function monthNumber(word: string): number | null {
+  const w = word.trim().toLowerCase().replace(/\.$/, '')
+  if (w.length < 3) return null
+  const i = MONTH_LABELS.findIndex((n) => n.toLowerCase().startsWith(w))
+  return i >= 0 ? i : null
+}
+
+/** "2026-12", "December 2026", "Dec 2026", "12/2026" or 12 (with a fallback year). */
+function parseMonth(v: unknown, fallbackYear?: number): MonthRef | null {
+  if (typeof v === 'number' && Number.isFinite(v)) {
+    const m = Math.trunc(v)
+    return m >= 1 && m <= 12 ? { year: fallbackYear ?? new Date().getFullYear(), month: m - 1 } : null
+  }
+  if (typeof v !== 'string') return null
+  const s = v.trim()
+  if (!s) return null
+  let m = /^(\d{4})[-/.](\d{1,2})(?:[-/.]\d{1,2})?$/.exec(s)
+  if (m) {
+    const mo = Number(m[2]) - 1
+    return mo >= 0 && mo <= 11 ? { year: Number(m[1]), month: mo } : null
+  }
+  m = /^(\d{1,2})[-/.](\d{4})$/.exec(s)
+  if (m) {
+    const mo = Number(m[1]) - 1
+    return mo >= 0 && mo <= 11 ? { year: Number(m[2]), month: mo } : null
+  }
+  m = /^([A-Za-z]+)\.?,?\s+(\d{4})$/.exec(s)
+  if (m) {
+    const mo = monthNumber(m[1])
+    if (mo !== null) return { year: Number(m[2]), month: mo }
+  }
+  m = /^(\d{4})\s+([A-Za-z]+)$/.exec(s)
+  if (m) {
+    const mo = monthNumber(m[2])
+    if (mo !== null) return { year: Number(m[1]), month: mo }
+  }
+  const mo = monthNumber(s)
+  if (mo !== null && fallbackYear) return { year: fallbackYear, month: mo }
+  return null
+}
+
+/** A day key as a date and day: "2026-12-03", "3" (in ctx), "Dec 3", "3 Dec 2026", "12-03". */
+function parseDayKey(raw: unknown, ctx: MonthRef | null, fallbackYear?: number): { ref: MonthRef; day: number } | null {
+  if (typeof raw === 'number' && Number.isFinite(raw)) {
+    const day = Math.trunc(raw)
+    return ctx && day >= 1 && day <= daysInMonth(ctx.year, ctx.month) ? { ref: ctx, day } : null
+  }
+  if (typeof raw !== 'string') return null
+  const s = raw.trim()
+  if (!s) return null
+  let m = /^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})(?:[T\s].*)?$/.exec(s)
+  if (m) {
+    const year = Number(m[1])
+    const month = Number(m[2]) - 1
+    const day = Number(m[3])
+    return month >= 0 && month <= 11 && day >= 1 && day <= daysInMonth(year, month) ? { ref: { year, month }, day } : null
+  }
+  m = /^(\d{1,2})[-/.](\d{1,2})$/.exec(s)
+  if (m) {
+    const month = Number(m[1]) - 1
+    const day = Number(m[2])
+    const year = ctx?.year ?? fallbackYear ?? new Date().getFullYear()
+    return month >= 0 && month <= 11 && day >= 1 && day <= daysInMonth(year, month) ? { ref: { year, month }, day } : null
+  }
+  m = /^(\d{1,2})$/.exec(s)
+  if (m) {
+    const day = Number(m[1])
+    return ctx && day >= 1 && day <= daysInMonth(ctx.year, ctx.month) ? { ref: ctx, day } : null
+  }
+  m = /^([A-Za-z]+)\.?\s+(\d{1,2})(?:,?\s+(\d{4}))?$/.exec(s)
+  if (m) {
+    const month = monthNumber(m[1])
+    if (month === null) return null
+    const day = Number(m[2])
+    const year = m[3] ? Number(m[3]) : ctx?.year ?? fallbackYear ?? new Date().getFullYear()
+    return day >= 1 && day <= daysInMonth(year, month) ? { ref: { year, month }, day } : null
+  }
+  m = /^(\d{1,2})\s+([A-Za-z]+)\.?(?:,?\s+(\d{4}))?$/.exec(s)
+  if (m) {
+    const month = monthNumber(m[2])
+    if (month === null) return null
+    const day = Number(m[1])
+    const year = m[3] ? Number(m[3]) : ctx?.year ?? fallbackYear ?? new Date().getFullYear()
+    return day >= 1 && day <= daysInMonth(year, month) ? { ref: { year, month }, day } : null
+  }
+  return null
+}
+
+/** A theme colour name (red, orange, yellow, green, cyan, blue, magenta, accent), or null. */
+function hueName(v: unknown): CalendarHue | null {
+  if (typeof v !== 'string') return null
+  const s = v.trim().toLowerCase().replace(/^var\(--([a-z-]+)\)$/, '$1').replace(/^--/, '')
+  const aliases: Record<string, CalendarHue> = { grey: 'accent', gray: 'accent', neutral: 'accent', amber: 'orange', teal: 'cyan', indigo: 'blue', purple: 'magenta', violet: 'magenta', pink: 'magenta' }
+  return (CALENDAR_HUES as readonly string[]).includes(s) ? (s as CalendarHue) : aliases[s] ?? null
+}
+
+/** A day's value from a bare value: number, "42.5", "€42.5", true/false, "✓" or a label. */
+function readDayScalar(v: unknown): DayFields | null {
+  if (typeof v === 'number') return Number.isFinite(v) ? { value: v } : null
+  if (typeof v === 'boolean') return v ? { mark: '✓' } : null
+  if (typeof v !== 'string') return null
+  const s = v.trim()
+  if (!s) return null
+  if (/^[-+]?\s*(?:[$€£¥]\s*)?[\d.,]+(?:\s*(?:[$€£¥%]|[A-Za-z]{1,6}))?$/.test(s)) {
+    const n = num(s)
+    if (n !== null) return { value: n }
+  }
+  if (s.length <= 3 || /^\p{Extended_Pictographic}/u.test(s) || /^(done|yes|x|✓|✔|•|·|●|○|×|✗)$/i.test(s)) return { mark: clip(s, 16) }
+  return { label: clip(s) }
+}
+
+/** A day object's fields (value, mark, label, colour). */
+function readCalendarDayFields(raw: Obj, c: Ctx, path: string): DayFields | null {
+  const out: DayFields = {}
+  const valRaw = pick(raw, 'value', 'amount', 'spend', 'spent', 'cost', 'total', 'count', 'number', 'n', 'v', 'minutes', 'hours', 'steps', 'score')
+  if (valRaw !== undefined) {
+    const n = num(valRaw)
+    if (n !== null) out.value = n
+    else warn(c, `${path}.value`, 'Not a number; left out')
+  }
+  const markRaw = pick(raw, 'mark', 'symbol', 'tick', 'emoji', 'icon', 'status')
+  if (markRaw !== undefined) {
+    if (typeof markRaw === 'boolean') {
+      if (markRaw) out.mark = '✓'
+    } else if (typeof markRaw === 'number') {
+      if (out.value === undefined && num(markRaw) !== null) out.value = num(markRaw)!
+    } else {
+      const m = text(markRaw)
+      if (m) out.mark = clip(m, 16)
+    }
+  }
+  const done = pick(raw, 'done', 'checked', 'completed', 'complete')
+  if (out.mark === undefined && (done === true || done === 'true' || done === 'yes')) out.mark = '✓'
+  const labelRaw = pick(raw, 'label', 'note', 'text', 'name', 'title', 'desc', 'description', 'event', 'reason')
+  if (labelRaw !== undefined) {
+    const l = text(labelRaw)
+    if (l) out.label = l
+  }
+  const colRaw = pick(raw, 'color', 'colour', 'hue', 'tone')
+  if (colRaw !== undefined) {
+    const col = hueName(colRaw)
+    if (col) out.color = col
+    else if (typeof colRaw === 'string' && colRaw.trim()) warn(c, `${path}.color`, `Unknown colour "${clip(colRaw, 20)}"; using the accent colour`)
+  }
+  return Object.keys(out).length ? out : null
+}
+
+type RawDayEntry = { dateKey: unknown; fields: DayFields }
+
+/** The days of one month (or the top-level days): an object keyed by date, or a list. */
+function readCalendarDaysRaw(raw: unknown, c: Ctx, path: string): RawDayEntry[] {
+  const out: RawDayEntry[] = []
+  if (isObj(raw)) {
+    for (const [k, v] of Object.entries(raw)) {
+      const at = `${path}.${k}`
+      if (isObj(v)) {
+        const date = pick(v, 'date', 'day', 'when', 'on', 'd')
+        const fields = readCalendarDayFields(v, c, at)
+        if (fields) out.push({ dateKey: date !== undefined ? date : k, fields })
+      } else {
+        const fields = readDayScalar(v)
+        if (fields) out.push({ dateKey: k, fields })
+      }
+    }
+  } else if (Array.isArray(raw)) {
+    raw.forEach((v, i) => {
+      const at = `${path}[${i}]`
+      if (typeof v === 'string' || typeof v === 'number') {
+        out.push({ dateKey: v, fields: { mark: '✓' } })
+      } else if (isObj(v)) {
+        const date = pick(v, 'date', 'day', 'when', 'on', 'd')
+        if (date === undefined) return warn(c, at, 'A day needs a "date"; left out')
+        const fields = readCalendarDayFields(v, c, at)
+        if (fields) out.push({ dateKey: date, fields })
+      } else warn(c, at, 'A day is a date string or {"date": "...", "value": 3}; left out')
+    })
+  } else if (raw !== undefined) warn(c, path, 'Days should be an object keyed by date, or a list')
+  return out
+}
+
+/** The first full date in a days collection, to infer the month from. */
+function firstDayRef(raw: unknown): MonthRef | null {
+  const check = (k: unknown, v: unknown): MonthRef | null => {
+    for (const x of [k, isObj(v) ? pick(v, 'date', 'day', 'when', 'on', 'd') : undefined]) {
+      if (typeof x !== 'string') continue
+      const m = /^(\d{4})[-/.](\d{1,2})[-/.]\d{1,2}/.exec(x.trim())
+      if (m) {
+        const mo = Number(m[2]) - 1
+        if (mo >= 0 && mo <= 11) return { year: Number(m[1]), month: mo }
+      }
+    }
+    return null
+  }
+  if (isObj(raw)) {
+    for (const [k, v] of Object.entries(raw)) {
+      const r = check(k, v)
+      if (r) return r
+    }
+  } else if (Array.isArray(raw)) {
+    for (const v of raw) {
+      const r = check(v, v)
+      if (r) return r
+    }
+  }
+  return null
+}
+
+function readCalendar(o: Obj, c: Ctx, p: string): Visual | null {
+  const curYear = new Date().getFullYear()
+  const yearField = num(pick(o, 'year'))
+  const baseMonth = parseMonth(pick(o, 'month', 'for', 'period'), yearField ?? curYear)
+  const topDays = pick(o, 'days', 'dates', 'data', 'entries', 'log', 'logs')
+  type MonthEntry = { ref: MonthRef; title?: string; daysRaw?: unknown; path: string }
+  const entries: MonthEntry[] = []
+  const monthsRaw = pick(o, 'months')
+  if (Array.isArray(monthsRaw)) {
+    monthsRaw.forEach((m, i) => {
+      const at = `${p}months[${i}]`
+      if (typeof m === 'string' || typeof m === 'number') {
+        const ref = parseMonth(m, yearField ?? curYear)
+        if (!ref) return warn(c, at, `"${clip(String(m), 20)}" is not a month like "2026-12"; left out`)
+        entries.push({ ref, path: `${at}.days` })
+      } else if (isObj(m)) {
+        const rawMonth = pick(m, 'month', 'm', 'when', 'date', 'for', 'period')
+        let ref = rawMonth !== undefined ? parseMonth(rawMonth, yearField ?? curYear) : null
+        const rawTitle = text(pick(m, 'title', 'name', 'label'))
+        if (!ref && rawTitle) ref = parseMonth(rawTitle, yearField ?? curYear)
+        if (!ref) ref = baseMonth
+        if (!ref) return warn(c, at, 'A month needs "month": "2026-12"; left out')
+        const daysRaw = pick(m, 'days', 'dates', 'data', 'entries', 'log', 'logs')
+        entries.push({ ref, title: rawTitle && rawTitle !== rawMonth ? rawTitle : undefined, daysRaw, path: `${at}.days` })
+      } else warn(c, at, 'A month is "2026-12" or {"month": "2026-12", "days": {...}}; left out')
+    })
+  } else if (isObj(monthsRaw)) {
+    for (const [k, v] of Object.entries(monthsRaw)) {
+      const ref = parseMonth(k, yearField ?? curYear)
+      if (!ref) {
+        warn(c, `${p}months`, `"${clip(k, 20)}" is not a month like "2026-12"; left out`)
+        continue
+      }
+      const daysRaw = isObj(v) ? pick(v, 'days', 'dates', 'data', 'entries', 'log', 'logs') ?? v : v
+      entries.push({ ref, title: isObj(v) ? text(v.title) : undefined, daysRaw, path: `${p}months.${k}` })
+    }
+  } else if (monthsRaw !== undefined) warn(c, `${p}months`, 'Should be a list of months')
+  else if (baseMonth) entries.push({ ref: baseMonth, path: `${p}days` })
+  if (entries.length > LIMITS.calendarMonths) warn(c, `${p}months`, `Only the first ${LIMITS.calendarMonths} months are shown`)
+  const rawEntries = entries.slice(0, LIMITS.calendarMonths)
+
+  const months: CalendarMonth[] = []
+  const byKey = new Map<string, CalendarMonth>()
+  const daysByKey = new Map<string, Map<string, CalendarDay>>()
+  let warnedMonths = false
+  let warnedDays = false
+  const keyOf = (r: MonthRef) => `${r.year}-${pad2(r.month + 1)}`
+  const ensure = (r: MonthRef, title?: string): CalendarMonth | null => {
+    const key = keyOf(r)
+    let m = byKey.get(key)
+    if (m) {
+      if (title && !m.title) m.title = title
+      return m
+    }
+    if (months.length >= LIMITS.calendarMonths) {
+      if (!warnedMonths) warn(c, `${p}months`, `Only the first ${LIMITS.calendarMonths} months are shown`)
+      warnedMonths = true
+      return null
+    }
+    m = { year: r.year, month: r.month, days: [], ...(title ? { title } : {}) }
+    byKey.set(key, m)
+    months.push(m)
+    return m
+  }
+  const addDay = (r: MonthRef, day: number, fields: DayFields, path: string) => {
+    if (!ensure(r)) return
+    const key = keyOf(r)
+    let byDate = daysByKey.get(key)
+    if (!byDate) daysByKey.set(key, (byDate = new Map()))
+    const iso = isoOf(r.year, r.month, day)
+    if (!byDate.has(iso) && [...daysByKey.values()].reduce((n, m) => n + m.size, 0) >= LIMITS.calendarDays) {
+      if (!warnedDays) warn(c, path, `Only the first ${LIMITS.calendarDays} days are shown`)
+      warnedDays = true
+      return
+    }
+    const prev = byDate.get(iso)
+    byDate.set(iso, prev ? { ...prev, ...fields, date: iso } : { date: iso, ...fields })
+  }
+  const place = (r: RawDayEntry, ctx: MonthRef | null, path: string) => {
+    const parsed = parseDayKey(r.dateKey, ctx, yearField ?? undefined)
+    if (!parsed) return warn(c, path, `"${clip(String(r.dateKey), 24)}" is not a date in this month; left out`)
+    addDay(parsed.ref, parsed.day, r.fields, path)
+  }
+
+  for (const e of rawEntries) {
+    ensure(e.ref, e.title)
+    for (const d of readCalendarDaysRaw(e.daysRaw, c, e.path)) place(d, e.ref, e.path)
+  }
+  const inferred = baseMonth ?? rawEntries[0]?.ref ?? firstDayRef(topDays) ?? null
+  const topCtx = inferred ?? { year: curYear, month: new Date().getMonth() }
+  if (topDays !== undefined) {
+    const list = readCalendarDaysRaw(topDays, c, `${p}days`)
+    if (!inferred && list.length) warn(c, `${p}month`, `No month given; using ${MONTH_LABELS[topCtx.month]} ${topCtx.year}`)
+    for (const d of list) place(d, topCtx, `${p}days`)
+  }
+
+  const shown = months
+    .map((m) => ({ ...m, days: [...(daysByKey.get(keyOf(m))?.values() ?? [])].sort((a, b) => a.date.localeCompare(b.date)) }))
+    .filter((m) => m.days.length > 0)
+  if (!shown.length) {
+    if (!c.errors.length) err(c, `${p}days`, 'A calendar needs marked days, e.g. "days": {"2026-12-03": {"value": 42.5, "label": "Groceries"}}')
+    return null
+  }
+  if (!rawEntries.length) shown.sort((a, b) => a.year - b.year || a.month - b.month)
+
+  const wsRaw = pick(o, 'weekStart', 'week_start', 'weekstart', 'firstDay', 'first_day', 'startDay')
+  let weekStart: 0 | 1 = 1
+  if (typeof wsRaw === 'number') weekStart = wsRaw === 0 ? 0 : 1
+  else if (typeof wsRaw === 'string') {
+    const s = wsRaw.trim().toLowerCase()
+    if (s === '0' || s.startsWith('sun')) weekStart = 0
+    else if (s === '1' || s.startsWith('mon')) weekStart = 1
+    else warn(c, `${p}weekStart`, `"${clip(s, 12)}" is not Sunday or Monday; using Monday`)
+  }
+  const unit = text(pick(o, 'unit', 'units', 'suffix'))
+  return { type: 'calendar', title: text(o.title), weekStart, ...(unit ? { unit: clip(unit, 12) } : {}), months: shown }
 }
 
 /** A list row's picture: image:<id>, icon:<slug>, app:<id> or an emoji. */
@@ -796,19 +1664,46 @@ function readFields(v: unknown): [string, string][] {
   return out
 }
 
-function readList(o: Obj, c: Ctx, p: string): Visual | null {
-  const raw = list(pick(o, 'items', 'products', 'entries', 'cards', 'rows', 'list'))
-  if (!raw) return (err(c, `${p}items`, 'A list needs "items": [{"title": "...", "image": "image:<id>", "text": "..."}]'), null)
-  const items = capped(c, `${p}items`, raw, LIMITS.items)
-    .map((x, i): ListRow | null => {
+function readList(o: Obj, c: Ctx, p: string, checklist = false): Visual | null {
+  const raw = pick(o, 'items', 'products', 'entries', 'cards', 'rows', 'list')
+  const rawGroups = pick(o, 'groups', 'sections')
+  if (raw === undefined && rawGroups === undefined) return (err(c, `${p}items`, 'A list needs "items": [{"title": "...", "image": "image:<id>", "text": "..."}]'), null)
+  const entries: { raw: unknown; path: string; group?: string }[] = []
+  if (raw !== undefined) {
+    if (!list(raw)) return (err(c, `${p}items`, 'Should be a list of items'), null)
+    ;(raw as unknown[]).forEach((x, i) => entries.push({ raw: x, path: `${p}items[${i}]` }))
+  }
+  const addGroup = (title: string | undefined, arr: unknown[], path: string) => {
+    arr.forEach((x, i) => entries.push({ raw: x, path: `${path}[${i}]`, ...(title ? { group: title } : {}) }))
+  }
+  if (rawGroups !== undefined) {
+    if (Array.isArray(rawGroups))
+      rawGroups.forEach((g, gi) => {
+        if (!isObj(g)) return warn(c, `${p}groups[${gi}]`, 'A group is {"title": "...", "items": [...]}')
+        const title = text(pick(g, 'title', 'name', 'label', 'group'))
+        const arr = list(pick(g, 'items', 'entries', 'products', 'rows', 'list'))
+        if (!arr) return warn(c, `${p}groups[${gi}]`, 'A group needs "items": [...]')
+        addGroup(title, arr, `${p}groups[${gi}].items`)
+      })
+    else if (isObj(rawGroups))
+      for (const [title, arr] of Object.entries(rawGroups)) {
+        const groupItems = list(arr) ?? (isObj(arr) ? list(pick(arr, 'items', 'entries', 'products', 'list')) : undefined)
+        if (groupItems) addGroup(clip(title), groupItems, `${p}groups.${title}`)
+        else warn(c, `${p}groups`, `The group "${clip(title, 30)}" needs a list of items`)
+      }
+    else warn(c, `${p}groups`, 'Should be a list of groups')
+  }
+  if (!entries.length) return (err(c, `${p}items`, 'The list has no items'), null)
+  const items = capped(c, `${p}items`, entries, LIMITS.items)
+    .map(({ raw: x, path, group: containerGroup }): ListRow | null => {
       if (typeof x === 'string' || typeof x === 'number') {
         const it = readItem(x)
         if (!it) return null
         const { label, count, ...pic } = it
         const has = pic.image || pic.icon || pic.app || pic.emoji
-        return { title: count !== undefined && count !== 1 ? `${count}× ${label}` : label, ...(has ? { picture: { ...pic, label } } : {}), fields: [], tags: [] }
+        return { title: count !== undefined && count !== 1 ? `${count}× ${label}` : label, ...(has ? { picture: { ...pic, label } } : {}), fields: [], tags: [], ...(checklist ? { checked: false } : {}), ...(containerGroup ? { group: containerGroup } : {}) }
       }
-      if (!isObj(x)) return (warn(c, `${p}items[${i}]`, 'An item is {"title": "...", "text": "..."}; left out'), null)
+      if (!isObj(x)) return (warn(c, path, 'An item is {"title": "...", "text": "..."}; left out'), null)
       const title = text(pick(x, 'title', 'label', 'name', 'item', 'product')) ?? ''
       const picture = pictureOf(x)
       const body = text(pick(x, 'text', 'subtitle', 'description', 'desc', 'summary', 'body'))
@@ -817,16 +1712,599 @@ function readList(o: Obj, c: Ctx, p: string): Visual | null {
       for (const [k, name] of [['quantity', 'Quantity'], ['qty', 'Quantity'], ['price', 'Price'], ['where', 'Where'], ['store', 'Store'], ['shop', 'Shop']] as const)
         if (x[k] !== undefined && !fields.some(([l]) => l.toLowerCase() === name.toLowerCase())) fields.push(...readFields({ [name]: x[k] }))
       const note = text(pick(x, 'note', 'notes', 'tip', 'comment'))
-      const checked = pick(x, 'checked', 'done', 'bought', 'got')
+      const checkedRaw = pick(x, 'checked', 'done', 'bought', 'got')
+      let checked = flagOf(checkedRaw)
+      if (checkedRaw !== undefined && checked === undefined) {
+        warn(c, `${path}.checked`, 'Should be true or false; read as not done')
+        checked = false
+      }
+      if (checked === undefined && checklist) checked = false
+      const group = text(pick(x, 'group', 'section', 'category')) ?? containerGroup
       const value = text(pick(x, 'value', 'badge'))
       const tags = (list(x.tags) ?? []).map((t) => text(t)).filter((t): t is string => !!t).slice(0, 8)
-      if (!title && !body && !picture && !fields.length) return (warn(c, `${p}items[${i}]`, 'Empty item left out'), null)
-      return { title, ...(picture ? { picture: { ...picture, label: title } } : {}), ...(body ? { text: body } : {}), fields, ...(note ? { note } : {}), ...(typeof checked === 'boolean' ? { checked } : {}), ...(value ? { value: clip(value, 30) } : {}), tags }
+      if (!title && !body && !picture && !fields.length) return (warn(c, path, 'Empty item left out'), null)
+      return { title, ...(picture ? { picture: { ...picture, label: title } } : {}), ...(body ? { text: body } : {}), fields, ...(note ? { note } : {}), ...(checked !== undefined ? { checked } : {}), ...(value ? { value: clip(value, 30) } : {}), ...(group ? { group: clip(group, 60) } : {}), tags }
     })
     .filter((x): x is ListRow => !!x)
   if (!items.length) return (err(c, `${p}items`, 'The list has no items'), null)
+  // Keep each group's items together, in the order the groups first appear.
+  const order: string[] = []
+  const buckets = new Map<string, ListRow[]>()
+  for (const r of items) {
+    const key = r.group ?? ''
+    if (!buckets.has(key)) {
+      buckets.set(key, [])
+      order.push(key)
+    }
+    buckets.get(key)!.push(r)
+  }
+  const grouped = order.flatMap((k) => buckets.get(k)!)
   const numbered = pick(o, 'numbered', 'numbers', 'ordered')
-  return { type: 'list', title: text(o.title), numbered: numbered === undefined ? true : numbered !== false && numbered !== 'false', items }
+  const hideDone = flagOf(pick(o, 'hideDone', 'hide_done', 'hideCompleted', 'collapseDone')) === true
+  return { type: 'list', title: text(o.title), numbered: numbered === undefined ? true : numbered !== false && numbered !== 'false', items: grouped, ...(hideDone ? { hideDone: true } : {}) }
+}
+
+// --- status board --------------------------------------------------------------------------------
+
+const STATE_ALIASES: Record<string, StatusState> = {
+  ok: 'ok', up: 'ok', green: 'ok', healthy: 'ok', pass: 'ok', passed: 'ok', done: 'ok', yes: 'ok', true: 'ok', good: 'ok', online: 'ok', active: 'ok', success: 'ok', succeeded: 'ok', running: 'ok', available: 'ok', '✓': 'ok', '✔': 'ok', '✅': 'ok',
+  warn: 'warn', warning: 'warn', yellow: 'warn', degraded: 'warn', slow: 'warn', partial: 'warn', attention: 'warn', amber: 'warn', minor: 'warn', issue: 'warn', '⚠': 'warn', '!': 'warn',
+  down: 'down', fail: 'down', failed: 'down', error: 'down', red: 'down', critical: 'down', false: 'down', no: 'down', offline: 'down', outage: 'down', dead: 'down', fatal: 'down', stopped: 'down', unhealthy: 'down', broken: 'down', unavailable: 'down', '✗': 'down', '✕': 'down', '✖': 'down', '✘': 'down', '❌': 'down', x: 'down',
+  info: 'info', information: 'info', blue: 'info', notice: 'info', note: 'info', i: 'info', 'ℹ': 'info',
+  off: 'off', unknown: 'off', muted: 'off', grey: 'off', gray: 'off', disabled: 'off', inactive: 'off', idle: 'off', none: 'off', 'n/a': 'off', na: 'off', skipped: 'off', hidden: 'off', paused: 'off', '-': 'off', '–': 'off', '—': 'off', '?': 'off', '○': 'off', null: 'off',
+  pending: 'pending', loading: 'pending', starting: 'pending', waiting: 'pending', queued: 'pending', in_progress: 'pending', 'in-progress': 'pending', 'in progress': 'pending', syncing: 'pending', updating: 'pending', restarting: 'pending', busy: 'pending', '~': 'pending', '…': 'pending', '...': 'pending', '⏳': 'pending',
+}
+
+/** A state's word as the models write it (ok, warning, up, degraded, false, ✓...), or undefined. */
+function readState(v: unknown): StatusState | undefined {
+  if (typeof v === 'boolean') return v ? 'ok' : 'down'
+  if (typeof v !== 'string') return undefined
+  const s = v.trim().toLowerCase().replace(/\uFE0F/g, '')
+  return s ? STATE_ALIASES[s] : undefined
+}
+
+function readStatusRow(raw: unknown, group: string | undefined, c: Ctx, path: string): StatusRow | null {
+  if (typeof raw === 'string') {
+    let s = raw.trim()
+    if (!s) return null
+    let state: StatusState | undefined
+    // "✓ Backups", "ok: Backups", "down - VPN"
+    const lead = /^([^\s:]{1,12})(?:\s*[:—–-]\s*|\s+)(.+)$/.exec(s)
+    if (lead) {
+      const st = readState(lead[1])
+      if (st) {
+        state = st
+        s = lead[2].trim()
+      }
+    }
+    const it = readItem(s)
+    if (!it) return null
+    return { ...it, state: state ?? 'off', ...(group ? { group } : {}) }
+  }
+  if (!isObj(raw)) {
+    warn(c, path, 'A status row is {"label": "Backups", "state": "ok", "note": "..."}; left out')
+    return null
+  }
+  const explicitLabel = pick(raw, 'label', 'name', 'title', 'item', 'service', 'host')
+  // "text" is a note on a status row, not the label readItem would take it for.
+  const it = readItem(explicitLabel !== undefined ? raw : { ...raw, text: undefined }) ?? { label: '' }
+  const note = text(pick(raw, 'note', 'detail', 'text', 'message', 'description', 'desc', 'subtitle')) ?? it.note
+  const rawState = pick(raw, 'state', 'status', 'health', 'level', 'value', 'result')
+  let state = readState(rawState)
+  if (state === undefined) {
+    if (typeof raw.ok === 'boolean') state = raw.ok ? 'ok' : 'down'
+    else if (typeof raw.up === 'boolean') state = raw.up ? 'ok' : 'down'
+    else if (typeof raw.down === 'boolean') state = raw.down ? 'down' : 'ok'
+  }
+  if (state === undefined && rawState !== undefined && text(rawState))
+    warn(c, `${path}.state`, `State "${clip(String(rawState), 20)}" is not one of ok, warn, down, info, off or pending; shown as unknown`)
+  const row: StatusRow = { ...it, state: state ?? 'off' }
+  if (note) row.note = note
+  else delete row.note
+  const rowGroup = text(pick(raw, 'group', 'section', 'category')) ?? group
+  if (rowGroup) row.group = rowGroup
+  if (!row.label && !row.icon && !row.emoji && !row.image && !row.app) {
+    if (row.note) {
+      row.label = row.note
+      delete row.note
+    } else {
+      warn(c, path, 'Empty status row left out')
+      return null
+    }
+  }
+  return row
+}
+
+const STATUS_LIST_KEYS = ['items', 'rows', 'entries', 'health', 'statuses', 'services', 'monitor', 'uptime', 'state', 'checks', 'list'] as const
+const GROUP_ITEM_KEYS = ['items', 'rows', 'entries', 'health', 'statuses', 'services', 'monitor', 'uptime', 'state', 'checks', 'list', 'members', 'children'] as const
+
+function readStatus(o: Obj, c: Ctx, p: string): Visual | null {
+  const items: StatusRow[] = []
+  const groups: { id: string; label: string }[] = []
+  const seenGroups = new Set<string>()
+  let capped = false
+  const addGroup = (id: string, label?: string): string => {
+    const key = clip(id.trim(), 60)
+    if (!key) return ''
+    if (!seenGroups.has(key)) {
+      seenGroups.add(key)
+      groups.push({ id: key, label: clip((label ?? key).trim() || key, 60) })
+    }
+    return key
+  }
+  const defaultGroup = text(pick(o, 'group', 'section', 'category'))
+  const addItem = (raw: unknown, group: string | undefined, path: string) => {
+    if (items.length >= LIMITS.items) {
+      if (!capped) warn(c, `${p}items`, `Only the first ${LIMITS.items} are shown`)
+      capped = true
+      return
+    }
+    const row = readStatusRow(raw, group, c, path)
+    if (!row) return
+    if (row.group) {
+      const key = addGroup(row.group)
+      if (key) row.group = key
+      else delete row.group
+    }
+    items.push(row)
+  }
+  const addEntries = (src: unknown, group: string | undefined, path: string) => {
+    if (Array.isArray(src)) return src.forEach((x, i) => addItem(x, group, `${path}[${i}]`))
+    if (isObj(src)) {
+      // An object map: { "Backups": "ok" } or { "Backups": { "state": "ok", "note": "..." } }.
+      for (const [k, v] of Object.entries(src)) {
+        if (isObj(v)) {
+          const label = text(pick(v, 'label', 'name', 'title'))
+          addItem({ ...v, label: label ?? k }, group, `${path}.${k}`)
+        } else if (typeof v === 'string' && readState(v) === undefined) addItem({ label: k, note: v }, group, `${path}.${k}`)
+        else addItem({ label: k, state: v }, group, `${path}.${k}`)
+      }
+      return
+    }
+    if (src !== undefined && src !== null) warn(c, path, 'Should be a list of items or an object map of label to state')
+  }
+  // Sections under groups: [{ label, items }], { "Web": [...] } or a flow-style label map { "web": "Web" }.
+  const rawGroups = pick(o, 'groups', 'sections')
+  if (Array.isArray(rawGroups)) {
+    rawGroups.forEach((g, i) => {
+      const gp = `${p}groups[${i}]`
+      if (typeof g === 'string') return void addGroup(g)
+      if (!isObj(g)) return warn(c, gp, 'A group is {"label": "Servers", "items": [...]}; left out')
+      const listed = pick(g, ...GROUP_ITEM_KEYS)
+      const id = text(pick(g, 'id', 'key', 'name', 'label', 'title')) ?? `group${i + 1}`
+      if (listed !== undefined) {
+        const key = addGroup(id, text(pick(g, 'label', 'name', 'title')) ?? id)
+        addEntries(listed, key, `${gp}.items`)
+      } else {
+        const idOnly = text(pick(g, 'id', 'key'))
+        if (idOnly) addGroup(idOnly, text(pick(g, 'label', 'name', 'title')))
+      }
+    })
+  } else if (isObj(rawGroups)) {
+    for (const [k, v] of Object.entries(rawGroups)) {
+      if (Array.isArray(v)) addEntries(v, addGroup(k), `${p}groups.${k}`)
+      else if (isObj(v)) {
+        const listed = pick(v, ...GROUP_ITEM_KEYS)
+        if (listed !== undefined) addEntries(listed, addGroup(k, text(pick(v, 'label', 'name', 'title')) ?? k), `${p}groups.${k}`)
+        else addEntries(v, addGroup(k), `${p}groups.${k}`)
+      } else if (typeof v === 'string' && readState(v) === undefined) addGroup(k, v)
+      else addEntries({ [k]: v }, defaultGroup, `${p}groups`)
+    }
+  }
+  const rawItems = pick(o, ...STATUS_LIST_KEYS)
+  if (rawItems !== undefined) addEntries(rawItems, defaultGroup, `${p}items`)
+  else {
+    // A bare object map: { "type": "status", "Backups": "ok", "Disk": "warn" }.
+    const META = new Set<string>(['type', 'kind', 'title', 'name', 'subtitle', 'description', 'note', 'groups', 'group', 'sections', 'section', 'category', ...STATUS_LIST_KEYS])
+    const extra: Obj = {}
+    for (const [k, v] of Object.entries(o)) if (!META.has(k)) extra[k] = v
+    if (Object.keys(extra).length) addEntries(extra, defaultGroup, `${p}items`)
+  }
+  if (!items.length) {
+    err(c, `${p}items`, 'A status board needs "items": [{"label": "Backups", "state": "ok", "note": "Last run 03:00"}]')
+    return null
+  }
+  return { type: 'status', title: text(o.title), items, groups }
+}
+
+const GOOD_DIRS: Record<string, 'up' | 'down'> = { down: 'down', lower: 'down', decrease: 'down', decreasing: 'down', less: 'down', fall: 'down', falling: 'down', save: 'down', savings: 'down', up: 'up', higher: 'up', increase: 'up', increasing: 'up', more: 'up', rise: 'up', rising: 'up', grow: 'up', growth: 'up' }
+
+function readCompare(o: Obj, c: Ctx, p: string): Visual | null {
+  const labels = list(pick(o, 'labels', 'names', 'periods', 'legend'))
+  const name = (v: unknown) => (typeof v === 'string' && v.trim() ? clip(v.trim(), 40) : undefined)
+  const labelA = name(pick(o, 'a', 'before', 'from', 'old', 'previous', 'last')) ?? name(labels?.[0])
+  const labelB = name(pick(o, 'b', 'after', 'to', 'new', 'current', 'this')) ?? name(labels?.[1])
+  const rawGood = pick(o, 'good', 'better', 'desired', 'direction', 'goodDirection', 'prefer')
+  const good = typeof rawGood === 'string' ? GOOD_DIRS[rawGood.trim().toLowerCase()] : rawGood === true ? 'up' : undefined
+  if (rawGood !== undefined && !good) warn(c, `${p}good`, 'Use "good": "up" or "down" (or leave it out for no colour)')
+  const rawUnit = pick(o, 'unit', 'units', 'suffix', 'currency')
+  const unit = typeof rawUnit === 'string' && rawUnit.trim() ? clip(rawUnit.trim(), 12) : undefined
+  const rawRows = pick(o, 'items', 'rows', 'data', 'categories', 'entries')
+  let rowsIn: unknown[] | undefined
+  if (Array.isArray(rawRows)) rowsIn = rawRows
+  else if (isObj(rawRows)) {
+    rowsIn = Object.entries(rawRows).map(([k, v]) => (Array.isArray(v) ? { label: k, a: v[0], b: v[1] } : isObj(v) ? { label: k, ...v } : { label: k, a: v }))
+  } else if (rawRows !== undefined) return (err(c, `${p}items`, 'Should be a list of rows with a label, a and b'), null)
+  if (rawRows === undefined) return (err(c, `${p}items`, 'A compare needs "items": [{"label": "Groceries", "a": 312, "b": 380}]'), null)
+  const rows: CompareRow[] = []
+  capped(c, `${p}items`, rowsIn ?? [], LIMITS.items).forEach((raw, i) => {
+    const path = `${p}items[${i}]`
+    let label: string | undefined
+    let aRaw: unknown
+    let bRaw: unknown
+    if (Array.isArray(raw)) {
+      ;[label, aRaw, bRaw] = [text(raw[0]), raw[1], raw[2]]
+    } else if (isObj(raw)) {
+      label = text(pick(raw, 'label', 'name', 'title', 'category', 'item', 'key'))
+      aRaw = pick(raw, 'a', 'before', 'from', 'old', 'previous', 'last', 'was')
+      bRaw = pick(raw, 'b', 'after', 'to', 'new', 'current', 'this', 'now')
+    } else {
+      warn(c, path, 'A row is {"label": "...", "a": 312, "b": 380}; left out')
+      return
+    }
+    const a = num(aRaw)
+    const b = num(bRaw)
+    if (a === null && b === null) {
+      warn(c, path, aRaw === undefined && bRaw === undefined ? 'A row needs "a" and "b" numbers; left out' : 'The values are not numbers; row left out')
+      return
+    }
+    if (!label) {
+      label = `Item ${i + 1}`
+      warn(c, `${path}.label`, `Missing label; called "${label}"`)
+    }
+    rows.push({ label, a, b })
+  })
+  if (!rows.length) return (err(c, `${p}items`, 'The comparison has no rows with numbers'), null)
+  return { type: 'compare', title: text(o.title), ...(labelA ? { a: labelA } : {}), ...(labelB ? { b: labelB } : {}), ...(unit ? { unit } : {}), ...(good ? { good } : {}), items: rows }
+}
+
+function readMatrix(o: Obj, c: Ctx, p: string): Visual | null {
+  const MAX_OPTIONS = LIMITS.columns
+  const MAX_CRITERIA = LIMITS.columns
+  const title = text(o.title)
+  const norm = (s: string) => s.toLowerCase().trim().replace(/[\s_-]+/g, ' ')
+  const lines = (v: unknown, max = 10): string[] => {
+    if (typeof v === 'string') return v.trim() ? [clip(v.trim(), 120)] : []
+    if (!Array.isArray(v)) return []
+    return v
+      .map((x) => (isObj(x) ? text(pick(x, 'label', 'name', 'text', 'value')) : text(x)))
+      .filter((x): x is string => !!x)
+      .slice(0, max)
+      .map((x) => clip(x, 120))
+  }
+  const options: MatrixOption[] = []
+  const criteria: MatrixCriterion[] = []
+  const findOption = (key: string) => {
+    const n = norm(key)
+    return options.findIndex((op) => norm(op.label) === n)
+  }
+  const findCriterion = (key: string) => {
+    const n = norm(key)
+    return criteria.findIndex((cr) => norm(cr.label) === n)
+  }
+  const addOption = (raw: unknown, fallbackLabel?: string): number | null => {
+    if (options.length >= MAX_OPTIONS) return null
+    const r = isObj(raw) ? raw : {}
+    let it: VItem | null = null
+    let label = fallbackLabel ?? ''
+    if (typeof raw === 'string') {
+      // Option names keep their text as written ("ThinkPad X1" is not one ThinkPad).
+      const s = raw.trim()
+      const e = EMOJI.exec(s)
+      if (e) {
+        it = { label: '', emoji: e[0] }
+        label = s.slice(e[0].length).trim() || s
+      } else label = s
+    } else if (isObj(raw)) {
+      it = readItem(raw)
+      label = text(pick(raw, 'label', 'name', 'title', 'choice', 'option', 'item')) ?? it?.label ?? ''
+    } else if (typeof raw === 'number' || typeof raw === 'boolean') label = String(raw)
+    label = label.trim()
+    if (!it && !label) return null
+    const op: MatrixOption = {
+      ...(it ?? { label: '' }),
+      label: clip(label || `Option ${options.length + 1}`, 60),
+      pros: lines(pick(r, 'pros', 'advantages', 'plus', 'good')),
+      cons: lines(pick(r, 'cons', 'disadvantages', 'minus', 'bad')),
+    }
+    options.push(op)
+    return options.length - 1
+  }
+  const addCriterion = (raw: unknown, key?: string): number | null => {
+    if (criteria.length >= MAX_CRITERIA) return null
+    let label = key ?? ''
+    let weight = 1
+    if (isObj(raw)) {
+      if (!label) label = text(pick(raw, 'label', 'name', 'title', 'criterion', 'factor', 'text')) ?? ''
+      const wRaw = pick(raw, 'weight', 'w', 'importance', 'priority', 'multiplier')
+      if (wRaw !== undefined) {
+        const w = num(wRaw)
+        if (w !== null && w > 0) weight = w
+        else warn(c, `${p}criteria[${criteria.length}].weight`, 'Weight should be a positive number; 1 is used')
+      }
+    } else if (key === undefined) {
+      const s = text(raw) ?? ''
+      const m = /^(.*?)\s*(?:[x×*]\s*(\d+(?:\.\d+)?)|\(weight\s*(\d+(?:\.\d+)?)\))$/i.exec(s)
+      if (m && m[1].trim()) {
+        label = m[1].trim()
+        weight = Number(m[2] ?? m[3]) || 1
+      } else label = s
+    } else {
+      const w = Number.isFinite(Number(raw)) && raw !== '' && raw !== null ? num(raw) : null
+      if (w !== null && w > 0) weight = w
+    }
+    if (!label) label = `Criterion ${criteria.length + 1}`
+    criteria.push({ label: clip(label, 60), weight })
+    return criteria.length - 1
+  }
+  const rawCriteria = pick(o, 'criteria', 'factors', 'rows', 'dimensions', 'aspects', 'attributes')
+  if (list(rawCriteria)) {
+    capped(c, `${p}criteria`, rawCriteria as unknown[], MAX_CRITERIA).forEach((x) => addCriterion(x))
+  } else if (isObj(rawCriteria)) {
+    const entries = Object.entries(rawCriteria)
+    if (entries.length > MAX_CRITERIA) warn(c, `${p}criteria`, `Only the first ${MAX_CRITERIA} of ${entries.length} are shown`)
+    entries.slice(0, MAX_CRITERIA).forEach(([k, v]) => addCriterion(v, k))
+  } else if (rawCriteria !== undefined) err(c, `${p}criteria`, 'Should be a list of criteria, or { "Price": 2 }')
+  const rawOptions = pick(o, 'options', 'choices', 'alternatives', 'candidates', 'columns')
+  if (list(rawOptions)) {
+    capped(c, `${p}options`, rawOptions as unknown[], MAX_OPTIONS).forEach((x) => addOption(x))
+  } else if (isObj(rawOptions)) {
+    const entries = Object.entries(rawOptions)
+    if (entries.length > MAX_OPTIONS) warn(c, `${p}options`, `Only the first ${MAX_OPTIONS} of ${entries.length} are shown`)
+    entries.slice(0, MAX_OPTIONS).forEach(([k, v]) => {
+      if (isObj(v)) addOption({ ...v, label: text(pick(v, 'label', 'name', 'title')) ?? k })
+      else if (typeof v === 'string' && v.trim()) addOption({ label: k, note: v })
+      else addOption(k)
+    })
+  } else if (rawOptions !== undefined) err(c, `${p}options`, 'Should be a list of options')
+
+  // Cells: criterion-major, built while reading scores in whichever shape they came.
+  let cells: (MatrixCell | null)[][] = []
+  const parseCell = (raw: unknown): MatrixCell | null => {
+    if (raw === null || raw === undefined) return null
+    if (typeof raw === 'number') return Number.isFinite(raw) ? { kind: 'num', value: raw } : null
+    if (typeof raw === 'boolean') return { kind: 'bool', value: raw }
+    if (isObj(raw)) return parseCell(pick(raw, 'value', 'score', 'rating', 'text', 'label', 'note'))
+    if (typeof raw !== 'string') return null
+    const s = raw.trim()
+    if (!s || EMPTY.has(s.toLowerCase())) return null
+    const l = s.toLowerCase().replace(/\uFE0F/g, '')
+    if (['yes', 'y', 'true', '✓', '✔', '✅', 'ok', 'pass', 'done'].includes(l)) return { kind: 'bool', value: true }
+    if (['no', 'n', 'false', '✗', '✘', '❌', '✖', '×', 'x', 'fail', 'bad', 'none'].includes(l)) return { kind: 'bool', value: false }
+    const n = num(s)
+    if (n !== null) return { kind: 'num', value: n }
+    return { kind: 'text', text: clip(s, 80) }
+  }
+  const put = (ci: number, oi: number, raw: unknown) => {
+    while (cells.length <= ci) cells.push([])
+    cells[ci][oi] = parseCell(raw)
+  }
+  const rawScores = pick(o, 'scores', 'score', 'ratings', 'matrix', 'values', 'data', 'grid')
+  if (isObj(rawScores)) {
+    const entries = Object.entries(rawScores)
+    const optHits = entries.filter(([k]) => findOption(k) >= 0).length
+    const critHits = entries.filter(([k]) => findCriterion(k) >= 0).length
+    let criterionMajor = critHits > optHits
+    const innerKeys = entries.flatMap(([, v]) => (isObj(v) ? Object.keys(v) : []))
+    if (innerKeys.length) {
+      const innerCrit = innerKeys.filter((k) => findCriterion(k) >= 0).length
+      const innerOpt = innerKeys.filter((k) => findOption(k) >= 0).length
+      if (innerCrit > innerOpt) criterionMajor = false
+      else if (innerOpt > innerCrit) criterionMajor = true
+    }
+    if (!criterionMajor) {
+      for (const [k, row] of entries) {
+        let oi = findOption(k)
+        if (oi < 0) oi = addOption(k) ?? -1
+        if (oi < 0) continue
+        if (isObj(row)) {
+          for (const [ck, val] of Object.entries(row)) {
+            let ci = findCriterion(ck)
+            if (ci < 0) ci = addCriterion(ck) ?? -1
+            if (ci >= 0) put(ci, oi, val)
+          }
+        } else if (Array.isArray(row)) {
+          row.forEach((val, ci) => {
+            while (criteria.length <= ci) addCriterion(`Criterion ${ci + 1}`)
+            put(ci, oi, val)
+          })
+        } else if (row !== null && row !== undefined) {
+          if (!criteria.length) addCriterion('Score')
+          put(0, oi, row)
+        }
+      }
+    } else {
+      for (const [k, row] of entries) {
+        let ci = findCriterion(k)
+        if (ci < 0) ci = addCriterion(k) ?? -1
+        if (ci < 0) continue
+        if (isObj(row)) {
+          for (const [ok, val] of Object.entries(row)) {
+            let oi = findOption(ok)
+            if (oi < 0) oi = addOption(ok) ?? -1
+            if (oi >= 0) put(ci, oi, val)
+          }
+        } else if (Array.isArray(row)) {
+          row.forEach((val, oi) => {
+            while (options.length <= oi) addOption(`Option ${oi + 1}`)
+            put(ci, oi, val)
+          })
+        } else if (row !== null && row !== undefined) {
+          if (!options.length) addOption('Option 1')
+          put(ci, 0, row)
+        }
+      }
+    }
+  } else if (Array.isArray(rawScores)) {
+    const rows = rawScores as unknown[]
+    if (rows.length && rows.every(isObj)) {
+      ;(rows as Obj[]).forEach((row, i) => {
+        const name = text(pick(row, 'option', 'name', 'label', 'choice', 'item', 'title'))
+        let oi = name ? findOption(name) : i
+        if (oi < 0) oi = addOption(name ?? `Option ${i + 1}`) ?? -1
+        if (oi < 0) return
+        for (const [k, val] of Object.entries(row)) {
+          if (['option', 'name', 'label', 'choice', 'item', 'title'].includes(k)) continue
+          let ci = findCriterion(k)
+          if (ci < 0) ci = addCriterion(k) ?? -1
+          if (ci >= 0) put(ci, oi, val)
+        }
+      })
+    } else {
+      const gridRows = rows.map((r) => (Array.isArray(r) ? r : [r]))
+      const nOpt = options.length
+      const nCrit = criteria.length
+      const nRows = gridRows.length
+      const lens = gridRows.map((r) => r.length)
+      const same = (xs: number[], v: number) => xs.every((x) => x === v)
+      let criterionMajor: boolean
+      if (nOpt && nCrit) {
+        if (nRows === nCrit && same(lens, nOpt)) criterionMajor = true
+        else if (nRows === nOpt && same(lens, nCrit)) criterionMajor = false
+        else if (nRows === nCrit) criterionMajor = true
+        else if (nRows === nOpt) criterionMajor = false
+        else criterionMajor = true
+        if (!(nRows === nCrit && same(lens, nOpt)) && !(nRows === nOpt && same(lens, nCrit))) {
+          warn(c, `${p}scores`, `The scores (${nRows} × ${Math.max(0, ...lens)}) do not match ${nCrit} criteria and ${nOpt} options; they are matched in order`)
+        }
+      } else if (nOpt && !nCrit) criterionMajor = same(lens, nOpt) ? true : nRows === nOpt ? false : true
+      else if (!nOpt && nCrit) criterionMajor = nRows === nCrit ? true : same(lens, nCrit) ? false : true
+      else criterionMajor = true
+      const maxCols = Math.max(0, ...lens)
+      if (criterionMajor) {
+        if (!criteria.length) for (let r = 0; r < nRows; r++) addCriterion(`Criterion ${r + 1}`)
+        if (!options.length) for (let col = 0; col < maxCols; col++) addOption(`Option ${col + 1}`)
+        for (let r = 0; r < nRows; r++) {
+          if (r >= criteria.length) break
+          for (let col = 0; col < gridRows[r].length; col++) {
+            if (col >= options.length) break
+            put(r, col, gridRows[r][col])
+          }
+        }
+      } else {
+        if (!options.length) for (let r = 0; r < nRows; r++) addOption(`Option ${r + 1}`)
+        if (!criteria.length) for (let col = 0; col < maxCols; col++) addCriterion(`Criterion ${col + 1}`)
+        for (let r = 0; r < nRows; r++) {
+          if (r >= options.length) break
+          for (let col = 0; col < gridRows[r].length; col++) {
+            if (col >= criteria.length) break
+            put(col, r, gridRows[r][col])
+          }
+        }
+      }
+    }
+  } else if (rawScores !== undefined) {
+    err(c, `${p}scores`, 'Should be rows of scores, or { "Option": { "Criterion": 4 } }')
+  }
+
+  const prosRaw = pick(o, 'pros', 'advantages', 'plus', 'pluses')
+  const consRaw = pick(o, 'cons', 'disadvantages', 'minus', 'minuses')
+  if (!options.length && (isObj(prosRaw) || isObj(consRaw))) {
+    const names = new Set<string>([...(isObj(prosRaw) ? Object.keys(prosRaw) : []), ...(isObj(consRaw) ? Object.keys(consRaw) : [])])
+    for (const n of names) if (options.length < MAX_OPTIONS) addOption(n)
+  }
+  const assign = (which: 'pros' | 'cons', raw: unknown) => {
+    if (raw === undefined || raw === null) return
+    if (isObj(raw)) {
+      for (const [k, v] of Object.entries(raw)) {
+        const oi = findOption(k)
+        if (oi >= 0) options[oi][which] = lines(v)
+        else warn(c, `${p}${which}`, `"${clip(k, 40)}" is not one of the options; left out`)
+      }
+      return
+    }
+    if (typeof raw === 'string') {
+      if (raw.trim() && options.length === 1) options[0][which] = lines(raw)
+      return
+    }
+    if (!Array.isArray(raw)) return
+    if (options.length === 1 && !raw.some(Array.isArray)) options[0][which] = lines(raw)
+    else if (raw.some(Array.isArray)) raw.forEach((v, i) => {
+      if (i < options.length) options[i][which] = lines(v)
+    })
+  }
+  assign('pros', prosRaw)
+  assign('cons', consRaw)
+
+  const rawNotes = pick(o, 'notes', 'note')
+  let generalNote: string | undefined
+  if (isObj(rawNotes)) {
+    for (const [k, v] of Object.entries(rawNotes)) {
+      const oi = findOption(k)
+      const t = text(v)
+      if (oi >= 0 && t) options[oi].note = t
+      else if (oi < 0) warn(c, `${p}notes`, `"${clip(k, 40)}" is not one of the options; left out`)
+    }
+  } else if (typeof rawNotes === 'string') generalNote = text(rawNotes)
+
+  if (!options.length) {
+    const pros = lines(prosRaw)
+    const cons = lines(consRaw)
+    if (pros.length || cons.length) return { type: 'matrix', title, options: [], criteria: [], scores: [], ...(generalNote ? { note: generalNote } : {}), pros, cons }
+    return (err(c, `${p}options`, 'A matrix needs options (or pros and cons)'), null)
+  }
+  // Keep the grid criterion-major and rectangular for the options and criteria that exist.
+  if (criteria.length) {
+    cells = Array.from({ length: criteria.length }, (_, ci) => Array.from({ length: options.length }, (_, oi) => cells[ci]?.[oi] ?? null))
+  }
+  const hasProsCons = options.some((op) => op.pros.length || op.cons.length)
+  if (!criteria.length && !hasProsCons && !options.some((op) => op.note)) {
+    return (err(c, `${p}criteria`, 'A matrix needs criteria (or scores, or pros and cons per option)'), null)
+  }
+  const allNumeric = criteria.length > 0 && criteria.every((_, ci) => options.every((_, oi) => cells[ci]?.[oi]?.kind === 'num'))
+  let totals: number[] | undefined
+  if (allNumeric) {
+    totals = options.map((_, oi) => {
+      let sum = 0
+      criteria.forEach((cr, ci) => {
+        const cell = cells[ci][oi]
+        if (cell?.kind === 'num') sum += cr.weight * cell.value
+      })
+      return Math.round(sum * 100) / 100
+    })
+  }
+  let best: number | undefined
+  const bestRaw = pick(o, 'best', 'winner', 'pick', 'recommended', 'top_pick', 'top')
+  if (bestRaw !== undefined && bestRaw !== null) {
+    const label = text(bestRaw)
+    const n = typeof bestRaw === 'number' ? bestRaw : label !== undefined && /^\d+$/.test(label) ? Number(label) : NaN
+    if (label) {
+      const exact = options.findIndex((op) => norm(op.label) === norm(label))
+      if (exact >= 0) best = exact
+      else {
+        const a = norm(label)
+        const loose = options.findIndex((op) => {
+          const b = norm(op.label)
+          return !!a && (b.includes(a) || a.includes(b))
+        })
+        if (loose >= 0) best = loose
+      }
+    }
+    if (best === undefined && Number.isFinite(n) && n >= 0 && n <= options.length) {
+      const idx = n === 0 ? 0 : n - 1
+      if (idx >= 0 && idx < options.length) best = idx
+    }
+    if (best === undefined) warn(c, `${p}best`, `"${clip(String(label ?? bestRaw), 40)}" is not one of the options; the highest total is used instead`)
+  }
+  if (best === undefined && totals?.length) {
+    let max = -Infinity
+    totals.forEach((t, i) => {
+      if (t > max) {
+        max = t
+        best = i
+      }
+    })
+  }
+  return {
+    type: 'matrix',
+    title,
+    options,
+    criteria,
+    scores: cells,
+    ...(best !== undefined ? { best } : {}),
+    ...(totals ? { totals } : {}),
+    ...(generalNote ? { note: generalNote } : {}),
+  }
 }
 
 function readOne(raw: unknown, c: Ctx, p: string): Visual | null {
@@ -837,7 +2315,8 @@ function readOne(raw: unknown, c: Ctx, p: string): Visual | null {
   const o = raw
   const rawType = typeof pick(o, 'type', 'kind') === 'string' ? String(pick(o, 'type', 'kind')).trim().toLowerCase() : ''
   // The fields only decide when no type was given: a type that is not known is an error, not a guess.
-  const type: VisualType | undefined = (VISUAL_TYPES as string[]).includes(rawType) ? (rawType as VisualType) : rawType ? TYPE_ALIASES[rawType] : guessType(o)
+  let type: VisualType | undefined = (VISUAL_TYPES as string[]).includes(rawType) ? (rawType as VisualType) : rawType ? TYPE_ALIASES[rawType] : guessType(o)
+  if (type === 'chart' && String(pick(o, 'chart', 'style', 'mark') ?? '').toLowerCase() === 'progress') type = 'progress'
   if (!type) {
     err(c, `${p}type`, rawType ? `Unknown type "${clip(rawType, 30)}"; use one of ${VISUAL_TYPES.join(', ')}` : `Missing: the type (${VISUAL_TYPES.join(', ')})`)
     return null
@@ -893,6 +2372,10 @@ function readOne(raw: unknown, c: Ctx, p: string): Visual | null {
     }
     case 'chart':
       return readChart(o, c, p)
+    case 'progress':
+      return readProgress(o, c, p)
+    case 'heatmap':
+      return readHeatmap(o, c, p)
     case 'cards': {
       const raw = list(pick(o, 'cards', 'items', 'entries'))
       if (!raw) return (err(c, `${p}cards`, 'Cards need a list of "cards"'), null)
@@ -911,8 +2394,18 @@ function readOne(raw: unknown, c: Ctx, p: string): Visual | null {
     }
     case 'scene':
       return readScene(o, c, p)
+    case 'stats':
+      return readStats(o, c, p)
+    case 'status':
+      return readStatus(o, c, p)
+    case 'calendar':
+      return readCalendar(o, c, p)
     case 'list':
-      return readList(o, c, p)
+      return readList(o, c, p, CHECKLIST_ALIASES.has(rawType) || flagOf(pick(o, 'checklist', 'checkboxes', 'todo')) === true)
+    case 'compare':
+      return readCompare(o, c, p)
+    case 'matrix':
+      return readMatrix(o, c, p)
     case 'table': {
       let columns = (list(pick(o, 'columns', 'headers', 'head', 'header')) ?? []).map((h) => (isObj(h) ? text(pick(h, 'label', 'name', 'title')) : text(h)) ?? '')
       const raw = list(pick(o, 'rows', 'data', 'body'))
@@ -968,6 +2461,43 @@ export function itemText(it: VItem | null): string {
   return `${it.count !== undefined && it.count !== 1 ? `${it.count}× ` : ''}${name}`
 }
 const fmt = (n: number) => (Math.abs(n) >= 1000 ? n.toLocaleString('en-US', { maximumFractionDigits: 1 }) : String(Math.round(n * 100) / 100))
+/**
+ * A number with its unit, as the progress, compare, heatmap and calendar visuals show it: a currency
+ * symbol goes before with cents unless the value is whole ("€125.50", "€125"), "%" sticks on
+ * ("12%"), other symbols go before and words after ("12 GB").
+ */
+export function withUnit(n: number, unit?: string): string {
+  const u = unit?.trim()
+  const money = !!u && /^\p{Sc}+$/u.test(u)
+  const s = Math.abs(n).toLocaleString('en-US', money && !Number.isInteger(n) ? { minimumFractionDigits: 2, maximumFractionDigits: 2 } : { maximumFractionDigits: 2 })
+  const sign = n < 0 ? '-' : ''
+  if (!u) return sign + s
+  if (/^[%‰°]/.test(u)) return `${sign}${s}${u}`
+  return /^[^\p{L}\p{N}]+$/u.test(u) ? `${sign}${u}${s}` : `${sign}${s} ${u}`
+}
+/** A compare value with its unit: "€312", "12%", "5 kg". */
+export const fmtCompare = withUnit
+const signedNum = (n: number, unit?: string) => `${n > 0 ? '+' : n < 0 ? '-' : ''}${fmtCompare(Math.abs(n), unit)}`
+const signedPct = (n: number) => `${n > 0 ? '+' : n < 0 ? '-' : ''}${fmt(Math.abs(n) >= 10 ? Math.round(Math.abs(n)) : Math.round(Math.abs(n) * 10) / 10)}%`
+export type CompareChange = { text: string; tone: 'good' | 'bad' | 'neutral' }
+/** A compare row's change written out, and whether it is good, bad or neutral for the given direction. */
+export function compareChange(row: CompareRow, unit?: string, good?: 'up' | 'down'): CompareChange {
+  const { a, b } = row
+  const dirTone = (dir: 'up' | 'down'): CompareChange['tone'] => (!good ? 'neutral' : dir === good ? 'good' : 'bad')
+  const hasA = a !== null && a !== 0
+  const hasB = b !== null && b !== 0
+  if (hasA && hasB) {
+    const diff = b! - a!
+    if (diff === 0) return { text: `${fmtCompare(a!, unit)} → ${fmtCompare(b!, unit)} (no change)`, tone: 'neutral' }
+    const pct = (diff / Math.abs(a!)) * 100
+    return { text: `${fmtCompare(a!, unit)} → ${fmtCompare(b!, unit)} (${signedNum(diff, unit)}, ${signedPct(pct)})`, tone: dirTone(diff > 0 ? 'up' : 'down') }
+  }
+  if (hasB) return { text: `${fmtCompare(b!, unit)} (new)`, tone: dirTone('up') }
+  if (hasA) return { text: `${fmtCompare(a!, unit)} (gone)`, tone: dirTone('down') }
+  const aTxt = a === null ? '–' : fmtCompare(a, unit)
+  const bTxt = b === null ? '–' : fmtCompare(b, unit)
+  return { text: `${aTxt} → ${bTxt}${a === 0 && b === 0 ? ' (no change)' : ''}`, tone: 'neutral' }
+}
 
 function treeLines(n: TreeNode, prefix: string, last: boolean, top: boolean, out: string[]) {
   out.push(top ? itemText(n) : `${prefix}${last ? '└─ ' : '├─ '}${itemText(n)}${n.note ? ` (${n.note})` : ''}`)
@@ -1028,11 +2558,37 @@ export function visualText(v: Visual): string[] {
       }
       break
     }
+    case 'progress': {
+      const fu = (n: number) => withUnit(n, v.unit)
+      const lw = Math.max(0, ...v.items.map((it) => it.label.length))
+      const row = (label: string, value: number, max: number) => {
+        const bar = '█'.repeat(Math.max(0, Math.min(10, Math.round((value / max) * 10))))
+        const left = max - value
+        return `${label.padEnd(lw)} ${bar.padEnd(10)} ${fu(value)} / ${fu(max)} · ${left >= 0 ? `${fu(left)} left` : `${fu(-left)} over`}`
+      }
+      for (const it of v.items) out.push(row(it.label, it.value, it.max))
+      if (v.total && v.items.length > 1) out.push(row('Total', v.items.reduce((a, it) => a + it.value, 0), v.items.reduce((a, it) => a + it.max, 0)))
+      break
+    }
     case 'cards':
       for (const c of v.cards) out.push(`• ${[itemText(c), c.value && `[${c.value}]`].filter(Boolean).join(' ')}${c.text || c.note ? ` — ${c.text ?? c.note}` : ''}${c.tags.length ? ` (${c.tags.join(', ')})` : ''}`)
       break
-    case 'list':
+    case 'heatmap': {
+      out.push(['', ...v.columns].join(' | '))
+      v.rows.forEach((r, i) => out.push([r, ...v.columns.map((_, j) => (v.values[i]?.[j] === null || v.values[i]?.[j] === undefined ? '–' : withUnit(v.values[i]![j]!, v.unit)))].join(' | ')))
+      break
+    }
+    case 'list': {
+      const boxes = v.items.filter((it) => it.checked !== undefined)
+      if (boxes.length) out.push(`${boxes.filter((it) => it.checked).length} of ${boxes.length} done`)
+      let lastGroup: string | undefined
       v.items.forEach((it, i) => {
+        if (it.group && it.group !== lastGroup) {
+          const members = v.items.filter((m) => m.group === it.group)
+          const boxed = members.filter((m) => m.checked !== undefined)
+          out.push(`${it.group}${boxed.length ? ` (${boxed.filter((m) => m.checked).length}/${boxed.length})` : ''}`)
+        }
+        lastGroup = it.group
         const box = it.checked === undefined ? '' : it.checked ? '[x] ' : '[ ] '
         const head = [it.picture?.emoji, it.title].filter(Boolean).join(' ')
         out.push(`${v.numbered ? `${i + 1}. ` : '• '}${box}${head}${it.value ? ` [${it.value}]` : ''}`)
@@ -1043,14 +2599,84 @@ export function visualText(v: Visual): string[] {
         if (it.tags.length) out.push(`${pad}(${it.tags.join(', ')})`)
       })
       break
+    }
     case 'table':
       if (v.columns.some(Boolean)) out.push(v.columns.join(' | '))
       for (const r of v.rows) out.push(r.map(itemText).join(' | '))
       break
+    case 'compare':
+      if (v.a || v.b) out.push(`${v.a ?? 'A'} vs ${v.b ?? 'B'}`)
+      for (const r of v.items) out.push(`${r.label}: ${compareChange(r, v.unit, v.good).text}`)
+      break
+    case 'matrix': {
+      if (v.note) out.push(v.note)
+      if (!v.options.length) {
+        if (v.pros?.length) {
+          out.push('Pros:')
+          for (const x of v.pros) out.push(`• ${x}`)
+        }
+        if (v.cons?.length) {
+          out.push('Cons:')
+          for (const x of v.cons) out.push(`• ${x}`)
+        }
+        break
+      }
+      const cellText = (c: MatrixCell | null) => (!c ? '–' : c.kind === 'num' ? fmt(c.value) : c.kind === 'bool' ? (c.value ? '✓' : '✗') : c.text)
+      if (v.criteria.length) {
+        out.push(['', ...v.options.map((op) => op.label)].join(' | '))
+        v.criteria.forEach((cr, ci) => {
+          const label = cr.weight !== 1 ? `${cr.label} ×${fmt(cr.weight)}` : cr.label
+          out.push([label, ...v.options.map((_, oi) => cellText(v.scores[ci]?.[oi] ?? null))].join(' | '))
+        })
+        if (v.totals) out.push(['Total', ...v.totals.map(fmt)].join(' | '))
+      } else {
+        for (const op of v.options) out.push(`• ${op.label}${op.note ? ` — ${op.note}` : ''}`)
+      }
+      if (v.best !== undefined) out.push(`Best pick: ${v.options[v.best]?.label ?? ''}`)
+      for (const op of v.options) {
+        if (v.criteria.length && op.note) out.push(`${op.label}: ${op.note}`)
+        if (op.pros.length) out.push(`${op.label} pros: ${op.pros.join(', ')}`)
+        if (op.cons.length) out.push(`${op.label} cons: ${op.cons.join(', ')}`)
+      }
+      break
+    }
     case 'scene':
       if (v.caption) out.push(v.caption)
       out.push(v.scene.labels.length ? `(drawing: ${v.scene.labels.slice(0, 12).join(' · ')})` : '(drawing)')
       break
+    case 'stats':
+      for (const s of v.stats) {
+        const arrow = s.dir === 'up' ? '▲ ' : s.dir === 'down' ? '▼ ' : ''
+        out.push(`• ${[s.label, s.value].filter(Boolean).join(': ')}${s.change ? ` (${arrow}${s.change})` : ''}${s.note ? ` — ${s.note}` : ''}`)
+      }
+      break
+    case 'status': {
+      const glyph: Record<StatusState, string> = { ok: '✓', warn: '!', down: '✗', info: 'i', off: '·', pending: '…' }
+      const labelOf = (id: string) => v.groups.find((g) => g.id === id)?.label ?? id
+      let shown: string | undefined
+      for (const it of v.items) {
+        if (it.group && it.group !== shown) {
+          out.push(labelOf(it.group))
+          shown = it.group
+        }
+        out.push(`${glyph[it.state]} ${itemText(it)}${it.note ? ` — ${it.note}` : ''}`)
+      }
+      break
+    }
+    case 'calendar': {
+      for (const m of v.months) {
+        if (v.months.length > 1) out.push(m.title ?? `${MONTH_LABELS[m.month]} ${m.year}`)
+        else if (m.title) out.push(m.title)
+        for (const d of m.days) {
+          const parts: string[] = []
+          if (d.label) parts.push(d.label)
+          if (d.value !== undefined) parts.push(withUnit(d.value, v.unit))
+          if (d.mark) parts.push(d.mark)
+          out.push(`${d.date}  ${parts.join(' · ')}`)
+        }
+      }
+      break
+    }
   }
   return out
 }

@@ -634,12 +634,14 @@ model or a note can show a diagram instead of describing one ([`src/data/visual/
   nodes together), `grid` (rows × cols of slots, an arrow with `via` on it, the result with counts:
   a Minecraft recipe, cooking or smelting; several in `grids` for a chain; `pattern` and `key` as
   Minecraft writes them), `tree`, `timeline`, `chart` (bar, line or pie), `cards`, `list` (below),
-  `table` and `scene` (a free drawing, below). A list of specs in one block draws them one under the other. The whole schema is the
-  `VisualSpec` type in [`spec.ts`](src/data/visual/spec.ts).
+  `table`, `scene` (a free drawing, below) and the data kinds below: `progress`, `stats`, `compare`,
+  `calendar`, `heatmap`, `status` and `matrix`. A list of specs in one block draws them one under
+  the other. The whole schema is the `VisualSpec` type in [`spec.ts`](src/data/visual/spec.ts).
 - **Forgiving.** Small models write it, so comments, trailing commas, single quotes, unquoted keys
   and missing commas are fine, fields have aliases (`edges`/`links`, `from`/`source`), a missing
-  `type` is guessed from the fields, edges may be strings (`"a -> b: label"`) and an edge to a name
-  that was never listed makes that node. A spec that leaves nothing to draw shows what is wrong and
+  `type` is guessed from the fields (`days` makes a calendar only when keyed by dates, a row's
+  `status` a status board only when it is a state word like `down`, not `done`), edges may be
+  strings (`"a -> b: label"`) and an edge to a name that was never listed makes that node. A spec that leaves nothing to draw shows what is wrong and
   in which field (`edges[2].to`), with the block as written under it, never a blank. While an
   answer is still streaming in, an unfinished block shows *Drawing…*. `validateVisual` and
   `parseVisual` are exported for the server side too.
@@ -673,6 +675,52 @@ model or a note can show a diagram instead of describing one ([`src/data/visual/
   `"checked": false` adds a checkbox; ticking it only changes what is shown (the answer itself is
   not edited, so a reload shows it as written). The old `"type": "list"` that meant cards still
   reads, as a list.
+- **Checklists.** A list with any checkbox shows a `4 of 9 done` header with a thin progress bar,
+  mutes and strikes through done rows, and has a Hide/Show done button (`"hideDone": true` starts
+  hidden). `"group": "Clothes"` on rows (or `"groups": [{"title": "Clothes", "items": [...]}]`) adds
+  headings with their own `2/5` count. `checklist`, `todo`, `todos`, `packing` and `tasks` are list
+  types with a checkbox on every row.
+- **Progress.** `{"type": "progress", "unit": "€", "items": [{"label": "Entertainment", "value":
+  81.99, "max": 125}]}` draws a bar per row filled `value`/`max` with `€81.99 / €125 · €43.01 left`
+  (or `€12 over`, with a line at the limit); green under 75%, yellow to 100%, red past it. Two or
+  more rows get a total (`"total": false` drops it). Aliases: `budget`, `meter`, `goal`, `quota`;
+  `spent`/`used`/`current` for `value`, `limit`/`budget`/`goal`/`target` for `max`; a value without
+  a max up to 100 reads as a percentage.
+- **Stats.** `{"type": "stats", "stats": [{"label": "Spent", "value": "€192.27", "change": "+12%",
+  "good": "down", "trend": [120, 150, 192], "note": "vs November"}]}` draws up to four KPI tiles
+  across (two on a phone): label, big value, a ▲/▼ change coloured by whether it goes the `good`
+  way (screen readers hear "up"/"down"), a sparkline from `trend` and a note. Also `kpi`, `metrics`
+  or a `{"Spent": "€192"}` map.
+- **Compare.** `{"type": "compare", "a": "November", "b": "December", "unit": "€", "good": "down",
+  "items": [{"label": "Groceries", "a": 312, "b": 380}]}` draws two thin bars per category on one
+  scale and the change written out (`€312 → €380 (+€68, +22%)`), green/red by `good`; a missing a is
+  *new*, a missing b *gone*. Rows also take `before`/`after`, `old`/`new`, `last`/`this`.
+- **Calendars.** `{"type": "calendar", "month": "2026-12", "unit": "€", "days": {"3": {"value":
+  42.5, "label": "Groceries"}, "15": {"mark": "✓"}, "24": {"label": "Rent due", "color": "red"}}}`
+  draws a month grid (Monday first unless `"weekStart": "sunday"`, today outlined): numbers tint
+  the cell on an accent scale, marks show centred, and tapping a day shows its label under the
+  grid. `days` may be keyed by date or day of the month, a list of `{date, …}` or of date strings
+  (all ✓); `months` draws several grids, and `month` is inferred from the dates when left out.
+- **Heatmaps.** `{"type": "heatmap", "rows": ["Groceries"], "columns": ["Mon", "Tue"], "values":
+  [[12, 0]], "unit": "€"}` draws a grid of cells tinted by value with a min → max legend; `null` is
+  hatched, a narrow screen scrolls the grid under fixed row labels, tapping a cell shows its value,
+  and `"scale": "diverging"` centres on 0 (or `mid`) in red and green. `values` may also be an
+  object of objects or `{row, column, value}` triples.
+- **Status boards.** `{"type": "status", "items": [{"label": "Backups", "state": "ok", "note":
+  "Last run 03:00"}, {"label": "VPN", "state": "down"}]}` draws a summary with the worst state first
+  (`5 ok · 1 warning · 1 down`) and rows with a dot plus the state word (never colour alone).
+  States are `ok`, `warn`, `down`, `info`, `off` and `pending`, with synonyms (`up`, `healthy`,
+  `degraded`, `error`, `✓`…); `groups` (or `group` on rows) makes sections, and `items` may be a
+  `{"Backups": "ok"}` map.
+- **Matrices.** `{"type": "matrix", "options": ["Framework 13", "ThinkPad X1"], "criteria":
+  [{"label": "Price", "weight": 2}, "Battery"], "scores": [[4, 3], [4, 5]], "best": "Framework 13"}`
+  compares options (columns) on criteria (rows): 1–5 as dots, yes/no as ✓/✗, short text as written,
+  a weighted total, and the pick (`best`, else the highest total) in the accent colour with a *Best
+  pick* badge. A narrow container shows one card per option; `pros`/`cons` per option show under
+  it, and a bare `{"pros": [...], "cons": [...]}` draws a pros/cons card.
+- **Numbers and units.** Progress, compare, heatmap and calendar values share one format: a
+  currency symbol goes first with cents unless the value is whole (`€125.50`, `€125`), `%` sticks
+  on, and words go after (`12 GB`).
 - **Pictures.** Any item can be `"icon:<slug>"` (the account's icon library,
   `/api/agents/icons/<slug>`), `"image:<id>"` (a real photo `find_image` kept, below), an emoji
   (`"🍞 Bread"`) or `"app:<id>"` (an MvL OS app's icon), with `"4x Stick"` for a count; cards,
@@ -683,12 +731,18 @@ model or a note can show a diagram instead of describing one ([`src/data/visual/
   hues in a fixed order). A big flow fits the width (down to half size, then scrolls); Ctrl+wheel and
   pinch zoom it, a mouse drags it, and − ⤢ + buttons zoom and fit. On a phone a flow that runs
   sideways runs down instead. Charts have a hover (or tap) tooltip, a legend for two or more series
-  and a *Table* view. *Spec* and *Copy* show and copy the JSON.
+  and a *Table* view. Bar charts whose category labels would not fit under the bars (a week of
+  budgets, a phone screen) draw as horizontal bars with the labels on the left instead of hiding
+  every other label; line charts keep their vertical layout. *Spec* and *Copy* show and copy the JSON.
 - **Elsewhere.** The terminal's `agents` and shared answer links (`/s/<token>`) show a text
   version: `a → b` lines, grids as `[slots] ─ via ─▶ result`, trees with branches, charts as bars,
   a scene as its title, caption and `(drawing: its labels)`, a list as numbered lines with its
-  text, `Label: value` rows and `[ ]` for a checkbox.
-- **Cost.** The renderer is its own chunk (about 30 KB), loaded the first time a visual block shows;
+  text, `Label: value` rows and `[ ]` for a checkbox (a checklist adds its `4 of 9 done` line and
+  `Clothes (2/5)` group counts), progress as block bars with what is left, stats as `• Label:
+  value (▲ 12%)` lines, a comparison as `Label: €312 → €380 (+€68, +22%)`, a calendar as its marked
+  days, a heatmap or matrix as a table (a matrix adds `Best pick: X`), and a status board as `✓
+  Backups — Last run 03:00` lines.
+- **Cost.** The renderer is its own chunk (about 55 KB, 17 KB gzipped), loaded the first time a visual block shows;
   it draws once, and zooming only sets two styles. `pnpm check:visual` checks good and bad specs,
   the loose JSON, the text version, the layout, the scene sanitizer against a list of XSS tricks
   (handlers, `javascript:` and encoded links, `foreignObject`, outside `use`, CSS `url()` and

@@ -4,7 +4,7 @@
 // nodes apart, every example in the Agents prompt is itself a valid spec, and the scene kind's SVG
 // sanitizer (svg.ts) lets no script, handler, outside reference or loading CSS through.
 
-import { parseLoose, parseVisual, visualBlockText, validateVisual, type Visual, type VisualResult } from '../src/data/visual/spec.ts'
+import { parseLoose, parseVisual, visualBlockText, validateVisual, compareChange, withUnit, type Visual, type VisualResult } from '../src/data/visual/spec.ts'
 import { layered } from '../src/data/visual/layout.ts'
 import { VISUAL_PROMPT } from '../src/data/visual/prompt.ts'
 import { parseMarkdown } from '../src/data/markdown/parse.ts'
@@ -141,6 +141,62 @@ const bad = (name: string, src: string, path: string | RegExp, message?: RegExp)
   bad('chart without data', '{"type":"chart"}', 'series')
 }
 
+// --- progress ------------------------------------------------------------------------------------
+{
+  const [p] = good('progress', JSON.stringify({ type: 'progress', title: 'December budgets', unit: '€', items: [
+    { label: 'Entertainment', value: 81.99, max: 125, icon: '🎬' },
+    { label: 'Groceries', spent: '410', limit: '400' },
+    { label: 'Savings', used: 60, goal: 250 },
+  ] }))
+  if (p?.type === 'progress') {
+    check('progress: rows, icon emoji, value/max', p.items.length === 3 && p.items[0].value === 81.99 && p.items[0].max === 125 && p.items[0].emoji === '🎬', p.items[0])
+    check('progress: value and max aliases', p.items[1].value === 410 && p.items[1].max === 400, p.items[1])
+    check('progress: unit kept, total on by default for two or more rows', p.unit === '€' && p.total === true)
+  }
+  const [aliases] = good('progress aliases', '{"type":"budgets","unit":"GB","data":[{"label":"Photos","current":40,"target":100},{"label":"Docs","done":3,"budget":100}],"total":false}')
+  if (aliases?.type === 'progress') check('progress: data, current/target/done/budget aliases, total:false', aliases.items.length === 2 && aliases.items[0].value === 40 && aliases.items[0].max === 100 && aliases.items[1].value === 3 && aliases.total === false, aliases)
+  for (const t of ['meter', 'budget', 'gauge', 'goal', 'goals', 'quota'])
+    check(`progress: type alias ${t}`, good(`alias ${t}`, JSON.stringify({ type: t, items: [{ label: 'x', value: 1, max: 2 }] }))[0]?.type === 'progress')
+  check('progress: chart:"progress"', good('chart progress', '{"type":"chart","chart":"progress","items":[{"label":"x","value":1,"max":2}]}')[0]?.type === 'progress')
+  const [pct] = good('progress percent', '{"type":"progress","items":[{"label":"Sleep","value":80},{"label":"Run","percent":30}]}')
+  if (pct?.type === 'progress') check('progress: a missing max with value <= 100 becomes 100 and %', pct.unit === '%' && pct.items[0].max === 100 && pct.items[1].value === 30 && pct.total === false, pct)
+  const [forced] = good('progress explicit total', '{"type":"progress","unit":"%","total":true,"items":[{"label":"a","value":10},{"label":"b","value":20}]}')
+  check('progress: total:true is kept', forced?.type === 'progress' && forced.total === true)
+  const r = parseVisual('{"type":"progress","items":[{"label":"Huge","value":300},{"label":"Okay","value":1,"max":2}]}')
+  check('progress: a value without max is a warning and left out', r.ok && r.visuals[0].type === 'progress' && r.visuals[0].items.length === 1 && r.warnings.some((w) => w.path === 'items[0]'), r)
+  bad('progress without items', '{"type":"progress","title":"x"}', 'items')
+  bad('progress with no values', '{"type":"progress","items":[{"label":"x"}]}', 'items', /no rows/)
+  const text = visualBlockText('{"type":"progress","title":"Budgets","unit":"€","items":[{"label":"Fun","value":81.99,"max":125},{"label":"Food","value":140,"max":125}],"total":false}')
+  check('text: progress rows with bar, numbers and left/over', !!text && text[0] === 'Budgets' && text[1].includes('€81.99 / €125 · €43.01 left') && text[2].includes('€15 over'), text)
+}
+
+// --- heatmap -------------------------------------------------------------------------------------
+{
+  const [h] = good('heatmap', '{"type":"heatmap","title":"Spending by weekday","rows":["Groceries","Dining"],"columns":["Mon","Tue","Wed"],"values":[[12,0,30],[0,25,null]],"unit":"€"}')
+  if (h?.type === 'heatmap') check('heatmap: rows, columns, values, null and unit', h.rows.length === 2 && h.columns.length === 3 && h.values[0][2] === 30 && h.values[1][2] === null && h.unit === '€' && h.scale === 'sequential', h)
+  const [a] = good('heatmap aliases', '{"type":"heat_map","y":["A"],"x":["Mon","Tue"],"values":[["€12","0"]]}')
+  if (a?.type === 'heatmap') check('heatmap: y/x aliases and numeric strings', a.rows.join() === 'A' && a.columns.join() === 'Mon,Tue' && a.values[0][0] === 12 && a.values[0][1] === 0, a)
+  const [ym] = good('heatmap yLabels xLabels', '{"type":"heat","yLabels":["A","B"],"xLabels":["Mon","Tue"],"values":[[1,2],[3,4]]}')
+  if (ym?.type === 'heatmap') check('heatmap: yLabels/xLabels and the "heat" alias', ym.rows.join() === 'A,B' && ym.columns.join() === 'Mon,Tue', ym)
+  const [obj] = good('heatmap object of objects', '{"type":"matrixmap","rows":["Groceries","Dining"],"columns":["Mon","Tue"],"values":{"Groceries":{"Mon":12,"Tue":0},"Dining":{"Mon":0,"Tue":25}}}')
+  if (obj?.type === 'heatmap') check('heatmap: object of objects', obj.values[0].join() === '12,0' && obj.values[1].join() === '0,25', obj)
+  const [tri] = good('heatmap triples', '{"type":"intensity","values":[{"row":"Groceries","column":"Mon","value":12},{"row":"Dining","column":"Tue","value":"25"}]}')
+  if (tri?.type === 'heatmap') check('heatmap: triples make rows and columns', tri.rows.join() === 'Groceries,Dining' && tri.columns.join() === 'Mon,Tue' && tri.values[0][1] === null && tri.values[1][1] === 25, tri)
+  const [dv] = good('heatmap diverging', '{"type":"heatmap","rows":["A"],"columns":["Mon","Tue"],"values":[[-5,10]],"scale":"diverging","mid":0}')
+  if (dv?.type === 'heatmap') check('heatmap: diverging with mid', dv.scale === 'diverging' && dv.mid === 0, dv)
+  const [dvm] = good('heatmap diverging mid', '{"type":"heatmap","rows":["A"],"columns":["Mon"],"values":[[3]],"scale":"diverging","mid":"mid"}')
+  if (dvm?.type === 'heatmap') check('heatmap: mid "mid" centres on the range', dvm.mid === 3, dvm)
+  const [lim] = good('heatmap no labels', '{"type":"heatmap","values":[[1,2],[3,4]]}')
+  if (lim?.type === 'heatmap') check('heatmap: labels are made when missing', lim.rows.length === 2 && lim.columns.length === 2, lim)
+  const [badCell] = good('heatmap non-numbers', '{"type":"heatmap","rows":["A"],"columns":["Mon","Tue"],"values":[["1","lots"]]}')
+  const badCellRes = parseVisual('{"type":"heatmap","rows":["A"],"columns":["Mon","Tue"],"values":[["1","lots"]]}')
+  check('heatmap: a non-number is a warning and left empty', badCell?.type === 'heatmap' && badCell.values[0][1] === null && badCellRes.warnings.some((w) => w.path === 'values'), badCellRes.warnings)
+  const text = visualBlockText('{"type":"heatmap","rows":["Groceries","Dining"],"columns":["Mon","Tue"],"values":[[12,null],[0,25]],"unit":"€"}')
+  check('heatmap: text fallback is a table of numbers', JSON.stringify(text) === JSON.stringify([' | Mon | Tue', 'Groceries | €12 | –', 'Dining | €0 | €25']), text)
+  bad('heatmap without values', '{"type":"heatmap","rows":["A"],"columns":["Mon"]}', 'values')
+  bad('heatmap without numbers', '{"type":"heatmap","rows":["A"],"columns":["Mon"],"values":[["no"]]}', 'values', /no numbers/)
+}
+
 // --- cards, table, several, errors ----------------------------------------------------------------
 {
   const [c] = good('cards', '{"type":"cards","cards":[{"label":"Iron","icon":"iron_ingot","text":"Smelt ore","value":"x3","tags":["metal"]},"🍎 Apple"]}')
@@ -179,7 +235,7 @@ const bad = (name: string, src: string, path: string | RegExp, message?: RegExp)
     check('list: a string item', l.items[3].title === 'Stick' && l.items[3].picture?.icon === 'stick', l.items[3])
   }
   const lt = visualBlockText(JSON.stringify({ type: 'list', items: [{ image: `image:${ID}`, title: 'Jagabee', text: 'Sticks', fields: { Quantity: 'Lots!' }, note: 'Big', checked: false }] }))
-  check('list: text version', lt?.join('\n') === '1. [ ] Jagabee\n   Sticks\n   Quantity: Lots!\n   Note: Big', lt)
+  check('list: text version', lt?.join('\n') === '0 of 1 done\n1. [ ] Jagabee\n   Sticks\n   Quantity: Lots!\n   Note: Big', lt)
   check('list: "numbered": false', good('unnumbered', '{"type":"list","numbered":false,"items":["a"]}')[0]?.type === 'list' && visualBlockText('{"type":"list","numbered":false,"items":["a"]}')?.[0] === '• a')
   check('list: guessed from items, and "shopping_list" is a list', good('list guessed', '{"items":[{"title":"a"}]}')[0]?.type === 'list' && good('list alias', '{"type":"shopping_list","items":["a"]}')[0]?.type === 'list')
   check('list: the old "list" written with cards still reads', (() => {
@@ -188,6 +244,33 @@ const bad = (name: string, src: string, path: string | RegExp, message?: RegExp)
   })())
   bad('list without items', '{"type":"list","title":"x"}', 'items')
   bad('list of empty items', '{"type":"list","items":[{}]}', 'items', /no items/)
+
+  // Checklists: aliases force checkboxes, groups, hidden done, and the text version's count line.
+  for (const alias of ['checklist', 'todo', 'todos', 'packing', 'tasks']) {
+    const [x] = good(`list alias ${alias}`, JSON.stringify({ type: alias, items: ['Milk', { title: 'Eggs', checked: true }] }))
+    check(`list alias ${alias}: every item has a checkbox`, x?.type === 'list' && x.items[0].checked === false && x.items[1].checked === true, x)
+  }
+  const [plainList] = good('plain list keeps no checkboxes', '{"type":"list","items":["a",{"title":"b"}]}')
+  check('list: plain list items have no checkbox', plainList?.type === 'list' && plainList.items.every((it) => it.checked === undefined), plainList)
+  const [grouped] = good('checklist item groups', JSON.stringify({ type: 'checklist', items: [{ title: 'Socks', group: 'Clothes', checked: true }, { title: 'Passport' }, { title: 'Shirt', group: 'Clothes' }, { title: 'Charger', group: 'Tech', checked: false }] }))
+  if (grouped?.type === 'list') {
+    check('checklist: items with a group stay together in first-seen order', grouped.items.map((it) => it.title).join() === 'Socks,Shirt,Passport,Charger', grouped.items)
+    check('checklist: group kept on the row', grouped.items[0].group === 'Clothes' && grouped.items[2].group === undefined, grouped.items)
+    check('checklist: items without checked become unchecked', grouped.items[2].checked === false && grouped.items[0].checked === true)
+  }
+  const [groupSpec] = good('checklist groups shape', JSON.stringify({ type: 'packing', title: 'Trip', hideDone: true, groups: [{ title: 'Clothes', items: ['Socks', { title: 'Shirt', checked: true }] }, { title: 'Tech', items: [{ title: 'Charger', done: 'no' }] }] }))
+  if (groupSpec?.type === 'list') {
+    check('checklist: groups:[{title, items}] flattens with group headings', groupSpec.items.map((it) => `${it.group}:${it.title}:${it.checked}`).join('|') === 'Clothes:Socks:false|Clothes:Shirt:true|Tech:Charger:false', groupSpec.items)
+    check('checklist: hideDone is read', groupSpec.hideDone === true)
+  }
+  const guessed = good('list guessed from groups', '{"groups":[{"title":"A","items":["x"]}]}')
+  check('list: type guessed from groups, rows grouped', guessed[0]?.type === 'list' && guessed[0].items[0].title === 'x', guessed)
+  const [near] = good('checklist near-miss shapes', '{"type":"list","checkboxes":true,"items":[{"title":"a","done":"yes"},{"title":"b","bought":"no"}]}')
+  check('checklist: loose yes/no and checkboxes:true are accepted', near?.type === 'list' && near.items[0].checked === true && near.items[1].checked === false, near)
+  const warnNear = parseVisual('{"type":"list","items":[{"title":"a","checked":"maybe"}]}')
+  check('checklist: an unreadable checked value warns and is not done', warnNear.ok && warnNear.warnings.some((w) => w.path === 'items[0].checked') && warnNear.visuals[0].type === 'list' && warnNear.visuals[0].items[0].checked === false, warnNear)
+  const checklistText = visualBlockText(JSON.stringify({ type: 'checklist', groups: [{ title: 'Clothes', items: [{ title: 'Socks', checked: true }, { title: 'Shirt' }] }, { title: 'Tech', items: [{ title: 'Charger', checked: false }] }] }))
+  check('checklist: text version has the count line, group counts, [x] and [ ]', checklistText?.join('\n') === '1 of 3 done\nClothes (1/2)\n1. [x] Socks\n2. [ ] Shirt\nTech (0/1)\n3. [ ] Charger', checklistText)
   // image:<id> wherever icon:<slug> goes.
   const [cards] = good('cards with a found picture', `{"type":"cards","cards":[{"label":"Jagabee","image":"image:${ID}","icon":"chips"}]}`)
   check('cards: image:<id> beside an icon keeps both (the icon is the fallback)', cards?.type === 'cards' && cards.cards[0].image === ID && cards.cards[0].icon === 'chips', cards)
@@ -197,6 +280,79 @@ const bad = (name: string, src: string, path: string | RegExp, message?: RegExp)
   check('grid: image:<id> slots', grid?.type === 'grid' && grid.grids[0].slots[0]?.image === ID)
   const [bogus] = good('a bad image id is no picture', '{"type":"list","items":[{"image":"image:../../x","title":"x"},{"image":"image:<id>","title":"y"}]}')
   check('list: an image id outside [A-Za-z0-9_-]{6,64} is ignored', bogus?.type === 'list' && !bogus.items[0].picture && !bogus.items[1].picture, bogus)
+}
+
+// --- stats (KPI tiles) --------------------------------------------------------------------------
+{
+  const [s] = good('stats', JSON.stringify({ type: 'stats', title: 'December', stats: [
+    { label: 'Spent', value: '€192.27', change: '+12%', good: 'down', trend: [120, 150, 192], note: 'vs November' },
+    { label: 'Left', value: 1128, prefix: '€' },
+    { label: 'Days to go', value: 14, unit: 'days' },
+    { label: 'Savings rate', value: 12.5, unit: '%', change: -3 },
+  ] }))
+  if (s?.type === 'stats') {
+    check('stats: title and four tiles', s.title === 'December' && s.stats.length === 4, s)
+    check('stats: string value, change text, direction and good', s.stats[0].value === '€192.27' && s.stats[0].change === '12%' && s.stats[0].dir === 'up' && s.stats[0].good === 'down', s.stats[0])
+    check('stats: trend and note kept', s.stats[0].trend?.join() === '120,150,192' && s.stats[0].note === 'vs November', s.stats[0])
+    check('stats: a number with prefix or unit', s.stats[1].value === '€1,128' && s.stats[2].value === '14 days' && s.stats[3].value === '12.5%', [s.stats[1], s.stats[2], s.stats[3]])
+    check('stats: good defaults to up; a negative change goes down', s.stats[1].good === 'up' && s.stats[3].dir === 'down' && s.stats[3].change === '3%', s.stats[3])
+  }
+  const [m] = good('stats map', '{"type":"kpi","metrics":{"Spent":"€192","Left":"€1,128","Days":14}}')
+  if (m?.type === 'stats') check('stats: alias type, metrics field, an object map', m.stats.length === 3 && m.stats[0].label === 'Spent' && m.stats[0].value === '€192' && m.stats[2].value === '14', m.stats)
+  const [t] = good('stats aliases', '{"type":"summary","tiles":[{"name":"Spent","value":192,"prefix":"€","delta":12.5,"invert":true,"spark":["1","4",9],"subtitle":"vs last month"},"Saved: €30"]}')
+  if (t?.type === 'stats') {
+    check('stats: tiles alias, name/value/prefix/delta/invert/spark/note', t.stats[0].label === 'Spent' && t.stats[0].value === '€192' && t.stats[0].change === '12.5%' && t.stats[0].dir === 'up' && t.stats[0].good === 'down' && t.stats[0].trend?.join() === '1,4,9' && t.stats[0].note === 'vs last month', t.stats[0])
+    check('stats: a "Label: value" string tile', t.stats[1].label === 'Saved' && t.stats[1].value === '€30', t.stats[1])
+  }
+  check('stats: type guessed from metrics', good('stats guessed', '{"metrics":[{"label":"A","value":1}]}')[0]?.type === 'stats')
+  check('stats: "stat"/"numbers"/"kpis" aliases', good('stat alias', '{"type":"stat","stats":[{"label":"A","value":1}]}')[0]?.type === 'stats' && good('numbers alias', '{"type":"numbers","data":[{"label":"A","value":1}]}')[0]?.type === 'stats' && good('kpis alias', '{"type":"kpis","items":[{"label":"A","value":1}]}')[0]?.type === 'stats')
+  const w = parseVisual('{"type":"stats","stats":[{"label":"A","value":1,"trend":[5],"change":true,"good":"sideways"},{"label":"B","value":"2","trend":["x",2,3]}]}')
+  check('stats: bad trend, change and good are warnings, not errors', w.ok && w.warnings.some((x) => x.path === 'stats[0].trend') && w.warnings.some((x) => x.path === 'stats[0].change') && w.warnings.some((x) => x.path === 'stats[0].good') && w.warnings.some((x) => x.path === 'stats[1].trend'), w.ok ? w.warnings : w)
+  const empty = parseVisual('{"type":"stats","stats":[{"label":"A","value":"1"},{}]}')
+  check('stats: an empty tile is a warning, not an error', empty.ok && empty.warnings.some((x) => x.path === 'stats[1]'), empty.ok ? empty.warnings : empty)
+  bad('stats without stats', '{"type":"stats","title":"x"}', 'stats')
+  bad('stats not a list or map', '{"type":"stats","stats":"€192"}', 'stats')
+  bad('stats with only empty tiles', '{"type":"stats","stats":[{}]}', 'stats', /tile/i)
+  const many = validateVisual({ type: 'stats', stats: Array.from({ length: 20 }, (_, i) => ({ label: `S${i}`, value: i })) })
+  check('stats: over the tile limit it draws the first 12, with a warning', many.ok && many.visuals[0].type === 'stats' && many.visuals[0].stats.length === 12 && many.warnings.some((x) => x.path === 'stats'), many.ok ? many.warnings : many.errors)
+  const txt = visualBlockText('{"type":"stats","title":"December","stats":[{"label":"Spent","value":"€192.27","change":"+12%","good":"down","note":"vs November"},{"label":"Left","value":"€1,128","change":-4}]}')
+  check('stats: text version', JSON.stringify(txt) === JSON.stringify(['December', '• Spent: €192.27 (▲ 12%) — vs November', '• Left: €1,128 (▼ 4%)']), txt)
+  check('stats: the prompt mentions stats', VISUAL_PROMPT.includes('"type":"stats"'))
+}
+
+// --- compare -------------------------------------------------------------------------------------
+{
+  const spec = '{"type":"compare","title":"Groceries","a":"November","b":"December","unit":"€","good":"down","items":[{"label":"Groceries","a":312,"b":380},{"label":"Rent","a":900,"b":900},{"label":"Subscriptions","a":0,"b":12},{"label":"Old phone","a":40,"b":0}]}'
+  const [c] = good('compare', spec)
+  if (c?.type === 'compare') {
+    check('compare: names, unit, good, rows in order', c.title === 'Groceries' && c.a === 'November' && c.b === 'December' && c.unit === '€' && c.good === 'down' && c.items.map((r) => r.label).join() === 'Groceries,Rent,Subscriptions,Old phone', c)
+    check('compare: values kept, missing and zero', c.items[0].a === 312 && c.items[0].b === 380 && c.items[2].a === 0 && c.items[3].b === 0, c.items)
+  }
+  const ch = compareChange({ label: 'Groceries', a: 312, b: 380 }, '€', 'down')
+  check('compare: change text with unit and percent', ch.text === '€312 → €380 (+€68, +22%)', ch)
+  check('compare: good down makes a rise bad, a fall good, and up the reverse', ch.tone === 'bad' && compareChange({ label: 'x', a: 380, b: 312 }, '€', 'down').tone === 'good' && compareChange({ label: 'x', a: 312, b: 380 }, '€', 'up').tone === 'good' && compareChange({ label: 'x', a: 312, b: 380 }).tone === 'neutral')
+  check('compare: new and gone', compareChange({ label: 'x', a: 0, b: 12 }, '€').text === '€12 (new)' && compareChange({ label: 'x', a: null, b: 12 }, '€').text === '€12 (new)' && compareChange({ label: 'x', a: 40, b: 0 }, '€').text === '€40 (gone)' && compareChange({ label: 'x', a: 40, b: null }, '€').text === '€40 (gone)')
+  check('compare: no change is neutral', compareChange({ label: 'x', a: 900, b: 900 }, '€', 'down').text === '€900 → €900 (no change)' && compareChange({ label: 'x', a: 900, b: 900 }, '€', 'down').tone === 'neutral')
+  check('compare: text version', JSON.stringify(visualBlockText(spec)) === JSON.stringify(['Groceries', 'November vs December', 'Groceries: €312 → €380 (+€68, +22%)', 'Rent: €900 → €900 (no change)', 'Subscriptions: €12 (new)', 'Old phone: €40 (gone)']), visualBlockText(spec))
+  // Forgiving near-misses: aliases, item keys, period names, rows/data, string numbers.
+  check('compare: type aliases', ['comparison', 'versus', 'vs', 'delta', 'diff', 'change'].every((t) => good(`compare alias ${t}`, JSON.stringify({ type: t, items: [{ label: 'x', a: 1, b: 2 }] }))[0]?.type === 'compare'))
+  check('compare: guessed from a/b rows without a type', good('compare guessed', '{"items":[{"label":"x","a":1,"b":2}]}')[0]?.type === 'compare')
+  const [alt] = good('compare aliases', '{"type":"compare","labels":["Last","This"],"unit":"kg","rows":[{"name":"Flour","before":"1.5 kg","after":"2 kg"},{"label":"Sugar","from":3,"to":2},{"title":"Salt","old":1,"new":1},{"category":"Rice","previous":4,"current":5},{"item":"Beans","last":2,"this":1}]}')
+  if (alt?.type === 'compare') {
+    check('compare: labels, rows, item key aliases, string numbers', alt.a === 'Last' && alt.b === 'This' && alt.unit === 'kg' && alt.items.length === 5 && alt.items[0].a === 1.5 && alt.items[0].b === 2 && alt.items[4].b === 1, alt)
+  }
+  const [periods] = good('compare from/to periods', '{"type":"compare","from":"Q1","to":"Q2","data":{"Sales":{"a":10,"b":12}}}')
+  if (periods?.type === 'compare') check('compare: from/to names and data object rows', periods.a === 'Q1' && periods.b === 'Q2' && periods.items[0].label === 'Sales' && periods.items[0].b === 12, periods)
+  const [tuple] = good('compare tuple rows', '{"type":"compare","items":[["A",1,2],["B",3,4]]}')
+  if (tuple?.type === 'compare') check('compare: [label, a, b] rows', tuple.items[1].label === 'B' && tuple.items[1].a === 3 && tuple.items[1].b === 4, tuple)
+  const warn = parseVisual('{"type":"compare","good":"sideways","items":[{"label":"ok","a":1,"b":2},{"label":"bad","a":"lots","b":"none"},{}]}')
+  check('compare: a bad direction warns and stays neutral', warn.ok && warn.warnings.some((w) => w.path === 'good') && warn.visuals[0].type === 'compare' && !warn.visuals[0].good, warn)
+  check('compare: unreadable rows warn and are left out', warn.ok && warn.visuals[0].type === 'compare' && warn.visuals[0].items.length === 1 && warn.warnings.some((w) => w.path === 'items[1]'), warn.ok ? warn.warnings : warn)
+  bad('compare without rows', '{"type":"compare","title":"x"}', 'items')
+  bad('compare rows not a list', '{"type":"compare","items":3}', 'items')
+  bad('compare with only text values', '{"type":"compare","items":[{"label":"x","a":"lots","b":"none"}]}', 'items', /no rows/)
+  const capped = validateVisual({ type: 'compare', items: Array.from({ length: 120 }, (_, i) => ({ label: `r${i}`, a: i, b: i + 1 })) })
+  check('compare: over the item limit it warns and cuts', capped.ok && capped.visuals[0].type === 'compare' && capped.visuals[0].items.length === 100 && capped.warnings.length > 0, capped.ok ? capped.warnings : capped.errors)
 }
 
 // --- scene: the SVG sanitizer -------------------------------------------------------------------
@@ -302,6 +458,194 @@ const bad = (name: string, src: string, path: string | RegExp, message?: RegExp)
   bad('scene svg not a string', '{"type":"scene","svg":42}', 'svg')
 }
 
+// --- status boards -------------------------------------------------------------------------
+{
+  const [s] = good('status', JSON.stringify({ type: 'status', title: 'Home lab', items: [
+    { label: 'Backups', state: 'ok', note: 'Last run 03:00', icon: '💾' },
+    { label: 'Disk', state: 'warn', note: '82% full' },
+    { label: 'VPN', state: 'down', note: 'No handshake since 14:20' },
+  ] }))
+  if (s?.type === 'status') {
+    check('status: title, rows, states and notes', s.title === 'Home lab' && s.items.length === 3 && s.items[0].state === 'ok' && s.items[1].state === 'warn' && s.items[2].state === 'down' && s.items[0].note === 'Last run 03:00', s)
+    check('status: an emoji icon on a row', s.items[0].emoji === '💾' && s.items[0].label === 'Backups', s.items[0])
+  }
+  const [syn] = good('status synonyms', JSON.stringify({ type: 'status', items: [
+    { label: 'a', status: 'up' }, { label: 'b', status: 'green' }, { label: 'c', status: 'healthy' }, { label: 'd', status: 'pass' }, { label: 'e', status: 'passed' }, { label: 'f', status: 'done' }, { label: 'g', status: '✓' }, { label: 'h', status: 'true' },
+    { label: 'i', status: 'warning' }, { label: 'j', status: 'yellow' }, { label: 'k', status: 'degraded' }, { label: 'l', status: 'slow' },
+    { label: 'm', status: 'fail' }, { label: 'n', status: 'failed' }, { label: 'o', status: 'error' }, { label: 'p', status: 'red' }, { label: 'q', status: 'critical' }, { label: 'r', status: 'false' }, { label: 's', status: '✗' },
+    { label: 't', status: 'blue' }, { label: 'u', status: 'warn' }, { label: 'v', status: 'pending' }, { label: 'w', status: 'unknown' }, { label: 'x', status: 'off' },
+  ] }))
+  if (syn?.type === 'status') {
+    const got = syn.items.map((i) => i.state).join(',')
+    check('status: state synonyms', got === 'ok,ok,ok,ok,ok,ok,ok,ok,warn,warn,warn,warn,down,down,down,down,down,down,down,info,warn,pending,off,off', got)
+  }
+  const [notes] = good('status note aliases', JSON.stringify({ type: 'status', items: [
+    { label: 'a', state: 'ok', detail: 'one' }, { label: 'b', state: 'ok', text: 'two' }, { label: 'c', state: 'ok', message: 'three' },
+  ] }))
+  if (notes?.type === 'status') check('status: detail, text and message are notes, not labels', notes.items.map((i) => `${i.label}=${i.note}`).join() === 'a=one,b=two,c=three', notes.items)
+  const [map] = good('status object map', '{"type":"status","items":{"Backups":"ok","Disk":"warn","VPN":{"state":"down","note":"No handshake"}}}')
+  if (map?.type === 'status') check('status: items as an object map, object values', map.items.length === 3 && map.items[0].label === 'Backups' && map.items[0].state === 'ok' && map.items[2].state === 'down' && map.items[2].note === 'No handshake', map.items)
+  const [bare] = good('status bare map', '{"type":"status","Backups":"ok","Disk":"warn"}')
+  check('status: a bare object map works', bare?.type === 'status' && bare.items.length === 2 && bare.items[1].state === 'warn', bare)
+  for (const key of ['health', 'statuses', 'services', 'monitor', 'uptime', 'state', 'checks']) {
+    const [r] = good(`status list alias ${key}`, JSON.stringify({ type: 'status', [key]: [{ label: 'x', state: 'ok' }] }))
+    check(`status: "${key}" is the item list`, r?.type === 'status' && r.items[0]?.label === 'x', r)
+  }
+  const [alias] = good('status type alias', '{"type":"health","services":[{"label":"Web","state":"up"}]}')
+  check('status: type alias health, guessed from services', alias?.type === 'status' && alias.items[0].state === 'ok', alias)
+  const guessed = good('status guessed from items', '{"items":[{"label":"Disk","state":"warn"}]}')
+  check('status: guessed from items with states', guessed[0]?.type === 'status', guessed)
+  const [grouped] = good('status groups', JSON.stringify({ type: 'status', items: [
+    { label: 'Web', state: 'ok', group: 'web' }, { label: 'DB', state: 'warn', group: 'web' }, { label: 'Backups', state: 'down', group: 'jobs' },
+  ], groups: [{ id: 'web', label: 'Web' }, { id: 'jobs', label: 'Nightly jobs' }] }))
+  if (grouped?.type === 'status') check('status: groups label the sections, rows keep their group', grouped.groups.length === 2 && grouped.groups[1].label === 'Nightly jobs' && grouped.items[2].group === 'jobs', grouped)
+  const [sections] = good('status sections', JSON.stringify({ type: 'status', groups: [{ label: 'Servers', items: [{ label: 'VPN', state: 'down' }, '✓ SSH'] }, { label: 'Jobs', items: { Backups: 'ok' } }] }))
+  if (sections?.type === 'status') check('status: groups as sections with rows, including a state map and a "✓ Name" string', sections.items.length === 3 && sections.items[0].group === 'Servers' && sections.items[1].state === 'ok' && sections.items[2].group === 'Jobs', sections)
+  const [gmap] = good('status groups map', '{"type":"status","groups":{"Web":[{"label":"Site","state":"ok"}],"Jobs":{"Backups":"ok"}}}')
+  if (gmap?.type === 'status') check('status: groups as an object map', gmap.items.length === 2 && gmap.groups.map((g) => g.label).join() === 'Web,Jobs', gmap)
+  const warnUnknown = parseVisual('{"type":"status","items":[{"label":"x","state":"purple"}]}')
+  check('status: an unknown state warns and reads as unknown, not an error', warnUnknown.ok && warnUnknown.visuals[0].type === 'status' && warnUnknown.visuals[0].items[0].state === 'off' && warnUnknown.warnings.some((w) => w.path === 'items[0].state'), warnUnknown)
+  const [noState] = good('status without states', '{"type":"status","items":[{"label":"Mystery"},{"label":"Known","ok":false}]}')
+  if (noState?.type === 'status') check('status: missing state is off; ok:false is down', noState.items[0].state === 'off' && noState.items[1].state === 'down', noState.items)
+  bad('status without items', '{"type":"status"}', 'items')
+  const text = visualBlockText(JSON.stringify({ type: 'status', title: 'Home lab', items: [
+    { label: 'Backups', state: 'ok', note: 'Last run 03:00' }, { label: 'Disk', state: 'warn', note: '82% full' }, { label: 'VPN', state: 'down' },
+  ] }))
+  check('status: text version with glyphs', JSON.stringify(text) === JSON.stringify(['Home lab', '✓ Backups — Last run 03:00', '! Disk — 82% full', '✗ VPN']), text)
+  const capped = validateVisual({ type: 'status', items: Array.from({ length: 120 }, (_, i) => ({ label: `s${i}`, state: 'ok' })) })
+  check('status: past the item limit the rest is cut, with a warning', capped.ok && capped.visuals[0].type === 'status' && capped.visuals[0].items.length === 100 && capped.warnings.length > 0, capped.ok ? capped.warnings : capped.errors)
+}
+
+// --- calendar ------------------------------------------------------------------------------------
+{
+  const [c] = good('calendar', '{"type":"calendar","title":"December","month":"2026-12","weekStart":"monday","unit":"€","days":{"2026-12-03":{"value":42.5,"label":"Groceries"},"2026-12-15":{"mark":"✓"},"2026-12-24":{"label":"Rent due","color":"red"}}}')
+  if (c?.type === 'calendar') {
+    check('calendar: one month, December 2026', c.months.length === 1 && c.months[0].year === 2026 && c.months[0].month === 11, c.months)
+    const days = c.months[0].days
+    check('calendar: days sorted, value/label/mark/color kept', days.length === 3 && days[0].date === '2026-12-03' && days[0].value === 42.5 && days[0].label === 'Groceries' && days[1].mark === '✓' && days[2].color === 'red' && days[2].label === 'Rent due', days)
+    check('calendar: weekStart monday and unit', c.weekStart === 1 && c.unit === '€' && c.title === 'December')
+  }
+  const [d] = good('calendar day numbers', '{"type":"calendar","month":"December 2026","days":{"3":"42.5","15":true,"24":"Rent due"}}')
+  if (d?.type === 'calendar') {
+    const days = d.months[0].days
+    check('calendar: "December 2026" and bare day keys', d.months[0].month === 11 && days[0].date === '2026-12-03' && days[0].value === 42.5 && days[1].mark === '✓' && days[2].label === 'Rent due', days)
+  }
+  const [a] = good('calendar days list', '{"type":"calendar","month":"2026-12","days":[{"date":"2026-12-03","value":42.5,"label":"Groceries"},{"date":"2026-12-15","mark":"✓"}]}')
+  if (a?.type === 'calendar') check('calendar: days as a list of objects', a.months[0].days.length === 2 && a.months[0].days[1].mark === '✓')
+  const [h] = good('calendar dates list', '{"type":"habits","month":"2026-12","dates":["2026-12-01","15"]}')
+  if (h?.type === 'calendar') check('calendar: "habits" alias, a plain list of dates all ✓', h.type === 'calendar' && h.months[0].days.length === 2 && h.months[0].days.every((x) => x.mark === '✓'), h.months[0].days)
+  const [i] = good('calendar inferred month', '{"type":"heatcalendar","days":{"2026-11-07":{"value":3},"2026-11-08":{"value":5}}}')
+  if (i?.type === 'calendar') check('calendar: month inferred from the dates', i.months.length === 1 && i.months[0].month === 10 && i.months[0].days.length === 2)
+  const [m] = good('calendar months', '{"type":"calendar","months":["2026-11",{"month":"2026-12","title":"Spending","days":{"1":{"value":5},"2":{"mark":"✓"}}}],"days":{"2026-11-30":{"value":1}}}')
+  if (m?.type === 'calendar') {
+    check('calendar: several months, the named one keeps its title', m.months.length === 2 && m.months[0].month === 10 && m.months[0].days[0].date === '2026-11-30' && m.months[1].month === 11 && m.months[1].title === 'Spending', m.months)
+  }
+  const [s] = good('calendar sunday', '{"type":"calendar","month":"2026-12","weekStart":"sunday","days":["2026-12-01"]}')
+  if (s?.type === 'calendar') check('calendar: weekStart sunday', s.weekStart === 0)
+  const [warned] = good('calendar unknown colour', '{"type":"calendar","month":"2026-12","days":{"1":{"value":1,"color":"chartreuse"}}}')
+  const wr = parseVisual('{"type":"calendar","month":"2026-12","days":{"1":{"value":1,"color":"chartreuse"}}}')
+  check('calendar: an unknown colour warns and falls back to accent', warned?.type === 'calendar' && warned.months[0].days[0].color === undefined && wr.warnings.some((w) => /color/.test(w.path)), wr.ok ? wr.warnings : wr)
+  const ct = visualBlockText('{"type":"calendar","month":"2026-12","unit":"€","days":{"2026-12-03":{"value":42.5,"label":"Groceries"},"2026-12-15":{"mark":"✓"},"2026-12-24":{"label":"Rent due"}}}')
+  check('calendar: text version lists the marked days', JSON.stringify(ct) === JSON.stringify(['2026-12-03  Groceries · €42.50', '2026-12-15  ✓', '2026-12-24  Rent due']), ct)
+  bad('calendar without days', '{"type":"calendar","month":"2026-12"}', 'days', /marked days/)
+  const p = parseVisual('{"type":"calendar","month":"2026-12","days":{"1":{"value":1},"99":{"value":2}}}')
+  check('calendar: an impossible day is a warning, not an error', p.ok && p.warnings.some((w) => /not a date/.test(w.message)), p.ok ? p.warnings : p.errors)
+  const t2 = parseVisual('{"type":"calendar","month":"2026-12","days":{"1":{"value":1},"2":{"value":2}},"months":5}')
+  check('calendar: bad months is a warning when days still read', t2.ok, t2.ok ? t2.warnings : t2.errors)
+}
+
+// --- matrix (decision matrix) --------------------------------------------------------------------
+{
+  const src = JSON.stringify({
+    type: 'matrix',
+    title: 'Which laptop',
+    options: ['Framework 13', 'ThinkPad X1', 'MacBook Air'],
+    criteria: [{ label: 'Price', weight: 2 }, { label: 'Battery' }, { label: 'Linux' }],
+    scores: [[4, 3, 2], [3, 4, 5], [5, 3, 2]],
+    best: 'Framework 13',
+    notes: { 'Framework 13': 'Repairable' },
+  })
+  const [m] = good('matrix', src)
+  if (m?.type === 'matrix') {
+    check('matrix: three options and criteria, weight 2', m.options.length === 3 && m.criteria.length === 3 && m.criteria[0].weight === 2 && m.criteria[1].weight === 1, m)
+    check('matrix: scores are [criterion][option]', m.scores[0][0]?.kind === 'num' && m.scores[0][0].value === 4 && m.scores[1][2]?.kind === 'num' && m.scores[1][2].value === 5 && m.scores[2][1]?.kind === 'num' && m.scores[2][1].value === 3, m.scores)
+    check('matrix: weighted totals', m.totals?.join() === '16,13,11', m.totals)
+    check('matrix: best is the named option, notes kept', m.best === 0 && m.options[0].note === 'Repairable', m)
+  }
+  const [win] = good('matrix highest total', '{"type":"matrix","options":["A","B"],"criteria":["Fast","Cheap"],"scores":[[1,5],[2,4]]}')
+  if (win?.type === 'matrix') check('matrix: winner from the highest total when best is missing', win.best === 1 && win.totals?.join() === '3,9', win)
+  const [pick] = good('matrix best overrides', '{"type":"matrix","options":["A","B"],"criteria":["Fast"],"scores":[[5,1]],"best":"B"}')
+  if (pick?.type === 'matrix') check('matrix: "best" is used even when another has the higher total', pick.best === 1, pick)
+  const [t] = good('matrix transposed', '{"type":"matrix","options":["A","B","C"],"criteria":["X","Y"],"scores":[[4,1],[2,5],[3,3]]}')
+  if (t?.type === 'matrix') check('matrix: rows that match the options are transposed', t.scores[0][0]?.kind === 'num' && t.scores[0][0].value === 4 && t.scores[1][0]?.kind === 'num' && t.scores[1][0].value === 1 && t.totals?.join() === '5,7,6', t)
+  const [o] = good('matrix object scores', '{"type":"matrix","options":["A","B"],"criteria":["Price","Battery"],"scores":{"A":{"Price":4,"Battery":3},"B":{"Price":3,"Battery":5}}}')
+  if (o?.type === 'matrix') check('matrix: object scores read per option and criterion', o.scores[0][0]?.kind === 'num' && o.scores[0][0].value === 4 && o.scores[1][1]?.kind === 'num' && o.scores[1][1].value === 5, o)
+  const [inf] = good('matrix object infers options', '{"type":"matrix","criteria":["Price","Battery"],"scores":{"A":{"Price":4,"Battery":3},"B":{"Price":3,"Battery":5}}}')
+  if (inf?.type === 'matrix') check('matrix: object keys add the options', inf.options.map((x) => x.label).join() === 'A,B' && inf.totals?.join() === '7,8', inf)
+  const [cells] = good('matrix cells', '{"type":"matrix","options":["A","B"],"criteria":["Good","Size","Notes"],"scores":[["yes",false],["✓","✗"],[10,"small"]]}')
+  if (cells?.type === 'matrix') {
+    check('matrix: yes/no and ✓/✗ are booleans', cells.scores[0][0]?.kind === 'bool' && cells.scores[0][0].value === true && cells.scores[0][1]?.kind === 'bool' && cells.scores[0][1].value === false && cells.scores[1][0]?.kind === 'bool' && cells.scores[1][1]?.kind === 'bool', cells.scores)
+    check('matrix: numbers and short text', cells.scores[2][0]?.kind === 'num' && cells.scores[2][0].value === 10 && cells.scores[2][1]?.kind === 'text' && cells.scores[2][1].text === 'small', cells.scores)
+    check('matrix: mixed cells skip the numeric total', cells.totals === undefined, cells.totals)
+  }
+  const [pc] = good('matrix pros cons', '{"type":"matrix","options":["A","B"],"criteria":["Fast"],"scores":[[4,2]],"pros":{"A":["Cheap"]},"cons":{"A":["Plastic"],"B":["Heavy"]}}')
+  if (pc?.type === 'matrix') check('matrix: pros and cons attach to their option', pc.options[0].pros[0] === 'Cheap' && pc.options[0].cons[0] === 'Plastic' && pc.options[1].cons[0] === 'Heavy' && !pc.options[1].pros.length, pc.options)
+  const [alone] = good('proscons card', '{"type":"proscons","title":"A bike","pros":["Fast","Cheap"],"cons":["No roof"]}')
+  if (alone?.type === 'matrix') check('proscons: no options, pros and cons kept', !alone.options.length && alone.pros?.join() === 'Fast,Cheap' && alone.cons?.join() === 'No roof', alone)
+  check('proscons: guessed from pros and cons without a type', good('proscons guessed', '{"pros":["a"],"cons":["b"]}')[0]?.type === 'matrix')
+  check('matrix: aliases decision_matrix and comparison_table', good('decision_matrix', '{"type":"decision_matrix","options":["A","B"],"criteria":["X"],"scores":[[1,2]]}')[0]?.type === 'matrix' && good('comparison_table', '{"type":"comparison_table","options":["A"],"criteria":["X"],"scores":[[1]]}')[0]?.type === 'matrix')
+  const unmatched = parseVisual('{"type":"matrix","options":["A","B"],"criteria":["X"],"scores":[[1,5]],"best":"C"}')
+  check('matrix: an unknown best is a warning, the highest total is used', unmatched.ok && unmatched.visuals[0].type === 'matrix' && unmatched.visuals[0].best === 1 && unmatched.warnings.some((w) => w.path === 'best'), unmatched.ok ? unmatched.warnings : unmatched.errors)
+  bad('matrix without options', '{"type":"matrix","criteria":["X"]}', 'options')
+  bad('matrix without criteria', '{"type":"matrix","options":["A","B"]}', 'criteria')
+  const text = visualBlockText(src)
+  check('matrix: text version is a table plus Best pick', text?.join('\n') === ['Which laptop', ' | Framework 13 | ThinkPad X1 | MacBook Air', 'Price ×2 | 4 | 3 | 2', 'Battery | 3 | 4 | 5', 'Linux | 5 | 3 | 2', 'Total | 16 | 13 | 11', 'Best pick: Framework 13', 'Framework 13: Repairable'].join('\n'), text)
+  const pcText = visualBlockText('{"type":"matrix","options":["A","B"],"criteria":["X"],"scores":[[1,2]],"pros":{"A":["Cheap"]},"cons":{"B":["Heavy"]}}')
+  check('matrix: pros/cons text version', pcText?.slice(-2).join('\n') === 'A pros: Cheap\nB cons: Heavy', pcText)
+  check('proscons: text version', visualBlockText('{"type":"proscons","pros":["Fast"],"cons":["No roof"]}')?.join('\n') === 'Pros:\n• Fast\nCons:\n• No roof')
+  check('prompt: has a matrix example', VISUAL_PROMPT.includes('"type":"matrix"'))
+}
+
+// --- numbers with units (progress, compare, heatmap, calendar) ---------------------------------
+check('units: currency keeps cents unless whole', withUnit(125.5, '€') === '€125.50' && withUnit(125, '€') === '€125' && withUnit(1234.5, '$') === '$1,234.50' && withUnit(-3.1, '£') === '-£3.10', [withUnit(125.5, '€'), withUnit(125, '€'), withUnit(1234.5, '$'), withUnit(-3.1, '£')])
+{
+  const [m] = good('stats money', '{"type":"stats","stats":[{"label":"Left","value":1128.5,"prefix":"€"},{"label":"Spent","value":192,"unit":"$"}]}')
+  check('units: stats tiles with a currency keep cents unless whole', m?.type === 'stats' && m.stats[0].value === '€1,128.50' && m.stats[1].value === '$192', m)
+}
+check('units: percent, words and no unit', withUnit(12.345, '%') === '12.35%' && withUnit(12, 'GB') === '12 GB' && withUnit(2.5) === '2.5', [withUnit(12.345, '%'), withUnit(12, 'GB'), withUnit(2.5)])
+
+// --- type guessing without "type": new types and near-misses ------------------------------------
+{
+  const typeOf = (src: string) => {
+    const r = parseVisual(src)
+    return r.ok ? r.visuals[0]?.type : undefined
+  }
+  const cases: [string, string, string | undefined][] = [
+    ['calendar from ISO day keys', '{"days":{"2026-12-03":{"value":4},"2026-12-05":{"mark":"✓"}}}', 'calendar'],
+    ['calendar from day numbers with a month', '{"month":"2026-12","days":{"3":{"value":1},"24":{"label":"Rent"}}}', 'calendar'],
+    ['calendar from months', '{"months":["2026-11","2026-12"],"days":{"2026-12-01":{"value":1}}}', 'calendar'],
+    ['day numbers without a month are not a calendar', '{"days":{"1":"Arrive","2":"Museum"}}', undefined],
+    ['status from state words', '{"items":[{"label":"VPN","status":"down"},{"label":"Web","status":"ok"}]}', 'status'],
+    ['status from a state field', '{"items":[{"label":"Disk","state":"warn"}]}', 'status'],
+    ['task status words stay a list', '{"items":[{"title":"Buy milk","status":"done"},{"title":"Call mum","status":"todo"}]}', 'list'],
+    ['progress from value and max', '{"items":[{"label":"Food","value":82,"max":125}]}', 'progress'],
+    ['a text budget stays a list', '{"items":[{"title":"Gift for Sam","budget":"To decide"}]}', 'list'],
+    ['stats from stats', '{"stats":[{"label":"Spent","value":"€192"}]}', 'stats'],
+    ['compare from numbers before and after', '{"items":[{"label":"Food","before":312,"after":380}]}', 'compare'],
+    ['from/to text rows are not a compare', '{"items":[{"title":"Flight","from":"AMS","to":"NRT"}]}', 'list'],
+    ['heatmap from a grid of values', '{"rows":["A","B"],"columns":["Mon","Tue"],"values":[[1,2],[3,4]]}', 'heatmap'],
+    ['a flat list of values stays a chart', '{"labels":["Mon","Tue"],"values":[1,2]}', 'chart'],
+    ['matrix from options, criteria and scores', '{"options":["A","B"],"criteria":["Price"],"scores":[[1,2]]}', 'matrix'],
+    ['plain items stay a list', '{"items":[{"title":"Bread"},{"title":"Milk"}]}', 'list'],
+    ['grouped items stay a list', '{"groups":[{"title":"Clothes","items":["Socks"]}]}', 'list'],
+    ['columns and rows stay a table', '{"columns":["A","B"],"rows":[["1","2"]]}', 'table'],
+    ['events stay a timeline', '{"events":[{"when":"1969","label":"Moon landing"}]}', 'timeline'],
+  ]
+  for (const [name, src, want] of cases) check(`guess: ${name}`, typeOf(src) === want, typeOf(src))
+  const trip = parseVisual('{"days":[{"title":"Day 1","items":["Museum","Dinner"]},{"title":"Day 2","items":["Hike"]}]}')
+  check('guess: a days itinerary without type is not a calendar', !(trip.ok && trip.visuals.some((v) => v.type === 'calendar')), trip.ok ? trip.visuals.map((v) => v.type) : trip.errors)
+}
+
 // --- text version --------------------------------------------------------------------------------
 {
   const flow = visualBlockText('{"type":"flow","title":"Bread","nodes":[{"id":"m","label":"Mix"},{"id":"b","label":"Bake"},{"id":"x","label":"Alone"}],"edges":[{"from":"m","to":"b","label":"1 h"}]}')
@@ -377,7 +721,7 @@ const bad = (name: string, src: string, path: string | RegExp, message?: RegExp)
     }
     examples.push(VISUAL_PROMPT.slice(i, j + 1))
   }
-  check('prompt: has examples of every type', ['flow', 'grid', 'tree', 'timeline', 'chart', 'cards', 'list', 'table', 'scene'].every((t) => examples.some((e) => e.includes(`"type":"${t}"`))), examples.length)
+  check('prompt: has examples of every type', ['flow', 'grid', 'tree', 'timeline', 'chart', 'cards', 'list', 'table', 'scene', 'status', 'progress', 'calendar', 'compare', 'heatmap', 'stats', 'matrix'].every((t) => examples.some((e) => e.includes(`"type":"${t}"`))), examples.length)
   for (const e of examples) {
     const r = parseVisual(e)
     check(`prompt example is valid: ${e.slice(0, 50)}…`, r.ok && !r.warnings.length, r.ok ? r.warnings : r.errors)
@@ -387,7 +731,7 @@ const bad = (name: string, src: string, path: string | RegExp, message?: RegExp)
   const listVisual = listExample?.ok ? listExample.visuals[0] : undefined
   const firstItem = listVisual?.type === 'list' ? listVisual.items[0] : undefined
   check('prompt: list example has quantity field and checked:false', !!firstItem?.fields.find(([k]) => k === 'Quantity') && firstItem.checked === false, firstItem)
-  check('prompt: short (under 4700 characters)', VISUAL_PROMPT.length < 4700, VISUAL_PROMPT.length)
+  check('prompt: short (under 5750 characters)', VISUAL_PROMPT.length < 5750, VISUAL_PROMPT.length)
 }
 
 console.log(`${passed} passed, ${failed} failed`)
