@@ -2,12 +2,13 @@ import { useEffect, useRef, useState } from 'react'
 import { ARTIFACT_LIMITS, ARTIFACT_SANDBOX, type ArtifactDetail, type ArtifactListResponse } from '../data/artifacts'
 import { createArtifact, createShare, deleteArtifact, getArtifact, listArtifacts, renderUrl, updateArtifact } from '../data/artifactsClient'
 import { downloadArtifact, exportToFolder, importArtifact } from '../data/artifactExport'
+import { addLauncher, useLaunchers } from '../data/launchers'
 import { timeAgo } from '../data/recents'
 import { useAccount } from '../os/account'
 import { ask, askText, choose, tell } from '../os/Dialogs'
 import { ArtifactsEditor } from './ArtifactsEditor'
 import { useIsMobile } from '../os/useIsMobile'
-import type { WinState } from '../os/wm'
+import { useWM, type WinState } from '../os/wm'
 import './Artifacts.css'
 
 type ListState = { data: ArtifactListResponse | null; loading: boolean; error: string }
@@ -45,6 +46,8 @@ const STARTER = `<!doctype html>
 // The Artifacts app: the gallery of the account's artifacts and the read-only viewer (a sandboxed
 // frame per version). The server API is in src/data/artifacts.ts; the wrappers in artifactsClient.ts.
 export function Artifacts({ win }: { win: WinState }) {
+  const wm = useWM()
+  const launchers = useLaunchers()
   const account = useAccount()
   const mobile = useIsMobile()
   const uid = account.status === 'user' ? (account.user?.id ?? null) : null
@@ -219,11 +222,14 @@ export function Artifacts({ win }: { win: WinState }) {
     }
   }
 
+  const installed = (d: ArtifactDetail) => launchers.some((l) => l.app === 'artifacts' && l.props?.artifact === d.id)
+
   const more = async (d: ArtifactDetail, v: number) => {
     const pick = await choose({
       title: d.title,
       buttons: [
         ...(mobile && render.url ? [{ id: 'tab', label: 'Open in new tab' }] : []),
+        installed(d) ? { id: 'installed', label: 'Installed ✓ — open launchers' } : { id: 'install', label: 'Install as app…' },
         { id: 'download', label: 'Download .zip' },
         { id: 'files', label: 'Save to Files…' },
         { id: 'network', label: d.network ? 'Turn network off' : 'Allow network…' },
@@ -233,6 +239,10 @@ export function Artifacts({ win }: { win: WinState }) {
     })
     try {
       if (pick === 'tab') window.open(render.url, '_blank', 'noopener,noreferrer')
+      else if (pick === 'install') {
+        addLauncher({ label: d.title, url: '', app: 'artifacts', props: { artifact: d.id, view: 'app', title: d.title }, desktop: false, ...(d.icon ? { glyph: d.icon } : {}) })
+        await tell({ title: 'Installed', body: `“${d.title}” is in All apps and Spotlight. You can put it in the dock, and remove it in Settings → Launchers.` })
+      } else if (pick === 'installed') wm.open('settings', { section: 'launchers', t: String(Date.now()) })
       else if (pick === 'download') await downloadArtifact(d, v)
       else if (pick === 'files') {
         const where = await exportToFolder(d, v)
@@ -258,6 +268,63 @@ export function Artifacts({ win }: { win: WinState }) {
         <p className="muted">Sign in to make and keep artifacts.</p>
       </div>
     )
+
+  if (win.props.view === 'app' && openId !== null) {
+    const d = detail.detail
+    if (!d)
+      return (
+        <div className={`${rootClass} art-app`}>
+          {detail.error ? (
+            /not found|404/i.test(detail.error) ? (
+              <div className="art-frame-state">
+                <p className="muted">This artifact was deleted.</p>
+                <button type="button" className="art-btn" onClick={() => wm.open('artifacts')}>
+                  Open Artifacts
+                </button>
+              </div>
+            ) : (
+              <div className="art-frame-state">
+                <p className="art-error" role="alert">
+                  {detail.error}
+                </p>
+                <button type="button" className="art-btn" onClick={() => setDetailTick((n) => n + 1)}>
+                  Retry
+                </button>
+              </div>
+            )
+          ) : (
+            <div className="art-frame-state muted">Loading…</div>
+          )}
+        </div>
+      )
+    return (
+      <div className={`${rootClass} art-app`}>
+        {render.url ? (
+          <div className="art-frame">
+            <iframe
+              key={`${d.id}:${version ?? d.currentVersion}:${frameTick}`}
+              src={render.url}
+              sandbox={ARTIFACT_SANDBOX}
+              allow=""
+              referrerPolicy="no-referrer"
+              title={d.title}
+            />
+          </div>
+        ) : render.error ? (
+          <div className="art-frame-state">
+            <p className="art-error" role="alert">
+              {render.error}
+            </p>
+            <button type="button" className="art-btn" onClick={() => setUrlTick((n) => n + 1)}>
+              Retry
+            </button>
+          </div>
+        ) : (
+          <div className="art-frame-state muted">Loading preview…</div>
+        )}
+      </div>
+    )
+  }
 
   if (openId !== null) {
     const d = detail.detail
