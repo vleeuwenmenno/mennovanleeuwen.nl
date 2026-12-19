@@ -1,5 +1,6 @@
 import { useState, type ComponentType } from 'react'
 import type { ListRow, VItem, Visual } from './spec.ts'
+import { RatingView } from './rating.tsx'
 import { useIsMobile } from '../../os/useIsMobile'
 import './checklist.css'
 
@@ -101,6 +102,11 @@ export function ListRowItem({ it, i, numbered, done, onTick, picture, Picture }:
           </strong>
           {it.value && <span className="vis-badge">{it.value}</span>}
         </div>
+        {it.rating && (
+          <div className="vis-list-rating">
+            <RatingView rating={it.rating} />
+          </div>
+        )}
         {it.text && <p className="vis-list-text">{it.text}</p>}
         {it.fields.length > 0 && (
           <dl className="vis-list-fields">

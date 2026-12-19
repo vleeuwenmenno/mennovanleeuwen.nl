@@ -246,6 +246,8 @@ export type VItem = {
   emoji?: string
   count?: number
   note?: string
+  /** Sparkline numbers (table cells: `"spark:1,4,2,6 €380"` or `{"spark": [1,4,2,6]}`) */
+  spark?: number[]
 }
 export type Shape = 'box' | 'round' | 'diamond' | 'circle'
 export type Direction = 'down' | 'right' | 'up' | 'left'
@@ -254,9 +256,10 @@ export type FlowEdge = { from: string; to: string; label?: string; dashed?: bool
 export type Grid = { title?: string; rows: number; cols: number; slots: (VItem | null)[]; via?: string; result: VItem[] }
 export type TreeNode = VItem & { children: TreeNode[] }
 export type Series = { name: string; values: (number | null)[] }
-export type Card = VItem & { text?: string; value?: string; tags: string[] }
-export type TimelineEvent = VItem & { when?: string }
-export type ListRow = { title: string; picture?: VItem; text?: string; fields: [string, string][]; note?: string; checked?: boolean; value?: string; tags: string[]; group?: string }
+export type Rating = { value: number; max: number }
+export type Card = VItem & { text?: string; value?: string; tags: string[]; rating?: Rating }
+export type TimelineEvent = VItem & { when?: string; done?: boolean; current?: boolean }
+export type ListRow = { title: string; picture?: VItem; text?: string; fields: [string, string][]; note?: string; checked?: boolean; value?: string; tags: string[]; group?: string; rating?: Rating }
 export type ProgressRow = VItem & { value: number; max: number }
 export type Stat = { label: string; value: string; change?: string; dir?: 'up' | 'down'; good: 'up' | 'down' | 'none'; trend?: number[]; note?: string }
 
@@ -1667,6 +1670,70 @@ function readFields(v: unknown): [string, string][] {
   return out
 }
 
+/** A rating number without a trailing ".0": "4.5", "8". */
+export const fmtRating = (n: number) => String(Math.round(n * 100) / 100)
+/** A rating as text: "★★★★½ 4.5/5" for out of 5, "8/10" otherwise. */
+export function ratingText(r: Rating): string {
+  if (r.max === 5) {
+    const rounded = Math.round(r.value * 2) / 2
+    const full = Math.min(5, Math.floor(rounded))
+    const half = rounded - full === 0.5 && full < 5
+    return `${'★'.repeat(full)}${half ? '½' : ''} ${fmtRating(r.value)}/${fmtRating(r.max)}`
+  }
+  return `${fmtRating(r.value)}/${fmtRating(r.max)}`
+}
+
+/** A rating string ("4/5", "8/10", "4.5 out of 5", "4.5") as value and max, or null. */
+function parseRatingString(raw: string): { value: number; max: number } | null {
+  const s = raw.trim()
+  if (!s) return null
+  const m = /^([+-]?\d*\.?\d+)\s*(?:\/|out of|of)\s*([+-]?\d*\.?\d+)$/i.exec(s)
+  if (m) {
+    const value = Number(m[1])
+    const max = Number(m[2])
+    return Number.isFinite(value) && Number.isFinite(max) ? { value, max: max } : null
+  }
+  const n = num(s)
+  return n === null ? null : { value: n, max: 5 }
+}
+
+/** Reads an item's rating (number, "8/10", or {value, max}); clamps out-of-range with a warning. */
+function readRating(raw: unknown, c: Ctx, path: string): Rating | undefined {
+  if (raw === undefined || raw === null) return undefined
+  let value: number | null = null
+  let max: number | null = 5
+  if (typeof raw === 'number') value = Number.isFinite(raw) ? raw : null
+  else if (typeof raw === 'string') {
+    const parsed = parseRatingString(raw)
+    if (parsed) {
+      value = parsed.value
+      max = parsed.max
+    }
+  } else if (isObj(raw)) {
+    const rawValue = pick(raw, 'value', 'score', 'rating', 'stars', 'points', 'v')
+    const rawMax = pick(raw, 'max', 'outOf', 'out_of', 'total', 'of', 'scale')
+    if (typeof rawValue === 'string' && /[\/]|out of/i.test(rawValue)) {
+      const parsed = parseRatingString(rawValue)
+      if (parsed) {
+        value = parsed.value
+        max = parsed.max
+      }
+    } else if (rawValue !== undefined) value = num(rawValue)
+    if (rawMax !== undefined) max = num(rawMax)
+  }
+  if (value === null || !Number.isFinite(value)) {
+    warn(c, `${path}.rating`, 'A rating should be a number out of 5, "4/5", "8/10" or {"value": 8, "max": 10}; left out')
+    return undefined
+  }
+  if (max === null || !Number.isFinite(max) || max <= 0) {
+    warn(c, `${path}.rating`, "A rating's max should be a positive number; left out")
+    return undefined
+  }
+  const clamped = Math.max(0, Math.min(max, value))
+  if (clamped !== value) warn(c, `${path}.rating`, `Rating ${fmtRating(value)} is outside 0–${fmtRating(max)}; clamped to ${fmtRating(clamped)}`)
+  return { value: clamped, max }
+}
+
 function readList(o: Obj, c: Ctx, p: string, checklist = false): Visual | null {
   const raw = pick(o, 'items', 'products', 'entries', 'cards', 'rows', 'list')
   const rawGroups = pick(o, 'groups', 'sections')
@@ -1725,8 +1792,9 @@ function readList(o: Obj, c: Ctx, p: string, checklist = false): Visual | null {
       const group = text(pick(x, 'group', 'section', 'category')) ?? containerGroup
       const value = text(pick(x, 'value', 'badge'))
       const tags = (list(x.tags) ?? []).map((t) => text(t)).filter((t): t is string => !!t).slice(0, 8)
-      if (!title && !body && !picture && !fields.length) return (warn(c, path, 'Empty item left out'), null)
-      return { title, ...(picture ? { picture: { ...picture, label: title } } : {}), ...(body ? { text: body } : {}), fields, ...(note ? { note } : {}), ...(checked !== undefined ? { checked } : {}), ...(value ? { value: clip(value, 30) } : {}), ...(group ? { group: clip(group, 60) } : {}), tags }
+      const rating = readRating(pick(x, 'rating', 'stars', 'score'), c, path)
+      if (!title && !body && !picture && !fields.length && !rating) return (warn(c, path, 'Empty item left out'), null)
+      return { title, ...(picture ? { picture: { ...picture, label: title } } : {}), ...(body ? { text: body } : {}), fields, ...(note ? { note } : {}), ...(checked !== undefined ? { checked } : {}), ...(value ? { value: clip(value, 30) } : {}), ...(group ? { group: clip(group, 60) } : {}), ...(rating ? { rating } : {}), tags }
     })
     .filter((x): x is ListRow => !!x)
   if (!items.length) return (err(c, `${p}items`, 'The list has no items'), null)
@@ -2324,6 +2392,101 @@ export function resolveVisualType(raw: unknown): VisualType | undefined {
   return isObj(raw) ? typeOf(raw).type : undefined
 }
 
+/** A sparkline's numbers as unicode block bars, for the text version (`▁▅▂█`). */
+export function sparkText(points: number[]): string {
+  if (!points.length) return ''
+  const bars = '▁▂▃▄▅▆▇█'
+  const min = Math.min(...points)
+  const max = Math.max(...points)
+  const span = max - min
+  return points.map((p) => bars[span === 0 ? 3 : Math.round(((p - min) / span) * (bars.length - 1))]).join('')
+}
+
+/** Reads `spark:1,4,2,6 €380`'s numbers and optional trailing label. */
+function readSparkString(raw: string): { points: number[]; label: string } | null {
+  const m = /^\s*spark(?:line)?\s*:\s*(.*)$/i.exec(raw)
+  if (!m) return null
+  const rest = m[1]
+  const numbers = /^[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?/
+  const points: number[] = []
+  let i = 0
+  while (i < rest.length) {
+    while (i < rest.length && /\s/.test(rest[i])) i++
+    if (i >= rest.length) break
+    const num = numbers.exec(rest.slice(i))
+    if (!num) break
+    const n = Number(num[0])
+    if (!Number.isFinite(n)) return null
+    points.push(n)
+    i += num[0].length
+    while (i < rest.length && /\s/.test(rest[i])) i++
+    if (rest[i] === ',' || rest[i] === ';') {
+      i++
+      while (i < rest.length && /\s/.test(rest[i])) i++
+      if (i >= rest.length) break
+      if (!/^[-+.\d]/.test(rest[i]) || !numbers.test(rest.slice(i))) return null
+      continue
+    }
+    if (i < rest.length && /^[-+.\d]/.test(rest[i]) && numbers.test(rest.slice(i))) continue
+    break
+  }
+  while (i < rest.length && /\s/.test(rest[i])) i++
+  return { points, label: rest.slice(i).trim() }
+}
+
+/** Sparkline numbers from an array, a string ("1, 4, 2") or a single number (invalid). */
+function readSparkValues(raw: unknown): number[] | null {
+  if (typeof raw === 'string') {
+    const parsed = readSparkString(`spark:${raw}`)
+    return parsed ? parsed.points : null
+  }
+  const arr = list(raw)
+  if (!arr) return null
+  const points: number[] = []
+  for (const x of arr) {
+    const n = num(x)
+    if (n === null) return null
+    points.push(n)
+  }
+  return points
+}
+
+/** A table cell, also accepting a sparkline cell (`"spark:1,4,2,6 €380"` or `{"spark":[...]}`). */
+function readTableCell(v: unknown, c: Ctx, path: string): VItem | null {
+  if (typeof v === 'string' && /^\s*spark(?:line)?\s*:/i.test(v)) {
+    const parsed = readSparkString(v)
+    if (!parsed || parsed.points.length < 2) {
+      warn(c, `${path}.spark`, 'A sparkline needs at least two numbers (e.g. "spark:1,4,2,6"); shown as text')
+      return readItem(v)
+    }
+    let points = parsed.points
+    if (points.length > LIMITS.trend) {
+      cap(c, `${path}.spark`, `Only the first ${LIMITS.trend} points of the sparkline are shown`)
+      points = points.slice(0, LIMITS.trend)
+    }
+    return { label: clip(parsed.label), spark: points }
+  }
+  if (isObj(v)) {
+    const rawSpark = pick(v, 'spark', 'sparkline', 'trend')
+    if (rawSpark !== undefined) {
+      const base = readItem(v) ?? { label: '' }
+      const points = readSparkValues(rawSpark)
+      if (!points || points.length < 2) {
+        warn(c, `${path}.spark`, 'A sparkline needs at least two numbers (e.g. "spark":[1,4,2,6]); shown as text')
+        if (!base.label) base.label = clip(Array.isArray(rawSpark) ? rawSpark.map(String).join(', ') : String(rawSpark))
+        return base
+      }
+      let shown = points
+      if (shown.length > LIMITS.trend) {
+        cap(c, `${path}.spark`, `Only the first ${LIMITS.trend} points of the sparkline are shown`)
+        shown = shown.slice(0, LIMITS.trend)
+      }
+      return { ...base, spark: shown }
+    }
+  }
+  return readItem(v)
+}
+
 function readOne(raw: unknown, c: Ctx, p: string): Visual | null {
   if (!isObj(raw)) {
     err(c, p || '(spec)', 'A visual is a JSON object with a "type", such as {"type": "flow", ...}')
@@ -2373,16 +2536,53 @@ function readOne(raw: unknown, c: Ctx, p: string): Visual | null {
         err(c, `${p}events`, 'A timeline needs a list of "events"')
         return null
       }
-      const events = capped(c, `${p}events`, raw, LIMITS.events)
-        .map((e): TimelineEvent | null => {
-          const it = readItem(e)
-          if (!it) return null
-          const when = isObj(e) ? text(pick(e, 'when', 'date', 'time', 'at', 'year', 'day')) : undefined
-          return when ? { ...it, when: clip(when, 40) } : it
-        })
-        .filter((x): x is TimelineEvent => !!x)
+      const events: TimelineEvent[] = []
+      const currentFlags: number[] = []
+      capped(c, `${p}events`, raw, LIMITS.events).forEach((e, i) => {
+        const it = readItem(e)
+        if (!it) return
+        const when = isObj(e) ? text(pick(e, 'when', 'date', 'time', 'at', 'year', 'day')) : undefined
+        const doneRaw = isObj(e) ? pick(e, 'done', 'completed', 'complete', 'finished') : undefined
+        const done = flagOf(doneRaw)
+        if (doneRaw !== undefined && done === undefined) warn(c, `${p}events[${i}].done`, 'Should be true or false; read as not done')
+        const currentRaw = isObj(e) ? pick(e, 'current', 'now', 'isCurrent', 'is_current', 'active') : undefined
+        const current = flagOf(currentRaw)
+        if (currentRaw !== undefined && current === undefined) warn(c, `${p}events[${i}].current`, 'Should be true or false; read as not current')
+        if (current === true) currentFlags.push(events.length)
+        events.push({ ...it, ...(when ? { when: clip(when, 40) } : {}), ...(done === true ? { done: true } : {}) })
+      })
       if (!events.length) return (err(c, `${p}events`, 'The timeline has no events'), null)
-      return { type: 'timeline', title, events }
+      if (currentFlags.length > 1) warn(c, `${p}events[${currentFlags[1]}].current`, 'Several events are marked current; the first one is used')
+      let currentIdx: number | undefined
+      const rawCurrent = pick(o, 'current', 'now')
+      if (rawCurrent !== undefined) {
+        let resolved: number | undefined
+        if (typeof rawCurrent === 'number' && Number.isFinite(rawCurrent)) {
+          if (Number.isInteger(rawCurrent) && rawCurrent >= 0 && rawCurrent < events.length) resolved = rawCurrent
+        } else if (typeof rawCurrent === 'string') {
+          const t = rawCurrent.trim()
+          if (/^\d+$/.test(t)) {
+            const n = Number(t)
+            if (n >= 0 && n < events.length) resolved = n
+          } else if (t) {
+            const lower = t.toLowerCase()
+            const idx = events.findIndex((ev) => ev.label.toLowerCase() === lower || (ev.when && ev.when.toLowerCase() === lower) || itemText(ev).toLowerCase() === lower)
+            if (idx >= 0) resolved = idx
+          }
+        }
+        if (resolved === undefined) warn(c, `${p}current`, `"${clip(String(rawCurrent), 40)}" is not an event index or label; ignored`)
+        else currentIdx = resolved
+      }
+      if (currentIdx === undefined && currentFlags.length) currentIdx = currentFlags[0]
+      const normalized = events.map((ev, i): TimelineEvent => {
+        if (currentIdx !== undefined && i === currentIdx) {
+          const { done: _done, ...rest } = ev
+          return { ...rest, current: true }
+        }
+        if ((currentIdx !== undefined && i < currentIdx) || ev.done === true) return { ...ev, done: true }
+        return ev
+      })
+      return { type: 'timeline', title, events: normalized }
     }
     case 'chart':
       return readChart(o, c, p)
@@ -2394,13 +2594,14 @@ function readOne(raw: unknown, c: Ctx, p: string): Visual | null {
       const raw = list(pick(o, 'cards', 'items', 'entries'))
       if (!raw) return (err(c, `${p}cards`, 'Cards need a list of "cards"'), null)
       const cards = capped(c, `${p}cards`, raw, LIMITS.cards)
-        .map((x): Card | null => {
+        .map((x, i): Card | null => {
           const it = readItem(x)
           if (!it) return null
           const r = isObj(x) ? x : {}
           const body = text(pick(r, 'text', 'body', 'content'))
           const value = text(pick(r, 'value', 'price', 'stat', 'badge'))
-          return { ...it, ...(r.label === undefined && r.name === undefined && r.title === undefined && body && it.label === body ? { label: '' } : {}), ...(body ? { text: body } : {}), ...(value ? { value: clip(value, 30) } : {}), tags: (list(r.tags) ?? []).map((t) => text(t)).filter((t): t is string => !!t).slice(0, 8) }
+          const rating = readRating(pick(r, 'rating', 'stars', 'score'), c, `${p}cards[${i}]`)
+          return { ...it, ...(r.label === undefined && r.name === undefined && r.title === undefined && body && it.label === body ? { label: '' } : {}), ...(body ? { text: body } : {}), ...(value ? { value: clip(value, 30) } : {}), ...(rating ? { rating } : {}), tags: (list(r.tags) ?? []).map((t) => text(t)).filter((t): t is string => !!t).slice(0, 8) }
         })
         .filter((x): x is Card => !!x)
       if (!cards.length) return (err(c, `${p}cards`, 'There are no cards'), null)
@@ -2428,14 +2629,14 @@ function readOne(raw: unknown, c: Ctx, p: string): Visual | null {
       if (raw.every(isObj) && raw.length) {
         if (!columns.length) columns = [...new Set((raw as Obj[]).flatMap((r) => Object.keys(r)))]
         const keys = columns
-        return { type: 'table', title, columns: capped(c, `${p}columns`, columns, LIMITS.columns), rows: capped(c, `${p}rows`, raw as Obj[], LIMITS.rows).map((r) => keys.slice(0, LIMITS.columns).map((k) => readItem(r[k]))) }
+        return { type: 'table', title, columns: capped(c, `${p}columns`, columns, LIMITS.columns), rows: capped(c, `${p}rows`, raw as Obj[], LIMITS.rows).map((r, i) => keys.slice(0, LIMITS.columns).map((k) => readTableCell(r[k], c, `${p}rows[${i}].${k}`))) }
       }
       const rows = capped(c, `${p}rows`, raw, LIMITS.rows).map((r, i) => {
         if (!Array.isArray(r)) {
           warn(c, `${p}rows[${i}]`, 'A row is a list of cells')
-          return [readItem(r)]
+          return [readTableCell(r, c, `${p}rows[${i}]`)]
         }
-        return r.slice(0, LIMITS.columns).map(readItem)
+        return r.slice(0, LIMITS.columns).map((cell, j) => readTableCell(cell, c, `${p}rows[${i}][${j}]`))
       })
       const width = Math.max(columns.length, ...rows.map((r) => r.length))
       columns = capped(c, `${p}columns`, columns, LIMITS.columns)
@@ -2552,9 +2753,15 @@ export function visualText(v: Visual): string[] {
     case 'tree':
       v.roots.forEach((r) => treeLines(r, '', true, true, out))
       break
-    case 'timeline':
-      for (const e of v.events) out.push(`${e.when ? `${e.when} · ` : '• '}${itemText(e)}${e.note ? ` — ${e.note}` : ''}`)
+    case 'timeline': {
+      const hasCurrent = v.events.some((e) => e.current)
+      for (const e of v.events) {
+        const glyph = e.current ? '▶ ' : e.done ? '✓ ' : hasCurrent ? '○ ' : ''
+        const prefix = glyph ? `${glyph}${e.when ? `${e.when} · ` : ''}` : e.when ? `${e.when} · ` : '• '
+        out.push(`${prefix}${itemText(e)}${e.current ? ' (now)' : ''}${e.note ? ` — ${e.note}` : ''}`)
+      }
       break
+    }
     case 'chart': {
       const u = v.unit ? ` ${v.unit}` : ''
       if (v.chart === 'pie') {
@@ -2585,7 +2792,7 @@ export function visualText(v: Visual): string[] {
       break
     }
     case 'cards':
-      for (const c of v.cards) out.push(`• ${[itemText(c), c.value && `[${c.value}]`].filter(Boolean).join(' ')}${c.text || c.note ? ` — ${c.text ?? c.note}` : ''}${c.tags.length ? ` (${c.tags.join(', ')})` : ''}`)
+      for (const c of v.cards) out.push(`• ${[itemText(c), c.rating ? ratingText(c.rating) : '', c.value && `[${c.value}]`].filter(Boolean).join(' ')}${c.text || c.note ? ` — ${c.text ?? c.note}` : ''}${c.tags.length ? ` (${c.tags.join(', ')})` : ''}`)
       break
     case 'heatmap': {
       out.push(['', ...v.columns].join(' | '))
@@ -2605,7 +2812,7 @@ export function visualText(v: Visual): string[] {
         lastGroup = it.group
         const box = it.checked === undefined ? '' : it.checked ? '[x] ' : '[ ] '
         const head = [it.picture?.emoji, it.title].filter(Boolean).join(' ')
-        out.push(`${v.numbered ? `${i + 1}. ` : '• '}${box}${head}${it.value ? ` [${it.value}]` : ''}`)
+        out.push(`${v.numbered ? `${i + 1}. ` : '• '}${box}${head}${it.rating ? ` ${ratingText(it.rating)}` : ''}${it.value ? ` [${it.value}]` : ''}`)
         const pad = v.numbered ? ' '.repeat(String(i + 1).length + 2) : '  '
         if (it.text) out.push(`${pad}${it.text}`)
         for (const [l, val] of it.fields) out.push(`${pad}${l}: ${val}`)
@@ -2616,7 +2823,7 @@ export function visualText(v: Visual): string[] {
     }
     case 'table':
       if (v.columns.some(Boolean)) out.push(v.columns.join(' | '))
-      for (const r of v.rows) out.push(r.map(itemText).join(' | '))
+      for (const r of v.rows) out.push(r.map((it) => (it?.spark ? `${sparkText(it.spark)}${it.label ? ` ${it.label}` : ''}` : itemText(it))).join(' | '))
       break
     case 'compare':
       if (v.a || v.b) out.push(`${v.a ?? 'A'} vs ${v.b ?? 'B'}`)

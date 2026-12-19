@@ -636,7 +636,10 @@ model or a note can show a diagram instead of describing one ([`src/data/visual/
   Minecraft writes them), `tree`, `timeline`, `chart` (bar, line or pie), `cards`, `list` (below),
   `table`, `scene` (a free drawing, below) and the data kinds below: `progress`, `stats`, `compare`,
   `calendar`, `heatmap`, `status` and `matrix`. A list of specs in one block draws them one under
-  the other. The whole schema is the `VisualSpec` type in [`spec.ts`](src/data/visual/spec.ts).
+  the other. Table cells can hold a tiny sparkline: `"spark:1,4,2,6 €380"` or `{"spark": [1,4,2,6]}`.
+  A timeline marks the current step with `"current": true` on an event (or `"current": 2` on the
+  timeline); earlier events show as done and later ones muted. The whole schema is the `VisualSpec`
+  type in [`spec.ts`](src/data/visual/spec.ts).
 - **Forgiving.** Small models write it, so comments, trailing commas, single quotes, unquoted keys
   and missing commas are fine, fields have aliases (`edges`/`links`, `from`/`source`), a missing
   `type` is guessed from the fields (`days` makes a calendar only when keyed by dates, a row's
@@ -674,7 +677,8 @@ model or a note can show a diagram instead of describing one ([`src/data/visual/
   value}` or `"Label: value"` strings, and `quantity`, `price`, `where` on the item become rows too.
   `"checked": false` adds a checkbox; ticking it only changes what is shown (the answer itself is
   not edited, so a reload shows it as written). The old `"type": "list"` that meant cards still
-  reads, as a list.
+  reads, as a list. A `"rating"` on a list item or card shows stars out of 5, or `"8/10"` with a
+  small bar for another max.
 - **Checklists.** A list with any checkbox shows a `4 of 9 done` header with a thin progress bar,
   mutes and strikes through done rows, and has a Hide/Show done button (`"hideDone": true` starts
   hidden). `"group": "Clothes"` on rows (or `"groups": [{"title": "Clothes", "items": [...]}]`) adds

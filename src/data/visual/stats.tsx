@@ -4,10 +4,10 @@ import type { Stat, Visual } from './spec.ts'
 // the direction is good), a tiny sparkline and a note. Drawn in HTML + a little inline SVG
 // coloured through the theme's CSS variables (visual.css, "Stats" section).
 
-/** A tiny line + area sparkline over the tile's trend numbers (viewBox 56 × 18). */
-function Sparkline({ points }: { points: number[] }) {
-  const W = 56
-  const H = 18
+/** A tiny line + area sparkline over the tile's trend numbers (viewBox 56 × 18 by default). */
+export function Sparkline({ points, width = 56, height = 18, className = 'vis-stat-spark' }: { points: number[]; width?: number; height?: number; className?: string }) {
+  const W = width
+  const H = height
   const pad = 2
   const min = Math.min(...points)
   const max = Math.max(...points)
@@ -20,7 +20,7 @@ function Sparkline({ points }: { points: number[] }) {
   const line = xy.map((p, i) => `${i ? 'L' : 'M'}${p}`).join(' ')
   const area = `${line} L${(W - pad).toFixed(1)} ${H - pad} L${pad} ${H - pad} Z`
   return (
-    <svg className="vis-stat-spark" viewBox={`0 0 ${W} ${H}`} width={W} height={H} preserveAspectRatio="none" aria-hidden focusable="false">
+    <svg className={className} viewBox={`0 0 ${W} ${H}`} width={W} height={H} preserveAspectRatio="none" aria-hidden focusable="false">
       <path className="vis-stat-area" d={area} />
       <path className="vis-stat-line" d={line} />
     </svg>
