@@ -1,8 +1,10 @@
 import { randomBytes } from 'node:crypto'
+import { readdir } from 'node:fs/promises'
+import { join } from 'node:path'
 import type { ArtifactAuthor, ArtifactDetail, ArtifactFile, ArtifactFileInput, ArtifactSummary, ArtifactUsage, ArtifactVersion } from '../src/data/artifacts.ts'
 import { ARTIFACT_LIMITS } from '../src/data/artifacts.ts'
 import { checkArtifactPath, checkFileSet } from '../src/data/artifactPaths.ts'
-import { hashBytes, putBlob } from './artifactBlobs.ts'
+import { blobRoot, deleteBlob, hashBytes, putBlob, readBlob } from './artifactBlobs.ts'
 import { database } from './db.ts'
 import { HttpError } from './http.ts'
 
@@ -298,19 +300,121 @@ export async function createArtifact(userId: number, input: { title: string; ico
  * base) taken out. Same checks as createArtifact. It becomes the current version; then pruneVersions.
  */
 export async function addVersion(userId: number, id: string, input: { base?: number; files?: ArtifactFileInput[]; remove?: string[]; note?: string; author: ArtifactAuthor }): Promise<ArtifactDetail> {
-  void userId, id, input
-  throw new Error('not implemented')
+  ensureArtifactTables()
+  const db = database()
+  const row = requireArtifact(userId, id)
+  const base = input.base ?? Number(row.current_version)
+  if (!Number.isInteger(base) || !db.prepare('SELECT 1 FROM artifact_versions WHERE artifact_id = ? AND version = ?').get(id, base)) {
+    throw new HttpError(404, 'No such version')
+  }
+
+  const baseFiles = new Map<string, { hash: string; size: number }>()
+  const rows = db.prepare('SELECT path, hash, size FROM artifact_files WHERE artifact_id = ? AND version = ?').all(id, base) as unknown as { path: string; hash: string; size: number }[]
+  for (const f of rows) baseFiles.set(String(f.path), { hash: String(f.hash), size: Number(f.size) })
+
+  const removeRaw = input.remove ?? []
+  if (!Array.isArray(removeRaw)) throw new HttpError(400, 'remove must be an array')
+  const removals = new Set<string>()
+  for (const raw of removeRaw) {
+    if (typeof raw !== 'string') throw new HttpError(400, 'bad remove path')
+    const checked = checkArtifactPath(raw)
+    if (!checked.ok) throw new HttpError(400, `${raw}: ${checked.reason}`)
+    if (!baseFiles.has(checked.path)) throw new HttpError(400, `path not in base: ${checked.path}`)
+    removals.add(checked.path)
+  }
+  for (const path of removals) baseFiles.delete(path)
+
+  const files = input.files === undefined ? [] : decodeFiles(input.files)
+  for (const f of files) baseFiles.set(f.path, { hash: f.hash, size: f.size })
+  const finalFiles = [...baseFiles.entries()].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+  checkPaths(finalFiles.map(([path]) => path))
+  checkVersionSize(finalFiles.map(([, f]) => f))
+
+  const owned = ownedHashes(userId)
+  const fresh = new Map<string, number>()
+  for (const f of files) if (!owned.has(f.hash)) fresh.set(f.hash, f.size)
+  let freshBytes = 0
+  for (const size of fresh.values()) freshBytes += size
+  if (usage(userId).bytes + freshBytes > ARTIFACT_LIMITS.userBytes) {
+    throw new HttpError(413, 'artifact storage quota exceeded')
+  }
+
+  await storeBlobs(files)
+
+  const note = cleanNote(input.note)
+  const now = Date.now()
+  let version = 0
+  db.exec('BEGIN IMMEDIATE')
+  try {
+    const next = db.prepare('SELECT COALESCE(MAX(version), 0) + 1 AS v FROM artifact_versions WHERE artifact_id = ?').get(id) as { v: number }
+    version = Number(next.v)
+    db.prepare(`INSERT INTO artifact_versions
+      (artifact_id, version, note, author, pinned, created_at)
+      VALUES (?, ?, ?, ?, 0, ?)`).run(id, version, note, input.author, now)
+    const insertFile = db.prepare(`INSERT INTO artifact_files
+      (artifact_id, version, path, hash, size) VALUES (?, ?, ?, ?, ?)`)
+    for (const [path, f] of finalFiles) insertFile.run(id, version, path, f.hash, f.size)
+    db.prepare('UPDATE artifacts SET current_version = ?, updated_at = ? WHERE id = ? AND user_id = ?').run(version, now, id, userId)
+    db.exec('COMMIT')
+  } catch (err) {
+    db.exec('ROLLBACK')
+    throw err
+  }
+  await pruneVersions(id)
+  return getArtifact(userId, id)!
+}
+
+function requireArtifact(userId: number, id: string): Record<string, unknown> {
+  const db = database()
+  if (!ID_RE.test(id)) throw new HttpError(404, 'No such artifact')
+  const row = db.prepare('SELECT * FROM artifacts WHERE id = ? AND user_id = ?').get(id, userId) as unknown as Record<string, unknown> | undefined
+  if (!row) throw new HttpError(404, 'No such artifact')
+  return row
+}
+
+function requireVersion(id: string, version: number): void {
+  if (!Number.isInteger(version) || !database().prepare('SELECT 1 FROM artifact_versions WHERE artifact_id = ? AND version = ?').get(id, version)) {
+    throw new HttpError(404, 'No such version')
+  }
 }
 
 /** title (same rule as create), icon (null or 1..16 characters), network, currentVersion (must exist). */
 export function updateArtifact(userId: number, id: string, patch: { title?: string; icon?: string | null; network?: boolean; currentVersion?: number }): ArtifactDetail {
-  void userId, id, patch
-  throw new Error('not implemented')
+  ensureArtifactTables()
+  const db = database()
+  const row = requireArtifact(userId, id)
+  const title = patch.title === undefined ? String(row.title) : cleanTitle(patch.title)
+  const icon = patch.icon === undefined ? (row.icon === null ? null : String(row.icon)) : cleanIcon(patch.icon)
+  let network = Number(row.network) !== 0
+  if (patch.network !== undefined) {
+    if (typeof patch.network !== 'boolean') throw new HttpError(400, 'network must be a boolean')
+    network = patch.network
+  }
+  let current = Number(row.current_version)
+  if (patch.currentVersion !== undefined) {
+    requireVersion(id, patch.currentVersion)
+    current = patch.currentVersion
+  }
+  db.prepare(`UPDATE artifacts SET title = ?, icon = ?, network = ?, current_version = ?, updated_at = ?
+    WHERE id = ? AND user_id = ?`).run(title, icon, network ? 1 : 0, current, Date.now(), id, userId)
+  return getArtifact(userId, id)!
 }
 
 export function setPinned(userId: number, id: string, version: number, pinned: boolean): ArtifactDetail {
-  void userId, id, version, pinned
-  throw new Error('not implemented')
+  ensureArtifactTables()
+  requireArtifact(userId, id)
+  requireVersion(id, version)
+  const db = database()
+  db.exec('BEGIN IMMEDIATE')
+  try {
+    db.prepare('UPDATE artifact_versions SET pinned = ? WHERE artifact_id = ? AND version = ?').run(pinned ? 1 : 0, id, version)
+    db.prepare('UPDATE artifacts SET updated_at = ? WHERE id = ? AND user_id = ?').run(Date.now(), id, userId)
+    db.exec('COMMIT')
+  } catch (err) {
+    db.exec('ROLLBACK')
+    throw err
+  }
+  return getArtifact(userId, id)!
 }
 
 /** Removes the artifact, its versions, files and shares, then collects unused blobs. */
@@ -321,20 +425,30 @@ export async function deleteArtifact(userId: number, id: string): Promise<void> 
 
 /** Bumps the epoch: every render token made before stops working. */
 export function rotateEpoch(userId: number, id: string): void {
-  void userId, id
-  throw new Error('not implemented')
+  ensureArtifactTables()
+  requireArtifact(userId, id)
+  database().prepare('UPDATE artifacts SET epoch = epoch + 1, updated_at = ? WHERE id = ? AND user_id = ?').run(Date.now(), id, userId)
 }
 
 /** Files of a version, sorted by path. 404 when the version does not exist. */
 export function listFiles(userId: number, id: string, version: number): ArtifactFile[] {
-  void userId, id, version
-  throw new Error('not implemented')
+  ensureArtifactTables()
+  requireArtifact(userId, id)
+  requireVersion(id, version)
+  const rows = database().prepare('SELECT path, size, hash FROM artifact_files WHERE artifact_id = ? AND version = ? ORDER BY path').all(id, version) as unknown as { path: string; size: number; hash: string }[]
+  return rows.map((f) => ({ path: String(f.path), size: Number(f.size), hash: String(f.hash) }))
 }
 
 /** The bytes of one file of a version, or null when there is no such file. 404 for an unknown artifact/version. */
 export async function readFile(userId: number, id: string, version: number, path: string): Promise<Buffer | null> {
-  void userId, id, version, path
-  throw new Error('not implemented')
+  ensureArtifactTables()
+  requireArtifact(userId, id)
+  requireVersion(id, version)
+  const checked = checkArtifactPath(path)
+  if (!checked.ok) return null
+  const row = database().prepare('SELECT hash FROM artifact_files WHERE artifact_id = ? AND version = ? AND path = ?').get(id, version, checked.path) as { hash: string } | undefined
+  if (!row) return null
+  return readBlob(String(row.hash))
 }
 
 /**
@@ -342,28 +456,93 @@ export async function readFile(userId: number, id: string, version: number, path
  * (a row in artifact_shares); deletes the rest's rows, then collectBlobs.
  */
 export async function pruneVersions(id: string): Promise<void> {
-  void id
-  throw new Error('not implemented')
+  ensureArtifactTables()
+  const db = database()
+  const artifact = db.prepare('SELECT current_version FROM artifacts WHERE id = ?').get(id) as { current_version: number } | undefined
+  if (!artifact) return
+
+  const versions = db.prepare('SELECT version, pinned FROM artifact_versions WHERE artifact_id = ? ORDER BY version DESC').all(id) as unknown as { version: number; pinned: number }[]
+  const keep = new Set<number>()
+  for (const v of versions.slice(0, ARTIFACT_LIMITS.keepVersions)) keep.add(Number(v.version))
+  for (const v of versions) if (Number(v.pinned) !== 0) keep.add(Number(v.version))
+  keep.add(Number(artifact.current_version))
+  const shared = db.prepare('SELECT version FROM artifact_shares WHERE artifact_id = ?').all(id) as unknown as { version: number }[]
+  for (const s of shared) keep.add(Number(s.version))
+
+  const drop = versions.map((v) => Number(v.version)).filter((v) => !keep.has(v))
+  if (drop.length === 0) return
+
+  const hashes = new Set<string>()
+  for (const version of drop) {
+    const rows = db.prepare('SELECT hash FROM artifact_files WHERE artifact_id = ? AND version = ?').all(id, version) as unknown as { hash: string }[]
+    for (const r of rows) hashes.add(String(r.hash))
+  }
+  db.exec('BEGIN IMMEDIATE')
+  try {
+    for (const version of drop) {
+      db.prepare('DELETE FROM artifact_files WHERE artifact_id = ? AND version = ?').run(id, version)
+      db.prepare('DELETE FROM artifact_versions WHERE artifact_id = ? AND version = ?').run(id, version)
+    }
+    db.exec('COMMIT')
+  } catch (err) {
+    db.exec('ROLLBACK')
+    throw err
+  }
+  await collectBlobs([...hashes])
 }
 
 /** Deletes every blob in the blob store no artifact_files row refers to (only the given hashes when passed). */
 export async function collectBlobs(hashes?: string[]): Promise<void> {
-  void hashes
-  throw new Error('not implemented')
+  ensureArtifactTables()
+  const db = database()
+  let candidates: string[]
+  if (hashes) {
+    candidates = hashes
+  } else {
+    candidates = []
+    let shards: string[]
+    try {
+      shards = await readdir(blobRoot())
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === 'ENOENT') return
+      throw err
+    }
+    for (const shard of shards) {
+      let names: string[]
+      try {
+        names = await readdir(join(blobRoot(), shard))
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code === 'ENOENT') continue
+        throw err
+      }
+      for (const name of names) if (/^[0-9a-f]{64}$/.test(name)) candidates.push(name)
+    }
+  }
+  const used = db.prepare('SELECT 1 FROM artifact_files WHERE hash = ? LIMIT 1')
+  for (const hash of candidates) {
+    if (used.get(hash)) continue
+    await deleteBlob(hash)
+  }
 }
 
 // ---- For the render route (no user: the token is the capability) ----
 
 /** The epoch and network switch of an artifact, or null when it does not exist. */
 export function renderInfo(id: string): { epoch: number; network: boolean } | null {
-  void id
-  throw new Error('not implemented')
+  ensureArtifactTables()
+  if (!ID_RE.test(id)) return null
+  const row = database().prepare('SELECT epoch, network FROM artifacts WHERE id = ?').get(id) as { epoch: number; network: number } | undefined
+  if (!row) return null
+  return { epoch: Number(row.epoch), network: Number(row.network) !== 0 }
 }
 
 /** The hash and size of a file of a version, or null. `path` is canonical. */
 export function renderFile(id: string, version: number, path: string): { hash: string; size: number } | null {
-  void id, version, path
-  throw new Error('not implemented')
+  ensureArtifactTables()
+  if (!ID_RE.test(id)) return null
+  const row = database().prepare('SELECT hash, size FROM artifact_files WHERE artifact_id = ? AND version = ? AND path = ?').get(id, version, path) as { hash: string; size: number } | undefined
+  if (!row) return null
+  return { hash: String(row.hash), size: Number(row.size) }
 }
 
 /** Removes every artifact of a user (registered with onUserGone from server/db.ts). */
