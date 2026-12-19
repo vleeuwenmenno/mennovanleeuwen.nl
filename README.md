@@ -672,7 +672,12 @@ model or a note can show a diagram instead of describing one ([`src/data/visual/
   value}` or `"Label: value"` strings, and `quantity`, `price`, `where` on the item become rows too.
   `"checked": false` adds a checkbox; ticking it only changes what is shown (the answer itself is
   not edited, so a reload shows it as written). The old `"type": "list"` that meant cards still
-  reads, as a list.
+  reads, as a list. A list with any checkbox row shows a `4 of 9 done` header and a thin accent
+  progress bar that update as boxes are ticked; done rows are muted and struck through, and a
+  Hide/Show done button collapses them (`"hideDone": true` starts collapsed). Rows may carry
+  `"group": "Clothes"`, or the list may be `"groups": [{"title": "Clothes", "items": [...]}]`, for
+  group headings with their own `2/5` count. `checklist`, `todo`, `todos`, `packing` and `tasks`
+  are list aliases with a checkbox on every row (items without `checked` start unchecked).
 - **Pictures.** Any item can be `"icon:<slug>"` (the account's icon library,
   `/api/agents/icons/<slug>`), `"image:<id>"` (a real photo `find_image` kept, below), an emoji
   (`"🍞 Bread"`) or `"app:<id>"` (an MvL OS app's icon), with `"4x Stick"` for a count; cards,
@@ -687,7 +692,8 @@ model or a note can show a diagram instead of describing one ([`src/data/visual/
 - **Elsewhere.** The terminal's `agents` and shared answer links (`/s/<token>`) show a text
   version: `a → b` lines, grids as `[slots] ─ via ─▶ result`, trees with branches, charts as bars,
   a scene as its title, caption and `(drawing: its labels)`, a list as numbered lines with its
-  text, `Label: value` rows and `[ ]` for a checkbox.
+  text, `Label: value` rows and `[ ]` for a checkbox, a checklist with its `4 of 9 done` line and
+  group counts (`Clothes (2/5)`).
 - **Cost.** The renderer is its own chunk (about 30 KB), loaded the first time a visual block shows;
   it draws once, and zooming only sets two styles. `pnpm check:visual` checks good and bad specs,
   the loose JSON, the text version, the layout, the scene sanitizer against a list of XSS tricks

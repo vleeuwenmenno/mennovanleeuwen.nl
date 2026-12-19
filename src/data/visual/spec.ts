@@ -89,6 +89,10 @@ export type VisualSpec =
       numbered?: boolean
       /** Rows with a picture on the left: a shopping list, places to visit, mods to install */
       items: (string | ListItemSpec)[]
+      /** Grouped rows: `{"title": "Clothes", "items": [...]}`; items may carry `group` instead */
+      groups?: { title?: string; items: (string | ListItemSpec)[] }[]
+      /** Start with done items hidden (the header's Hide/Show done button toggles it) */
+      hideDone?: boolean
     }
   | {
       type: 'table'
@@ -144,6 +148,8 @@ export type ListItemSpec = {
   note?: string
   /** Shows a checkbox (ticking it changes only what is shown, not the answer) */
   checked?: boolean
+  /** Section heading this row falls under ("Clothes") */
+  group?: string
   /** A short badge after the title ("¥398") */
   value?: string | number
 }
@@ -175,7 +181,7 @@ export type TreeNode = VItem & { children: TreeNode[] }
 export type Series = { name: string; values: (number | null)[] }
 export type Card = VItem & { text?: string; value?: string; tags: string[] }
 export type TimelineEvent = VItem & { when?: string }
-export type ListRow = { title: string; picture?: VItem; text?: string; fields: [string, string][]; note?: string; checked?: boolean; value?: string; tags: string[] }
+export type ListRow = { title: string; picture?: VItem; text?: string; fields: [string, string][]; note?: string; checked?: boolean; value?: string; tags: string[]; group?: string }
 
 export type Visual =
   | { type: 'flow'; title?: string; direction: Direction; nodes: FlowNode[]; edges: FlowEdge[]; groups: { id: string; label: string }[] }
@@ -184,7 +190,7 @@ export type Visual =
   | { type: 'timeline'; title?: string; events: TimelineEvent[] }
   | { type: 'chart'; title?: string; chart: 'bar' | 'line' | 'pie'; labels: string[]; series: Series[]; unit?: string; x?: string; y?: string }
   | { type: 'cards'; title?: string; cards: Card[] }
-  | { type: 'list'; title?: string; numbered: boolean; items: ListRow[] }
+  | { type: 'list'; title?: string; numbered: boolean; items: ListRow[]; hideDone?: boolean }
   | { type: 'table'; title?: string; columns: string[]; rows: (VItem | null)[][] }
   | { type: 'scene'; title?: string; caption?: string; scene: SceneSvg }
 
@@ -470,12 +476,14 @@ function guessType(o: Obj): VisualType | undefined {
   if (o.events || o.timeline || o.milestones) return 'timeline'
   if (o.series || o.data || o.values) return 'chart'
   if (o.cards) return 'cards'
-  if (o.items || o.products) return 'list'
+  if (o.items || o.products || o.groups || o.sections) return 'list'
   if (o.columns || o.rows || o.headers) return 'table'
   return undefined
 }
 
-const TYPE_ALIASES: Record<string, VisualType> = { flowchart: 'flow', diagram: 'flow', graph: 'flow', process: 'flow', recipe: 'grid', recipes: 'grid', crafting: 'grid', bar: 'chart', line: 'chart', pie: 'chart', card: 'cards', list: 'list', checklist: 'list', shopping: 'list', shopping_list: 'list', shoppinglist: 'list', items: 'list', timeline: 'timeline', events: 'timeline', table: 'table', tree: 'tree', mindmap: 'tree', drawing: 'scene', svg: 'scene', picture: 'scene', illustration: 'scene', sketch: 'scene' }
+const TYPE_ALIASES: Record<string, VisualType> = { flowchart: 'flow', diagram: 'flow', graph: 'flow', process: 'flow', recipe: 'grid', recipes: 'grid', crafting: 'grid', bar: 'chart', line: 'chart', pie: 'chart', card: 'cards', list: 'list', checklist: 'list', todo: 'list', todos: 'list', packing: 'list', tasks: 'list', shopping: 'list', shopping_list: 'list', shoppinglist: 'list', items: 'list', timeline: 'timeline', events: 'timeline', table: 'table', tree: 'tree', mindmap: 'tree', drawing: 'scene', svg: 'scene', picture: 'scene', illustration: 'scene', sketch: 'scene' }
+/** Aliases that make every row a checkbox (items without `checked` start unchecked). */
+const CHECKLIST_ALIASES = new Set(['checklist', 'todo', 'todos', 'packing', 'tasks'])
 
 type Ctx = { errors: VisualProblem[]; warnings: VisualProblem[] }
 const warn = (c: Ctx, path: string, message: string) => void c.warnings.push({ path, message })
@@ -673,6 +681,18 @@ function num(v: unknown): number | null {
   return null
 }
 
+/** A loose true/false: booleans, 1/0 and words like yes/no or done/todo. */
+function flagOf(v: unknown): boolean | undefined {
+  if (typeof v === 'boolean') return v
+  if (typeof v === 'number') return v === 1 ? true : v === 0 ? false : undefined
+  if (typeof v === 'string') {
+    const s = v.trim().toLowerCase()
+    if (['true', 'yes', 'y', 'done', 'bought', 'got', 'x', '1'].includes(s)) return true
+    if (['false', 'no', 'n', 'todo', 'open', 'pending', '0'].includes(s)) return false
+  }
+  return undefined
+}
+
 function readChart(o: Obj, c: Ctx, p: string): Visual | null {
   const kind = String(pick(o, 'chart', 'kind', 'style', 'mark') ?? (o.type === 'bar' || o.type === 'line' || o.type === 'pie' ? o.type : 'bar')).toLowerCase()
   const chart = kind.startsWith('line') || kind === 'area' ? 'line' : kind.startsWith('pie') || kind === 'donut' || kind === 'doughnut' ? 'pie' : 'bar'
@@ -796,19 +816,46 @@ function readFields(v: unknown): [string, string][] {
   return out
 }
 
-function readList(o: Obj, c: Ctx, p: string): Visual | null {
-  const raw = list(pick(o, 'items', 'products', 'entries', 'cards', 'rows', 'list'))
-  if (!raw) return (err(c, `${p}items`, 'A list needs "items": [{"title": "...", "image": "image:<id>", "text": "..."}]'), null)
-  const items = capped(c, `${p}items`, raw, LIMITS.items)
-    .map((x, i): ListRow | null => {
+function readList(o: Obj, c: Ctx, p: string, checklist = false): Visual | null {
+  const raw = pick(o, 'items', 'products', 'entries', 'cards', 'rows', 'list')
+  const rawGroups = pick(o, 'groups', 'sections')
+  if (raw === undefined && rawGroups === undefined) return (err(c, `${p}items`, 'A list needs "items": [{"title": "...", "image": "image:<id>", "text": "..."}]'), null)
+  const entries: { raw: unknown; path: string; group?: string }[] = []
+  if (raw !== undefined) {
+    if (!list(raw)) return (err(c, `${p}items`, 'Should be a list of items'), null)
+    ;(raw as unknown[]).forEach((x, i) => entries.push({ raw: x, path: `${p}items[${i}]` }))
+  }
+  const addGroup = (title: string | undefined, arr: unknown[], path: string) => {
+    arr.forEach((x, i) => entries.push({ raw: x, path: `${path}[${i}]`, ...(title ? { group: title } : {}) }))
+  }
+  if (rawGroups !== undefined) {
+    if (Array.isArray(rawGroups))
+      rawGroups.forEach((g, gi) => {
+        if (!isObj(g)) return warn(c, `${p}groups[${gi}]`, 'A group is {"title": "...", "items": [...]}')
+        const title = text(pick(g, 'title', 'name', 'label', 'group'))
+        const arr = list(pick(g, 'items', 'entries', 'products', 'rows', 'list'))
+        if (!arr) return warn(c, `${p}groups[${gi}]`, 'A group needs "items": [...]')
+        addGroup(title, arr, `${p}groups[${gi}].items`)
+      })
+    else if (isObj(rawGroups))
+      for (const [title, arr] of Object.entries(rawGroups)) {
+        const groupItems = list(arr) ?? (isObj(arr) ? list(pick(arr, 'items', 'entries', 'products', 'list')) : undefined)
+        if (groupItems) addGroup(clip(title), groupItems, `${p}groups.${title}`)
+        else warn(c, `${p}groups`, `The group "${clip(title, 30)}" needs a list of items`)
+      }
+    else warn(c, `${p}groups`, 'Should be a list of groups')
+  }
+  if (!entries.length) return (err(c, `${p}items`, 'The list has no items'), null)
+  const items = capped(c, `${p}items`, entries, LIMITS.items)
+    .map(({ raw: x, path, group: containerGroup }): ListRow | null => {
       if (typeof x === 'string' || typeof x === 'number') {
         const it = readItem(x)
         if (!it) return null
         const { label, count, ...pic } = it
         const has = pic.image || pic.icon || pic.app || pic.emoji
-        return { title: count !== undefined && count !== 1 ? `${count}× ${label}` : label, ...(has ? { picture: { ...pic, label } } : {}), fields: [], tags: [] }
+        return { title: count !== undefined && count !== 1 ? `${count}× ${label}` : label, ...(has ? { picture: { ...pic, label } } : {}), fields: [], tags: [], ...(checklist ? { checked: false } : {}), ...(containerGroup ? { group: containerGroup } : {}) }
       }
-      if (!isObj(x)) return (warn(c, `${p}items[${i}]`, 'An item is {"title": "...", "text": "..."}; left out'), null)
+      if (!isObj(x)) return (warn(c, path, 'An item is {"title": "...", "text": "..."}; left out'), null)
       const title = text(pick(x, 'title', 'label', 'name', 'item', 'product')) ?? ''
       const picture = pictureOf(x)
       const body = text(pick(x, 'text', 'subtitle', 'description', 'desc', 'summary', 'body'))
@@ -817,16 +864,36 @@ function readList(o: Obj, c: Ctx, p: string): Visual | null {
       for (const [k, name] of [['quantity', 'Quantity'], ['qty', 'Quantity'], ['price', 'Price'], ['where', 'Where'], ['store', 'Store'], ['shop', 'Shop']] as const)
         if (x[k] !== undefined && !fields.some(([l]) => l.toLowerCase() === name.toLowerCase())) fields.push(...readFields({ [name]: x[k] }))
       const note = text(pick(x, 'note', 'notes', 'tip', 'comment'))
-      const checked = pick(x, 'checked', 'done', 'bought', 'got')
+      const checkedRaw = pick(x, 'checked', 'done', 'bought', 'got')
+      let checked = flagOf(checkedRaw)
+      if (checkedRaw !== undefined && checked === undefined) {
+        warn(c, `${path}.checked`, 'Should be true or false; read as not done')
+        checked = false
+      }
+      if (checked === undefined && checklist) checked = false
+      const group = text(pick(x, 'group', 'section', 'category')) ?? containerGroup
       const value = text(pick(x, 'value', 'badge'))
       const tags = (list(x.tags) ?? []).map((t) => text(t)).filter((t): t is string => !!t).slice(0, 8)
-      if (!title && !body && !picture && !fields.length) return (warn(c, `${p}items[${i}]`, 'Empty item left out'), null)
-      return { title, ...(picture ? { picture: { ...picture, label: title } } : {}), ...(body ? { text: body } : {}), fields, ...(note ? { note } : {}), ...(typeof checked === 'boolean' ? { checked } : {}), ...(value ? { value: clip(value, 30) } : {}), tags }
+      if (!title && !body && !picture && !fields.length) return (warn(c, path, 'Empty item left out'), null)
+      return { title, ...(picture ? { picture: { ...picture, label: title } } : {}), ...(body ? { text: body } : {}), fields, ...(note ? { note } : {}), ...(checked !== undefined ? { checked } : {}), ...(value ? { value: clip(value, 30) } : {}), ...(group ? { group: clip(group, 60) } : {}), tags }
     })
     .filter((x): x is ListRow => !!x)
   if (!items.length) return (err(c, `${p}items`, 'The list has no items'), null)
+  // Keep each group's items together, in the order the groups first appear.
+  const order: string[] = []
+  const buckets = new Map<string, ListRow[]>()
+  for (const r of items) {
+    const key = r.group ?? ''
+    if (!buckets.has(key)) {
+      buckets.set(key, [])
+      order.push(key)
+    }
+    buckets.get(key)!.push(r)
+  }
+  const grouped = order.flatMap((k) => buckets.get(k)!)
   const numbered = pick(o, 'numbered', 'numbers', 'ordered')
-  return { type: 'list', title: text(o.title), numbered: numbered === undefined ? true : numbered !== false && numbered !== 'false', items }
+  const hideDone = flagOf(pick(o, 'hideDone', 'hide_done', 'hideCompleted', 'collapseDone')) === true
+  return { type: 'list', title: text(o.title), numbered: numbered === undefined ? true : numbered !== false && numbered !== 'false', items: grouped, ...(hideDone ? { hideDone: true } : {}) }
 }
 
 function readOne(raw: unknown, c: Ctx, p: string): Visual | null {
@@ -912,7 +979,7 @@ function readOne(raw: unknown, c: Ctx, p: string): Visual | null {
     case 'scene':
       return readScene(o, c, p)
     case 'list':
-      return readList(o, c, p)
+      return readList(o, c, p, CHECKLIST_ALIASES.has(rawType) || flagOf(pick(o, 'checklist', 'checkboxes', 'todo')) === true)
     case 'table': {
       let columns = (list(pick(o, 'columns', 'headers', 'head', 'header')) ?? []).map((h) => (isObj(h) ? text(pick(h, 'label', 'name', 'title')) : text(h)) ?? '')
       const raw = list(pick(o, 'rows', 'data', 'body'))
@@ -1031,8 +1098,17 @@ export function visualText(v: Visual): string[] {
     case 'cards':
       for (const c of v.cards) out.push(`• ${[itemText(c), c.value && `[${c.value}]`].filter(Boolean).join(' ')}${c.text || c.note ? ` — ${c.text ?? c.note}` : ''}${c.tags.length ? ` (${c.tags.join(', ')})` : ''}`)
       break
-    case 'list':
+    case 'list': {
+      const boxes = v.items.filter((it) => it.checked !== undefined)
+      if (boxes.length) out.push(`${boxes.filter((it) => it.checked).length} of ${boxes.length} done`)
+      let lastGroup: string | undefined
       v.items.forEach((it, i) => {
+        if (it.group && it.group !== lastGroup) {
+          const members = v.items.filter((m) => m.group === it.group)
+          const boxed = members.filter((m) => m.checked !== undefined)
+          out.push(`${it.group}${boxed.length ? ` (${boxed.filter((m) => m.checked).length}/${boxed.length})` : ''}`)
+        }
+        lastGroup = it.group
         const box = it.checked === undefined ? '' : it.checked ? '[x] ' : '[ ] '
         const head = [it.picture?.emoji, it.title].filter(Boolean).join(' ')
         out.push(`${v.numbered ? `${i + 1}. ` : '• '}${box}${head}${it.value ? ` [${it.value}]` : ''}`)
@@ -1043,6 +1119,7 @@ export function visualText(v: Visual): string[] {
         if (it.tags.length) out.push(`${pad}(${it.tags.join(', ')})`)
       })
       break
+    }
     case 'table':
       if (v.columns.some(Boolean)) out.push(v.columns.join(' | '))
       for (const r of v.rows) out.push(r.map(itemText).join(' | '))

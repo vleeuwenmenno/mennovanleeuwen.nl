@@ -1,5 +1,6 @@
 import { Fragment, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type PointerEvent, type ReactNode } from 'react'
 import { parseVisual, type Card, type Direction, type FlowEdge, type FlowNode, type Grid, type ListRow, type Series, type TimelineEvent, type TreeNode, type VItem, type Visual } from './spec.ts'
+import { ChecklistView } from './checklist.tsx'
 import { edgeMid, edgePath, layered } from './layout.ts'
 import { AppIcon, hasAppIcon } from '../../os/icons'
 import { useIsMobile } from '../../os/useIsMobile'
@@ -502,12 +503,17 @@ function CardsView({ v }: { v: Extract<Visual, { type: 'cards' }> }) {
   )
 }
 
+function ListView({ v }: { v: Extract<Visual, { type: 'list' }> }) {
+  if (v.items.some((it) => it.checked !== undefined || it.group) || v.hideDone) return <ChecklistView v={v} Picture={VIcon} />
+  return <PlainList v={v} />
+}
+
 /**
  * A list: a picture on the left (a found photo, an icon or an emoji), a bold numbered title, a line
  * of text, bold label rows and a note, with thin lines between the rows. A checkbox, when the spec
  * gives `checked`, only changes what is shown here (the answer itself stays as written).
  */
-function ListView({ v }: { v: Extract<Visual, { type: 'list' }> }) {
+function PlainList({ v }: { v: Extract<Visual, { type: 'list' }> }) {
   const mobile = useIsMobile()
   const size = mobile ? 72 : 104
   const [ticked, setTicked] = useState<Record<number, boolean>>({})
