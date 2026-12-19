@@ -5,7 +5,7 @@ import { openContextMenu } from '../../os/ContextMenu'
 import { Icon, NEW_TITLE } from './bits'
 import type { SideCtx } from './ctx'
 import { pinnedFirst, STATUS_LABEL, statusOf } from './model'
-import { TaskBadge } from './shared'
+import { ArtifactsIcon, TaskBadge } from './shared'
 
 // The folded sidebar, the same for every style: New thread and Search on top, then the threads as
 // small chips (running ones first, then pinned, then the newest) or, with Projects on, the
@@ -126,6 +126,9 @@ export function Rail({ ctx, onContextMenu }: { ctx: SideCtx; onContextMenu: Reac
       <button className={`agt-icon agt-task-icon ${mainKind === 'tasks' ? 'is-on' : ''}`} onClick={ctx.openTasks} title="Tasks" aria-label="Tasks">
         <Icon name="tasks" />
         <TaskBadge badge={ctx.taskBadge} />
+      </button>
+      <button className={`agt-icon ${mainKind === 'artifacts' ? 'is-on' : ''}`} onClick={() => ctx.openArtifacts()} title="Artifacts" aria-label="Artifacts">
+        <ArtifactsIcon />
       </button>
       <button className="agt-icon" onClick={ctx.openStudio} title="Image Studio" aria-label="Image Studio">
         <Icon name="studio" />

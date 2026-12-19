@@ -45,7 +45,7 @@ const STARTER = `<!doctype html>
 
 // The Artifacts app: the gallery of the account's artifacts and the read-only viewer (a sandboxed
 // frame per version). The server API is in src/data/artifacts.ts; the wrappers in artifactsClient.ts.
-export function Artifacts({ win }: { win: WinState }) {
+export function Artifacts({ win, onBack }: { win: WinState; /** When shown inside another app (Agents' Artifacts view): back to it */ onBack?: () => void }) {
   const wm = useWM()
   const launchers = useLaunchers()
   const account = useAccount()
@@ -441,6 +441,11 @@ export function Artifacts({ win }: { win: WinState }) {
   return (
     <div className={`${rootClass} art-gallery`}>
       <header className="art-head">
+        {onBack && (
+          <button type="button" className="art-btn" onClick={onBack}>
+            ← Agents
+          </button>
+        )}
         <h2>Artifacts</h2>
         <span className="art-head-actions">
           <button type="button" className="art-btn" onClick={() => void make()}>

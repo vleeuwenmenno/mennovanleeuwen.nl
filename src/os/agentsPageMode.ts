@@ -9,6 +9,7 @@
 //                                 /agents/settings/memory and /agents/settings/archived are the
 //                                 memory and the archived threads
 //   /agents/tasks                 background tasks
+//   /agents/artifacts             the artifact gallery and viewer
 //   /agents/memory[/<project>]    an older address for the memory (a project's by its number):
 //                                 it opens Settings → Memory, and the address becomes that one
 //
@@ -35,6 +36,7 @@ export type PageRoute =
   | { kind: 'thread'; thread: string | null }
   | { kind: 'settings'; section: string | null; /** Memory's project, from an older /agents/memory/<project> address (not kept in the address) */ scope?: number | null }
   | { kind: 'tasks' }
+  | { kind: 'artifacts' }
 
 /** The place an /agents address names. Anything it doesn't know is a new chat. */
 export function routeOf(pathname: string = location.pathname): PageRoute {
@@ -44,6 +46,7 @@ export function routeOf(pathname: string = location.pathname): PageRoute {
   if (THREAD.test(a) && !b) return { kind: 'thread', thread: a }
   if (a === 'settings') return { kind: 'settings', section: b && SECTION.test(b) && b !== 'overview' ? b : null }
   if (a === 'tasks' && !b) return { kind: 'tasks' }
+  if (a === 'artifacts' && !b) return { kind: 'artifacts' }
   if (a === 'memory') return { kind: 'settings', section: 'memory', scope: b && PROJECT.test(b) ? Number(b) : null }
   return { kind: 'thread', thread: null }
 }
@@ -52,6 +55,7 @@ export function routeOf(pathname: string = location.pathname): PageRoute {
 export function pathOf(r: PageRoute): string {
   if (r.kind === 'thread') return r.thread && THREAD.test(r.thread) ? `/agents/${r.thread}` : '/agents'
   if (r.kind === 'settings') return r.section && SECTION.test(r.section) && r.section !== 'overview' ? `/agents/settings/${r.section}` : '/agents/settings'
+  if (r.kind === 'artifacts') return '/agents/artifacts'
   return '/agents/tasks'
 }
 

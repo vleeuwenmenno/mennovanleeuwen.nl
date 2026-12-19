@@ -5,8 +5,8 @@ import type { ThreadSelection } from './selection'
 /** What is being dragged in the sidebar. */
 export type Drag = { kind: 'project'; id: number } | { kind: 'thread'; id: string } | null
 
-/** What the app's main pane shows (the sidebar marks Settings and Tasks when they do; Memory and Archived are sections of Settings). */
-export type MainKind = 'thread' | 'settings' | 'tasks'
+/** What the app's main pane shows (the sidebar marks Settings, Tasks and Artifacts when they do; Memory and Archived are sections of Settings). */
+export type MainKind = 'thread' | 'settings' | 'tasks' | 'artifacts'
 
 /** What can be done to the selected threads at once (see select.tsx for the bar that offers it). */
 export type Bulk = {
@@ -82,6 +82,8 @@ export type SideCtx = {
   openStudio: () => void
   /** The Tasks tab: background tasks and their runs */
   openTasks: () => void
+  /** The Artifacts tab: the artifact gallery, at one artifact when given */
+  openArtifacts: (focus?: string | null) => void
   /** Runs going now, and runs waiting for an answer (the Tasks tab's badge) */
   taskBadge: { active: number; waiting: number }
   /** Settings → Agents → Memory, at the user's memory or a project's */

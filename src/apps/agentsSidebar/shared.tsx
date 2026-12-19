@@ -294,6 +294,16 @@ export function ThreadsSection({ ctx, model, row, header, day, empty }: { ctx: S
   )
 }
 
+/** The Artifacts icon: a window with code brackets, in the same stroke style as Icon. */
+export function ArtifactsIcon({ size = 15 }: { size?: number }) {
+  return (
+    <svg viewBox="0 0 24 24" width={size} height={size} fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden className="agt-svg">
+      <rect x="3" y="4" width="18" height="16" rx="2" />
+      <path d="M3 9h18M8 13l2 2-2 2M12 17h4" />
+    </svg>
+  )
+}
+
 /** Runs going (a number) and runs waiting for you (an !), on the Tasks button. */
 export function TaskBadge({ badge }: { badge: { active: number; waiting: number } }) {
   if (!badge.active && !badge.waiting) return null
@@ -304,7 +314,7 @@ export function TaskBadge({ badge }: { badge: { active: number; waiting: number 
   )
 }
 
-/** The classic foot: Archived, Memory (both sections of Settings), Tasks and Settings, with their names. */
+/** The classic foot: Archived, Memory (both sections of Settings), Tasks, Artifacts and Settings, with their names. */
 export function SideFoot({ ctx }: { ctx: SideCtx }) {
   return (
     <div className="agt-side-foot">
@@ -317,6 +327,9 @@ export function SideFoot({ ctx }: { ctx: SideCtx }) {
       <button className={ctx.mainKind === 'tasks' ? 'is-on' : ''} onClick={ctx.openTasks} title="Background tasks: agents that run on their own and report back">
         <Icon name="tasks" /> <span>Tasks</span>
         <TaskBadge badge={ctx.taskBadge} />
+      </button>
+      <button className={ctx.mainKind === 'artifacts' ? 'is-on' : ''} onClick={() => ctx.openArtifacts()} title="Artifacts: web pages, games and charts your agents made">
+        <ArtifactsIcon /> <span>Artifacts</span>
       </button>
       <button className={ctx.mainKind === 'settings' ? 'is-on' : ''} onClick={ctx.openSettings} title="Agents settings">
         <Icon name="gear" /> <span>Settings</span>

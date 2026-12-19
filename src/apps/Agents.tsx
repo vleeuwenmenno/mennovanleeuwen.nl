@@ -145,6 +145,8 @@ import { seafileAt } from '../data/agentPlaces'
 import { currenciesIn } from '../data/money'
 import { MoneyThread } from '../os/MoneyAmount'
 import { TaskEditDialog, TasksView, type TasksFocus } from './AgentsTasks'
+import { Artifacts } from './Artifacts'
+import { AgentsArtifactCard } from './AgentsArtifactCard'
 import { useTaskBadge, useTasksChanged } from '../data/agentTasks'
 import { ParentMessage, SubagentResult, SubagentStrip, TaskQuietLine, TaskRunBlock, TaskRunStrip } from './AgentsSubagents'
 import type { TaskSpec } from '../data/agentTaskPolicy'
@@ -208,10 +210,10 @@ export function Agents({ win, page = false }: { win: WinState; page?: boolean })
   return <AgentsApp win={win} page={page} />
 }
 
-/** What the main pane shows: a conversation, the settings, the memory (the user's or a project's), or the background tasks (a task or run in focus). */
-type Main = { kind: 'thread' } | { kind: 'settings' } | { kind: 'tasks'; focus: TasksFocus | null }
+/** What the main pane shows: a conversation, the settings, the memory (the user's or a project's), the background tasks (a task or run in focus), or the artifacts (an artifact in focus). */
+type Main = { kind: 'thread' } | { kind: 'settings' } | { kind: 'tasks'; focus: TasksFocus | null } | { kind: 'artifacts'; focus: string | null }
 /** The main pane an Agents page address asks for. */
-const mainOf = (r: PageRoute): Main => (r.kind === 'settings' ? { kind: 'settings' } : r.kind === 'tasks' ? { kind: 'tasks', focus: null } : { kind: 'thread' })
+const mainOf = (r: PageRoute): Main => (r.kind === 'settings' ? { kind: 'settings' } : r.kind === 'tasks' ? { kind: 'tasks', focus: null } : r.kind === 'artifacts' ? { kind: 'artifacts', focus: null } : { kind: 'thread' })
 /** Shows a page address's settings section (an older /agents/memory/<project> address: that project's memory). */
 const showRouteSection = (r: Extract<PageRoute, { kind: 'settings' }>): SectionId => {
   const id = sectionOf(r.section) ?? 'overview'
@@ -245,6 +247,8 @@ function AgentsApp({ win, page }: { win: WinState; page: boolean }) {
   // In a narrow window only one side shows: the list, or the conversation.
   const [pane, setPane] = useState<'list' | 'chat'>(win.props.thread ? 'chat' : 'list')
   const [main, setMain] = useState<Main>(() => (route ? mainOf(route) : { kind: 'thread' }))
+  // A stamp in the Artifacts view's window props, so asking for the same artifact again still opens it.
+  const [artifactsT, setArtifactsT] = useState(0)
   // The settings' section on screen, for the Agents page's address.
   const [section, setSection] = useState<SectionId | null>(() => (route?.kind === 'settings' && isSectionId(route.section) ? showRouteSection(route) : null))
   // The Agents page on a phone: the sidebar is a drawer, closed again by going somewhere from it.
@@ -309,7 +313,7 @@ function AgentsApp({ win, page }: { win: WinState; page: boolean }) {
   // are part of: a new thread getting its id from its first message, another section of the settings
   // or another memory, and the step the phone's drawer added (below).
   const here: PageRoute =
-    main.kind === 'settings' ? { kind: 'settings', section } : main.kind === 'tasks' ? { kind: 'tasks' } : { kind: 'thread', thread: selected }
+    main.kind === 'settings' ? { kind: 'settings', section } : main.kind === 'tasks' ? { kind: 'tasks' } : main.kind === 'artifacts' ? { kind: 'artifacts' } : { kind: 'thread', thread: selected }
   const herePath = pathOf(here)
   const shownStep = useRef({ view, kind: main.kind })
   useEffect(() => {
@@ -706,6 +710,12 @@ function AgentsApp({ win, page }: { win: WinState; page: boolean }) {
     setPane('chat')
     setDrawer(false)
   }
+  const openArtifacts = (focus: string | null = null) => {
+    setArtifactsT((n) => n + 1)
+    setMain({ kind: 'artifacts', focus })
+    setPane('chat')
+    setDrawer(false)
+  }
   // Runs going and runs waiting for an answer, for the Tasks tab's badge.
   const taskBadge = useTaskBadge()
   const newProject = () => {
@@ -742,6 +752,7 @@ function AgentsApp({ win, page }: { win: WinState; page: boolean }) {
         { label: 'Archived', onSelect: openArchived },
         { label: 'Memory', onSelect: () => openMemory(null) },
         { label: 'Tasks', onSelect: openTasks },
+        { label: 'Artifacts', onSelect: () => openArtifacts() },
         { label: leaveLabel('Image Studio'), onSelect: openStudio },
         { label: 'Settings…', onSelect: openSettings },
         ...(page ? [] : [{ label: 'Open in full page', hint: 'Agents on a page of its own, in a new tab', onSelect: openFullPage }]),
@@ -791,6 +802,7 @@ function AgentsApp({ win, page }: { win: WinState; page: boolean }) {
     newProject,
     openStudio,
     openTasks,
+    openArtifacts,
     taskBadge,
     openMemory,
     openSettings,
@@ -814,6 +826,8 @@ function AgentsApp({ win, page }: { win: WinState; page: boolean }) {
         <SettingsPane onSection={setSection} onBack={() => (setMain({ kind: 'thread' }), setPane('list'), page && phone && setDrawer(true))} />
       ) : main.kind === 'tasks' ? (
         <TasksView focus={main.focus} fromThread={selected} onBack={() => (setMain({ kind: 'thread' }), setPane('list'), page && phone && setDrawer(true))} onOpenThread={(id) => (open(id), refresh())} />
+      ) : main.kind === 'artifacts' ? (
+        <Artifacts win={{ ...win, props: main.focus ? { artifact: main.focus, t: String(artifactsT) } : {} }} onBack={() => (setMain({ kind: 'thread' }), setPane('list'), page && phone && setDrawer(true))} />
       ) : (
         <Conversation
           key={view}
@@ -831,6 +845,7 @@ function AgentsApp({ win, page }: { win: WinState; page: boolean }) {
           onArchive={archive}
           onDelete={remove}
           onOpenRun={(focus) => (setMain({ kind: 'tasks', focus }), setPane('chat'))}
+          onOpenArtifact={openArtifacts}
           onOpenThread={(id) => (open(id), refresh())}
           onFullPage={page ? undefined : openFullPage}
           page={pageChrome}
@@ -842,7 +857,7 @@ function AgentsApp({ win, page }: { win: WinState; page: boolean }) {
   if (page)
     return (
       <AgentsPageLayout ref={root} ctx={sideCtx} phone={phone} collapsed={collapsed} drawer={drawer} onDrawer={setDrawer} onContextMenu={rootMenu} onSideMenu={sideMenu}>
-        {/* Settings, Tasks and Memory get the page's roomier look from this frame (page.css). */}
+        {/* Settings, Tasks, Artifacts and Memory get the page's roomier look from this frame (page.css). */}
         {main.kind === 'thread' ? mainView : <div className={`agp-panel is-${main.kind}`}>{mainView}</div>}
       </AgentsPageLayout>
     )
@@ -987,6 +1002,8 @@ type ConversationProps = {
   onDelete: (t: Thread) => void
   /** Opens a task's run in the Tasks tab (a task that continues this thread) */
   onOpenRun: (focus: TasksFocus) => void
+  /** Opens an artifact in the Artifacts tab (an artifact the agent made) */
+  onOpenArtifact?: (id: string) => void
   /** Opens another thread (a subagent's work, branched) */
   onOpenThread: (id: string) => void
   /** The window's "Open in full page": this thread on the Agents page, in a new tab */
@@ -995,7 +1012,7 @@ type ConversationProps = {
   page?: PageChrome
 }
 
-export function Conversation({ embedded, id, draftProject, projects, listThread, ask, onAsked, onBack, onCreated, onChanged, onArchive, onDelete, onOpenRun, onOpenThread, onFullPage, page }: ConversationProps) {
+export function Conversation({ embedded, id, draftProject, projects, listThread, ask, onAsked, onBack, onCreated, onChanged, onArchive, onDelete, onOpenRun, onOpenArtifact, onOpenThread, onFullPage, page }: ConversationProps) {
   const [thread, setThread] = useState<Thread | null>(null)
   const [messages, setMessages] = useState<AgentMessage[]>([])
   // The currencies the answers mention, offered when you open an amount in one (src/os/MoneyAmount.tsx).
@@ -2385,7 +2402,7 @@ export function Conversation({ embedded, id, draftProject, projects, listThread,
           </div>
         )}
         <MoneyThread currencies={threadCurrencies}>
-          <Messages mailAlways={!!thread?.mailReadsAlways} threadId={thread?.id ?? null} messages={messages} pending={pendingUser} answering={answering} approvals={approvals.filter((a) => !a.child)} onOpenRun={(task, run) => onOpenRun({ task, run })} onDecide={decide} onAnswer={respond} onRewind={(m, edit) => void rewindTo(m, edit)} onShare={(m) => thread && void openShareDialog(thread, m)} retry={retryAt !== null && !answering && !reconnecting && !dropped && !thread?.interrupted ? { at: retryAt, onRetry: () => void retry() } : undefined} actions={messageActions} onInpaint={(input) => void again(input.source_image_id, input)} onRefine={(input) => void again(input.source_image_id, input)} onUpscale={(input) => void again(input.source_image_id, input)} onAgain={(imageId) => void again(imageId)} imagesOn={tools.includes('images')} onEditPicture={tools.includes('gpt_images') ? (name, ref) => void editPicture(name, ref) : undefined} onEditImage={(name, sourceId) => {
+          <Messages mailAlways={!!thread?.mailReadsAlways} threadId={thread?.id ?? null} messages={messages} pending={pendingUser} answering={answering} approvals={approvals.filter((a) => !a.child)} onOpenRun={(task, run) => onOpenRun({ task, run })} onOpenArtifact={onOpenArtifact} onDecide={decide} onAnswer={respond} onRewind={(m, edit) => void rewindTo(m, edit)} onShare={(m) => thread && void openShareDialog(thread, m)} retry={retryAt !== null && !answering && !reconnecting && !dropped && !thread?.interrupted ? { at: retryAt, onRetry: () => void retry() } : undefined} actions={messageActions} onInpaint={(input) => void again(input.source_image_id, input)} onRefine={(input) => void again(input.source_image_id, input)} onUpscale={(input) => void again(input.source_image_id, input)} onAgain={(imageId) => void again(imageId)} imagesOn={tools.includes('images')} onEditPicture={tools.includes('gpt_images') ? (name, ref) => void editPicture(name, ref) : undefined} onEditImage={(name, sourceId) => {
             if (files.filter((f) => f.source !== 'Image-to-image source').length >= 10) { setError('Remove an attachment before selecting an image source (10 attachments maximum).'); return }
             const reference = `The user selected “${name}” as the source for an image-to-image edit. source_image_id: ${sourceId}. Use this exact owned reference with generate_image, not a URL or a new text-to-image recreation. Apply only the change requested in the user's message; this is a whole-image edit, not masked inpainting.`
             setFiles((current) => [...current.filter((f) => f.source !== 'Image-to-image source'), { name: `${name} (image source)`, source: 'Image-to-image source', kind: 'text', mime: 'text/plain', size: reference.length, text: reference }])
@@ -2683,7 +2700,7 @@ export function Conversation({ embedded, id, draftProject, projects, listThread,
 }
 
 /** The conversation, with each assistant step's tool calls shown as cards beside their results. */
-function Messages({ threadId, messages, pending, answering, approvals, onDecide, onAnswer, onRewind, onShare, mailAlways, actions, onAgain, onUpscale, onRefine, onInpaint, imagesOn, retry, onEditImage, onEditPicture, onMaskSaved, onOpenRun, paste }: { /** The message being sent, shown at once until its saved copy streams back */ pending?: PendingUserMessage | null; /** Where pasted page text goes (a failed web read's card) */ paste?: PastePage; /** Opens a task's run (a task that continues this thread landed here) */ onOpenRun: (task: string, run: string) => void; onEditImage: (name: string, sourceId: string) => void; /** Edit on a gpt_image picture (its name and id), when GPT images is on in this thread */ onEditPicture?: (name: string, ref: string) => void; /** A mask fixed by hand in the editor, handed back to the agent through the message box */ onMaskSaved: (saved: SavedMask) => void; /** Retry the last turn, offered in the row of message `at` (its last answer or image) */ retry?: { at: number; onRetry: () => void }; actions: (m: AgentMessage, inRow?: boolean) => MenuItem[]; onAgain: (imageId: string) => void; onUpscale: (input: UpscaleImageInput) => void; onInpaint: (input: MaskedEditInput) => void; onRefine: (input: RefineImageInput) => void; imagesOn: boolean; /** Mail reads are always allowed already: their cards don't offer it again */ mailAlways?: boolean; /** For the pictures you sent, which load from the thread */ threadId: string | null; messages: AgentMessage[]; answering: boolean; approvals: PendingApproval[]; onDecide: (callId: string, allow: boolean, extra?: Parameters<typeof answerApproval>[3]) => void; onAnswer: (callId: string, answers: Record<string, unknown> | null) => void; /** Rewind to one of your messages; `edit`: then edit it (the box takes focus) */ onRewind: (m: AgentMessage, edit: boolean) => void; /** Share one answer (the dialog) */ onShare: (m: AgentMessage) => void }) {
+function Messages({ threadId, messages, pending, answering, approvals, onDecide, onAnswer, onRewind, onShare, mailAlways, actions, onAgain, onUpscale, onRefine, onInpaint, imagesOn, retry, onEditImage, onEditPicture, onMaskSaved, onOpenRun, onOpenArtifact, paste }: { /** The message being sent, shown at once until its saved copy streams back */ pending?: PendingUserMessage | null; /** Where pasted page text goes (a failed web read's card) */ paste?: PastePage; /** Opens a task's run (a task that continues this thread landed here) */ onOpenRun: (task: string, run: string) => void; /** Opens an artifact the agent made in the Artifacts tab */ onOpenArtifact?: (id: string) => void; onEditImage: (name: string, sourceId: string) => void; /** Edit on a gpt_image picture (its name and id), when GPT images is on in this thread */ onEditPicture?: (name: string, ref: string) => void; /** A mask fixed by hand in the editor, handed back to the agent through the message box */ onMaskSaved: (saved: SavedMask) => void; /** Retry the last turn, offered in the row of message `at` (its last answer or image) */ retry?: { at: number; onRetry: () => void }; actions: (m: AgentMessage, inRow?: boolean) => MenuItem[]; onAgain: (imageId: string) => void; onUpscale: (input: UpscaleImageInput) => void; onInpaint: (input: MaskedEditInput) => void; onRefine: (input: RefineImageInput) => void; imagesOn: boolean; /** Mail reads are always allowed already: their cards don't offer it again */ mailAlways?: boolean; /** For the pictures you sent, which load from the thread */ threadId: string | null; messages: AgentMessage[]; answering: boolean; approvals: PendingApproval[]; onDecide: (callId: string, allow: boolean, extra?: Parameters<typeof answerApproval>[3]) => void; onAnswer: (callId: string, answers: Record<string, unknown> | null) => void; /** Rewind to one of your messages; `edit`: then edit it (the box takes focus) */ onRewind: (m: AgentMessage, edit: boolean) => void; /** Share one answer (the dialog) */ onShare: (m: AgentMessage) => void }) {
   const [maskSource, setMaskSource] = useState<InpaintSource | null>(null)
   // Every message and card ends in the same action row (AgentsActions.tsx): its own buttons, then More.
   const row = (m: AgentMessage, label: string, own: MenuItem[] = [], buttons: ReactNode[] = []) => (
@@ -2795,7 +2812,7 @@ function Messages({ threadId, messages, pending, answering, approvals, onDecide,
           )
           // Masks the agent made or listed show as tinted pictures, each with Edit mask.
           const masks = (c.name === 'make_image_mask' || c.name === 'list_image_masks') && results[j] ? agentMasks(results[j].content) : []
-          return <div key={j} className="agt-act-host" data-tool={`${m.id}:${j}`}><ToolCard tag={`${m.id}:${j}`} call={c} result={results[j]?.content} checked={results[j]?.checked} pending={!results[j] && answering} inTerminal={wait?.kind === 'client'} summary={wait?.summary} check={wait?.check} mailAlways={mailAlways} paste={paste} approval={wait?.kind === 'approval' ? (allow, extra) => onDecide(wait.callId, allow, extra) : undefined} />{masks.length > 0 && <MaskCards masks={masks} threadId={imagesOn ? threadId : null} disabled={answering} onSaved={onMaskSaved} />}{c.name === 'gpt_image' && !results[j] && wait?.gpt && threadId && wait.width && wait.height && <GptImageDrawing threadId={threadId} callId={wait.callId} width={wait.width} height={wait.height} drawing={wait.gpt} infographic={c.arguments?.mode === 'infographic'} />}{(c.name === 'plan_video' || c.name === 'render_video') && results[j] && <VideoStudioLink result={results[j].content} />}{c.name === 'gpt_image' && results[j] && <GptImageResult threadId={threadId} result={results[j]} onEdit={onEditPicture && !answering ? onEditPicture : undefined} />}{c.name !== 'gpt_image' && results[j] && <ToolPictures threadId={threadId} result={results[j]} />}{results[j] && row(results[j], 'Tool', [{ label: 'Copy the result', onSelect: () => copy(results[j].content) }])}</div>
+          return <div key={j} className="agt-act-host" data-tool={`${m.id}:${j}`}><ToolCard tag={`${m.id}:${j}`} call={c} result={results[j]?.content} checked={results[j]?.checked} pending={!results[j] && answering} inTerminal={wait?.kind === 'client'} summary={wait?.summary} check={wait?.check} mailAlways={mailAlways} paste={paste} onOpenArtifact={onOpenArtifact} approval={wait?.kind === 'approval' ? (allow, extra) => onDecide(wait.callId, allow, extra) : undefined} />{masks.length > 0 && <MaskCards masks={masks} threadId={imagesOn ? threadId : null} disabled={answering} onSaved={onMaskSaved} />}{c.name === 'gpt_image' && !results[j] && wait?.gpt && threadId && wait.width && wait.height && <GptImageDrawing threadId={threadId} callId={wait.callId} width={wait.width} height={wait.height} drawing={wait.gpt} infographic={c.arguments?.mode === 'infographic'} />}{(c.name === 'plan_video' || c.name === 'render_video') && results[j] && <VideoStudioLink result={results[j].content} />}{c.name === 'gpt_image' && results[j] && <GptImageResult threadId={threadId} result={results[j]} onEdit={onEditPicture && !answering ? onEditPicture : undefined} />}{c.name !== 'gpt_image' && results[j] && <ToolPictures threadId={threadId} result={results[j]} />}{results[j] && row(results[j], 'Tool', [{ label: 'Copy the result', onSelect: () => copy(results[j].content) }])}</div>
         })}
       </Fragment>,
     )
@@ -2932,8 +2949,7 @@ type CalendarHit = { id?: string; title: string; when: string; calendar: string 
 type MailHit = { message_id?: string; subject: string; from: string; date: string }
 
 /** One tool call: what it did in a line, and when opened, what it was given and what came back. */
-function ToolCard({ tag, call, result, checked, pending, approval, inTerminal, summary, check, mailAlways, paste }: { /** Where pasted page text goes, for a web read that failed */ paste?: PastePage; /** Mail reads are always allowed already */ mailAlways?: boolean; tag: string; call: ToolCall; result?: string; /** Why it ran without asking (a checked web read) */ checked?: string; pending: boolean; approval?: (allow: boolean, extra?: Parameters<typeof answerApproval>[3]) => void; inTerminal?: boolean; summary?: CallSummary; /** What Auto's check said about a web read it would not clear */ check?: string }) {
-  const wm = useWM()
+function ToolCard({ tag, call, result, checked, pending, approval, inTerminal, summary, check, mailAlways, paste, onOpenArtifact }: { /** Where pasted page text goes, for a web read that failed */ paste?: PastePage; /** Mail reads are always allowed already */ mailAlways?: boolean; tag: string; call: ToolCall; result?: string; /** Why it ran without asking (a checked web read) */ checked?: string; pending: boolean; approval?: (allow: boolean, extra?: Parameters<typeof answerApproval>[3]) => void; inTerminal?: boolean; summary?: CallSummary; /** What Auto's check said about a web read it would not clear */ check?: string; /** Opens an artifact in the Artifacts tab (absent where ToolCard is shown without one) */ onOpenArtifact?: (id: string) => void }) {
   let parsed: unknown = null
   try {
     parsed = result ? JSON.parse(result) : null
@@ -2941,7 +2957,7 @@ function ToolCard({ tag, call, result, checked, pending, approval, inTerminal, s
     parsed = result
   }
   const failed = !!parsed && typeof parsed === 'object' && !Array.isArray(parsed) && 'error' in parsed
-  // A finished artifact step's saved id, to open it in the Artifacts app.
+  // A finished successful artifact step's saved id, to show its card under the step.
   const artifactId = (call.name === 'artifact_create' || call.name === 'artifact_update') && !pending && parsed && typeof parsed === 'object' && !Array.isArray(parsed) && !('error' in parsed) && typeof (parsed as { id?: unknown }).id === 'string' && /^[0-9a-f]{16}$/.test((parsed as { id: string }).id) ? (parsed as { id: string }).id : ''
   const readFailed = !!failedWebRead(call, result)
   const hits = call.name === 'web_search' && Array.isArray(parsed) ? (parsed as SearchHit[]) : null
@@ -2989,25 +3005,13 @@ function ToolCard({ tag, call, result, checked, pending, approval, inTerminal, s
       </div>
     )
   return (
+    <>
     <details className={`agt-tool ${failed ? 'is-failed' : ''}`} data-tool={tag} open={readFailed || undefined}>
       <summary>
         <span className="agt-tool-icon" aria-hidden>
           {pending ? '◌' : failed ? '✕' : '✓'}
         </span>
         <span className="agt-tool-label" title={call.name === 'web_fetch' && typeof call.arguments?.url === 'string' ? call.arguments.url : undefined}>{toolLabel(call, result)}</span>
-        {artifactId && (
-          <button
-            type="button"
-            className="btn btn-small agt-tool-open"
-            onClick={(e) => {
-              e.preventDefault()
-              e.stopPropagation()
-              wm.open('artifacts', { artifact: artifactId, t: String(Date.now()) })
-            }}
-          >
-            Open
-          </button>
-        )}
         {inTerminal && <span className="muted"> · running…</span>}
         {checked && (
           <span className="muted agt-tool-checked" title={checked}>
@@ -3096,6 +3100,8 @@ function ToolCard({ tag, call, result, checked, pending, approval, inTerminal, s
         <pre className="agt-tool-body">{[`${call.name}(${JSON.stringify(call.arguments)})`, result ? (typeof parsed === 'string' ? parsed : JSON.stringify(parsed, null, 2)).slice(0, 6000) : pending ? 'Running…' : 'No result (the turn stopped).'].join('\n\n')}</pre>
       )}
     </details>
+    {artifactId && onOpenArtifact && <AgentsArtifactCard id={artifactId} onOpen={onOpenArtifact} />}
+    </>
   )
 }
 

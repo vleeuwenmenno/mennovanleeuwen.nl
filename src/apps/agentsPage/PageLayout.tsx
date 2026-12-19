@@ -9,7 +9,7 @@ import type { SideCtx } from '../agentsSidebar/ctx'
 import { useSidebarModel } from '../agentsSidebar/model'
 import { AgentsSidebar } from '../agentsSidebar'
 import { useAgentSettings } from '../../data/agents'
-import { GroupHeader, List, ProjectsSection, SearchBox, TaskBadge, ThreadRow, ThreadsSection } from '../agentsSidebar/shared'
+import { ArtifactsIcon, GroupHeader, List, ProjectsSection, SearchBox, TaskBadge, ThreadRow, ThreadsSection } from '../agentsSidebar/shared'
 import { sideKeys } from '../agentsSidebar'
 
 // The Agents page's layout (/agents, src/apps/agentsPage/AgentsPage.tsx): the same app as the
@@ -164,6 +164,9 @@ function PageSidebar({ ctx, phone, onClose }: { ctx: SideCtx; phone: boolean; on
         <button type="button" className={place(ctx.mainKind === 'tasks')} onClick={ctx.openTasks} title="Background tasks: agents that run on their own and report back">
           <Icon name="tasks" size={16} /> <span>Tasks</span>
           <TaskBadge badge={ctx.taskBadge} />
+        </button>
+        <button type="button" className={place(ctx.mainKind === 'artifacts')} onClick={() => ctx.openArtifacts()} title="Artifacts: web pages, games and charts your agents made">
+          <ArtifactsIcon size={16} /> <span>Artifacts</span>
         </button>
       </nav>
       {sidebarStyle === 'classic' ? (

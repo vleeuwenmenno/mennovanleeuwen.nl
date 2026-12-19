@@ -744,16 +744,6 @@
 .agt-tool-label {
   color: var(--fg-bright);
 }
-/* Open button on a finished artifact step (Agents.tsx, ToolCard). */
-.agt-tool-open {
-  margin-left: 8px;
-  vertical-align: middle;
-}
-@media (pointer: coarse) {
-  .agt-tool-open {
-    min-height: 32px;
-  }
-}
 .agt-tool-body {
   margin: 6px 0 2px;
   max-height: 260px;

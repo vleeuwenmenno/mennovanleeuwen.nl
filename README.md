@@ -2875,7 +2875,7 @@ website: no boot log, desktop, top bar or dock ([`src/os/agentsPageMode.ts`](src
 bookmarked, opened in another tab or come back to after signing in:
 - **`/agents/<thread id>`** a thread, **`/agents/settings`** and **`/agents/settings/<section>`**
   (`providers`, `models`, `memory`, `archived`, `permissions`, …) the settings, and
-  **`/agents/tasks`** the background tasks. Older addresses still land in the right place:
+  **`/agents/tasks`** the background tasks and **`/agents/artifacts`** the artifact gallery. Older addresses still land in the right place:
   **`/agents/memory`** (**`/agents/memory/<project>`** at that project) opens Settings → Memory, and
   `/agents/settings/general` opens Providers; the address then becomes the new one. Thread ids are
   UUIDs, so they never clash with those words; an address the page doesn't know opens a new chat (an
@@ -2890,7 +2890,7 @@ It is the same app as the window, not a copy:
 [`page.css`](src/apps/agentsPage/page.css) from the theme's colours only). Everything the window
 does works there: threads, projects, the queue, approvals and permission modes, todos, subagents,
 tasks, memory, settings, sharing, the model and effort pickers, attachments and mail chips.
-- The sidebar has the app's name, Search chats, New chat and Tasks, then Projects and Recents
+- The sidebar has the app's name, Search chats, New chat, Tasks and Artifacts, then Projects and Recents
   (pinned first), with the account at the bottom: its menu has **Settings** (where Memory and the
   archived threads are too), light or dark theme, *Open MvL OS ↗* and sign out. On a desktop it
   hides (the top bar's buttons bring it back); on a phone it is a drawer behind the ☰ button, and the
@@ -5066,7 +5066,7 @@ still open the web page in a new tab.
 Artifacts are small web projects (HTML, CSS, JavaScript and assets) that you or an agent make, kept per version and shown in the **Artifacts** app. Think of a small game, a chart, a simulation or a three.js scene.
 
 - **Making one.** In Agents, the *Artifacts* tool group (on by default) gives the agent `artifact_list`, `artifact_read`, `artifact_create` and `artifact_update`. Every change is a new version, so nothing an agent does overwrites what was there. Plan mode refuses the writes; in every other mode they run without a card, since they only ever add a version within your own quota. In the app, **New** starts from a one-page template and **Import .zip** reads a zip with a root `index.html` (one wrapping folder is fine).
-- **Viewing and editing.** The viewer shows a version in a sandboxed frame, with a version picker. **Edit** opens a minimal editor (file list, text editing, uploads, delete) that saves a new version, with an optional note.
+- **Viewing and editing.** The viewer shows a version in a sandboxed frame, with a version picker. **Edit** opens a minimal editor (file list, text editing, uploads, delete) that saves a new version, with an optional note. In Agents, a finished artifact step shows a card under it with its title, version and Open, and the sidebar's **Artifacts** button opens the gallery as a pane of the app (`/agents/artifacts`), with **← Agents** back to the thread.
 - **Install as app.** *More… → Install as app…* makes a launcher for the artifact (`X-MvL-App=artifacts`, `X-MvL-Props=installed=<id>`), so it is in All apps and Spotlight and can go in the dock. It opens in its own window (one per artifact) that shows only the frame, at the current version; the window menu's *Open in Artifacts* opens it in the app to edit or share. Settings → Launchers removes it.
 - **Export.** *More… → Download .zip* gives the files plus `mvlos-artifact.json` (title, icon, network switch, version), so the zip imports back. *Save to Files…* writes the plain files into a folder you pick, in Seafile or this browser's files. An imported manifest never turns the network on by itself.
 - **Sharing.** Admins can share one version publicly at `/a/s/<token>`, for a day, a week or until removed. The page has no script of its own and shows the version in a sandboxed frame under a "User-made content" bar.
