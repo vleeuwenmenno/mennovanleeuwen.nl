@@ -527,6 +527,58 @@ const bad = (name: string, src: string, path: string | RegExp, message?: RegExp)
   check('calendar: bad months is a warning when days still read', t2.ok, t2.ok ? t2.warnings : t2.errors)
 }
 
+// --- matrix (decision matrix) --------------------------------------------------------------------
+{
+  const src = JSON.stringify({
+    type: 'matrix',
+    title: 'Which laptop',
+    options: ['Framework 13', 'ThinkPad X1', 'MacBook Air'],
+    criteria: [{ label: 'Price', weight: 2 }, { label: 'Battery' }, { label: 'Linux' }],
+    scores: [[4, 3, 2], [3, 4, 5], [5, 3, 2]],
+    best: 'Framework 13',
+    notes: { 'Framework 13': 'Repairable' },
+  })
+  const [m] = good('matrix', src)
+  if (m?.type === 'matrix') {
+    check('matrix: three options and criteria, weight 2', m.options.length === 3 && m.criteria.length === 3 && m.criteria[0].weight === 2 && m.criteria[1].weight === 1, m)
+    check('matrix: scores are [criterion][option]', m.scores[0][0]?.kind === 'num' && m.scores[0][0].value === 4 && m.scores[1][2]?.kind === 'num' && m.scores[1][2].value === 5 && m.scores[2][1]?.kind === 'num' && m.scores[2][1].value === 3, m.scores)
+    check('matrix: weighted totals', m.totals?.join() === '16,13,11', m.totals)
+    check('matrix: best is the named option, notes kept', m.best === 0 && m.options[0].note === 'Repairable', m)
+  }
+  const [win] = good('matrix highest total', '{"type":"matrix","options":["A","B"],"criteria":["Fast","Cheap"],"scores":[[1,5],[2,4]]}')
+  if (win?.type === 'matrix') check('matrix: winner from the highest total when best is missing', win.best === 1 && win.totals?.join() === '3,9', win)
+  const [pick] = good('matrix best overrides', '{"type":"matrix","options":["A","B"],"criteria":["Fast"],"scores":[[5,1]],"best":"B"}')
+  if (pick?.type === 'matrix') check('matrix: "best" is used even when another has the higher total', pick.best === 1, pick)
+  const [t] = good('matrix transposed', '{"type":"matrix","options":["A","B","C"],"criteria":["X","Y"],"scores":[[4,1],[2,5],[3,3]]}')
+  if (t?.type === 'matrix') check('matrix: rows that match the options are transposed', t.scores[0][0]?.kind === 'num' && t.scores[0][0].value === 4 && t.scores[1][0]?.kind === 'num' && t.scores[1][0].value === 1 && t.totals?.join() === '5,7,6', t)
+  const [o] = good('matrix object scores', '{"type":"matrix","options":["A","B"],"criteria":["Price","Battery"],"scores":{"A":{"Price":4,"Battery":3},"B":{"Price":3,"Battery":5}}}')
+  if (o?.type === 'matrix') check('matrix: object scores read per option and criterion', o.scores[0][0]?.kind === 'num' && o.scores[0][0].value === 4 && o.scores[1][1]?.kind === 'num' && o.scores[1][1].value === 5, o)
+  const [inf] = good('matrix object infers options', '{"type":"matrix","criteria":["Price","Battery"],"scores":{"A":{"Price":4,"Battery":3},"B":{"Price":3,"Battery":5}}}')
+  if (inf?.type === 'matrix') check('matrix: object keys add the options', inf.options.map((x) => x.label).join() === 'A,B' && inf.totals?.join() === '7,8', inf)
+  const [cells] = good('matrix cells', '{"type":"matrix","options":["A","B"],"criteria":["Good","Size","Notes"],"scores":[["yes",false],["✓","✗"],[10,"small"]]}')
+  if (cells?.type === 'matrix') {
+    check('matrix: yes/no and ✓/✗ are booleans', cells.scores[0][0]?.kind === 'bool' && cells.scores[0][0].value === true && cells.scores[0][1]?.kind === 'bool' && cells.scores[0][1].value === false && cells.scores[1][0]?.kind === 'bool' && cells.scores[1][1]?.kind === 'bool', cells.scores)
+    check('matrix: numbers and short text', cells.scores[2][0]?.kind === 'num' && cells.scores[2][0].value === 10 && cells.scores[2][1]?.kind === 'text' && cells.scores[2][1].text === 'small', cells.scores)
+    check('matrix: mixed cells skip the numeric total', cells.totals === undefined, cells.totals)
+  }
+  const [pc] = good('matrix pros cons', '{"type":"matrix","options":["A","B"],"criteria":["Fast"],"scores":[[4,2]],"pros":{"A":["Cheap"]},"cons":{"A":["Plastic"],"B":["Heavy"]}}')
+  if (pc?.type === 'matrix') check('matrix: pros and cons attach to their option', pc.options[0].pros[0] === 'Cheap' && pc.options[0].cons[0] === 'Plastic' && pc.options[1].cons[0] === 'Heavy' && !pc.options[1].pros.length, pc.options)
+  const [alone] = good('proscons card', '{"type":"proscons","title":"A bike","pros":["Fast","Cheap"],"cons":["No roof"]}')
+  if (alone?.type === 'matrix') check('proscons: no options, pros and cons kept', !alone.options.length && alone.pros?.join() === 'Fast,Cheap' && alone.cons?.join() === 'No roof', alone)
+  check('proscons: guessed from pros and cons without a type', good('proscons guessed', '{"pros":["a"],"cons":["b"]}')[0]?.type === 'matrix')
+  check('matrix: aliases decision_matrix and comparison_table', good('decision_matrix', '{"type":"decision_matrix","options":["A","B"],"criteria":["X"],"scores":[[1,2]]}')[0]?.type === 'matrix' && good('comparison_table', '{"type":"comparison_table","options":["A"],"criteria":["X"],"scores":[[1]]}')[0]?.type === 'matrix')
+  const unmatched = parseVisual('{"type":"matrix","options":["A","B"],"criteria":["X"],"scores":[[1,5]],"best":"C"}')
+  check('matrix: an unknown best is a warning, the highest total is used', unmatched.ok && unmatched.visuals[0].type === 'matrix' && unmatched.visuals[0].best === 1 && unmatched.warnings.some((w) => w.path === 'best'), unmatched.ok ? unmatched.warnings : unmatched.errors)
+  bad('matrix without options', '{"type":"matrix","criteria":["X"]}', 'options')
+  bad('matrix without criteria', '{"type":"matrix","options":["A","B"]}', 'criteria')
+  const text = visualBlockText(src)
+  check('matrix: text version is a table plus Best pick', text?.join('\n') === ['Which laptop', ' | Framework 13 | ThinkPad X1 | MacBook Air', 'Price ×2 | 4 | 3 | 2', 'Battery | 3 | 4 | 5', 'Linux | 5 | 3 | 2', 'Total | 16 | 13 | 11', 'Best pick: Framework 13', 'Framework 13: Repairable'].join('\n'), text)
+  const pcText = visualBlockText('{"type":"matrix","options":["A","B"],"criteria":["X"],"scores":[[1,2]],"pros":{"A":["Cheap"]},"cons":{"B":["Heavy"]}}')
+  check('matrix: pros/cons text version', pcText?.slice(-2).join('\n') === 'A pros: Cheap\nB cons: Heavy', pcText)
+  check('proscons: text version', visualBlockText('{"type":"proscons","pros":["Fast"],"cons":["No roof"]}')?.join('\n') === 'Pros:\n• Fast\nCons:\n• No roof')
+  check('prompt: has a matrix example', VISUAL_PROMPT.includes('"type":"matrix"'))
+}
+
 // --- text version --------------------------------------------------------------------------------
 {
   const flow = visualBlockText('{"type":"flow","title":"Bread","nodes":[{"id":"m","label":"Mix"},{"id":"b","label":"Bake"},{"id":"x","label":"Alone"}],"edges":[{"from":"m","to":"b","label":"1 h"}]}')

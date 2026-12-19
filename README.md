@@ -728,6 +728,16 @@ model or a note can show a diagram instead of describing one ([`src/data/visual/
   Aliases: `comparison`/`versus`/`vs`/`delta`/`diff`/`change` for the type, `rows`/`data` for
   `items`, item keys `a`/`before`/`from`/`old`/`previous`/`last` and
   `b`/`after`/`to`/`new`/`current`/`this`, and period names `from`/`to` or `"labels": [a, b]`.
+- **Matrices.** `{"type": "matrix", "title": "Which laptop", "options": ["Framework 13", …],
+  "criteria": [{"label": "Price", "weight": 2}, …], "scores": [[4, 3], …], "best": "Framework 13",
+  "notes": {"Framework 13": "Repairable"}}` compares options against criteria. Options are
+  columns on a wide screen (criteria rows; scores as 1–5 dots, raw numbers outside 1–5, yes/no as
+  green ✓ and red ✗, or short text), with a weighted Total row when every score is a number. The
+  pick (`best`, else the highest total) gets the accent colour and a *Best pick* badge; optional
+  `pros`/`cons` per option show under it. A narrow container switches to one card per option, the
+  pick first. `scores` may be `{"Option": {"Criterion": 4}}` or transposed rows (detected by
+  lengths); a bare `{"pros": [...], "cons": [...]}` draws a two-column pros/cons card. The text
+  version is a table plus `Best pick: X`.
 - **Pictures.** Any item can be `"icon:<slug>"` (the account's icon library,
   `/api/agents/icons/<slug>`), `"image:<id>"` (a real photo `find_image` kept, below), an emoji
   (`"🍞 Bread"`) or `"app:<id>"` (an MvL OS app's icon), with `"4x Stick"` for a count; cards,
@@ -751,6 +761,7 @@ model or a note can show a diagram instead of describing one ([`src/data/visual/
   text, `Label: value` rows and `[ ]` for a checkbox, progress rows as a bar of blocks with the
   numbers and what is left over.
   text, `Label: value` rows and `[ ]` for a checkbox, a comparison as `Label: €312 → €380 (+€68, +22%)`.
+  text, `Label: value` rows and `[ ]` for a checkbox, a matrix as a table plus `Best pick: X`.
 - **Cost.** The renderer is its own chunk (about 30 KB), loaded the first time a visual block shows;
   it draws once, and zooming only sets two styles. `pnpm check:visual` checks good and bad specs,
   the loose JSON, the text version, the layout, the scene sanitizer against a list of XSS tricks

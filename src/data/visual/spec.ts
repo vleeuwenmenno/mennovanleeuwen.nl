@@ -1,5 +1,6 @@
 // Visual blocks: a fenced ```visual block in Markdown holding a small JSON spec that renders as a
-// flow diagram, crafting grids, a tree, a timeline, a chart, cards, a list, a table or a free drawing
+// flow diagram, crafting grids, a tree, a timeline, a chart, cards, a list, a table, a decision
+// matrix or a free drawing
 // (Visual.tsx draws them, the terminal and shared pages show visualText's lines). This file reads
 // and checks the spec and turns it into one normalised shape; it imports only lang.ts and svg.ts
 // (the drawing's sanitizer), so the server (server/shares.ts) and the check script
@@ -163,6 +164,23 @@ export type VisualSpec =
       months?: unknown
     }
 
+  | {
+      type: 'matrix'
+      title?: string
+      /** Options to compare (the columns) */
+      options?: (string | (ItemObject & { pros?: string[]; cons?: string[] }))[]
+      /** What they are compared on; `weight` defaults to 1 */
+      criteria?: (string | { label?: string; name?: string; title?: string; weight?: number })[]
+      /** [criterion][option] rows, or { "Option": { "Criterion": 4 } }; cells may be numbers, yes/no/✓/✗ or short text */
+      scores?: (number | boolean | string | null)[][] | Record<string, Record<string, number | boolean | string | null> | (number | boolean | string | null)[]>
+      /** Name (or 1-based number) of the pick; otherwise the highest weighted total */
+      best?: string | number
+      notes?: Record<string, string>
+      /** Pros and cons per option, or (with no options) a plain pros/cons card */
+      pros?: Record<string, string[]> | string[][] | string[]
+      cons?: Record<string, string[]> | string[][] | string[]
+    }
+
 /** One tile of a stats row. `value` may be a number (with optional `prefix`/`unit`) or preformatted text. */
 export type StatSpec = { label?: string; name?: string; title?: string; value?: string | number; change?: string | number; delta?: string | number; diff?: string | number; good?: string; trend?: (number | string)[]; note?: string; prefix?: string; unit?: string }
 
@@ -236,6 +254,9 @@ export type CalendarHue = 'accent' | 'red' | 'orange' | 'yellow' | 'green' | 'cy
 export type CalendarDay = { date: string; value?: number; label?: string; mark?: string; color?: CalendarHue }
 export type CalendarMonth = { title?: string; year: number; month: number; days: CalendarDay[] }
 export type CompareRow = { label: string; a: number | null; b: number | null }
+export type MatrixCell = { kind: 'num'; value: number } | { kind: 'bool'; value: boolean } | { kind: 'text'; text: string }
+export type MatrixCriterion = { label: string; weight: number }
+export type MatrixOption = VItem & { pros: string[]; cons: string[] }
 
 export type Visual =
   | { type: 'flow'; title?: string; direction: Direction; nodes: FlowNode[]; edges: FlowEdge[]; groups: { id: string; label: string }[] }
@@ -248,13 +269,14 @@ export type Visual =
   | { type: 'list'; title?: string; numbered: boolean; items: ListRow[]; hideDone?: boolean }
   | { type: 'table'; title?: string; columns: string[]; rows: (VItem | null)[][] }
   | { type: 'compare'; title?: string; a?: string; b?: string; unit?: string; good?: 'up' | 'down'; items: CompareRow[] }
+  | { type: 'matrix'; title?: string; options: MatrixOption[]; criteria: MatrixCriterion[]; scores: (MatrixCell | null)[][]; best?: number; totals?: number[]; pros?: string[]; cons?: string[]; note?: string }
   | { type: 'scene'; title?: string; caption?: string; scene: SceneSvg }
   | { type: 'stats'; title?: string; stats: Stat[] }
   | { type: 'status'; title?: string; items: StatusRow[]; groups: { id: string; label: string }[] }
   | { type: 'calendar'; title?: string; weekStart: 0 | 1; unit?: string; months: CalendarMonth[] }
 
 export type VisualType = Visual['type']
-export const VISUAL_TYPES: VisualType[] = ['flow', 'grid', 'tree', 'timeline', 'chart', 'cards', 'list', 'table', 'scene', 'stats', 'status', 'progress', 'calendar', 'compare']
+export const VISUAL_TYPES: VisualType[] = ['flow', 'grid', 'tree', 'timeline', 'chart', 'cards', 'list', 'table', 'scene', 'stats', 'status', 'progress', 'calendar', 'compare', 'matrix']
 
 export type VisualProblem = { path: string; message: string }
 export type VisualResult = { ok: true; visuals: Visual[]; warnings: VisualProblem[] } | { ok: false; errors: VisualProblem[]; warnings: VisualProblem[] }
@@ -543,11 +565,12 @@ function guessType(o: Obj): VisualType | undefined {
   if (Array.isArray(o.items) && o.items.some((x) => isObj(x) && pick(x, 'state', 'status', 'health') !== undefined)) return 'status'
   if (Array.isArray(o.items) && o.items.some((x) => isObj(x) && ['max', 'limit', 'budget', 'goal', 'target'].some((k) => x[k] !== undefined))) return 'progress'
   if (o.items || o.products || o.groups || o.sections) return 'list'
+  if (o.scores || o.criteria || o.pros || o.cons) return 'matrix'
   if (o.columns || o.rows || o.headers) return 'table'
   return undefined
 }
 
-const TYPE_ALIASES: Record<string, VisualType> = { status: 'status', statuses: 'status', health: 'status', monitor: 'status', uptime: 'status', services: 'status', checks: 'status', statusboard: 'status', status_board: 'status', flowchart: 'flow', diagram: 'flow', graph: 'flow', process: 'flow', recipe: 'grid', recipes: 'grid', crafting: 'grid', bar: 'chart', line: 'chart', pie: 'chart', card: 'cards', list: 'list', checklist: 'list', todo: 'list', todos: 'list', packing: 'list', tasks: 'list', shopping: 'list', shopping_list: 'list', shoppinglist: 'list', items: 'list', timeline: 'timeline', events: 'timeline', table: 'table', tree: 'tree', mindmap: 'tree', drawing: 'scene', svg: 'scene', picture: 'scene', illustration: 'scene', sketch: 'scene', kpi: 'stats', kpis: 'stats', metrics: 'stats', numbers: 'stats', stat: 'stats', summary: 'stats', tiles: 'stats', progress: 'progress', meter: 'progress', meters: 'progress', budget: 'progress', budgets: 'progress', gauge: 'progress', gauges: 'progress', goal: 'progress', goals: 'progress', quota: 'progress', quotas: 'progress', month: 'calendar', months: 'calendar', habits: 'calendar', habit: 'calendar', streak: 'calendar', streaks: 'calendar', heatcalendar: 'calendar', heatmap: 'calendar', dates: 'calendar', comparison: 'compare', versus: 'compare', vs: 'compare', delta: 'compare', diff: 'compare', change: 'compare', changes: 'compare' }
+const TYPE_ALIASES: Record<string, VisualType> = { status: 'status', statuses: 'status', health: 'status', monitor: 'status', uptime: 'status', services: 'status', checks: 'status', statusboard: 'status', status_board: 'status', flowchart: 'flow', diagram: 'flow', graph: 'flow', process: 'flow', recipe: 'grid', recipes: 'grid', crafting: 'grid', bar: 'chart', line: 'chart', pie: 'chart', card: 'cards', list: 'list', checklist: 'list', todo: 'list', todos: 'list', packing: 'list', tasks: 'list', shopping: 'list', shopping_list: 'list', shoppinglist: 'list', items: 'list', timeline: 'timeline', events: 'timeline', table: 'table', tree: 'tree', mindmap: 'tree', drawing: 'scene', svg: 'scene', picture: 'scene', illustration: 'scene', sketch: 'scene', kpi: 'stats', kpis: 'stats', metrics: 'stats', numbers: 'stats', stat: 'stats', summary: 'stats', tiles: 'stats', progress: 'progress', meter: 'progress', meters: 'progress', budget: 'progress', budgets: 'progress', gauge: 'progress', gauges: 'progress', goal: 'progress', goals: 'progress', quota: 'progress', quotas: 'progress', month: 'calendar', months: 'calendar', habits: 'calendar', habit: 'calendar', streak: 'calendar', streaks: 'calendar', heatcalendar: 'calendar', heatmap: 'calendar', dates: 'calendar', comparison: 'compare', versus: 'compare', vs: 'compare', delta: 'compare', diff: 'compare', change: 'compare', changes: 'compare', decision: 'matrix', decision_matrix: 'matrix', decisionmatrix: 'matrix', comparison_table: 'matrix', proscons: 'matrix', pros_cons: 'matrix', pros_and_cons: 'matrix', scorecard: 'matrix', score_card: 'matrix', versus_table: 'matrix' }
 /** Aliases that make every row a checkbox (items without `checked` start unchecked). */
 const CHECKLIST_ALIASES = new Set(['checklist', 'todo', 'todos', 'packing', 'tasks'])
 
@@ -1710,6 +1733,355 @@ function readCompare(o: Obj, c: Ctx, p: string): Visual | null {
   return { type: 'compare', title: text(o.title), ...(labelA ? { a: labelA } : {}), ...(labelB ? { b: labelB } : {}), ...(unit ? { unit } : {}), ...(good ? { good } : {}), items: rows }
 }
 
+function readMatrix(o: Obj, c: Ctx, p: string): Visual | null {
+  const MAX_OPTIONS = LIMITS.columns
+  const MAX_CRITERIA = LIMITS.columns
+  const title = text(o.title)
+  const norm = (s: string) => s.toLowerCase().trim().replace(/[\s_-]+/g, ' ')
+  const lines = (v: unknown, max = 10): string[] => {
+    if (typeof v === 'string') return v.trim() ? [clip(v.trim(), 120)] : []
+    if (!Array.isArray(v)) return []
+    return v
+      .map((x) => (isObj(x) ? text(pick(x, 'label', 'name', 'text', 'value')) : text(x)))
+      .filter((x): x is string => !!x)
+      .slice(0, max)
+      .map((x) => clip(x, 120))
+  }
+  const options: MatrixOption[] = []
+  const criteria: MatrixCriterion[] = []
+  const findOption = (key: string) => {
+    const n = norm(key)
+    return options.findIndex((op) => norm(op.label) === n)
+  }
+  const findCriterion = (key: string) => {
+    const n = norm(key)
+    return criteria.findIndex((cr) => norm(cr.label) === n)
+  }
+  const addOption = (raw: unknown, fallbackLabel?: string): number | null => {
+    if (options.length >= MAX_OPTIONS) return null
+    const r = isObj(raw) ? raw : {}
+    let it: VItem | null = null
+    let label = fallbackLabel ?? ''
+    if (typeof raw === 'string') {
+      // Option names keep their text as written ("ThinkPad X1" is not one ThinkPad).
+      const s = raw.trim()
+      const e = EMOJI.exec(s)
+      if (e) {
+        it = { label: '', emoji: e[0] }
+        label = s.slice(e[0].length).trim() || s
+      } else label = s
+    } else if (isObj(raw)) {
+      it = readItem(raw)
+      label = text(pick(raw, 'label', 'name', 'title', 'choice', 'option', 'item')) ?? it?.label ?? ''
+    } else if (typeof raw === 'number' || typeof raw === 'boolean') label = String(raw)
+    label = label.trim()
+    if (!it && !label) return null
+    const op: MatrixOption = {
+      ...(it ?? { label: '' }),
+      label: clip(label || `Option ${options.length + 1}`, 60),
+      pros: lines(pick(r, 'pros', 'advantages', 'plus', 'good')),
+      cons: lines(pick(r, 'cons', 'disadvantages', 'minus', 'bad')),
+    }
+    options.push(op)
+    return options.length - 1
+  }
+  const addCriterion = (raw: unknown, key?: string): number | null => {
+    if (criteria.length >= MAX_CRITERIA) return null
+    let label = key ?? ''
+    let weight = 1
+    if (isObj(raw)) {
+      if (!label) label = text(pick(raw, 'label', 'name', 'title', 'criterion', 'factor', 'text')) ?? ''
+      const wRaw = pick(raw, 'weight', 'w', 'importance', 'priority', 'multiplier')
+      if (wRaw !== undefined) {
+        const w = num(wRaw)
+        if (w !== null && w > 0) weight = w
+        else warn(c, `${p}criteria[${criteria.length}].weight`, 'Weight should be a positive number; 1 is used')
+      }
+    } else if (key === undefined) {
+      const s = text(raw) ?? ''
+      const m = /^(.*?)\s*(?:[x×*]\s*(\d+(?:\.\d+)?)|\(weight\s*(\d+(?:\.\d+)?)\))$/i.exec(s)
+      if (m && m[1].trim()) {
+        label = m[1].trim()
+        weight = Number(m[2] ?? m[3]) || 1
+      } else label = s
+    } else {
+      const w = Number.isFinite(Number(raw)) && raw !== '' && raw !== null ? num(raw) : null
+      if (w !== null && w > 0) weight = w
+    }
+    if (!label) label = `Criterion ${criteria.length + 1}`
+    criteria.push({ label: clip(label, 60), weight })
+    return criteria.length - 1
+  }
+  const rawCriteria = pick(o, 'criteria', 'factors', 'rows', 'dimensions', 'aspects', 'attributes')
+  if (list(rawCriteria)) {
+    capped(c, `${p}criteria`, rawCriteria as unknown[], MAX_CRITERIA).forEach((x) => addCriterion(x))
+  } else if (isObj(rawCriteria)) {
+    const entries = Object.entries(rawCriteria)
+    if (entries.length > MAX_CRITERIA) warn(c, `${p}criteria`, `Only the first ${MAX_CRITERIA} of ${entries.length} are shown`)
+    entries.slice(0, MAX_CRITERIA).forEach(([k, v]) => addCriterion(v, k))
+  } else if (rawCriteria !== undefined) err(c, `${p}criteria`, 'Should be a list of criteria, or { "Price": 2 }')
+  const rawOptions = pick(o, 'options', 'choices', 'alternatives', 'candidates', 'columns')
+  if (list(rawOptions)) {
+    capped(c, `${p}options`, rawOptions as unknown[], MAX_OPTIONS).forEach((x) => addOption(x))
+  } else if (isObj(rawOptions)) {
+    const entries = Object.entries(rawOptions)
+    if (entries.length > MAX_OPTIONS) warn(c, `${p}options`, `Only the first ${MAX_OPTIONS} of ${entries.length} are shown`)
+    entries.slice(0, MAX_OPTIONS).forEach(([k, v]) => {
+      if (isObj(v)) addOption({ ...v, label: text(pick(v, 'label', 'name', 'title')) ?? k })
+      else if (typeof v === 'string' && v.trim()) addOption({ label: k, note: v })
+      else addOption(k)
+    })
+  } else if (rawOptions !== undefined) err(c, `${p}options`, 'Should be a list of options')
+
+  // Cells: criterion-major, built while reading scores in whichever shape they came.
+  let cells: (MatrixCell | null)[][] = []
+  const parseCell = (raw: unknown): MatrixCell | null => {
+    if (raw === null || raw === undefined) return null
+    if (typeof raw === 'number') return Number.isFinite(raw) ? { kind: 'num', value: raw } : null
+    if (typeof raw === 'boolean') return { kind: 'bool', value: raw }
+    if (isObj(raw)) return parseCell(pick(raw, 'value', 'score', 'rating', 'text', 'label', 'note'))
+    if (typeof raw !== 'string') return null
+    const s = raw.trim()
+    if (!s || EMPTY.has(s.toLowerCase())) return null
+    const l = s.toLowerCase().replace(/\uFE0F/g, '')
+    if (['yes', 'y', 'true', '✓', '✔', '✅', 'ok', 'pass', 'done'].includes(l)) return { kind: 'bool', value: true }
+    if (['no', 'n', 'false', '✗', '✘', '❌', '✖', '×', 'x', 'fail', 'bad', 'none'].includes(l)) return { kind: 'bool', value: false }
+    const n = num(s)
+    if (n !== null) return { kind: 'num', value: n }
+    return { kind: 'text', text: clip(s, 80) }
+  }
+  const put = (ci: number, oi: number, raw: unknown) => {
+    while (cells.length <= ci) cells.push([])
+    cells[ci][oi] = parseCell(raw)
+  }
+  const rawScores = pick(o, 'scores', 'score', 'ratings', 'matrix', 'values', 'data', 'grid')
+  if (isObj(rawScores)) {
+    const entries = Object.entries(rawScores)
+    const optHits = entries.filter(([k]) => findOption(k) >= 0).length
+    const critHits = entries.filter(([k]) => findCriterion(k) >= 0).length
+    let criterionMajor = critHits > optHits
+    const innerKeys = entries.flatMap(([, v]) => (isObj(v) ? Object.keys(v) : []))
+    if (innerKeys.length) {
+      const innerCrit = innerKeys.filter((k) => findCriterion(k) >= 0).length
+      const innerOpt = innerKeys.filter((k) => findOption(k) >= 0).length
+      if (innerCrit > innerOpt) criterionMajor = false
+      else if (innerOpt > innerCrit) criterionMajor = true
+    }
+    if (!criterionMajor) {
+      for (const [k, row] of entries) {
+        let oi = findOption(k)
+        if (oi < 0) oi = addOption(k) ?? -1
+        if (oi < 0) continue
+        if (isObj(row)) {
+          for (const [ck, val] of Object.entries(row)) {
+            let ci = findCriterion(ck)
+            if (ci < 0) ci = addCriterion(ck) ?? -1
+            if (ci >= 0) put(ci, oi, val)
+          }
+        } else if (Array.isArray(row)) {
+          row.forEach((val, ci) => {
+            while (criteria.length <= ci) addCriterion(`Criterion ${ci + 1}`)
+            put(ci, oi, val)
+          })
+        } else if (row !== null && row !== undefined) {
+          if (!criteria.length) addCriterion('Score')
+          put(0, oi, row)
+        }
+      }
+    } else {
+      for (const [k, row] of entries) {
+        let ci = findCriterion(k)
+        if (ci < 0) ci = addCriterion(k) ?? -1
+        if (ci < 0) continue
+        if (isObj(row)) {
+          for (const [ok, val] of Object.entries(row)) {
+            let oi = findOption(ok)
+            if (oi < 0) oi = addOption(ok) ?? -1
+            if (oi >= 0) put(ci, oi, val)
+          }
+        } else if (Array.isArray(row)) {
+          row.forEach((val, oi) => {
+            while (options.length <= oi) addOption(`Option ${oi + 1}`)
+            put(ci, oi, val)
+          })
+        } else if (row !== null && row !== undefined) {
+          if (!options.length) addOption('Option 1')
+          put(ci, 0, row)
+        }
+      }
+    }
+  } else if (Array.isArray(rawScores)) {
+    const rows = rawScores as unknown[]
+    if (rows.length && rows.every(isObj)) {
+      ;(rows as Obj[]).forEach((row, i) => {
+        const name = text(pick(row, 'option', 'name', 'label', 'choice', 'item', 'title'))
+        let oi = name ? findOption(name) : i
+        if (oi < 0) oi = addOption(name ?? `Option ${i + 1}`) ?? -1
+        if (oi < 0) return
+        for (const [k, val] of Object.entries(row)) {
+          if (['option', 'name', 'label', 'choice', 'item', 'title'].includes(k)) continue
+          let ci = findCriterion(k)
+          if (ci < 0) ci = addCriterion(k) ?? -1
+          if (ci >= 0) put(ci, oi, val)
+        }
+      })
+    } else {
+      const gridRows = rows.map((r) => (Array.isArray(r) ? r : [r]))
+      const nOpt = options.length
+      const nCrit = criteria.length
+      const nRows = gridRows.length
+      const lens = gridRows.map((r) => r.length)
+      const same = (xs: number[], v: number) => xs.every((x) => x === v)
+      let criterionMajor: boolean
+      if (nOpt && nCrit) {
+        if (nRows === nCrit && same(lens, nOpt)) criterionMajor = true
+        else if (nRows === nOpt && same(lens, nCrit)) criterionMajor = false
+        else if (nRows === nCrit) criterionMajor = true
+        else if (nRows === nOpt) criterionMajor = false
+        else criterionMajor = true
+        if (!(nRows === nCrit && same(lens, nOpt)) && !(nRows === nOpt && same(lens, nCrit))) {
+          warn(c, `${p}scores`, `The scores (${nRows} × ${Math.max(0, ...lens)}) do not match ${nCrit} criteria and ${nOpt} options; they are matched in order`)
+        }
+      } else if (nOpt && !nCrit) criterionMajor = same(lens, nOpt) ? true : nRows === nOpt ? false : true
+      else if (!nOpt && nCrit) criterionMajor = nRows === nCrit ? true : same(lens, nCrit) ? false : true
+      else criterionMajor = true
+      const maxCols = Math.max(0, ...lens)
+      if (criterionMajor) {
+        if (!criteria.length) for (let r = 0; r < nRows; r++) addCriterion(`Criterion ${r + 1}`)
+        if (!options.length) for (let col = 0; col < maxCols; col++) addOption(`Option ${col + 1}`)
+        for (let r = 0; r < nRows; r++) {
+          if (r >= criteria.length) break
+          for (let col = 0; col < gridRows[r].length; col++) {
+            if (col >= options.length) break
+            put(r, col, gridRows[r][col])
+          }
+        }
+      } else {
+        if (!options.length) for (let r = 0; r < nRows; r++) addOption(`Option ${r + 1}`)
+        if (!criteria.length) for (let col = 0; col < maxCols; col++) addCriterion(`Criterion ${col + 1}`)
+        for (let r = 0; r < nRows; r++) {
+          if (r >= options.length) break
+          for (let col = 0; col < gridRows[r].length; col++) {
+            if (col >= criteria.length) break
+            put(col, r, gridRows[r][col])
+          }
+        }
+      }
+    }
+  } else if (rawScores !== undefined) {
+    err(c, `${p}scores`, 'Should be rows of scores, or { "Option": { "Criterion": 4 } }')
+  }
+
+  const prosRaw = pick(o, 'pros', 'advantages', 'plus', 'pluses')
+  const consRaw = pick(o, 'cons', 'disadvantages', 'minus', 'minuses')
+  if (!options.length && (isObj(prosRaw) || isObj(consRaw))) {
+    const names = new Set<string>([...(isObj(prosRaw) ? Object.keys(prosRaw) : []), ...(isObj(consRaw) ? Object.keys(consRaw) : [])])
+    for (const n of names) if (options.length < MAX_OPTIONS) addOption(n)
+  }
+  const assign = (which: 'pros' | 'cons', raw: unknown) => {
+    if (raw === undefined || raw === null) return
+    if (isObj(raw)) {
+      for (const [k, v] of Object.entries(raw)) {
+        const oi = findOption(k)
+        if (oi >= 0) options[oi][which] = lines(v)
+        else warn(c, `${p}${which}`, `"${clip(k, 40)}" is not one of the options; left out`)
+      }
+      return
+    }
+    if (typeof raw === 'string') {
+      if (raw.trim() && options.length === 1) options[0][which] = lines(raw)
+      return
+    }
+    if (!Array.isArray(raw)) return
+    if (options.length === 1 && !raw.some(Array.isArray)) options[0][which] = lines(raw)
+    else if (raw.some(Array.isArray)) raw.forEach((v, i) => {
+      if (i < options.length) options[i][which] = lines(v)
+    })
+  }
+  assign('pros', prosRaw)
+  assign('cons', consRaw)
+
+  const rawNotes = pick(o, 'notes', 'note')
+  let generalNote: string | undefined
+  if (isObj(rawNotes)) {
+    for (const [k, v] of Object.entries(rawNotes)) {
+      const oi = findOption(k)
+      const t = text(v)
+      if (oi >= 0 && t) options[oi].note = t
+      else if (oi < 0) warn(c, `${p}notes`, `"${clip(k, 40)}" is not one of the options; left out`)
+    }
+  } else if (typeof rawNotes === 'string') generalNote = text(rawNotes)
+
+  if (!options.length) {
+    const pros = lines(prosRaw)
+    const cons = lines(consRaw)
+    if (pros.length || cons.length) return { type: 'matrix', title, options: [], criteria: [], scores: [], ...(generalNote ? { note: generalNote } : {}), pros, cons }
+    return (err(c, `${p}options`, 'A matrix needs options (or pros and cons)'), null)
+  }
+  // Keep the grid criterion-major and rectangular for the options and criteria that exist.
+  if (criteria.length) {
+    cells = Array.from({ length: criteria.length }, (_, ci) => Array.from({ length: options.length }, (_, oi) => cells[ci]?.[oi] ?? null))
+  }
+  const hasProsCons = options.some((op) => op.pros.length || op.cons.length)
+  if (!criteria.length && !hasProsCons && !options.some((op) => op.note)) {
+    return (err(c, `${p}criteria`, 'A matrix needs criteria (or scores, or pros and cons per option)'), null)
+  }
+  const allNumeric = criteria.length > 0 && criteria.every((_, ci) => options.every((_, oi) => cells[ci]?.[oi]?.kind === 'num'))
+  let totals: number[] | undefined
+  if (allNumeric) {
+    totals = options.map((_, oi) => {
+      let sum = 0
+      criteria.forEach((cr, ci) => {
+        const cell = cells[ci][oi]
+        if (cell?.kind === 'num') sum += cr.weight * cell.value
+      })
+      return Math.round(sum * 100) / 100
+    })
+  }
+  let best: number | undefined
+  const bestRaw = pick(o, 'best', 'winner', 'pick', 'recommended', 'top_pick', 'top')
+  if (bestRaw !== undefined && bestRaw !== null) {
+    const label = text(bestRaw)
+    const n = typeof bestRaw === 'number' ? bestRaw : label !== undefined && /^\d+$/.test(label) ? Number(label) : NaN
+    if (label) {
+      const exact = options.findIndex((op) => norm(op.label) === norm(label))
+      if (exact >= 0) best = exact
+      else {
+        const a = norm(label)
+        const loose = options.findIndex((op) => {
+          const b = norm(op.label)
+          return !!a && (b.includes(a) || a.includes(b))
+        })
+        if (loose >= 0) best = loose
+      }
+    }
+    if (best === undefined && Number.isFinite(n) && n >= 0 && n <= options.length) {
+      const idx = n === 0 ? 0 : n - 1
+      if (idx >= 0 && idx < options.length) best = idx
+    }
+    if (best === undefined) warn(c, `${p}best`, `"${clip(String(label ?? bestRaw), 40)}" is not one of the options; the highest total is used instead`)
+  }
+  if (best === undefined && totals?.length) {
+    let max = -Infinity
+    totals.forEach((t, i) => {
+      if (t > max) {
+        max = t
+        best = i
+      }
+    })
+  }
+  return {
+    type: 'matrix',
+    title,
+    options,
+    criteria,
+    scores: cells,
+    ...(best !== undefined ? { best } : {}),
+    ...(totals ? { totals } : {}),
+    ...(generalNote ? { note: generalNote } : {}),
+  }
+}
+
 function readOne(raw: unknown, c: Ctx, p: string): Visual | null {
   if (!isObj(raw)) {
     err(c, p || '(spec)', 'A visual is a JSON object with a "type", such as {"type": "flow", ...}')
@@ -1805,6 +2177,8 @@ function readOne(raw: unknown, c: Ctx, p: string): Visual | null {
       return readList(o, c, p, CHECKLIST_ALIASES.has(rawType) || flagOf(pick(o, 'checklist', 'checkboxes', 'todo')) === true)
     case 'compare':
       return readCompare(o, c, p)
+    case 'matrix':
+      return readMatrix(o, c, p)
     case 'table': {
       let columns = (list(pick(o, 'columns', 'headers', 'head', 'header')) ?? []).map((h) => (isObj(h) ? text(pick(h, 'label', 'name', 'title')) : text(h)) ?? '')
       const raw = list(pick(o, 'rows', 'data', 'body'))
@@ -1996,6 +2370,38 @@ export function visualText(v: Visual): string[] {
       if (v.a || v.b) out.push(`${v.a ?? 'A'} vs ${v.b ?? 'B'}`)
       for (const r of v.items) out.push(`${r.label}: ${compareChange(r, v.unit, v.good).text}`)
       break
+    case 'matrix': {
+      if (v.note) out.push(v.note)
+      if (!v.options.length) {
+        if (v.pros?.length) {
+          out.push('Pros:')
+          for (const x of v.pros) out.push(`• ${x}`)
+        }
+        if (v.cons?.length) {
+          out.push('Cons:')
+          for (const x of v.cons) out.push(`• ${x}`)
+        }
+        break
+      }
+      const cellText = (c: MatrixCell | null) => (!c ? '–' : c.kind === 'num' ? fmt(c.value) : c.kind === 'bool' ? (c.value ? '✓' : '✗') : c.text)
+      if (v.criteria.length) {
+        out.push(['', ...v.options.map((op) => op.label)].join(' | '))
+        v.criteria.forEach((cr, ci) => {
+          const label = cr.weight !== 1 ? `${cr.label} ×${fmt(cr.weight)}` : cr.label
+          out.push([label, ...v.options.map((_, oi) => cellText(v.scores[ci]?.[oi] ?? null))].join(' | '))
+        })
+        if (v.totals) out.push(['Total', ...v.totals.map(fmt)].join(' | '))
+      } else {
+        for (const op of v.options) out.push(`• ${op.label}${op.note ? ` — ${op.note}` : ''}`)
+      }
+      if (v.best !== undefined) out.push(`Best pick: ${v.options[v.best]?.label ?? ''}`)
+      for (const op of v.options) {
+        if (v.criteria.length && op.note) out.push(`${op.label}: ${op.note}`)
+        if (op.pros.length) out.push(`${op.label} pros: ${op.pros.join(', ')}`)
+        if (op.cons.length) out.push(`${op.label} cons: ${op.cons.join(', ')}`)
+      }
+      break
+    }
     case 'scene':
       if (v.caption) out.push(v.caption)
       out.push(v.scene.labels.length ? `(drawing: ${v.scene.labels.slice(0, 12).join(' · ')})` : '(drawing)')

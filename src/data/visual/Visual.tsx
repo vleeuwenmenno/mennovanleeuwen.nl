@@ -12,6 +12,7 @@ import { useTheme } from '../../os/theme'
 import { PALETTE_VARS, SCENE_LIMITS, SCENE_PALETTE, serializeSvg, type ScenePalette } from './svg.ts'
 import './visual.css'
 import { CalendarView } from './calendar.tsx'
+import MatrixView from './matrix.tsx'
 import { toUi, uiRect, viewH } from '../../os/uiScale'
 
 // Draws a ```visual block (spec.ts reads it). Loaded on demand by MarkdownPreview, so the
@@ -1085,6 +1086,9 @@ function One({ v }: { v: Visual }) {
       break
     case 'compare':
       body = <CompareView v={v} />
+      break
+    case 'matrix':
+      body = <MatrixView v={v} />
       break
     case 'scene':
       body = <SceneView v={v} />
