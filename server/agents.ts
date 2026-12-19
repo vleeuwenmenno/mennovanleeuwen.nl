@@ -4860,7 +4860,7 @@ const taskReportTool = () =>
       report: { type: 'boolean', description: 'true to tell the user now (the report condition is met, or something needs them); false for a quiet run with nothing new' },
       reason: str('Why, in one sentence (shown in the run history)'),
       summary: str('What to tell the user, in Markdown, short; it is the report they get'),
-      done: { type: 'boolean', description: "true when the task's done-when condition is met: the task completes" },
+      done: { type: 'boolean', description: "true only when the task has a done-when condition and it is met: the task then stops for good. Without one, leave it false: a repeating task keeps running on its schedule whatever you set, and finishing this run's work is not done" },
       state: str(`A note for your next run (what you saw, what you already reported), at most ${STATE_MAX} characters; it replaces the last one`),
     },
     ['report', 'reason', 'summary'],
@@ -4902,7 +4902,7 @@ export async function taskSystemPrompt(user: User, o: { zone: string; memories: 
       : o.when === 'always'
         ? `Report every run: set report true, with a short summary of what you found.`
         : `Report only when something failed or needs ${name}; otherwise report false.`,
-    o.doneWhen ? `Done when: ${o.doneWhen}\nSet done true in task_report when this is met.` : '',
+    o.doneWhen ? `Done when: ${o.doneWhen}\nSet done true in task_report when this is met (not merely when this run's work is finished): the task then stops for good.` : 'This task has no done condition: it runs on its schedule until the user stops it. Leave done false in task_report, even when this run found nothing left to do.',
     o.dry ? 'This is a dry run: every change asks first, so propose what you would change and let the user decide.' : '',
     dateLine(o.zone),
     mine.length ? `What you remember about ${name}:\n${memoryLines(mine)}` : '',

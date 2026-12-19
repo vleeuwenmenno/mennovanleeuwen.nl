@@ -3305,9 +3305,17 @@ wait for you (!). The terminal's `agents` command has the same as `/tasks`.
   running, on new mail, scheduled, one-off and paused tasks; Past is what is over (completed or
   expired, nothing running: `taskIsPast` in
   [`src/data/agentTaskPolicy.ts`](src/data/agentTaskPolicy.ts)). Each task has a state badge
-  (*Waiting for you*, *Running*, *Scheduled · next run*, *Watching mail*, *Paused*, *Done*, *Failed*,
-  *Cancelled*, *Expired*, from `taskState`), its schedule (or trigger and the mail waiting for it)
-  and last run, and Run now, Pause, Resume and a delete button that is always there (no hover
+  (*Waiting for you*, *Running*, *Scheduled · next run*, *Watching mail*, *Paused*; and for a task
+  that is over, how it ended: *Finished* (the agent reported its done condition met), *Cancelled*
+  (`cancel_task`), *Ran once* (a one-off), *Failed* (a one-off whose run failed), *Expired*, or
+  *Ended* for an older task that does not say; from `taskState`), with the date and one line on why
+  it stopped (`taskEndNote`, e.g. "Stopped on 9 Dec: the agent reported the job as finished"). Then
+  its schedule in words, a cron line with the raw line after it ("Every day at 06:30, 12:30 and
+  21:30 · cron `30 6,12,21 * * *`", `describeCron`; an unusual line stays raw), or its trigger and
+  the mail waiting for it; its last run ("Last run: OK, nothing to report · Wed 9 Dec 03:02", about
+  that run, not the task); and Run now, Pause, Resume, **Restart** for a task that is over (it asks
+  first and says what happens: a repeating task runs on its schedule again from now, an expired one
+  for six more months; a one-off runs once more) and a delete button that is always there (no hover
   needed). Deleting asks first; a task that is running is stopped first (a running run aborted, a
   queued or waiting run's questions settled as cancelled). **Clear past tasks** deletes every past
   task with its runs after asking (`POST /api/agents/tasks/clear-past`, only the account's own).
@@ -3375,8 +3383,15 @@ skip runs at the first minute that exists; a time that happens twice runs the fi
 every 15 minutes. Starts are spread over a few minutes per task. A run due while the last still runs
 is skipped or queued; runs missed while the server was down catch up once or are skipped (a
 restart of under ten minutes is not "missed"). Tasks expire after six months unless set otherwise
-(Renew brings them back), and a task with a "Done when…" completes once the agent says it is
-done, or keeps watching if you choose. Per run: a time limit, a tool-call limit and a token limit.
+(Restart brings them back). *How a task ends* (`taskEndsOnDone`): a one-off after its run; a
+repeating or mail task only when you stop it, it expires, or it has a "Done when…" condition and a
+run reports it met (`done` in `task_report`), unless you chose to keep watching then. Without a
+done condition the agent's `done` is ignored, so a nightly clean-up whose run found nothing left
+keeps running; the run prompt, `task_report` and the `done_when` docs of `create_task` say so. How
+it ended is kept on the task (`ended_reason`: finished, cancelled, one_off, expired; `ended_at`);
+tasks that ended before that was kept are filled in once (a repeating task whose last run said done
+is *Finished*, otherwise *Ended*) and are not restarted by themselves. Per run: a time limit, a
+tool-call limit and a token limit.
 
 *New mail.* Instead of a time, a task can start when mail arrives
 ([`src/data/agentTaskMail.ts`](src/data/agentTaskMail.ts)): in one of your linked accounts (and one

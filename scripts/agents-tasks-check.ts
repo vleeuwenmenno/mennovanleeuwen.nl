@@ -26,8 +26,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { randomBytes, randomUUID } from 'node:crypto'
 import { Server, check, finish, sleep } from './empires-harness.ts'
-import { cleanSchedule, fromWall, nextCron, parseCron, shortestGap, upcoming, MIN_INTERVAL_MS } from '../src/data/agentTaskSchedule.ts'
-import { askArgLines, CALL_VERDICTS, defaultPolicy, normalizePolicy, policySummary, samePolicy, scopeResult, TASK_TOOLS, taskDecide, taskIsPast, taskState, toolVerdict, widens, type TaskPolicy } from '../src/data/agentTaskPolicy.ts'
+import { cleanSchedule, describeCron, describeSchedule, fromWall, nextCron, parseCron, rawCron, shortestGap, upcoming, MIN_INTERVAL_MS } from '../src/data/agentTaskSchedule.ts'
+import { askArgLines, CALL_VERDICTS, defaultPolicy, normalizePolicy, policySummary, samePolicy, scopeResult, TASK_TOOLS, taskDecide, taskEndNote, taskEndsOnDone, taskIsPast, taskState, toolVerdict, widens, type TaskPolicy } from '../src/data/agentTaskPolicy.ts'
 import { cleanMailTrigger, describeMailTrigger, fromMatches, mailMatches, neverTrigger, promptText, type ArrivedMail, type MailTrigger } from '../src/data/agentTaskMail.ts'
 import { ME, startMockJmap } from './mail-mock.ts'
 
@@ -63,6 +63,14 @@ const iso = (t: number | null) => (t === null ? 'null' : new Date(t).toISOString
   let bad = 0
   for (const s of [{ kind: 'cron', expr: '61 * * * *' }, { kind: 'cron', expr: '* * *' }, { kind: 'daily', time: '25:00' }, { kind: 'weekly', time: '08:00', days: [] }, { kind: 'nope' }]) try { cleanSchedule(s) } catch { bad++ }
   check('bad schedules are refused', bad === 5)
+  // Cron lines in plain words, the raw line kept for showing next to them.
+  check('cron in words: every day at one time', describeSchedule({ kind: 'cron', expr: '0 3 * * *' }, z) === 'Every day at 03:00' && rawCron({ kind: 'cron', expr: '0 3 * * *' }) === '0 3 * * *')
+  check('cron in words: several times a day', describeCron('30 6,12,21 * * *') === 'Every day at 06:30, 12:30 and 21:30')
+  check('cron in words: weekdays, some days, every n minutes, every hour', describeCron('0 9 * * 1-5') === 'Every weekday at 09:00' && describeCron('0 9 * * 1,3') === 'Every Monday and Wednesday at 09:00' && describeCron('*/15 * * * *') === 'Every 15 minutes' && describeCron('0 * * * *') === 'Every hour at :00')
+  check('cron in words: an unusual line stays raw', describeCron('0 9 1-7 * 1') === null && describeSchedule({ kind: 'cron', expr: '0 9 1-7 * 1' }, z) === 'Cron: 0 9 1-7 * 1' && rawCron({ kind: 'cron', expr: '0 9 1-7 * 1' }) === null)
+  // Which tasks the agent's "done" can end.
+  const opts = { overlap: 'skip', missed: 'once', keepWatching: false, heartbeat: 'off', keep: null } as const
+  check('done ends a task only with a done condition, and not when it keeps watching', !taskEndsOnDone({ doneWhen: '', options: opts }) && taskEndsOnDone({ doneWhen: 'the tickets are on sale', options: opts }) && !taskEndsOnDone({ doneWhen: 'the tickets are on sale', options: { ...opts, keepWatching: true } }))
 }
 
 {
@@ -298,7 +306,7 @@ try {
     const { task, run } = await oneRun(alice, spec('report-true'))
     check('a reported run succeeds, reports, and keeps the state note', run.status === 'succeeded' && run.reported === 1 && run.quiet === 0 && task.state_note === 'seen news 1')
     check('a reported run notifies through "Agent tasks"', notices(1, 'agenttasks.report').some((n) => n.title === 'Check report-true'))
-    check('a one-off task completes after its run', task.status === 'completed' && task.next_run_at === null)
+    check('a one-off task completes after its run, ended as a one-off', task.status === 'completed' && task.next_run_at === null && task.ended_reason === 'one_off')
     check('the run thread is hidden (quick = 3)', (db.prepare('SELECT quick FROM agent_threads WHERE id = ?').get(run.thread_id) as J).quick === 3)
     const offered = (chats.at(-1)?.tools ?? []).map((t: J) => t.function.name)
     check('a run is offered task_report and never chat-only or task tools', offered.includes('task_report') && !['ask_user', 'exit_plan_mode', 'create_task', 'terminal', 'remember'].some((n) => offered.includes(n)))
@@ -313,8 +321,25 @@ try {
     check('a run that ends without a verdict reports, flagged', run.status === 'succeeded' && run.reported === 1 && /without a verdict/.test(run.report_reason))
   }
   {
-    const { run, task } = await oneRun(alice, spec('done', { schedule: { kind: 'daily', time: '09:00' } }))
-    check('done in the verdict completes a repeating task', run.status === 'succeeded' && task.status === 'completed')
+    // A repeating task without a done condition (a nightly sweep): one run saying done does not end it.
+    const { run, task } = await oneRun(alice, spec('done', { schedule: { kind: 'cron', expr: '0 3 * * *' } }))
+    check('done in the verdict does not end a repeating task without a done condition', run.status === 'succeeded' && task.status === 'active' && task.next_run_at !== null && task.ended_reason === null)
+    const view = tasks.getTask(alice, task.id)
+    check('it stays scheduled, with no end reason', taskState(view) === 'scheduled' && view.endedReason === null && taskEndNote(view) === null)
+    check('the run prompt says done is not for a task without a done condition', /no done condition/.test(JSON.stringify(chats.at(-1)?.messages ?? [])))
+  }
+  {
+    // With a done condition, it ends as finished, and the list says so with the reason.
+    const { run, task } = await oneRun(alice, spec('done', { title: 'Watch until on sale', doneWhen: 'the tickets are on sale', schedule: { kind: 'daily', time: '09:00' } }))
+    check('done in the verdict ends a repeating task with a done condition, as finished', run.status === 'succeeded' && task.status === 'completed' && task.ended_reason === 'finished' && task.ended_at === fake)
+    const view = tasks.getTask(alice, task.id)
+    check('the view: badged "finished", with why it stopped', taskState(view) === 'finished' && view.endedReason === 'finished' && /the agent reported the job as finished/.test(taskEndNote(view) ?? ''))
+    const kept = await oneRun(alice, spec('done', { title: 'Keeps watching', doneWhen: 'it is back', options: { keepWatching: true }, schedule: { kind: 'daily', time: '09:00' } }))
+    check('with keep watching, done reports and the task keeps running', kept.task.status === 'active' && kept.task.ended_reason === null)
+    // Restart clears the end.
+    const again = tasks.updateTask(alice, task.id, { status: 'active' })
+    check('restarting a finished task runs it on its schedule again, without an end reason', again.status === 'active' && again.endedReason === null && again.nextRunAt !== null && taskState(again) === 'scheduled')
+    tasks.updateTask(alice, task.id, { status: 'paused' })
   }
   {
     // The failure guard: a repeating task that fails reports on the third failure in a row.
@@ -431,9 +456,9 @@ try {
     db.prepare("UPDATE agent_tasks SET status = 'completed', next_run_at = NULL WHERE id = ?").run(bobs.id)
     const byId = new Map(listed().map((t) => [t.id, t]))
     const at = (id: string) => byId.get(id)!
-    check('list: a finished one-off is past, badged "done"', done.task.status === 'completed' && taskIsPast(at(done.task.id)) && taskState(at(done.task.id)) === 'done')
+    check('list: a finished one-off is past, badged "ran once"', done.task.status === 'completed' && taskIsPast(at(done.task.id)) && taskState(at(done.task.id)) === 'ran_once' && /A one-off: it ran/.test(taskEndNote(at(done.task.id)) ?? ''))
     check('list: a completed task whose last run failed is past, badged "failed"', taskIsPast(at(failed.id)) && taskState(at(failed.id)) === 'failed')
-    check('list: an expired task is past, badged "expired"', taskIsPast(at(expired.id)) && taskState(at(expired.id)) === 'expired')
+    check('list: an expired task is past, badged "expired"', taskIsPast(at(expired.id)) && taskState(at(expired.id)) === 'expired' && /end date/.test(taskEndNote(at(expired.id)) ?? ''))
     check('list: a recurring task is active, badged "scheduled" with its next run', !taskIsPast(at(daily.id)) && taskState(at(daily.id)) === 'scheduled' && at(daily.id).nextRunAt !== null)
     check('list: a paused task is active (it can be resumed), badged "paused"', !taskIsPast(at(paused.id)) && taskState(at(paused.id)) === 'paused')
     const pastBefore = listed().filter(taskIsPast).length
@@ -446,6 +471,30 @@ try {
     tasks.deleteTask(alice, daily.id)
     tasks.deleteTask(alice, paused.id)
     tasks.deleteTask(bob, bobs.id)
+  }
+  {
+    // Tasks that ended before the end reason was kept: rows with none load as "ended", and the
+    // backfill tells what it can (a last run that reported done: finished), without restarting any.
+    const { backfillTaskEnds } = await import('../server/db.ts')
+    const old = (title: string, schedule: J, verdict: J | null, status = 'completed') => {
+      const t = tasks.createTask(alice, spec('old', { title, schedule }))
+      db.prepare('UPDATE agent_tasks SET status = ?, next_run_at = NULL, ended_reason = NULL, ended_at = NULL WHERE id = ?').run(status, t.id)
+      if (verdict) db.prepare("INSERT INTO agent_task_runs (id, task_id, user_id, status, trigger, policy_version, policy, queued_at, started_at, ended_at, verdict) VALUES (?, ?, 1, 'succeeded', 'schedule', 1, '{}', ?, ?, ?, ?)").run(randomUUID(), t.id, fake, fake, fake, JSON.stringify(verdict))
+      return t.id
+    }
+    const sweep = old('Nightly sweep (old)', { kind: 'cron', expr: '0 3 * * *' }, { report: false, reason: 'Nothing new', summary: '', done: true })
+    const cancelledOld = old('Cancelled long ago', { kind: 'daily', time: '08:00' }, { report: false, reason: 'Nothing new', summary: '', done: false })
+    const onceOld = old('An old one-off', { kind: 'once', at: null }, null)
+    const expiredOld = old('An old expired one', { kind: 'daily', time: '08:00' }, null, 'expired')
+    const before = tasks.getTask(alice, sweep)
+    check('an old ended row without a reason loads as "ended", saying it does not run any more', before.endedReason === 'ended' && taskState(before) === 'ended' && /does not run any more/.test(taskEndNote(before) ?? ''))
+    check('an old expired row loads as expired', tasks.getTask(alice, expiredOld).endedReason === 'expired')
+    backfillTaskEnds(db)
+    const reason = (id: string) => taskRow(id).ended_reason
+    check('backfill: a repeating task whose last run said done is finished; one that did not is "ended"', reason(sweep) === 'finished' && reason(cancelledOld) === 'ended')
+    check('backfill: an old one-off and an expired task get theirs; none is restarted', reason(onceOld) === 'one_off' && reason(expiredOld) === 'expired' && [sweep, cancelledOld, onceOld].every((id) => taskRow(id).status === 'completed'))
+    check('backfill: the view of the old nightly sweep says finished, with the schedule in words', taskState(tasks.getTask(alice, sweep)) === 'finished' && describeSchedule(tasks.getTask(alice, sweep).schedule, 'Europe/Amsterdam') === 'Every day at 03:00')
+    for (const id of [sweep, cancelledOld, onceOld, expiredOld]) tasks.deleteTask(alice, id)
   }
   {
     // Review fix: a state note makes the run hold private data from its first round.
@@ -546,6 +595,17 @@ try {
     check('A: the card says the tools are the same as this thread\'s', made.summary.rows.some(([k, x]) => k === 'Tools' && /^Same as this thread/.test(x)))
     const wider = await tasks.prepareTaskCall(alice, origin, 'create_task', { title: 'Wider', instruction: 'x', schedule: { kind: 'daily', time: '09:00' }, allow: ['mail'] }, 'Europe/Amsterdam')
     check('A: asked for more than the thread has, the card says it is not the same', wider.summary.rows.some(([k, x]) => k === 'Tools' && /Not the same/.test(x)))
+    check('the card of a repeating task without a done condition says it stops only when you stop it', made.summary.rows.some(([k, x]) => k === 'Stops' && /Only when you stop it/.test(x)))
+    check("the agent's tool docs say when done ends a task", /Leave it empty for a job that repeats/.test(JSON.stringify(tasks.taskChatTools())))
+
+    // cancel_task: stopped for good, recorded as cancelled (not "done").
+    const doomed = tasks.createTask(alice, spec('report-false', { title: 'Cancel me', schedule: { kind: 'cron', expr: '30 6,12,21 * * *' } }))
+    const cancel = await tasks.prepareTaskCall(alice, origin, 'cancel_task', { task: doomed.id }, 'Europe/Amsterdam')
+    await cancel.run()
+    const ended = tasks.getTask(alice, doomed.id)
+    check('cancel_task ends the task as cancelled, with when', taskRow(doomed.id).status === 'completed' && ended.endedReason === 'cancelled' && ended.endedAt === fake && taskState(ended) === 'cancelled' && /cancelled for good/.test(taskEndNote(ended) ?? ''))
+    check('the view of a cancelled cron task has its schedule in words', describeSchedule(ended.schedule, ended.timezone) === 'Every day at 06:30, 12:30 and 21:30' && rawCron(ended.schedule) === '30 6,12,21 * * *')
+    tasks.deleteTask(alice, doomed.id)
 
     // C: a model of its own, checked; a one-off on another model.
     let noKey = ''

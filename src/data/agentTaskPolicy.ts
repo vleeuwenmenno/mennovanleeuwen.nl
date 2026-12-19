@@ -527,7 +527,11 @@ export type TaskOptions = {
   overlap: 'skip' | 'queue'
   /** Runs missed while the server was down: one run to catch up, or none */
   missed: 'once' | 'skip'
-  /** When the done condition is met: complete, or report and keep watching */
+  /**
+   * When the done condition (`doneWhen`) is met: complete, or report and keep watching. Only a task
+   * with a done condition can complete on the agent's word: without one, a "done" verdict never
+   * stops a repeating task (taskEndsOnDone).
+   */
   keepWatching: boolean
   /** A "still watching" note now and then, when nothing was reported for that long */
   heartbeat: 'off' | 'weekly' | 'monthly'
@@ -535,6 +539,13 @@ export type TaskOptions = {
   keep: number | null
 }
 export type TaskStatus = 'active' | 'paused' | 'completed' | 'expired'
+/**
+ * How a task that is over ended (server/agentTasks.ts sets it with the status): `finished`, the
+ * agent reported its done condition met; `cancelled`, stopped for good by cancel_task; `one_off`,
+ * a one-off ran; `expired`, it reached its end date; `ended`, a task that ended before this was
+ * recorded and nothing tells how. Null while it is active or paused.
+ */
+export type TaskEnd = 'finished' | 'cancelled' | 'one_off' | 'expired' | 'ended'
 export type TaskSpec = {
   title: string
   instruction: string
@@ -570,6 +581,9 @@ export type Task = TaskSpec & {
   lastRun: TaskRunInfo | null
   /** Runs going now (running, queued or waiting) */
   active: number
+  /** How it ended, and when (null while it is going or paused; see TaskEnd) */
+  endedReason: TaskEnd | null
+  endedAt: number | null
   /** New mail collected for its next run (new-mail tasks) */
   mailPending: number
   /** A new-mail task whose account is not linked any more: it never starts until another is picked */
@@ -638,22 +652,59 @@ export const DEFAULT_EXPIRY_MS = 182 * 86400_000
  * tasks" deletes them (server/agentTasks.ts clearPastTasks says the same in SQL). Paused tasks are
  * not past: they can be resumed.
  */
+/**
+ * Whether the agent's "done" verdict completes a task: only when the task has a done condition and
+ * does not keep watching after it. A repeating task without one (a nightly sweep) runs on its
+ * schedule until the user stops it, whatever one run says. A one-off ends after its run anyway.
+ */
+export const taskEndsOnDone = (spec: Pick<TaskSpec, 'doneWhen' | 'options'>) => spec.doneWhen.trim() !== '' && !spec.options.keepWatching
 export const taskIsPast = (t: Pick<Task, 'status' | 'active'>) => (t.status === 'completed' || t.status === 'expired') && t.active === 0
 /** A task's state for the list's badge (src/apps/AgentsTasks.tsx taskBadge words it). */
-export type TaskState = 'waiting' | 'queued' | 'running' | 'paused' | 'scheduled' | 'watching' | 'expired' | 'failed' | 'cancelled' | 'done'
+export type TaskState = 'waiting' | 'queued' | 'running' | 'paused' | 'scheduled' | 'watching' | 'expired' | 'failed' | 'cancelled' | 'finished' | 'ran_once' | 'ended'
 /**
  * What a task is doing now (waiting for the user, queued, running), what it will do (scheduled,
- * watching for mail, paused), or how it ended (expired, or its last run failed, was cancelled or
- * succeeded), from its status and latest run.
+ * watching for mail, paused), or how it ended: expired, cancelled for good, finished (the agent
+ * reported its done condition met), a one-off that ran (or whose run failed or was cancelled), or
+ * ended without a recorded reason, from its status, end reason and latest run.
  */
-export function taskState(t: Pick<Task, 'status' | 'active' | 'schedule' | 'lastRun'>): TaskState {
+export function taskState(t: Pick<Task, 'status' | 'active' | 'schedule' | 'lastRun'> & Partial<Pick<Task, 'endedReason'>>): TaskState {
   const last = t.lastRun?.status
   if (t.active > 0) return last === 'waiting' ? 'waiting' : last === 'queued' ? 'queued' : 'running'
   if (t.status === 'paused') return 'paused'
   if (t.status === 'active') return t.schedule.kind === 'mail' ? 'watching' : 'scheduled'
-  if (t.status === 'expired') return 'expired'
-  if (last === 'failed' || last === 'interrupted') return 'failed'
-  if (last === 'cancelled' || last === 'denied') return 'cancelled'
-  return 'done'
+  if (t.status === 'expired' || t.endedReason === 'expired') return 'expired'
+  if (t.endedReason === 'cancelled') return 'cancelled'
+  if (t.endedReason === 'finished') return 'finished'
+  if (t.endedReason === 'one_off' || t.schedule.kind === 'once') {
+    if (last === 'failed' || last === 'interrupted') return 'failed'
+    if (last === 'cancelled' || last === 'denied') return 'cancelled'
+    return 'ran_once'
+  }
+  return 'ended'
+}
+
+const endDay = (ms: number, zone: string) => new Date(ms).toLocaleDateString('en-GB', { timeZone: zone, day: 'numeric', month: 'short' })
+/**
+ * Why a task that is over stopped, in one line for the Tasks list and the task's page ("Stopped on
+ * 9 Dec: the agent reported the job as finished"), or null while it is going or paused.
+ */
+export function taskEndNote(t: Pick<Task, 'status' | 'active' | 'schedule' | 'lastRun' | 'endedReason' | 'endedAt' | 'timezone' | 'doneWhen' | 'expiresAt'>): string | null {
+  if (t.status !== 'completed' && t.status !== 'expired') return null
+  const at = t.endedAt ?? (t.status === 'expired' ? t.expiresAt : null) ?? t.lastRun?.endedAt ?? null
+  const on = at ? ` on ${endDay(at, t.timezone)}` : ''
+  switch (taskState(t)) {
+    case 'expired':
+      return `Stopped${on}: it reached its end date`
+    case 'cancelled':
+      return t.endedReason === 'cancelled' ? `Stopped${on}: cancelled for good` : `Its one run${on} was cancelled`
+    case 'finished':
+      return `Stopped${on}: the agent reported the job as finished${t.doneWhen ? ` (done when ${t.doneWhen})` : ''}`
+    case 'failed':
+      return `Its one run${on} failed`
+    case 'ran_once':
+      return `A one-off: it ran${on}`
+    default:
+      return `Stopped${on}. It does not run any more`
+  }
 }
 export const RUN_STATUS_LABEL: Record<RunStatus, string> = { queued: 'Queued', running: 'Running', waiting: 'Needs you', succeeded: 'Done', failed: 'Failed', cancelled: 'Cancelled', denied: 'Needs you (denied)', interrupted: 'Interrupted' }
