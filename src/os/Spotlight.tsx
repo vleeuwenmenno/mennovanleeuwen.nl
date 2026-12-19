@@ -46,6 +46,7 @@ import { ALWAYS_NEW, SINGLE_INSTANCE, useWM, type AppId } from './wm'
 
 /** More words that find an app than its name. */
 const APP_KEYWORDS: Partial<Record<AppId, string>> = {
+  artifacts: 'artifact html javascript js css web page project app canvas three.js sandbox',
   imagestudio: 'comfyui generate picture image diffusion stable diffusion flux sdxl draw',
   videostudio: 'comfyui video clip movie animate image to video timeline minimax h3 ltx render',
 }
