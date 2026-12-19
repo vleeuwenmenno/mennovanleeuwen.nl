@@ -2,7 +2,7 @@ import { useEffect, useState, type FormEvent } from 'react'
 import { ask } from '../os/Dialogs'
 import { SecretInput } from '../os/SecretInput'
 import { loadAccount, useAccount } from '../os/account'
-import { forgetAgentModels } from '../data/agents'
+import { EFFORT_NAMES, forgetAgentModels } from '../data/agents'
 import {
   addCustomOpenAI,
   deleteCustomOpenAI,
@@ -10,6 +10,8 @@ import {
   testCustomOpenAI,
   updateCustomOpenAI,
   type CustomOpenAIEndpoint,
+  CUSTOM_OPENAI_EFFORTS,
+  type CustomOpenAIEffort,
   type CustomOpenAIModel,
 } from '../data/customOpenAI'
 import { ProviderCard } from './AgentsProviders'
@@ -24,6 +26,7 @@ type ModelForm = {
   contextLength: string
   vision: '' | 'yes' | 'no'
   thinking: '' | 'yes' | 'no'
+  efforts: CustomOpenAIEffort[]
 }
 
 type FormState = {
@@ -34,7 +37,7 @@ type FormState = {
   customModels: ModelForm[]
 }
 
-const EMPTY_MODEL: ModelForm = { id: '', label: '', contextLength: '', vision: '', thinking: '' }
+const EMPTY_MODEL: ModelForm = { id: '', label: '', contextLength: '', vision: '', thinking: '', efforts: [] }
 const EMPTY_FORM: FormState = { name: '', url: '', apiKey: '', clearKey: false, customModels: [] }
 const MAX_CUSTOM_MODELS = 32
 const MODEL_ID = /^[\w.:/@+-]{1,140}$/
@@ -45,6 +48,7 @@ const modelFromEndpoint = (m: CustomOpenAIModel): ModelForm => ({
   contextLength: m.contextLength != null ? String(m.contextLength) : '',
   vision: m.vision === undefined ? '' : m.vision ? 'yes' : 'no',
   thinking: m.thinking === undefined ? '' : m.thinking ? 'yes' : 'no',
+  efforts: m.efforts ?? [],
 })
 
 function modelsFromForm(rows: ModelForm[]): { models: CustomOpenAIModel[]; error?: string } {
@@ -55,7 +59,7 @@ function modelsFromForm(rows: ModelForm[]): { models: CustomOpenAIModel[]; error
     const label = row.label.replace(/\s+/g, ' ').trim()
     const ctx = row.contextLength.trim()
     if (!id) {
-      if (label || ctx || row.vision || row.thinking) return { models: [], error: 'Give each model a model ID (the name the server expects)' }
+      if (label || ctx || row.vision || row.thinking || row.efforts.length) return { models: [], error: 'Give each model a model ID (the name the server expects)' }
       continue
     }
     if (!MODEL_ID.test(id)) return { models: [], error: `Invalid model ID "${id.slice(0, 60)}"` }
@@ -70,6 +74,8 @@ function modelsFromForm(rows: ModelForm[]): { models: CustomOpenAIModel[]; error
     }
     if (row.vision) model.vision = row.vision === 'yes'
     if (row.thinking) model.thinking = row.thinking === 'yes'
+    const efforts = CUSTOM_OPENAI_EFFORTS.filter((e) => row.efforts.includes(e))
+    if (efforts.length) model.efforts = efforts
     models.push(model)
   }
   return { models }
@@ -320,6 +326,26 @@ export function AgentsCustomOpenAISettings({ heading = false }: { heading?: bool
                         <option value="no">No</option>
                       </select>
                     </label>
+                    <div className="agt-model-efforts" role="group" aria-label={`Thinking efforts ${m.id || 'the model'} takes`}>
+                      <span>Thinking effort{m.thinking === 'no' ? ' (off while Thinks is No)' : ''}</span>
+                      <div className="agt-effort-chips">
+                        {CUSTOM_OPENAI_EFFORTS.map((x) => {
+                          const on = m.efforts.includes(x)
+                          return (
+                            <button
+                              key={x}
+                              type="button"
+                              className="agt-effort-chip"
+                              aria-pressed={on}
+                              disabled={!!busy}
+                              onClick={() => updateModel(i, { efforts: on ? m.efforts.filter((e) => e !== x) : [...m.efforts, x] })}
+                            >
+                              {x === 'none' ? 'None' : EFFORT_NAMES[x]}
+                            </button>
+                          )
+                        })}
+                      </div>
+                    </div>
                     <button type="button" className="btn btn-small agt-model-remove" disabled={!!busy} onClick={() => removeModel(i)} aria-label={`Remove ${m.id || 'model'}`}>
                       Remove
                     </button>

@@ -6,7 +6,7 @@ import { EgressError, guardedFetch, readCapped, rethrowEgress } from './egress.t
 import { HttpError, json, readJson } from './http.ts'
 import { privateRequestAuthority, withProviderLifetime } from './privateRequest.ts'
 import { chatCompletionsStats, meter, type CallStats } from './agentStats.ts'
-import type { Effort, ProviderModel } from './agentChatGPT.ts'
+import { EFFORTS, clampEffort, type Effort, type ProviderModel } from './agentChatGPT.ts'
 
 // Custom OpenAI-compatible API endpoints (Strata API over NetBird, vLLM, llama.cpp, LM Studio,
 // LiteLLM, OpenRouter, etc.) as a chat provider for the Agents app. Up to 8 endpoints per account,
@@ -33,7 +33,15 @@ type CustomModel = {
   contextLength?: number
   vision?: boolean
   thinking?: boolean
+  /** Thinking effort levels the model takes, sent as `reasoning_effort` (canonical EFFORTS order). */
+  efforts?: Effort[]
 }
+
+/** Levels a custom model may list: OpenAI's `reasoning_effort` values, not Ollama's off/on. */
+const CUSTOM_EFFORTS: readonly Effort[] = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max']
+
+/** The efforts a custom model entry offers: none when unset or when thinking is switched off. */
+const effortsOf = (m: CustomModel | undefined): Effort[] | undefined => (m?.efforts?.length && m.thinking !== false ? m.efforts : undefined)
 
 type StoredEndpoint = {
   id: string
@@ -227,6 +235,16 @@ function itemToCustomModel(item: unknown, strict: boolean): CustomModel | null {
     if (typeof v !== 'boolean') return bad(`${key} for "${id.slice(0, 60)}" must be true or false`)
     out[key] = v
   }
+  if (raw.efforts !== undefined && raw.efforts !== null) {
+    if (!Array.isArray(raw.efforts)) return bad(`Thinking efforts for "${id.slice(0, 60)}" must be a list of levels`)
+    const picked = new Set<Effort>()
+    for (const e of raw.efforts) {
+      if (typeof e === 'string' && (CUSTOM_EFFORTS as readonly string[]).includes(e)) picked.add(e as Effort)
+      else if (strict) throw new HttpError(400, `Unknown thinking effort "${String(e).slice(0, 20)}" for "${id.slice(0, 60)}": use ${CUSTOM_EFFORTS.join(', ')}`)
+    }
+    const efforts = EFFORTS.filter((e) => picked.has(e))
+    if (efforts.length) out.efforts = efforts
+  }
   return out
 }
 
@@ -298,7 +316,9 @@ function toProviderModel(endpoint: Pick<StoredEndpoint, 'id' | 'name'>, modelId:
       (typeof raw?.architecture?.modality === 'string' && raw.architecture.modality.toLowerCase().includes('image')) ||
       raw?.multimodal === true ||
       VISION_RE.test(modelId))
-  const thinking = custom?.thinking ?? (raw?.capabilities?.thinking === true || raw?.capabilities?.reasoning === true || THINKING_RE.test(modelId))
+  // Listed efforts mean the model thinks, unless the user switched thinking off (then no efforts either).
+  const efforts = effortsOf(custom)
+  const thinking = efforts ? true : (custom?.thinking ?? (raw?.capabilities?.thinking === true || raw?.capabilities?.reasoning === true || THINKING_RE.test(modelId)))
   return {
     name: `custom/${endpoint.id}/${modelId}`,
     ...(display ? { label: display } : {}),
@@ -307,6 +327,7 @@ function toProviderModel(endpoint: Pick<StoredEndpoint, 'id' | 'name'>, modelId:
     contextLength,
     provider: 'custom',
     providerLabel: endpoint.name,
+    ...(efforts ? { efforts } : {}),
   }
 }
 
@@ -708,7 +729,9 @@ export async function customOpenAIChat(
         : null
       const toolChoice = req.toolChoice ?? 'auto'
       const chatMessages = chatCompletionsMessages(req.messages)
-      const send = async (opts: { streamOptions: boolean; toolChoiceMode: 'requested' | 'auto' | 'omit' }) => {
+      // Only a model with listed efforts (Settings → Integrations) gets reasoning_effort, clamped to them.
+      const reasoningEffort = clampEffort(req.effort, effortsOf(endpoint.customModels.find((m) => m.id === parsed.modelId)))
+      const send = async (opts: { streamOptions: boolean; toolChoiceMode: 'requested' | 'auto' | 'omit'; reasoning: boolean }) => {
         const toolsPart = toolDefs
           ? opts.toolChoiceMode === 'omit'
             ? {}
@@ -720,6 +743,7 @@ export async function customOpenAIChat(
           stream: true,
           ...toolsPart,
           ...(opts.streamOptions ? { stream_options: { include_usage: true } } : {}),
+          ...(opts.reasoning && reasoningEffort ? { reasoning_effort: reasoningEffort } : {}),
         }
         try {
           return await guardedFetch(user, `${endpoint.url}/chat/completions`, {
@@ -736,20 +760,21 @@ export async function customOpenAIChat(
       }
 
       const timer = meter()
-      let res = await send({ streamOptions: true, toolChoiceMode: 'requested' })
+      let res = await send({ streamOptions: true, toolChoiceMode: 'requested', reasoning: true })
       if (res.status === 400) {
         const firstText = (await readCapped(res, 64 * 1024).catch(() => Buffer.alloc(0))).toString('utf8')
         const { message, code } = parseErrorText(firstText)
         if (CONTEXT_ERR.test(`${code} ${message}`)) throw mapFailure(400, firstText, who)
         // Some OpenAI-compatible servers reject stream_options or tool_choice: "none" with 400.
         // Retry without stream_options (and downgrade tool_choice: "none" to "auto" to keep tools in
-        // the cached prefix — server/agents.ts strips calls on last/textOnly rounds anyway).
-        res = await send({ streamOptions: false, toolChoiceMode: toolChoice === 'none' ? 'auto' : 'requested' })
+        // the cached prefix — server/agents.ts strips calls on last/textOnly rounds anyway). The retries
+        // also leave out reasoning_effort, for servers that do not take it.
+        res = await send({ streamOptions: false, toolChoiceMode: toolChoice === 'none' ? 'auto' : 'requested', reasoning: false })
         if (res.status === 400 && toolChoice === 'none') {
           const secondText = (await readCapped(res, 64 * 1024).catch(() => Buffer.alloc(0))).toString('utf8')
           const second = parseErrorText(secondText)
           if (CONTEXT_ERR.test(`${second.code} ${second.message}`)) throw mapFailure(400, secondText, who)
-          res = await send({ streamOptions: false, toolChoiceMode: 'omit' })
+          res = await send({ streamOptions: false, toolChoiceMode: 'omit', reasoning: false })
         }
         if (!res.ok) {
           const retryText = (await readCapped(res, 64 * 1024).catch(() => Buffer.alloc(0))).toString('utf8')

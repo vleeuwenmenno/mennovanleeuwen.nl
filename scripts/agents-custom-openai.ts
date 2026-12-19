@@ -10,6 +10,8 @@
 //    - Chat Completions streaming: text deltas, reasoning_content thinking deltas, parallel tool
 //      calls + paired tool_call_ids, vision image_url data URLs, usage & stats (provider: 'custom'),
 //      Stop abort, stream_options 400 fallback, and non-streaming application/json fallback.
+//    - Per-model thinking efforts: validation, ProviderModel.efforts, `reasoning_effort` sent
+//      (clamped) only for a model that lists efforts, and dropped on the 400 retry.
 //
 //   node scripts/agents-custom-openai.ts
 //
@@ -51,6 +53,7 @@ let slowClosed = false
 let toolPairing: { callIds: string[]; toolIds: string[] } | null = null
 let rejectStreamOptions = false
 let forceJsonResponse = false
+let rejectReasoning = false
 
 function sseChunk(obj: Record<string, unknown>) {
   return `data: ${JSON.stringify(obj)}\n\n`
@@ -82,7 +85,10 @@ const strata = createServer((req, res) => {
       })
     }
     if (path === '/v1/chat/completions') {
-      const body = JSON.parse(raw) as { model: string; messages: ChatMsg[]; stream?: boolean; stream_options?: unknown }
+      const body = JSON.parse(raw) as { model: string; messages: ChatMsg[]; stream?: boolean; stream_options?: unknown; reasoning_effort?: unknown }
+      if (rejectReasoning && body.reasoning_effort !== undefined) {
+        return send(res, 400, { error: { message: 'Unknown parameter: reasoning_effort' } })
+      }
       if (rejectStreamOptions && body.stream_options !== undefined) {
         return send(res, 400, { error: { message: 'Unknown parameter: stream_options' } })
       }
@@ -179,7 +185,7 @@ const api = async <T = Record<string, any>>(method: string, path: string, body?:
   return (await res.json()) as T
 }
 
-type Model = { name: string; label?: string; provider?: string; providerLabel?: string; contextLength: number | null; vision: boolean; thinking: boolean }
+type Model = { name: string; label?: string; provider?: string; providerLabel?: string; contextLength: number | null; vision: boolean; thinking: boolean; efforts?: string[] }
 type Ev = { type: string; error?: string; content?: string; thinking?: string }
 type Saved = { id: number; role: string; content: string; thinking?: string; toolName?: string; toolCalls?: { name: string; arguments: Record<string, unknown> }[] }
 
@@ -282,6 +288,36 @@ try {
     customModels: [{ id: 'x', contextLength: -5 }],
   })
   check('invalid custom model metadata is rejected with 400', badModel.status === 400)
+
+  // 5c. Thinking efforts per custom model: validated, deduped, canonical order, and offered as efforts.
+  const effortsAdded = await api<{ endpoint: { id: string; customModels: { id: string; efforts?: string[] }[] } }>('POST', '/api/agents/custom-openai', {
+    name: 'Effort Strata',
+    url: `${strataBareUrl}/v1`,
+    customModels: [
+      { id: 'muse-glimmer', efforts: ['xhigh', 'low', 'high', 'low', 'medium'] },
+      { id: 'strata-fast', efforts: ['high'], thinking: false },
+      { id: 'no-efforts', efforts: [] },
+    ],
+  })
+  const effortEntries = effortsAdded.endpoint.customModels
+  check(
+    'efforts are deduped and stored lowest first; an empty list is unset',
+    effortEntries[0].efforts?.join(',') === 'low,medium,high,xhigh' && effortEntries[1].efforts?.join(',') === 'high' && effortEntries[2].efforts === undefined,
+  )
+  const effortsId = effortsAdded.endpoint.id
+  list = await api<Model[]>('GET', '/api/agents/models')
+  const muse = list.find((m) => m.name === `custom/${effortsId}/muse-glimmer`)
+  const fastOff = list.find((m) => m.name === `custom/${effortsId}/strata-fast`)
+  const plainQwen = list.find((m) => m.name === `custom/${effortsId}/Qwen/Qwen3-VL-32B`)
+  check('a model with listed efforts offers them and thinks', !!muse && muse.thinking === true && muse.efforts?.join(',') === 'low,medium,high,xhigh')
+  check('thinking: false hides listed efforts', !!fastOff && fastOff.thinking === false && fastOff.efforts === undefined)
+  check('a discovered model without listed efforts offers none', !!plainQwen && plainQwen.efforts === undefined)
+  for (const bad of [['ultra'], ['off'], ['on'], 'high', [3]]) {
+    const r = await callAs(sidAdmin, 'POST', '/api/agents/custom-openai', { name: 'Bad Effort', url: `${strataBareUrl}/v1`, customModels: [{ id: 'x', efforts: bad }] })
+    const text = await r.text()
+    check(`bad efforts ${JSON.stringify(bad)} are rejected with 400 (${text.slice(0, 80)})`, r.status === 400 && /effort/i.test(text))
+  }
+  await api('DELETE', `/api/agents/custom-openai/${effortsId}`)
   await api('DELETE', `/api/agents/custom-openai/${curatedId}`)
 
   // Inject an offline endpoint with legacy manualModels directly into the encrypted config:
@@ -355,6 +391,31 @@ try {
   const r5 = await turn(thread, 'jsonfallback')
   forceJsonResponse = false
   check(`non-streaming JSON response works${r5.error ? ` (${r5.error})` : ''}`, !r5.error && r5.last?.content === 'JSON jsonfallback' && r5.last?.thinking === 'JSON thought.')
+
+  // 11b. Thinking efforts on the wire: reasoning_effort only for a model with listed efforts, clamped.
+  const lastChatBody = () => JSON.parse([...seen].reverse().find((s) => s.path === '/v1/chat/completions')!.body) as { model: string; reasoning_effort?: string }
+  const rPlain = await turn(thread, 'noeffort')
+  check(`a model without listed efforts gets no reasoning_effort${rPlain.error ? ` (${rPlain.error})` : ''}`, !rPlain.error && !('reasoning_effort' in lastChatBody()))
+  await api('PUT', `/api/agents/custom-openai/${epId}`, {
+    name: 'Strata API',
+    url: `${strataBareUrl}/v1`,
+    customModels: [{ id: 'Qwen/Qwen3-VL-32B', efforts: ['medium', 'xhigh'] }],
+  })
+  const rQuick = await turn(thread, 'quickeffort')
+  check(`quick mode's low is clamped to the nearest listed effort (${lastChatBody().reasoning_effort})`, !rQuick.error && lastChatBody().reasoning_effort === 'medium')
+  const tMax = (await api<{ id: string }>('POST', '/api/agents/threads', { model: modelName, mode: 'quick', tools: [], effort: 'max' })).id
+  const rMax = await turn(tMax, 'maxeffort')
+  check(`a picked effort is clamped to the nearest listed one (${lastChatBody().reasoning_effort})`, !rMax.error && lastChatBody().reasoning_effort === 'xhigh')
+  await api('PATCH', `/api/agents/threads/${tMax}`, { effort: 'medium' })
+  const rMed = await turn(tMax, 'medeffort')
+  check(`a listed effort is sent as is (${lastChatBody().reasoning_effort})`, !rMed.error && lastChatBody().reasoning_effort === 'medium')
+  rejectReasoning = true
+  const rRej = await turn(tMax, 'noreasoning')
+  rejectReasoning = false
+  check(
+    `a 400 for reasoning_effort retries without it${rRej.error ? ` (${rRej.error})` : ''}`,
+    !rRej.error && rRej.last?.content === 'DONE noreasoning' && !('reasoning_effort' in lastChatBody()),
+  )
 
   // 12. Context window error mapping.
   const tLong = (await api<{ id: string }>('POST', '/api/agents/threads', { model: modelName, mode: 'quick', tools: [] })).id
