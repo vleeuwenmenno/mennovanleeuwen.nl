@@ -235,6 +235,7 @@ export type StatusRow = VItem & { state: StatusState; group?: string }
 export type CalendarHue = 'accent' | 'red' | 'orange' | 'yellow' | 'green' | 'cyan' | 'blue' | 'magenta'
 export type CalendarDay = { date: string; value?: number; label?: string; mark?: string; color?: CalendarHue }
 export type CalendarMonth = { title?: string; year: number; month: number; days: CalendarDay[] }
+export type CompareRow = { label: string; a: number | null; b: number | null }
 
 export type Visual =
   | { type: 'flow'; title?: string; direction: Direction; nodes: FlowNode[]; edges: FlowEdge[]; groups: { id: string; label: string }[] }
@@ -246,13 +247,14 @@ export type Visual =
   | { type: 'cards'; title?: string; cards: Card[] }
   | { type: 'list'; title?: string; numbered: boolean; items: ListRow[]; hideDone?: boolean }
   | { type: 'table'; title?: string; columns: string[]; rows: (VItem | null)[][] }
+  | { type: 'compare'; title?: string; a?: string; b?: string; unit?: string; good?: 'up' | 'down'; items: CompareRow[] }
   | { type: 'scene'; title?: string; caption?: string; scene: SceneSvg }
   | { type: 'stats'; title?: string; stats: Stat[] }
   | { type: 'status'; title?: string; items: StatusRow[]; groups: { id: string; label: string }[] }
   | { type: 'calendar'; title?: string; weekStart: 0 | 1; unit?: string; months: CalendarMonth[] }
 
 export type VisualType = Visual['type']
-export const VISUAL_TYPES: VisualType[] = ['flow', 'grid', 'tree', 'timeline', 'chart', 'cards', 'list', 'table', 'scene', 'stats', 'status', 'progress', 'calendar']
+export const VISUAL_TYPES: VisualType[] = ['flow', 'grid', 'tree', 'timeline', 'chart', 'cards', 'list', 'table', 'scene', 'stats', 'status', 'progress', 'calendar', 'compare']
 
 export type VisualProblem = { path: string; message: string }
 export type VisualResult = { ok: true; visuals: Visual[]; warnings: VisualProblem[] } | { ok: false; errors: VisualProblem[]; warnings: VisualProblem[] }
@@ -526,6 +528,8 @@ const SHAPES: Record<string, Shape> = { box: 'box', rect: 'box', square: 'box', 
 
 /** What the fields say a spec without a `type` is. */
 function guessType(o: Obj): VisualType | undefined {
+  const rows = pick(o, 'items', 'rows', 'data')
+  if (Array.isArray(rows) && rows.some((r) => isObj(r) && pick(r, 'a', 'before', 'from', 'old', 'previous', 'last') !== undefined && pick(r, 'b', 'after', 'to', 'new', 'current', 'this') !== undefined)) return 'compare'
   if (o.svg || o.drawing) return 'scene'
   if (o.edges || o.links || o.connections || o.nodes) return 'flow'
   if (o.grids || o.recipes || o.slots || o.pattern || o.ingredients || o.grid) return 'grid'
@@ -543,7 +547,7 @@ function guessType(o: Obj): VisualType | undefined {
   return undefined
 }
 
-const TYPE_ALIASES: Record<string, VisualType> = { status: 'status', statuses: 'status', health: 'status', monitor: 'status', uptime: 'status', services: 'status', checks: 'status', statusboard: 'status', status_board: 'status', flowchart: 'flow', diagram: 'flow', graph: 'flow', process: 'flow', recipe: 'grid', recipes: 'grid', crafting: 'grid', bar: 'chart', line: 'chart', pie: 'chart', card: 'cards', list: 'list', checklist: 'list', todo: 'list', todos: 'list', packing: 'list', tasks: 'list', shopping: 'list', shopping_list: 'list', shoppinglist: 'list', items: 'list', timeline: 'timeline', events: 'timeline', table: 'table', tree: 'tree', mindmap: 'tree', drawing: 'scene', svg: 'scene', picture: 'scene', illustration: 'scene', sketch: 'scene', kpi: 'stats', kpis: 'stats', metrics: 'stats', numbers: 'stats', stat: 'stats', summary: 'stats', tiles: 'stats', progress: 'progress', meter: 'progress', meters: 'progress', budget: 'progress', budgets: 'progress', gauge: 'progress', gauges: 'progress', goal: 'progress', goals: 'progress', quota: 'progress', quotas: 'progress', month: 'calendar', months: 'calendar', habits: 'calendar', habit: 'calendar', streak: 'calendar', streaks: 'calendar', heatcalendar: 'calendar', heatmap: 'calendar', dates: 'calendar' }
+const TYPE_ALIASES: Record<string, VisualType> = { status: 'status', statuses: 'status', health: 'status', monitor: 'status', uptime: 'status', services: 'status', checks: 'status', statusboard: 'status', status_board: 'status', flowchart: 'flow', diagram: 'flow', graph: 'flow', process: 'flow', recipe: 'grid', recipes: 'grid', crafting: 'grid', bar: 'chart', line: 'chart', pie: 'chart', card: 'cards', list: 'list', checklist: 'list', todo: 'list', todos: 'list', packing: 'list', tasks: 'list', shopping: 'list', shopping_list: 'list', shoppinglist: 'list', items: 'list', timeline: 'timeline', events: 'timeline', table: 'table', tree: 'tree', mindmap: 'tree', drawing: 'scene', svg: 'scene', picture: 'scene', illustration: 'scene', sketch: 'scene', kpi: 'stats', kpis: 'stats', metrics: 'stats', numbers: 'stats', stat: 'stats', summary: 'stats', tiles: 'stats', progress: 'progress', meter: 'progress', meters: 'progress', budget: 'progress', budgets: 'progress', gauge: 'progress', gauges: 'progress', goal: 'progress', goals: 'progress', quota: 'progress', quotas: 'progress', month: 'calendar', months: 'calendar', habits: 'calendar', habit: 'calendar', streak: 'calendar', streaks: 'calendar', heatcalendar: 'calendar', heatmap: 'calendar', dates: 'calendar', comparison: 'compare', versus: 'compare', vs: 'compare', delta: 'compare', diff: 'compare', change: 'compare', changes: 'compare' }
 /** Aliases that make every row a checkbox (items without `checked` start unchecked). */
 const CHECKLIST_ALIASES = new Set(['checklist', 'todo', 'todos', 'packing', 'tasks'])
 
@@ -1655,6 +1659,57 @@ function readStatus(o: Obj, c: Ctx, p: string): Visual | null {
   return { type: 'status', title: text(o.title), items, groups }
 }
 
+const GOOD_DIRS: Record<string, 'up' | 'down'> = { down: 'down', lower: 'down', decrease: 'down', decreasing: 'down', less: 'down', fall: 'down', falling: 'down', save: 'down', savings: 'down', up: 'up', higher: 'up', increase: 'up', increasing: 'up', more: 'up', rise: 'up', rising: 'up', grow: 'up', growth: 'up' }
+
+function readCompare(o: Obj, c: Ctx, p: string): Visual | null {
+  const labels = list(pick(o, 'labels', 'names', 'periods', 'legend'))
+  const name = (v: unknown) => (typeof v === 'string' && v.trim() ? clip(v.trim(), 40) : undefined)
+  const labelA = name(pick(o, 'a', 'before', 'from', 'old', 'previous', 'last')) ?? name(labels?.[0])
+  const labelB = name(pick(o, 'b', 'after', 'to', 'new', 'current', 'this')) ?? name(labels?.[1])
+  const rawGood = pick(o, 'good', 'better', 'desired', 'direction', 'goodDirection', 'prefer')
+  const good = typeof rawGood === 'string' ? GOOD_DIRS[rawGood.trim().toLowerCase()] : rawGood === true ? 'up' : undefined
+  if (rawGood !== undefined && !good) warn(c, `${p}good`, 'Use "good": "up" or "down" (or leave it out for no colour)')
+  const rawUnit = pick(o, 'unit', 'units', 'suffix', 'currency')
+  const unit = typeof rawUnit === 'string' && rawUnit.trim() ? clip(rawUnit.trim(), 12) : undefined
+  const rawRows = pick(o, 'items', 'rows', 'data', 'categories', 'entries')
+  let rowsIn: unknown[] | undefined
+  if (Array.isArray(rawRows)) rowsIn = rawRows
+  else if (isObj(rawRows)) {
+    rowsIn = Object.entries(rawRows).map(([k, v]) => (Array.isArray(v) ? { label: k, a: v[0], b: v[1] } : isObj(v) ? { label: k, ...v } : { label: k, a: v }))
+  } else if (rawRows !== undefined) return (err(c, `${p}items`, 'Should be a list of rows with a label, a and b'), null)
+  if (rawRows === undefined) return (err(c, `${p}items`, 'A compare needs "items": [{"label": "Groceries", "a": 312, "b": 380}]'), null)
+  const rows: CompareRow[] = []
+  capped(c, `${p}items`, rowsIn ?? [], LIMITS.items).forEach((raw, i) => {
+    const path = `${p}items[${i}]`
+    let label: string | undefined
+    let aRaw: unknown
+    let bRaw: unknown
+    if (Array.isArray(raw)) {
+      ;[label, aRaw, bRaw] = [text(raw[0]), raw[1], raw[2]]
+    } else if (isObj(raw)) {
+      label = text(pick(raw, 'label', 'name', 'title', 'category', 'item', 'key'))
+      aRaw = pick(raw, 'a', 'before', 'from', 'old', 'previous', 'last', 'was')
+      bRaw = pick(raw, 'b', 'after', 'to', 'new', 'current', 'this', 'now')
+    } else {
+      warn(c, path, 'A row is {"label": "...", "a": 312, "b": 380}; left out')
+      return
+    }
+    const a = num(aRaw)
+    const b = num(bRaw)
+    if (a === null && b === null) {
+      warn(c, path, aRaw === undefined && bRaw === undefined ? 'A row needs "a" and "b" numbers; left out' : 'The values are not numbers; row left out')
+      return
+    }
+    if (!label) {
+      label = `Item ${i + 1}`
+      warn(c, `${path}.label`, `Missing label; called "${label}"`)
+    }
+    rows.push({ label, a, b })
+  })
+  if (!rows.length) return (err(c, `${p}items`, 'The comparison has no rows with numbers'), null)
+  return { type: 'compare', title: text(o.title), ...(labelA ? { a: labelA } : {}), ...(labelB ? { b: labelB } : {}), ...(unit ? { unit } : {}), ...(good ? { good } : {}), items: rows }
+}
+
 function readOne(raw: unknown, c: Ctx, p: string): Visual | null {
   if (!isObj(raw)) {
     err(c, p || '(spec)', 'A visual is a JSON object with a "type", such as {"type": "flow", ...}')
@@ -1748,6 +1803,8 @@ function readOne(raw: unknown, c: Ctx, p: string): Visual | null {
       return readCalendar(o, c, p)
     case 'list':
       return readList(o, c, p, CHECKLIST_ALIASES.has(rawType) || flagOf(pick(o, 'checklist', 'checkboxes', 'todo')) === true)
+    case 'compare':
+      return readCompare(o, c, p)
     case 'table': {
       let columns = (list(pick(o, 'columns', 'headers', 'head', 'header')) ?? []).map((h) => (isObj(h) ? text(pick(h, 'label', 'name', 'title')) : text(h)) ?? '')
       const raw = list(pick(o, 'rows', 'data', 'body'))
@@ -1803,6 +1860,35 @@ export function itemText(it: VItem | null): string {
   return `${it.count !== undefined && it.count !== 1 ? `${it.count}× ` : ''}${name}`
 }
 const fmt = (n: number) => (Math.abs(n) >= 1000 ? n.toLocaleString('en-US', { maximumFractionDigits: 1 }) : String(Math.round(n * 100) / 100))
+const SYMBOL_UNIT = /^[^\p{L}\p{N}]+$/u
+/** A compare value with its unit: "€312", "12%", "5 kg". */
+export const fmtCompare = (n: number, unit?: string) => {
+  const s = fmt(n)
+  if (!unit) return s
+  if (unit === '%') return `${s}%`
+  return SYMBOL_UNIT.test(unit) ? `${unit}${s}` : `${s} ${unit}`
+}
+const signedNum = (n: number, unit?: string) => `${n > 0 ? '+' : n < 0 ? '-' : ''}${fmtCompare(Math.abs(n), unit)}`
+const signedPct = (n: number) => `${n > 0 ? '+' : n < 0 ? '-' : ''}${fmt(Math.abs(n) >= 10 ? Math.round(Math.abs(n)) : Math.round(Math.abs(n) * 10) / 10)}%`
+export type CompareChange = { text: string; tone: 'good' | 'bad' | 'neutral' }
+/** A compare row's change written out, and whether it is good, bad or neutral for the given direction. */
+export function compareChange(row: CompareRow, unit?: string, good?: 'up' | 'down'): CompareChange {
+  const { a, b } = row
+  const dirTone = (dir: 'up' | 'down'): CompareChange['tone'] => (!good ? 'neutral' : dir === good ? 'good' : 'bad')
+  const hasA = a !== null && a !== 0
+  const hasB = b !== null && b !== 0
+  if (hasA && hasB) {
+    const diff = b! - a!
+    if (diff === 0) return { text: `${fmtCompare(a!, unit)} → ${fmtCompare(b!, unit)} (no change)`, tone: 'neutral' }
+    const pct = (diff / Math.abs(a!)) * 100
+    return { text: `${fmtCompare(a!, unit)} → ${fmtCompare(b!, unit)} (${signedNum(diff, unit)}, ${signedPct(pct)})`, tone: dirTone(diff > 0 ? 'up' : 'down') }
+  }
+  if (hasB) return { text: `${fmtCompare(b!, unit)} (new)`, tone: dirTone('up') }
+  if (hasA) return { text: `${fmtCompare(a!, unit)} (gone)`, tone: dirTone('down') }
+  const aTxt = a === null ? '–' : fmtCompare(a, unit)
+  const bTxt = b === null ? '–' : fmtCompare(b, unit)
+  return { text: `${aTxt} → ${bTxt}${a === 0 && b === 0 ? ' (no change)' : ''}`, tone: 'neutral' }
+}
 
 function treeLines(n: TreeNode, prefix: string, last: boolean, top: boolean, out: string[]) {
   out.push(top ? itemText(n) : `${prefix}${last ? '└─ ' : '├─ '}${itemText(n)}${n.note ? ` (${n.note})` : ''}`)
@@ -1905,6 +1991,10 @@ export function visualText(v: Visual): string[] {
     case 'table':
       if (v.columns.some(Boolean)) out.push(v.columns.join(' | '))
       for (const r of v.rows) out.push(r.map(itemText).join(' | '))
+      break
+    case 'compare':
+      if (v.a || v.b) out.push(`${v.a ?? 'A'} vs ${v.b ?? 'B'}`)
+      for (const r of v.items) out.push(`${r.label}: ${compareChange(r, v.unit, v.good).text}`)
       break
     case 'scene':
       if (v.caption) out.push(v.caption)

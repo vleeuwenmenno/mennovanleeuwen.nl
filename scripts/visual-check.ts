@@ -4,7 +4,7 @@
 // nodes apart, every example in the Agents prompt is itself a valid spec, and the scene kind's SVG
 // sanitizer (svg.ts) lets no script, handler, outside reference or loading CSS through.
 
-import { parseLoose, parseVisual, visualBlockText, validateVisual, type Visual, type VisualResult } from '../src/data/visual/spec.ts'
+import { parseLoose, parseVisual, visualBlockText, validateVisual, compareChange, type Visual, type VisualResult } from '../src/data/visual/spec.ts'
 import { layered } from '../src/data/visual/layout.ts'
 import { VISUAL_PROMPT } from '../src/data/visual/prompt.ts'
 import { parseMarkdown } from '../src/data/markdown/parse.ts'
@@ -293,6 +293,41 @@ const bad = (name: string, src: string, path: string | RegExp, message?: RegExp)
   check('stats: the prompt mentions stats', VISUAL_PROMPT.includes('"type":"stats"'))
 }
 
+// --- compare -------------------------------------------------------------------------------------
+{
+  const spec = '{"type":"compare","title":"Groceries","a":"November","b":"December","unit":"€","good":"down","items":[{"label":"Groceries","a":312,"b":380},{"label":"Rent","a":900,"b":900},{"label":"Subscriptions","a":0,"b":12},{"label":"Old phone","a":40,"b":0}]}'
+  const [c] = good('compare', spec)
+  if (c?.type === 'compare') {
+    check('compare: names, unit, good, rows in order', c.title === 'Groceries' && c.a === 'November' && c.b === 'December' && c.unit === '€' && c.good === 'down' && c.items.map((r) => r.label).join() === 'Groceries,Rent,Subscriptions,Old phone', c)
+    check('compare: values kept, missing and zero', c.items[0].a === 312 && c.items[0].b === 380 && c.items[2].a === 0 && c.items[3].b === 0, c.items)
+  }
+  const ch = compareChange({ label: 'Groceries', a: 312, b: 380 }, '€', 'down')
+  check('compare: change text with unit and percent', ch.text === '€312 → €380 (+€68, +22%)', ch)
+  check('compare: good down makes a rise bad, a fall good, and up the reverse', ch.tone === 'bad' && compareChange({ label: 'x', a: 380, b: 312 }, '€', 'down').tone === 'good' && compareChange({ label: 'x', a: 312, b: 380 }, '€', 'up').tone === 'good' && compareChange({ label: 'x', a: 312, b: 380 }).tone === 'neutral')
+  check('compare: new and gone', compareChange({ label: 'x', a: 0, b: 12 }, '€').text === '€12 (new)' && compareChange({ label: 'x', a: null, b: 12 }, '€').text === '€12 (new)' && compareChange({ label: 'x', a: 40, b: 0 }, '€').text === '€40 (gone)' && compareChange({ label: 'x', a: 40, b: null }, '€').text === '€40 (gone)')
+  check('compare: no change is neutral', compareChange({ label: 'x', a: 900, b: 900 }, '€', 'down').text === '€900 → €900 (no change)' && compareChange({ label: 'x', a: 900, b: 900 }, '€', 'down').tone === 'neutral')
+  check('compare: text version', JSON.stringify(visualBlockText(spec)) === JSON.stringify(['Groceries', 'November vs December', 'Groceries: €312 → €380 (+€68, +22%)', 'Rent: €900 → €900 (no change)', 'Subscriptions: €12 (new)', 'Old phone: €40 (gone)']), visualBlockText(spec))
+  // Forgiving near-misses: aliases, item keys, period names, rows/data, string numbers.
+  check('compare: type aliases', ['comparison', 'versus', 'vs', 'delta', 'diff', 'change'].every((t) => good(`compare alias ${t}`, JSON.stringify({ type: t, items: [{ label: 'x', a: 1, b: 2 }] }))[0]?.type === 'compare'))
+  check('compare: guessed from a/b rows without a type', good('compare guessed', '{"items":[{"label":"x","a":1,"b":2}]}')[0]?.type === 'compare')
+  const [alt] = good('compare aliases', '{"type":"compare","labels":["Last","This"],"unit":"kg","rows":[{"name":"Flour","before":"1.5 kg","after":"2 kg"},{"label":"Sugar","from":3,"to":2},{"title":"Salt","old":1,"new":1},{"category":"Rice","previous":4,"current":5},{"item":"Beans","last":2,"this":1}]}')
+  if (alt?.type === 'compare') {
+    check('compare: labels, rows, item key aliases, string numbers', alt.a === 'Last' && alt.b === 'This' && alt.unit === 'kg' && alt.items.length === 5 && alt.items[0].a === 1.5 && alt.items[0].b === 2 && alt.items[4].b === 1, alt)
+  }
+  const [periods] = good('compare from/to periods', '{"type":"compare","from":"Q1","to":"Q2","data":{"Sales":{"a":10,"b":12}}}')
+  if (periods?.type === 'compare') check('compare: from/to names and data object rows', periods.a === 'Q1' && periods.b === 'Q2' && periods.items[0].label === 'Sales' && periods.items[0].b === 12, periods)
+  const [tuple] = good('compare tuple rows', '{"type":"compare","items":[["A",1,2],["B",3,4]]}')
+  if (tuple?.type === 'compare') check('compare: [label, a, b] rows', tuple.items[1].label === 'B' && tuple.items[1].a === 3 && tuple.items[1].b === 4, tuple)
+  const warn = parseVisual('{"type":"compare","good":"sideways","items":[{"label":"ok","a":1,"b":2},{"label":"bad","a":"lots","b":"none"},{}]}')
+  check('compare: a bad direction warns and stays neutral', warn.ok && warn.warnings.some((w) => w.path === 'good') && warn.visuals[0].type === 'compare' && !warn.visuals[0].good, warn)
+  check('compare: unreadable rows warn and are left out', warn.ok && warn.visuals[0].type === 'compare' && warn.visuals[0].items.length === 1 && warn.warnings.some((w) => w.path === 'items[1]'), warn.ok ? warn.warnings : warn)
+  bad('compare without rows', '{"type":"compare","title":"x"}', 'items')
+  bad('compare rows not a list', '{"type":"compare","items":3}', 'items')
+  bad('compare with only text values', '{"type":"compare","items":[{"label":"x","a":"lots","b":"none"}]}', 'items', /no rows/)
+  const capped = validateVisual({ type: 'compare', items: Array.from({ length: 120 }, (_, i) => ({ label: `r${i}`, a: i, b: i + 1 })) })
+  check('compare: over the item limit it warns and cuts', capped.ok && capped.visuals[0].type === 'compare' && capped.visuals[0].items.length === 100 && capped.warnings.length > 0, capped.ok ? capped.warnings : capped.errors)
+}
+
 // --- scene: the SVG sanitizer -------------------------------------------------------------------
 {
   const colours = Object.fromEntries(SCENE_PALETTE.map((k, i) => [k, `rgb(${i}, ${i}, ${i})`])) as ScenePalette
@@ -567,7 +602,7 @@ const bad = (name: string, src: string, path: string | RegExp, message?: RegExp)
     }
     examples.push(VISUAL_PROMPT.slice(i, j + 1))
   }
-  check('prompt: has examples of every type', ['flow', 'grid', 'tree', 'timeline', 'chart', 'cards', 'list', 'table', 'scene', 'status', 'progress', 'calendar'].every((t) => examples.some((e) => e.includes(`"type":"${t}"`))), examples.length)
+  check('prompt: has examples of every type', ['flow', 'grid', 'tree', 'timeline', 'chart', 'cards', 'list', 'table', 'scene', 'status', 'progress', 'calendar', 'compare'].every((t) => examples.some((e) => e.includes(`"type":"${t}"`))), examples.length)
   for (const e of examples) {
     const r = parseVisual(e)
     check(`prompt example is valid: ${e.slice(0, 50)}…`, r.ok && !r.warnings.length, r.ok ? r.warnings : r.errors)
