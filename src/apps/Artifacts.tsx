@@ -443,7 +443,7 @@ export function Artifacts({ win, onBack }: { win: WinState; /** When shown insid
     <div className={`${rootClass} art-gallery`}>
       <header className="art-head">
         {onBack && (
-          <button type="button" className="art-btn" onClick={onBack}>
+          <button type="button" className="art-btn art-back" onClick={onBack}>
             ← Agents
           </button>
         )}
