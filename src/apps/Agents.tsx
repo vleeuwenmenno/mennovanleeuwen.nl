@@ -164,6 +164,7 @@ import { DictationButton, offerVocabulary, type Dictated } from './AgentsDictati
 // the sources before it writes.
 
 type Live = { content: string; thinking: string }
+type PendingUserMessage = { id: number; content: string; files: Attachment[] }
 
 /** The Agents app: in its window, or with `page` as the Agents page (/agents, src/apps/agentsPage/AgentsPage.tsx), the same app laid out like a chat website. */
 export function Agents({ win, page = false }: { win: WinState; page?: boolean }) {
@@ -1044,6 +1045,9 @@ export function Conversation({ embedded, id, draftProject, projects, listThread,
   const [suggestionsDismissed, setSuggestionsDismissed] = useState(false)
   useEffect(() => { listMentionTools().then(setMentionTools, () => {}) }, [])
   const [text, setText] = useState(() => getDraft(id ?? 'new')?.text ?? '')
+  // The message being sent, shown at once until the server's saved copy streams back.
+  const [pendingUser, setPendingUser] = useState<PendingUserMessage | null>(null)
+  const pendingSeq = useRef(-1)
   const [live, setLive] = useState<Live | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -1222,6 +1226,7 @@ export function Conversation({ embedded, id, draftProject, projects, listThread,
     if (e.type === 'snapshot') {
       setThread(e.thread)
       setMessages(e.messages)
+      setPendingUser(null)
       // A picture being drawn: its start on this window's clock, from how long it has been going.
       setApprovals(e.pending.map((p) => (p.gpt ? { ...p, gpt: { ...p.gpt, startedAt: Date.now() - (p.gpt.elapsed ?? 0) } } : p)))
       setLive(e.live)
@@ -1236,6 +1241,7 @@ export function Conversation({ embedded, id, draftProject, projects, listThread,
     else if (e.type === 'answered' || e.type === 'approved' || e.type === 'clientDone' || e.type === 'imageGenerationDone') setApprovals((a) => a.filter((x) => x.callId !== e.callId))
     else if (e.type === 'compact') setCompacting(e.state === 'start' ? { auto: e.auto } : null)
     else if (e.type === 'message') {
+      if (e.message.role === 'user') setPendingUser(null)
       setMessages((ms) => [...ms, e.message])
       if (e.message.role === 'compact') setCompacting(null)
       // The agent changed the Notebook on the server: fetch it now rather than at the next sync.
@@ -1362,7 +1368,7 @@ export function Conversation({ embedded, id, draftProject, projects, listThread,
   useEffect(() => {
     const el = scroller.current
     if (el && pinned.current) el.scrollTop = el.scrollHeight
-  }, [messages, live])
+  }, [messages, live, pendingUser])
   // Growth that is not a new message (an image frame, a tool card, progress text) follows too.
   useEffect(() => {
     const el = scroller.current
@@ -1537,6 +1543,15 @@ export function Conversation({ embedded, id, draftProject, projects, listThread,
     setError(null)
     setBusy(true)
     pinned.current = true
+    // Show it in the conversation at once; the stream's saved copy replaces it.
+    if (!isCompact(message) || attached.length) setPendingUser({ id: pendingSeq.current--, content: message, files: attached })
+    // Asked from Spotlight: what is in the box stays there.
+    if (asked === undefined) {
+      setText('')
+      setFiles([])
+      dropDraft('new')
+      if (thread) dropDraft(thread.id)
+    }
     let target = thread
     try {
       if (!target) {
@@ -1544,13 +1559,7 @@ export function Conversation({ embedded, id, draftProject, projects, listThread,
         streamed.current = target.id
         setThread(target)
         onCreated(target)
-      }
-      // Asked from Spotlight: what is in the box stays there.
-      if (asked === undefined) {
-        setText('')
-        setFiles([])
-        dropDraft('new')
-        dropDraft(target.id)
+        if (asked === undefined) dropDraft(target.id)
       }
       setLive({ content: '', thinking: '' })
       const ctl = new AbortController()
@@ -1577,6 +1586,7 @@ export function Conversation({ embedded, id, draftProject, projects, listThread,
       abort.current = null
       sending.current = false
       setBusy(false)
+      setPendingUser(null)
       setLive(null)
       setCompacting(null)
       setApprovals([])
@@ -2362,12 +2372,12 @@ export function Conversation({ embedded, id, draftProject, projects, listThread,
           setScrolledUp(!pinned.current)
         }}
       >
-        {!messages.length && !live && page && (
+        {!messages.length && !pendingUser && !live && page && (
           <div className="agt-empty agp-hello">
             <h1 className="agp-greeting">{pageGreeting(account.user?.name ?? account.user?.login ?? null, mode)}</h1>
           </div>
         )}
-        {!messages.length && !live && !page && (
+        {!messages.length && !pendingUser && !live && !page && (
           <div className="agt-empty">
             <p className="agt-empty-title">{mode === 'deep' ? 'What should it research?' : 'What do you want to know?'}</p>
             <p className="muted">{MODE_HELP[mode]}</p>
@@ -2375,7 +2385,7 @@ export function Conversation({ embedded, id, draftProject, projects, listThread,
           </div>
         )}
         <MoneyThread currencies={threadCurrencies}>
-          <Messages mailAlways={!!thread?.mailReadsAlways} threadId={thread?.id ?? null} messages={messages} answering={answering} approvals={approvals.filter((a) => !a.child)} onOpenRun={(task, run) => onOpenRun({ task, run })} onDecide={decide} onAnswer={respond} onRewind={(m, edit) => void rewindTo(m, edit)} onShare={(m) => thread && void openShareDialog(thread, m)} retry={retryAt !== null && !answering && !reconnecting && !dropped && !thread?.interrupted ? { at: retryAt, onRetry: () => void retry() } : undefined} actions={messageActions} onInpaint={(input) => void again(input.source_image_id, input)} onRefine={(input) => void again(input.source_image_id, input)} onUpscale={(input) => void again(input.source_image_id, input)} onAgain={(imageId) => void again(imageId)} imagesOn={tools.includes('images')} onEditPicture={tools.includes('gpt_images') ? (name, ref) => void editPicture(name, ref) : undefined} onEditImage={(name, sourceId) => {
+          <Messages mailAlways={!!thread?.mailReadsAlways} threadId={thread?.id ?? null} messages={messages} pending={pendingUser} answering={answering} approvals={approvals.filter((a) => !a.child)} onOpenRun={(task, run) => onOpenRun({ task, run })} onDecide={decide} onAnswer={respond} onRewind={(m, edit) => void rewindTo(m, edit)} onShare={(m) => thread && void openShareDialog(thread, m)} retry={retryAt !== null && !answering && !reconnecting && !dropped && !thread?.interrupted ? { at: retryAt, onRetry: () => void retry() } : undefined} actions={messageActions} onInpaint={(input) => void again(input.source_image_id, input)} onRefine={(input) => void again(input.source_image_id, input)} onUpscale={(input) => void again(input.source_image_id, input)} onAgain={(imageId) => void again(imageId)} imagesOn={tools.includes('images')} onEditPicture={tools.includes('gpt_images') ? (name, ref) => void editPicture(name, ref) : undefined} onEditImage={(name, sourceId) => {
             if (files.filter((f) => f.source !== 'Image-to-image source').length >= 10) { setError('Remove an attachment before selecting an image source (10 attachments maximum).'); return }
             const reference = `The user selected “${name}” as the source for an image-to-image edit. source_image_id: ${sourceId}. Use this exact owned reference with generate_image, not a URL or a new text-to-image recreation. Apply only the change requested in the user's message; this is a whole-image edit, not masked inpainting.`
             setFiles((current) => [...current.filter((f) => f.source !== 'Image-to-image source'), { name: `${name} (image source)`, source: 'Image-to-image source', kind: 'text', mime: 'text/plain', size: reference.length, text: reference }])
@@ -2644,7 +2654,7 @@ export function Conversation({ embedded, id, draftProject, projects, listThread,
         </div>
         {dictationNote && <p className="agt-dict-note muted" role="status">{dictationNote}</p>}
         {visionless && <p className="agt-warn">{pretty?.name ?? model} can't see pictures: pick a model that sees, or the pictures go as names only.</p>}
-        {page && !messages.length && !live && !answering && !text && (
+        {page && !messages.length && !pendingUser && !live && !answering && !text && (
           <div className="agp-suggest" aria-label="Ideas to start with">
             {pageSuggestions(mode).map((sug) => (
               <button key={sug.label} type="button" className="agp-suggest-chip" onClick={() => (setText(sug.prompt), requestAnimationFrame(() => input.current?.focus()))}>
@@ -2669,11 +2679,11 @@ export function Conversation({ embedded, id, draftProject, projects, listThread,
   // On the Agents page an empty thread is a greeting with the message box under it, in the middle;
   // once it has messages, the box sits at the bottom (src/apps/agentsPage/page.css).
   if (!page) return body
-  return <div className={`agp-conv ${!messages.length && !live ? 'is-empty' : ''}`}>{body}</div>
+  return <div className={`agp-conv ${!messages.length && !pendingUser && !live ? 'is-empty' : ''}`}>{body}</div>
 }
 
 /** The conversation, with each assistant step's tool calls shown as cards beside their results. */
-function Messages({ threadId, messages, answering, approvals, onDecide, onAnswer, onRewind, onShare, mailAlways, actions, onAgain, onUpscale, onRefine, onInpaint, imagesOn, retry, onEditImage, onEditPicture, onMaskSaved, onOpenRun, paste }: { /** Where pasted page text goes (a failed web read's card) */ paste?: PastePage; /** Opens a task's run (a task that continues this thread landed here) */ onOpenRun: (task: string, run: string) => void; onEditImage: (name: string, sourceId: string) => void; /** Edit on a gpt_image picture (its name and id), when GPT images is on in this thread */ onEditPicture?: (name: string, ref: string) => void; /** A mask fixed by hand in the editor, handed back to the agent through the message box */ onMaskSaved: (saved: SavedMask) => void; /** Retry the last turn, offered in the row of message `at` (its last answer or image) */ retry?: { at: number; onRetry: () => void }; actions: (m: AgentMessage, inRow?: boolean) => MenuItem[]; onAgain: (imageId: string) => void; onUpscale: (input: UpscaleImageInput) => void; onInpaint: (input: MaskedEditInput) => void; onRefine: (input: RefineImageInput) => void; imagesOn: boolean; /** Mail reads are always allowed already: their cards don't offer it again */ mailAlways?: boolean; /** For the pictures you sent, which load from the thread */ threadId: string | null; messages: AgentMessage[]; answering: boolean; approvals: PendingApproval[]; onDecide: (callId: string, allow: boolean, extra?: Parameters<typeof answerApproval>[3]) => void; onAnswer: (callId: string, answers: Record<string, unknown> | null) => void; /** Rewind to one of your messages; `edit`: then edit it (the box takes focus) */ onRewind: (m: AgentMessage, edit: boolean) => void; /** Share one answer (the dialog) */ onShare: (m: AgentMessage) => void }) {
+function Messages({ threadId, messages, pending, answering, approvals, onDecide, onAnswer, onRewind, onShare, mailAlways, actions, onAgain, onUpscale, onRefine, onInpaint, imagesOn, retry, onEditImage, onEditPicture, onMaskSaved, onOpenRun, paste }: { /** The message being sent, shown at once until its saved copy streams back */ pending?: PendingUserMessage | null; /** Where pasted page text goes (a failed web read's card) */ paste?: PastePage; /** Opens a task's run (a task that continues this thread landed here) */ onOpenRun: (task: string, run: string) => void; onEditImage: (name: string, sourceId: string) => void; /** Edit on a gpt_image picture (its name and id), when GPT images is on in this thread */ onEditPicture?: (name: string, ref: string) => void; /** A mask fixed by hand in the editor, handed back to the agent through the message box */ onMaskSaved: (saved: SavedMask) => void; /** Retry the last turn, offered in the row of message `at` (its last answer or image) */ retry?: { at: number; onRetry: () => void }; actions: (m: AgentMessage, inRow?: boolean) => MenuItem[]; onAgain: (imageId: string) => void; onUpscale: (input: UpscaleImageInput) => void; onInpaint: (input: MaskedEditInput) => void; onRefine: (input: RefineImageInput) => void; imagesOn: boolean; /** Mail reads are always allowed already: their cards don't offer it again */ mailAlways?: boolean; /** For the pictures you sent, which load from the thread */ threadId: string | null; messages: AgentMessage[]; answering: boolean; approvals: PendingApproval[]; onDecide: (callId: string, allow: boolean, extra?: Parameters<typeof answerApproval>[3]) => void; onAnswer: (callId: string, answers: Record<string, unknown> | null) => void; /** Rewind to one of your messages; `edit`: then edit it (the box takes focus) */ onRewind: (m: AgentMessage, edit: boolean) => void; /** Share one answer (the dialog) */ onShare: (m: AgentMessage) => void }) {
   const [maskSource, setMaskSource] = useState<InpaintSource | null>(null)
   // Every message and card ends in the same action row (AgentsActions.tsx): its own buttons, then More.
   const row = (m: AgentMessage, label: string, own: MenuItem[] = [], buttons: ReactNode[] = []) => (
@@ -2790,6 +2800,18 @@ function Messages({ threadId, messages, answering, approvals, onDecide, onAnswer
       </Fragment>,
     )
   }
+  if (pending) out.push(
+    <div key={pending.id} className="agt-user-wrap" data-pending="">
+      <div className="agt-user">
+        {pending.content && (
+          <div className="zed-preview agt-user-text">
+            <MarkdownPreview text={pending.content} breaks />
+          </div>
+        )}
+        {!!pending.files.length && <AttachedFiles files={pending.files} pictureOf={(f) => (f.kind === 'image' ? memoryPicture(f as Attachment) : null)} sent />}
+      </div>
+    </div>,
+  )
   return <>{out}{maskSource && threadId && <InpaintDialog image={maskSource} threadId={threadId} disabled={answering} onClose={() => setMaskSource(null)} onInpaint={input => { setMaskSource(null); onInpaint(input) }} />}</>
 }
 

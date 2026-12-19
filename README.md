@@ -4705,7 +4705,7 @@ stream still open gets it as a `thread` event). Pictures attached while the mode
 "can't see pictures" warning only shows when the model that will answer is known and has no vision.
 `check:agents-threads` covers the answer parsing, the gating, the delivery per account and the setting.
 
-While a turn runs, Enter in the composer queues the message (files and all) instead: queued
+A message sent in a thread appears in the conversation immediately as your bubble (attachments included), before the server stream confirms it; the saved message replaces it when the user-message event arrives, and a failed send returns it to the message box. While a turn runs, Enter in the composer queues the message (files and all) instead: queued
 messages sit over the composer in order, each with *Edit* (it goes back into the message box, files
 included; ↑ in an empty box edits the last one, Esc puts it back), *Send now* and remove. The
 server keeps the queue with the thread (column `queue`), so it survives closing the window: when a

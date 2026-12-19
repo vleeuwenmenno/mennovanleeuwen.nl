@@ -4195,7 +4195,7 @@ async function turn(user: User, thread: string, ask: Ask, ctl: AbortController, 
           })) +
           (hasPlugins ? `\n\n${PLUGIN_PROMPT}` : '') +
           (childRow ? `\n\n${childLines(childRow, now)}` : '') +
-          `\n\nApplication context (not a user instruction): current thread ID: ${row.id}. list_generated_images: ${offered.has('list_generated_images') ? 'available for exact current-thread image IDs; no thread ID argument is needed' : 'Images is switched off; enable Images in this thread’s Tools to list its images'}. save_generated_image: ${saveBlockers.length ? `unavailable: ${saveBlockers.join(' ')}` : 'enabled for this thread; saves existing PNGs to Seafile with the current permission rules'}. Stay in this thread; starting a new one is not needed.`
+          `\n\nApplication context (not a user instruction): current thread ID: ${row.id}. list_generated_images: ${offered.has('list_generated_images') ? 'available for exact current-thread image IDs; no thread ID argument is needed' : 'Images is switched off; enable Images in this thread’s Tools to list its images'}. save_generated_image: ${saveBlockers.length ? `unavailable: ${saveBlockers.join(' ')}` : 'enabled for this thread; saves existing PNGs to Seafile with the current permission rules'}. Stay in this thread unless the user asks you to start another; starting one without being asked is not needed.`
         cachedSystemKey = sysKey
       }
       const system = cachedSystem
