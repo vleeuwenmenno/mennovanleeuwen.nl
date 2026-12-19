@@ -17,7 +17,7 @@ process.env.DATA_DIR = scratch
 process.env.SESSION_SECRET = 'test-secret'
 delete process.env.PUBLIC_URL
 
-const { handleArtifactHost, handleArtifactRender } = await import('../server/artifactRender.ts')
+const { checkArtifactsConfig, handleArtifactHost, handleArtifactRender, onArtifactsHost } = await import('../server/artifactRender.ts')
 const { artifactsOrigin } = await import('../server/artifactHeaders.ts')
 const { createArtifact, renderInfo, rotateEpoch } = await import('../server/artifactStore.ts')
 const { renderToken } = await import('../server/artifactTokens.ts')
@@ -281,6 +281,25 @@ try {
     assert.ok(String(mainRes.headers['content-security-policy']).startsWith('sandbox '))
     assert.equal(mainRes.headers['set-cookie'], undefined)
     console.log('artifacts host: /a/r/ 200 with main-site frame-ancestors, everything else 404; main host 404')
+
+    // Any Host but the main site's is the artifacts host: other spellings never reach the app.
+    for (const host of ['art.test.', 'art.test:80', 'other.test', '']) {
+      const res = await rawRequest('/api/me', 'GET', { Host: host })
+      assert.equal(res.status, 404, host)
+      assert.equal(res.headers['content-security-policy'], minimalCsp, host)
+    }
+    for (const host of ['main.test', 'MAIN.test.', 'main.test:80']) assert.equal(onArtifactsHost({ headers: { host } } as never), false, host)
+    assert.equal(onArtifactsHost({ headers: { host: 'art.test' } } as never), true)
+    assert.equal(await handleArtifactHost({ headers: { host: '127.0.0.1:8080' } } as never, {} as never, '/healthz'), false)
+    console.log('artifacts host: other Host spellings get the artifacts treatment, the main host in any spelling does not')
+
+    assert.doesNotThrow(() => checkArtifactsConfig())
+    delete process.env.PUBLIC_URL
+    assert.throws(() => checkArtifactsConfig(), /PUBLIC_URL/)
+    process.env.PUBLIC_URL = 'http://art.test'
+    assert.throws(() => checkArtifactsConfig(), /another host/)
+    process.env.PUBLIC_URL = 'http://main.test'
+    console.log('checkArtifactsConfig: needs PUBLIC_URL on another host')
 
     for (const bad of ['ftp://x', 'https://x/path', 'https://user:pw@x', 'https://x?a=1', 'https://x#f']) {
       process.env.ARTIFACTS_ORIGIN = bad

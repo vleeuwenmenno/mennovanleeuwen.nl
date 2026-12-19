@@ -58,17 +58,40 @@ function parseRange(header: string | undefined, size: number): ByteRange | 'unsa
   return { start: Math.max(0, size - suffix), end: size - 1 }
 }
 
-/** True when the request's Host header names the separate artifacts host. */
-function onArtifactsHost(req: IncomingMessage, origin: string): boolean {
-  const host = req.headers.host
-  return typeof host === 'string' && host.toLowerCase() === new URL(origin).host.toLowerCase()
+/** A Host as it is compared: lower case, without a trailing dot or the scheme's default port. */
+function normalHost(host: string, protocol: string): string {
+  const h = host.toLowerCase().replace(/\.(?=:|$)/, '')
+  const port = protocol === 'https:' ? ':443' : ':80'
+  return h.endsWith(port) ? h.slice(0, -port.length) : h
 }
 
-/** The main site's origin for frame-ancestors, from PUBLIC_URL; 'self' when unset. */
-function mainAncestors(): string {
-  if (!process.env.PUBLIC_URL) return "'self'"
-  return new URL(process.env.PUBLIC_URL).origin
+/**
+ * Whether this request is for the artifacts host, with ARTIFACTS_ORIGIN set. Only a request for
+ * the main site (PUBLIC_URL's host, which checkArtifactsConfig makes sure is set) is not: any
+ * other Host (the artifacts one in any spelling, or one nobody configured) gets the artifacts
+ * host's treatment, so the app and /api are never served under another name.
+ */
+export function onArtifactsHost(req: IncomingMessage): boolean {
+  if (!artifactsOrigin()) return false
+  const main = new URL(process.env.PUBLIC_URL!)
+  return normalHost(String(req.headers.host ?? ''), main.protocol) !== normalHost(main.host, main.protocol)
 }
+
+/**
+ * Checks ARTIFACTS_ORIGIN at startup (server/index.ts, vite.config.ts), so a wrong value stops the
+ * server there instead of failing every request: it must be a bare origin, and PUBLIC_URL must be
+ * set (the main site's address, which may frame artifacts) to another host.
+ */
+export function checkArtifactsConfig(): void {
+  const origin = artifactsOrigin()
+  if (!origin) return
+  if (!process.env.PUBLIC_URL) throw new Error('ARTIFACTS_ORIGIN needs PUBLIC_URL (the main site\'s address)')
+  const main = new URL(process.env.PUBLIC_URL)
+  if (new URL(origin).host === main.host) throw new Error('ARTIFACTS_ORIGIN must be another host than PUBLIC_URL')
+}
+
+/** The main site's origin, the only page that may frame artifacts on their own host. */
+const mainAncestors = () => new URL(process.env.PUBLIC_URL!).origin
 
 /**
  * When ARTIFACTS_ORIGIN is set and this request is for that host, serves only /a/r/… there:
@@ -76,7 +99,8 @@ function mainAncestors(): string {
  */
 export async function handleArtifactHost(req: IncomingMessage, res: ServerResponse, path: string): Promise<boolean> {
   const origin = artifactsOrigin()
-  if (!origin || !onArtifactsHost(req, origin)) return false
+  // /healthz answers on any host: Docker's health check asks for it at 127.0.0.1.
+  if (!origin || path === '/healthz' || !onArtifactsHost(req)) return false
   if (path.startsWith('/a/r/')) return handleArtifactRender(req, res, path)
   res.writeHead(404, {
     'Content-Type': 'text/plain',
@@ -101,7 +125,7 @@ export async function handleArtifactRender(req: IncomingMessage, res: ServerResp
   const shared = wellFormed && token.startsWith('s-') ? shareTarget(token.slice(2)) : null
   const info = wellFormed ? renderInfo(shared ? shared.id : token.slice(0, 16)) : null
   const artifactHost = artifactsOrigin()
-  const onHost = artifactHost === null || onArtifactsHost(req, artifactHost)
+  const onHost = artifactHost === null || onArtifactsHost(req)
   let headers: Record<string, string>
   try {
     headers = renderHeaders({

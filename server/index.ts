@@ -13,7 +13,7 @@ import { startMinecraftWatch } from './minecraft.ts'
 import { startNotifications } from './watchers.ts'
 import { SECURITY, cachePurge, documentCsp } from './http.ts'
 import { GAME_CATALOG } from '../src/apps/games/catalog.ts'
-import { handleArtifactHost, handleArtifactRender } from './artifactRender.ts'
+import { checkArtifactsConfig, handleArtifactHost, handleArtifactRender, onArtifactsHost } from './artifactRender.ts'
 import { handleArtifactShare } from './artifactShares.ts'
 
 // Serves the built site and the /api routes in server/api.ts: live status, GitHub sign-in,
@@ -284,6 +284,8 @@ async function serve(req: IncomingMessage, res: ServerResponse) {
 process.on('uncaughtException', (e) => console.error('uncaught:', e))
 process.on('unhandledRejection', (e) => console.error('unhandled rejection:', e))
 
+// A wrong ARTIFACTS_ORIGIN stops the server here, rather than failing every request.
+checkArtifactsConfig()
 // Battles and lobbies carried over from before a restart, before anyone can connect.
 startEmpires()
 // Agents turns a crash cut off are marked as interrupted, and a restart marks the running ones.
@@ -301,7 +303,8 @@ createServer((req, res) => {
 })
   .on('upgrade', (req, socket, head) => {
     try {
-      if (!empiresUpgrade(req, socket, head)) socket.destroy()
+      // The artifacts' own host (ARTIFACTS_ORIGIN) serves their files and nothing else.
+      if (onArtifactsHost(req) || !empiresUpgrade(req, socket, head)) socket.destroy()
     } catch (e) {
       console.error('upgrade failed:', (e as Error).message)
       socket.destroy()
