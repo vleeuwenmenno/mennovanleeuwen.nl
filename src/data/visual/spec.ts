@@ -120,6 +120,15 @@ export type VisualSpec =
       /** Icon library pictures on top of the drawing */
       icons?: { icon: string; x: number; y: number; size?: number; width?: number; height?: number }[]
     }
+  | {
+      type: 'stats'
+      title?: string
+      /** Big-number tiles: `[{ "label": "Spent", "value": "€192.27", "change": "+12%", "good": "down", "trend": [120,150,192], "note": "vs November" }]`; a map `{ "Spent": "€192" }` works too */
+      stats: (string | StatSpec)[] | Record<string, string | number | StatSpec>
+    }
+
+/** One tile of a stats row. `value` may be a number (with optional `prefix`/`unit`) or preformatted text. */
+export type StatSpec = { label?: string; name?: string; title?: string; value?: string | number; change?: string | number; delta?: string | number; diff?: string | number; good?: string; trend?: (number | string)[]; note?: string; prefix?: string; unit?: string }
 
 /** One grid: rows × cols of slots, an arrow (with `via` on it) and what comes out. */
 export type GridSpec = {
@@ -182,6 +191,7 @@ export type Series = { name: string; values: (number | null)[] }
 export type Card = VItem & { text?: string; value?: string; tags: string[] }
 export type TimelineEvent = VItem & { when?: string }
 export type ListRow = { title: string; picture?: VItem; text?: string; fields: [string, string][]; note?: string; checked?: boolean; value?: string; tags: string[]; group?: string }
+export type Stat = { label: string; value: string; change?: string; dir?: 'up' | 'down'; good: 'up' | 'down' | 'none'; trend?: number[]; note?: string }
 
 export type Visual =
   | { type: 'flow'; title?: string; direction: Direction; nodes: FlowNode[]; edges: FlowEdge[]; groups: { id: string; label: string }[] }
@@ -193,15 +203,16 @@ export type Visual =
   | { type: 'list'; title?: string; numbered: boolean; items: ListRow[]; hideDone?: boolean }
   | { type: 'table'; title?: string; columns: string[]; rows: (VItem | null)[][] }
   | { type: 'scene'; title?: string; caption?: string; scene: SceneSvg }
+  | { type: 'stats'; title?: string; stats: Stat[] }
 
 export type VisualType = Visual['type']
-export const VISUAL_TYPES: VisualType[] = ['flow', 'grid', 'tree', 'timeline', 'chart', 'cards', 'list', 'table', 'scene']
+export const VISUAL_TYPES: VisualType[] = ['flow', 'grid', 'tree', 'timeline', 'chart', 'cards', 'list', 'table', 'scene', 'stats']
 
 export type VisualProblem = { path: string; message: string }
 export type VisualResult = { ok: true; visuals: Visual[]; warnings: VisualProblem[] } | { ok: false; errors: VisualProblem[]; warnings: VisualProblem[] }
 
 /** Limits that keep a spec cheap to lay out and draw; past them the rest is left out (a warning). */
-export const LIMITS = { visuals: 12, nodes: 150, edges: 300, gridSide: 12, grids: 24, results: 6, series: 8, points: 400, cards: 100, items: 100, fields: 12, events: 200, treeNodes: 300, columns: 20, rows: 300, text: 200 }
+export const LIMITS = { visuals: 12, nodes: 150, edges: 300, gridSide: 12, grids: 24, results: 6, series: 8, points: 400, cards: 100, items: 100, fields: 12, events: 200, treeNodes: 300, columns: 20, rows: 300, text: 200, stats: 12, trend: 24 }
 
 import { sanitizeSvg, type IconPlacement, type SceneSvg } from './svg.ts'
 
@@ -474,6 +485,7 @@ function guessType(o: Obj): VisualType | undefined {
   if (o.grids || o.recipes || o.slots || o.pattern || o.ingredients || o.grid) return 'grid'
   if (o.root || o.children || o.tree) return 'tree'
   if (o.events || o.timeline || o.milestones) return 'timeline'
+  if (o.stats || o.kpis || o.metrics || o.tiles) return 'stats'
   if (o.series || o.data || o.values) return 'chart'
   if (o.cards) return 'cards'
   if (o.items || o.products || o.groups || o.sections) return 'list'
@@ -481,7 +493,7 @@ function guessType(o: Obj): VisualType | undefined {
   return undefined
 }
 
-const TYPE_ALIASES: Record<string, VisualType> = { flowchart: 'flow', diagram: 'flow', graph: 'flow', process: 'flow', recipe: 'grid', recipes: 'grid', crafting: 'grid', bar: 'chart', line: 'chart', pie: 'chart', card: 'cards', list: 'list', checklist: 'list', todo: 'list', todos: 'list', packing: 'list', tasks: 'list', shopping: 'list', shopping_list: 'list', shoppinglist: 'list', items: 'list', timeline: 'timeline', events: 'timeline', table: 'table', tree: 'tree', mindmap: 'tree', drawing: 'scene', svg: 'scene', picture: 'scene', illustration: 'scene', sketch: 'scene' }
+const TYPE_ALIASES: Record<string, VisualType> = { flowchart: 'flow', diagram: 'flow', graph: 'flow', process: 'flow', recipe: 'grid', recipes: 'grid', crafting: 'grid', bar: 'chart', line: 'chart', pie: 'chart', card: 'cards', list: 'list', checklist: 'list', todo: 'list', todos: 'list', packing: 'list', tasks: 'list', shopping: 'list', shopping_list: 'list', shoppinglist: 'list', items: 'list', timeline: 'timeline', events: 'timeline', table: 'table', tree: 'tree', mindmap: 'tree', drawing: 'scene', svg: 'scene', picture: 'scene', illustration: 'scene', sketch: 'scene', kpi: 'stats', kpis: 'stats', metrics: 'stats', numbers: 'stats', stat: 'stats', summary: 'stats', tiles: 'stats' }
 /** Aliases that make every row a checkbox (items without `checked` start unchecked). */
 const CHECKLIST_ALIASES = new Set(['checklist', 'todo', 'todos', 'packing', 'tasks'])
 
@@ -756,6 +768,151 @@ function readChart(o: Obj, c: Ctx, p: string): Visual | null {
   return { type: 'chart', title: text(o.title), chart, labels, series, ...(unit ? { unit: clip(unit, 12) } : {}), ...(x ? { x } : {}), ...(y ? { y } : {}) }
 }
 
+const STAT_GOOD: Record<string, Stat['good']> = {
+  up: 'up', higher: 'up', rise: 'up', rising: 'up', increase: 'up', increasing: 'up', more: 'up', positive: 'up', gain: 'up', '↑': 'up', '▲': 'up', '+': 'up',
+  down: 'down', lower: 'down', fall: 'down', falling: 'down', decrease: 'down', decreasing: 'down', less: 'down', drop: 'down', negative: 'down', loss: 'down', inverted: 'down', invert: 'down', reverse: 'down', reversed: 'down', '↓': 'down', '▼': 'down', '-': 'down',
+  none: 'none', neutral: 'none', flat: 'none', unknown: 'none', off: 'none',
+}
+
+/** A tile's number with its optional prefix and unit: 1128, "€", "" -> "€1,128"; 14, "", "days" -> "14 days". */
+function formatStatNumber(n: number, prefix?: string, unit?: string): string {
+  const s = Math.abs(n) >= 1000 ? n.toLocaleString('en-US', { maximumFractionDigits: 2 }) : String(Math.round(n * 100) / 100)
+  const pre = prefix ? (/^\p{L}+$/u.test(prefix) ? `${prefix} ` : prefix) : ''
+  const u = unit ? (/^[%‰°]/.test(unit) || /^[\p{L}]/u.test(unit) ? `${/^[%‰°]/.test(unit) ? '' : ' '}${unit}` : unit) : ''
+  return `${pre}${s}${u}`
+}
+
+/** A change as text + direction: 12 -> "12%" up, "+12%" -> "12%" up, "down 3%" -> "3%" down. */
+function readChange(v: unknown): { text: string; dir?: 'up' | 'down' } | null {
+  if (v === undefined || v === null) return null
+  if (typeof v === 'number') {
+    if (!Number.isFinite(v)) return null
+    const abs = Math.abs(v).toLocaleString('en-US', { maximumFractionDigits: 2 })
+    return { text: `${abs}%`, ...(v > 0 ? { dir: 'up' as const } : v < 0 ? { dir: 'down' as const } : {}) }
+  }
+  if (typeof v !== 'string') return null
+  let rest = v.trim()
+  if (!rest) return null
+  let dir: 'up' | 'down' | undefined
+  // Leading signs, arrows and words: "+12%", "▲ 12%", "down 3%".
+  for (let k = 0; k < 4; k++) {
+    const m = /^([+▲↑△]|[-−▼↓▽])\s*/.exec(rest)
+    if (!m) break
+    dir ??= /[+▲↑△]/.test(m[1]) ? 'up' : 'down'
+    rest = rest.slice(m[0].length)
+  }
+  for (let k = 0; k < 2; k++) {
+    const m = /^(up|higher|rise|rising|increase|increasing|gain|down|lower|fall|falling|decrease|decreasing|drop|loss)\b[\s:]*/i.exec(rest)
+    if (!m) break
+    dir ??= /^(up|higher|rise|rising|increase|increasing|gain)$/i.test(m[1]) ? 'up' : 'down'
+    rest = rest.slice(m[0].length)
+  }
+  // Trailing arrows or words: "12% up", "12% ▲".
+  for (let k = 0; k < 2; k++) {
+    const m = /\s*([▲↑△]|[▼↓▽]|\b(?:up|higher|rise|rising|increase|gain|down|lower|fall|falling|decrease|drop|loss))\s*$/i.exec(rest)
+    if (!m) break
+    dir ??= /[▲↑△]|^(up|higher|rise|rising|increase|gain)$/i.test(m[1]) ? 'up' : 'down'
+    rest = rest.slice(0, m.index).trim()
+  }
+  rest = rest.trim()
+  if (!rest) return null
+  if (/^[\d.,]+$/.test(rest)) rest = `${rest}%`
+  return { text: clip(rest, 24), ...(dir ? { dir } : {}) }
+}
+
+/** A sparkline's numbers: a list (or map) of at least two numbers. */
+function readTrend(v: unknown, c: Ctx, path: string): number[] | undefined {
+  if (v === undefined || v === null) return undefined
+  const arr = list(v) ?? (isObj(v) ? Object.values(v) : undefined)
+  if (!arr) return (warn(c, path, 'Trend should be a list of numbers; left out'), undefined)
+  const vals = arr.map((x) => (isObj(x) ? num(pick(x, 'value', 'y', 'v', 'count')) : num(x)))
+  const nums = vals.filter((x): x is number => x !== null)
+  if (nums.length !== vals.length) warn(c, path, 'Some trend values are not numbers and are left out')
+  if (nums.length < 2) return (warn(c, path, 'A sparkline needs at least two numbers; left out'), undefined)
+  if (nums.length > LIMITS.trend) {
+    warn(c, path, `Only the first ${LIMITS.trend} points of the sparkline are shown`)
+    return nums.slice(0, LIMITS.trend)
+  }
+  return nums
+}
+
+function readStats(o: Obj, c: Ctx, p: string): Visual | null {
+  const raw = pick(o, 'stats', 'items', 'tiles', 'metrics', 'data', 'kpis', 'numbers', 'figures')
+  if (raw === undefined) return (err(c, `${p}stats`, 'Stats need a list of tiles: "stats": [{"label": "Spent", "value": "€192.27"}]'), null)
+  if (!isObj(raw) && !list(raw)) return (err(c, `${p}stats`, 'Stats should be a list of tiles (or a map of label to value)'), null)
+  const entries: [string | undefined, unknown][] = isObj(raw) ? Object.entries(raw) : (raw as unknown[]).map((x) => [undefined, x])
+  if (entries.length > LIMITS.stats) warn(c, `${p}stats`, `Only the first ${LIMITS.stats} of ${entries.length} tiles are shown`)
+  const allPrefix = text(pick(o, 'prefix', 'pre', 'symbol'))
+  const allUnit = text(pick(o, 'unit', 'units', 'suffix'))
+  const stats: Stat[] = []
+  entries.slice(0, LIMITS.stats).forEach(([key, rawTile], i) => {
+    const path = `${p}stats[${i}]`
+    let r: Obj = {}
+    let labelRaw: unknown = key
+    let valueRaw: unknown
+    if (isObj(rawTile)) {
+      r = rawTile
+      labelRaw = pick(r, 'label', 'name', 'title', 'metric', 'stat', 'key') ?? key
+      valueRaw = pick(r, 'value', 'val', 'amount', 'number', 'figure', 'total')
+    } else {
+      valueRaw = rawTile
+      if (key === undefined && typeof rawTile === 'string') {
+        const colon = rawTile.indexOf(':')
+        if (colon > 0 && colon < rawTile.length - 1) {
+          labelRaw = rawTile.slice(0, colon)
+          valueRaw = rawTile.slice(colon + 1)
+        } else labelRaw = undefined
+      }
+    }
+    const label = clip(text(labelRaw) ?? '', 60)
+    let value = ''
+    if (typeof valueRaw === 'number' && Number.isFinite(valueRaw)) {
+      const prefix = text(pick(r, 'prefix', 'pre', 'symbol')) ?? allPrefix
+      const unit = text(pick(r, 'unit', 'units', 'suffix')) ?? allUnit
+      value = formatStatNumber(valueRaw, prefix, unit)
+    } else if (typeof valueRaw === 'boolean') value = valueRaw ? 'Yes' : 'No'
+    else {
+      const t = text(valueRaw)
+      if (t !== undefined) value = clip(t, 60)
+    }
+    if (!value) {
+      if (!label) warn(c, path, 'Empty tile left out')
+      else warn(c, `${path}.value`, 'Missing: the value')
+      return
+    }
+    const rawChange = pick(r, 'change', 'delta', 'diff', 'difference', 'pct', 'percent', 'percentage')
+    let change: ReturnType<typeof readChange> = null
+    if (rawChange !== undefined) {
+      change = readChange(rawChange)
+      if (!change) warn(c, `${path}.change`, 'Change should be a number or text like "+12%"; left out')
+    }
+    let good: Stat['good'] = 'up'
+    const rawGood = pick(r, 'good', 'goodDirection', 'good_direction', 'better', 'desirable')
+    const invert = pick(r, 'invert', 'inverted', 'reverse', 'reversed')
+    if (rawGood !== undefined) {
+      const k = typeof rawGood === 'string' ? rawGood.trim().toLowerCase() : typeof rawGood === 'boolean' ? (rawGood ? 'up' : 'down') : ''
+      const mapped = STAT_GOOD[k]
+      if (mapped) good = mapped
+      else warn(c, `${path}.good`, 'good should be "up" or "down"; "up" is used')
+    } else if (invert === true || invert === 'true' || invert === 'yes' || invert === 1) good = 'down'
+    const trend = readTrend(pick(r, 'trend', 'spark', 'sparkline', 'history', 'series', 'values', 'points'), c, `${path}.trend`)
+    const note = text(pick(r, 'note', 'notes', 'sub', 'subtitle', 'caption', 'detail', 'description', 'footer'))
+    stats.push({
+      label,
+      value,
+      ...(change ? { change: change.text, ...(change.dir ? { dir: change.dir } : {}) } : {}),
+      good,
+      ...(trend ? { trend } : {}),
+      ...(note ? { note: clip(note, 120) } : {}),
+    })
+  })
+  if (!stats.length) {
+    if (!c.errors.length) err(c, `${p}stats`, 'Stats need at least one tile with a value')
+    return null
+  }
+  return { type: 'stats', title: text(o.title), stats }
+}
+
 function readScene(o: Obj, c: Ctx, p: string): Visual | null {
   const raw = pick(o, 'svg', 'drawing', 'markup', 'content', 'code')
   const src = typeof raw === 'string' ? raw : Array.isArray(raw) && raw.every((l) => typeof l === 'string') ? raw.join('\n') : undefined
@@ -978,6 +1135,8 @@ function readOne(raw: unknown, c: Ctx, p: string): Visual | null {
     }
     case 'scene':
       return readScene(o, c, p)
+    case 'stats':
+      return readStats(o, c, p)
     case 'list':
       return readList(o, c, p, CHECKLIST_ALIASES.has(rawType) || flagOf(pick(o, 'checklist', 'checkboxes', 'todo')) === true)
     case 'table': {
@@ -1127,6 +1286,12 @@ export function visualText(v: Visual): string[] {
     case 'scene':
       if (v.caption) out.push(v.caption)
       out.push(v.scene.labels.length ? `(drawing: ${v.scene.labels.slice(0, 12).join(' · ')})` : '(drawing)')
+      break
+    case 'stats':
+      for (const s of v.stats) {
+        const arrow = s.dir === 'up' ? '▲ ' : s.dir === 'down' ? '▼ ' : ''
+        out.push(`• ${[s.label, s.value].filter(Boolean).join(': ')}${s.change ? ` (${arrow}${s.change})` : ''}${s.note ? ` — ${s.note}` : ''}`)
+      }
       break
   }
   return out

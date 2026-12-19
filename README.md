@@ -634,7 +634,7 @@ model or a note can show a diagram instead of describing one ([`src/data/visual/
   nodes together), `grid` (rows × cols of slots, an arrow with `via` on it, the result with counts:
   a Minecraft recipe, cooking or smelting; several in `grids` for a chain; `pattern` and `key` as
   Minecraft writes them), `tree`, `timeline`, `chart` (bar, line or pie), `cards`, `list` (below),
-  `table` and `scene` (a free drawing, below). A list of specs in one block draws them one under the other. The whole schema is the
+  `table`, `stats` (a row of big-number tiles, below) and `scene` (a free drawing, below). A list of specs in one block draws them one under the other. The whole schema is the
   `VisualSpec` type in [`spec.ts`](src/data/visual/spec.ts).
 - **Forgiving.** Small models write it, so comments, trailing commas, single quotes, unquoted keys
   and missing commas are fine, fields have aliases (`edges`/`links`, `from`/`source`), a missing
@@ -678,6 +678,17 @@ model or a note can show a diagram instead of describing one ([`src/data/visual/
   `"group": "Clothes"`, or the list may be `"groups": [{"title": "Clothes", "items": [...]}]`, for
   group headings with their own `2/5` count. `checklist`, `todo`, `todos`, `packing` and `tasks`
   are list aliases with a checkbox on every row (items without `checked` start unchecked).
+  reads, as a list.
+- **Stats.** `{"type": "stats", "title": "December", "stats": [{"label": "Spent", "value":
+  "€192.27", "change": "+12%", "good": "down", "trend": [120, 150, 192], "note": "vs November"}]}`
+  draws a row of KPI tiles (up to four across, two on a phone): small muted label, big tabular
+  value, optional change with a ▲/▼ arrow coloured green when the change goes the `good` way (`"up"`
+  by default, `"down"` when lower is better; neutral when the direction is unknown), a tiny inline
+  sparkline from `trend` and an optional note. A numeric `value` is formatted with optional
+  `prefix`/`unit`; a string is shown as written. The field and type take aliases (`kpi`, `metrics`,
+  `numbers`, `summary`, `tiles`; `items`/`tiles`/`metrics`/`data` instead of `stats`, or a map
+  `{"Spent": "€192"}`), and a number `change` (or `delta`) is a percent whose sign gives the
+  direction.
 - **Pictures.** Any item can be `"icon:<slug>"` (the account's icon library,
   `/api/agents/icons/<slug>`), `"image:<id>"` (a real photo `find_image` kept, below), an emoji
   (`"🍞 Bread"`) or `"app:<id>"` (an MvL OS app's icon), with `"4x Stick"` for a count; cards,
@@ -694,6 +705,8 @@ model or a note can show a diagram instead of describing one ([`src/data/visual/
   a scene as its title, caption and `(drawing: its labels)`, a list as numbered lines with its
   text, `Label: value` rows and `[ ]` for a checkbox, a checklist with its `4 of 9 done` line and
   group counts (`Clothes (2/5)`).
+  text, `Label: value` rows and `[ ]` for a checkbox, and stats as `• Label: value` lines with
+  their arrow, change and note.
 - **Cost.** The renderer is its own chunk (about 30 KB), loaded the first time a visual block shows;
   it draws once, and zooming only sets two styles. `pnpm check:visual` checks good and bad specs,
   the loose JSON, the text version, the layout, the scene sanitizer against a list of XSS tricks
