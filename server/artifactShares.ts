@@ -4,7 +4,7 @@ import { ARTIFACT_SANDBOX } from '../src/data/artifacts.ts'
 import { database } from './db.ts'
 import { HttpError } from './http.ts'
 import { ensureArtifactTables, getArtifact, renderInfo } from './artifactStore.ts'
-import { newShareToken, renderToken } from './artifactTokens.ts'
+import { newShareToken } from './artifactTokens.ts'
 
 // Public shares of one artifact version: /a/s/<share token> is a page of this site, with no
 // script of its own, showing a "User-made content" bar and the version in a sandboxed frame from
@@ -83,6 +83,15 @@ export function deleteShare(userId: number, id: string, token: string): void {
 
 const SHARE_TOKEN_RE = /^[A-Za-z0-9_-]{32}$/
 
+/** The version a live (not expired) share shows, for the render route's /a/r/s-<token>/ frames; null otherwise. */
+export function shareTarget(token: string): { id: string; version: number } | null {
+  if (!SHARE_TOKEN_RE.test(token)) return null
+  ensureArtifactTables()
+  const row = database().prepare('SELECT artifact_id, version, expires_at FROM artifact_shares WHERE token = ?').get(token) as { artifact_id: string; version: number; expires_at: number | null } | undefined
+  if (!row || (row.expires_at !== null && row.expires_at <= Date.now())) return null
+  return { id: row.artifact_id, version: row.version }
+}
+
 const SECURITY_HEADERS = {
   'Cache-Control': 'no-store',
   'X-Content-Type-Options': 'nosniff',
@@ -121,7 +130,7 @@ function sharePage(title: string, renderUrl: string): string {
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${escaped}</title>
 <style>
-color-scheme: light dark;
+:root { color-scheme: light dark; }
 html, body { height: 100%; margin: 0; }
 body {
   display: flex;
@@ -176,12 +185,13 @@ export async function handleArtifactShare(req: IncomingMessage, res: ServerRespo
     send(res, 404, 'Not found\n', 'text/plain; charset=utf-8', head)
     return true
   }
-  const info = renderInfo(row.artifact_id)
-  if (!info) {
+  if (!renderInfo(row.artifact_id)) {
     send(res, 404, 'Not found\n', 'text/plain; charset=utf-8', head)
     return true
   }
-  const html = sharePage(row.title, `/a/r/${renderToken(row.artifact_id, row.version, info.epoch)}/`)
+  // The frame loads through the share itself (server/artifactRender.ts checks it on every file), so
+  // a removed or expired share stops working at once: never the owner's render token.
+  const html = sharePage(row.title, `/a/r/s-${token}/`)
   send(res, 200, html, 'text/html; charset=utf-8', head)
   return true
 }

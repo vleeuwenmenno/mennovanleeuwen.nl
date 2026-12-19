@@ -89,8 +89,8 @@ try {
   const iframe = iframeRe.exec(body)
   assert.ok(iframe, 'iframe present')
   const [, firstSrc, sandbox, iframeTitle] = iframe
-  const srcRe = new RegExp(`^/a/r/${id}\\.1\\.[0-9a-f]{32}/$`)
-  assert.match(firstSrc, srcRe)
+  // The frame goes through the share itself, never the owner's render token.
+  assert.equal(firstSrc, `/a/r/s-${share.token}/`)
   assert.equal(sandbox, ARTIFACT_SANDBOX)
   assert.ok(!sandbox.includes('allow-same-origin'))
   assert.equal(iframeTitle, escaped)
@@ -118,10 +118,8 @@ try {
 
   store.rotateEpoch(1, id)
   const rotatedBody = await (await req(share.url)).text()
-  const rotatedSrc = iframeRe.exec(rotatedBody)?.[1]
-  assert.ok(rotatedSrc && rotatedSrc !== firstSrc, 'render token changes with the epoch')
-  assert.match(rotatedSrc, srcRe)
-  console.log('rotateEpoch: iframe render token changes')
+  assert.equal(iframeRe.exec(rotatedBody)?.[1], firstSrc, 'a share outlives a rotated epoch')
+  console.log('rotateEpoch: the share keeps working')
 
   const expiredToken = 'b'.repeat(32)
   const now = Date.now()

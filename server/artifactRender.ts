@@ -4,6 +4,7 @@ import { readBlob } from './artifactBlobs.ts'
 import { contentTypeFor, renderHeaders } from './artifactHeaders.ts'
 import { renderFile, renderInfo } from './artifactStore.ts'
 import { verifyRenderToken } from './artifactTokens.ts'
+import { shareTarget } from './artifactShares.ts'
 import { publicOrigin } from './http.ts'
 
 // The render route: GET/HEAD /a/r/<token>/<path>, the files of one artifact version, sandboxed by
@@ -11,7 +12,8 @@ import { publicOrigin } from './http.ts'
 // opened outside the frame. Never reads cookies or the session, never redirects except
 // /a/r/<token> -> /a/r/<token>/ (301). `<path>` empty or ending in '/' means its index.html.
 
-const TOKEN_SHAPE = /^[0-9a-f]{16}\.[1-9][0-9]{0,8}\.[0-9a-f]{32}$/
+// A render token (server/artifactTokens.ts), or `s-<share token>` for a public share's frame (server/artifactShares.ts).
+const TOKEN_SHAPE = /^(?:[0-9a-f]{16}\.[1-9][0-9]{0,8}\.[0-9a-f]{32}|s-[A-Za-z0-9_-]{32})$/
 
 /** Decodes the path after the token; null for a malformed escape or an encoded slash/backslash. */
 function decodeFilePath(rest: string): string | null {
@@ -66,7 +68,8 @@ export async function handleArtifactRender(req: IncomingMessage, res: ServerResp
   const rest = slash === -1 ? '' : after.slice(slash)
 
   const wellFormed = TOKEN_SHAPE.test(token)
-  const info = wellFormed ? renderInfo(token.slice(0, 16)) : null
+  const shared = wellFormed && token.startsWith('s-') ? shareTarget(token.slice(2)) : null
+  const info = wellFormed ? renderInfo(shared ? shared.id : token.slice(0, 16)) : null
   let headers: Record<string, string>
   try {
     headers = renderHeaders({
@@ -95,7 +98,7 @@ export async function handleArtifactRender(req: IncomingMessage, res: ServerResp
     return true
   }
 
-  const target = verifyRenderToken(token, (id) => renderInfo(id)?.epoch ?? null)
+  const target = token.startsWith('s-') ? shared : verifyRenderToken(token, (id) => renderInfo(id)?.epoch ?? null)
   if (!target) {
     text(404, 'Not found\n')
     return true
