@@ -1,0 +1,45 @@
+/* The Artifacts app (src/apps/Artifacts.tsx): gallery and sandboxed viewer. Theme colours only. */
+.artifacts { display: flex; flex-direction: column; height: 100%; min-height: 0; min-width: 0; overflow: hidden; background: var(--bg); color: var(--fg); }
+.artifacts.is-gate { align-items: center; justify-content: center; gap: 10px; padding: 20px; text-align: center; }
+.artifacts.is-gate p { margin: 0; max-width: 340px; }
+
+.art-head { display: flex; flex: none; align-items: baseline; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding: 16px 20px 10px; }
+.art-head h2 { margin: 0; font-size: 22px; letter-spacing: -0.02em; color: var(--fg-bright); }
+.art-usage { font-size: 12.5px; font-variant-numeric: tabular-nums; }
+.art-body { flex: 1; min-height: 0; overflow: auto; padding: 0 20px 20px; }
+.art-empty { margin: 32px auto; max-width: 340px; text-align: center; }
+.art-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 10px; margin: 0; padding: 0; list-style: none; }
+.art-card { display: flex; align-items: flex-start; gap: 10px; width: 100%; min-width: 0; padding: 10px; border: 1px solid var(--line); background: var(--bg-dark); color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.art-card:hover { border-color: var(--accent); background: var(--bg-light); }
+.art-icon { display: grid; flex: none; place-items: center; width: 34px; height: 34px; overflow: hidden; border: 1px solid var(--line); background: var(--bg); color: var(--fg-bright); font-size: 16px; white-space: nowrap; }
+.art-card-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.art-card-title { overflow: hidden; color: var(--fg-bright); font-size: 13px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+.art-card-meta { font-size: 11.5px; overflow-wrap: anywhere; }
+
+.art-error { color: var(--red); overflow-wrap: anywhere; }
+.art-list-error { flex: none; margin: 0; padding: 0 20px 8px; font-size: 12.5px; }
+.art-row { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; }
+.art-btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; padding: 6px 10px; border: 1px solid var(--line-strong); background: var(--bg-dark); color: var(--fg); font: inherit; font-size: 12px; font-weight: 600; white-space: nowrap; text-decoration: none; cursor: pointer; }
+.art-btn:hover { border-color: var(--accent); color: var(--fg-bright); }
+.art-danger:hover { border-color: var(--red); color: var(--red); }
+
+.art-viewer { display: flex; flex: 1; flex-direction: column; min-height: 0; }
+.art-bar { display: flex; flex: none; align-items: center; gap: 8px; flex-wrap: wrap; padding: 8px 12px; border-bottom: 1px solid var(--line); background: var(--bg-dark); }
+.art-title { flex: 1; min-width: 100px; margin: 0; overflow: hidden; color: var(--fg-bright); font-size: 14px; text-overflow: ellipsis; white-space: nowrap; }
+.art-select { max-width: 220px; padding: 5px 6px; border: 1px solid var(--line-strong); background: var(--bg); color: var(--fg-bright); font: inherit; font-size: 12px; }
+.art-select:focus { border-color: var(--accent); outline: 0; }
+.art-frame { display: flex; flex: 1; min-height: 0; background: var(--bg-dark); }
+.art-frame iframe { width: 100%; height: 100%; border: 0; background: var(--bg); }
+.art-frame-state { display: flex; flex-direction: column; align-items: center; gap: 10px; margin: auto; padding: 20px; text-align: center; }
+
+/* Phones: one column gallery and a wrapping toolbar with touch-sized controls. */
+.artifacts.is-mobile .art-head { padding: 12px 12px 8px; }
+.artifacts.is-mobile .art-list-error { padding: 0 12px 8px; }
+.artifacts.is-mobile .art-body { padding: 0 12px 16px; }
+.artifacts.is-mobile .art-list { grid-template-columns: minmax(0, 1fr); }
+.artifacts.is-mobile .art-bar { padding: 8px; }
+.artifacts.is-mobile .art-title { flex-basis: 100%; }
+.artifacts.is-mobile .art-select { flex: 1; min-width: 0; max-width: 100%; }
+.artifacts.is-mobile .art-btn,
+.artifacts.is-mobile .art-select,
+.artifacts.is-mobile .art-card { min-height: 40px; }
