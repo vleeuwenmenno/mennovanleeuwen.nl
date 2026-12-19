@@ -88,12 +88,20 @@ export async function readArtifactZip(zip: Blob): Promise<ImportedFiles> {
   }
 
   if (entries.length > ARTIFACT_LIMITS.files) throw new Error(`more than ${ARTIFACT_LIMITS.files} files`)
+  // The sizes the zip states, checked before anything is unpacked (a small zip can unpack huge).
+  let total = 0
+  for (const e of entries) {
+    if (e.size > ARTIFACT_LIMITS.fileBytes || e.compressed > ARTIFACT_LIMITS.fileBytes) throw new Error(`${e.path}: larger than ${ARTIFACT_LIMITS.fileBytes / 1024 / 1024} MB`)
+    total += e.size
+  }
+  if (total > ARTIFACT_LIMITS.versionBytes) throw new Error(`larger than ${ARTIFACT_LIMITS.versionBytes / 1024 / 1024} MB unpacked`)
 
   const files: ArtifactFileInput[] = []
   for (const entry of entries) {
     const checked = checkArtifactPath(entry.path)
     if (!checked.ok) throw new Error(`${entry.path}: ${checked.reason}`)
     const bytes = await readEntry(entry, range)
+    if (bytes.length !== entry.size) throw new Error(`${entry.path}: not the size the zip says`)
     files.push({ path: checked.path, base64: toBase64(bytes) })
   }
   if (!files.some((f) => f.path === 'index.html')) throw new Error('No index.html in this zip')

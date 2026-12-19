@@ -249,7 +249,7 @@ async function storeBlobs(files: DecodedFile[]): Promise<void> {
  * have yet). Bytes go to the blob store before the rows are written in one transaction.
  * id: 16 random lowercase hex characters.
  */
-export async function createArtifact(userId: number, input: { title: string; icon?: string | null; files: ArtifactFileInput[]; note?: string; author: ArtifactAuthor }): Promise<ArtifactDetail> {
+async function createNow(userId: number, input: { title: string; icon?: string | null; files: ArtifactFileInput[]; note?: string; author: ArtifactAuthor }): Promise<ArtifactDetail> {
   ensureArtifactTables()
   const title = cleanTitle(input.title)
   const icon = cleanIcon(input.icon)
@@ -301,7 +301,7 @@ export async function createArtifact(userId: number, input: { title: string; ico
  * written over them (paths canonicalised first), `remove` (canonical paths, each must exist in
  * base) taken out. Same checks as createArtifact. It becomes the current version; then pruneVersions.
  */
-export async function addVersion(userId: number, id: string, input: { base?: number; files?: ArtifactFileInput[]; remove?: string[]; note?: string; author: ArtifactAuthor }): Promise<ArtifactDetail> {
+async function addVersionNow(userId: number, id: string, input: { base?: number; files?: ArtifactFileInput[]; remove?: string[]; note?: string; author: ArtifactAuthor }): Promise<ArtifactDetail> {
   ensureArtifactTables()
   const db = database()
   const row = requireArtifact(userId, id)
@@ -362,7 +362,7 @@ export async function addVersion(userId: number, id: string, input: { base?: num
     db.exec('ROLLBACK')
     throw err
   }
-  await pruneVersions(id)
+  await pruneNow(id)
   return getArtifact(userId, id)!
 }
 
@@ -420,7 +420,7 @@ export function setPinned(userId: number, id: string, version: number, pinned: b
 }
 
 /** Removes the artifact, its versions, files and shares, then collects unused blobs. */
-export async function deleteArtifact(userId: number, id: string): Promise<void> {
+async function deleteNow(userId: number, id: string): Promise<void> {
   ensureArtifactTables()
   requireArtifact(userId, id)
   const db = database()
@@ -437,7 +437,7 @@ export async function deleteArtifact(userId: number, id: string): Promise<void> 
     db.exec('ROLLBACK')
     throw err
   }
-  await collectBlobs(hashes)
+  await collectNow(hashes)
 }
 
 /** Bumps the epoch: every render token made before stops working. */
@@ -472,7 +472,7 @@ export async function readFile(userId: number, id: string, version: number, path
  * Keeps the newest ARTIFACT_LIMITS.keepVersions versions plus every pinned, current or shared one
  * (a row in artifact_shares); deletes the rest's rows, then collectBlobs.
  */
-export async function pruneVersions(id: string): Promise<void> {
+async function pruneNow(id: string): Promise<void> {
   ensureArtifactTables()
   const db = database()
   const artifact = db.prepare('SELECT current_version FROM artifacts WHERE id = ?').get(id) as { current_version: number } | undefined
@@ -483,7 +483,8 @@ export async function pruneVersions(id: string): Promise<void> {
   for (const v of versions.slice(0, ARTIFACT_LIMITS.keepVersions)) keep.add(Number(v.version))
   for (const v of versions) if (Number(v.pinned) !== 0) keep.add(Number(v.version))
   keep.add(Number(artifact.current_version))
-  const shared = db.prepare('SELECT version FROM artifact_shares WHERE artifact_id = ?').all(id) as unknown as { version: number }[]
+  // Expired shares no longer hold their version (their rows go when the share list is next read).
+  const shared = db.prepare('SELECT version FROM artifact_shares WHERE artifact_id = ? AND (expires_at IS NULL OR expires_at > ?)').all(id, Date.now()) as unknown as { version: number }[]
   for (const s of shared) keep.add(Number(s.version))
 
   const drop = versions.map((v) => Number(v.version)).filter((v) => !keep.has(v))
@@ -506,11 +507,11 @@ export async function pruneVersions(id: string): Promise<void> {
     db.exec('ROLLBACK')
     throw err
   }
-  await collectBlobs([...hashes])
+  await collectNow([...hashes])
 }
 
 /** Deletes every blob in the blob store no artifact_files row refers to (only the given hashes when passed). */
-export async function collectBlobs(hashes?: string[]): Promise<void> {
+async function collectNow(hashes?: string[]): Promise<void> {
   ensureArtifactTables()
   const db = database()
   let candidates: string[]
@@ -566,8 +567,29 @@ export function renderFile(id: string, version: number, path: string): { hash: s
 }
 
 /** Removes every artifact of a user (registered with onUserGone from server/db.ts). */
-export async function deleteUserArtifacts(userId: number): Promise<void> {
-  ensureArtifactTables()
-  const rows = database().prepare('SELECT id FROM artifacts WHERE user_id = ?').all(userId) as unknown as { id: string }[]
-  for (const row of rows) await deleteArtifact(userId, String(row.id))
+export function deleteUserArtifacts(userId: number): Promise<void> {
+  return serial(async () => {
+    ensureArtifactTables()
+    const rows = database().prepare('SELECT id FROM artifacts WHERE user_id = ?').all(userId) as unknown as { id: string }[]
+    for (const row of rows) await deleteNow(userId, String(row.id))
+  })
 }
+
+// ---- One write at a time ----
+// Everything that writes blobs, removes them, or checks the quota and the artifact count runs in
+// this one queue. Otherwise a version being written (its blob stored, its rows not yet committed)
+// could lose that blob to a prune or delete running at the same time, a version could be added to
+// an artifact deleted meanwhile, and parallel requests could each pass the quota check before any
+// of them counted. Reads (and the render route) don't wait for it.
+let queue: Promise<unknown> = Promise.resolve()
+function serial<T>(run: () => Promise<T>): Promise<T> {
+  const next = queue.then(run, run)
+  queue = next.catch(() => {})
+  return next
+}
+
+export const createArtifact = (...a: Parameters<typeof createNow>) => serial(() => createNow(...a))
+export const addVersion = (...a: Parameters<typeof addVersionNow>) => serial(() => addVersionNow(...a))
+export const deleteArtifact = (...a: Parameters<typeof deleteNow>) => serial(() => deleteNow(...a))
+export const pruneVersions = (...a: Parameters<typeof pruneNow>) => serial(() => pruneNow(...a))
+export const collectBlobs = (...a: Parameters<typeof collectNow>) => serial(() => collectNow(...a))

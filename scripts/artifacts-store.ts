@@ -306,6 +306,21 @@ try {
     hasStatus(413),
   )
   console.log('quota: 5 x 20 MB fills quota, next create is 413')
+
+  // Parallel writes: each one checks the quota after the ones before it committed.
+  const big = () => ({ path: 'index.html', base64: randomBytes(ARTIFACT_LIMITS.fileBytes).toString('base64') })
+  const raced = await Promise.allSettled(Array.from({ length: 12 }, (_, i) => createArtifact(11, { title: `Race ${i}`, author: 'user', files: [big()] })))
+  assert.equal(raced.filter((r) => r.status === 'fulfilled').length, 10)
+  assert.equal(usage(11).bytes, ARTIFACT_LIMITS.userBytes)
+  console.log('parallel creates: the quota holds (10 of 12)')
+
+  // A delete running while another artifact with the same bytes is written keeps the blob.
+  const sameBytes = { path: 'index.html', text: 'shared while deleting' }
+  const first = await createArtifact(12, { title: 'First', author: 'user', files: [sameBytes] })
+  const [, second] = await Promise.all([deleteArtifact(12, first.id), createArtifact(12, { title: 'Second', author: 'user', files: [sameBytes] })])
+  assert.ok(await readBlob(hashBytes(Buffer.from(sameBytes.text))), 'blob kept for the second artifact')
+  assert.ok(second.id)
+  console.log('delete and create at once: the shared blob stays')
 } finally {
   rmSync(dir, { recursive: true, force: true })
 }

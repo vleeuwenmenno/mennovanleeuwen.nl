@@ -1,6 +1,6 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { User } from './auth.ts'
-import type { ArtifactDetail, ArtifactFileInput } from '../src/data/artifacts.ts'
+import { ARTIFACT_LIMITS, type ArtifactDetail, type ArtifactFileInput } from '../src/data/artifacts.ts'
 import {
   addVersion,
   createArtifact,
@@ -21,7 +21,8 @@ import { HttpError, json, readJson, SECURITY, UNTRUSTED } from './http.ts'
 
 // /api/artifacts…: the HTTP API in src/data/artifacts.ts, over server/artifactStore.ts.
 
-const BIG_BODY = 40 * 1024 * 1024
+// A whole version as base64 (4/3 of its bytes), plus room for the JSON around it.
+const BIG_BODY = Math.ceil((ARTIFACT_LIMITS.versionBytes * 4) / 3) + 1024 * 1024
 const SMALL_BODY = 16 * 1024
 
 const ID = '([0-9a-f]{16})'
