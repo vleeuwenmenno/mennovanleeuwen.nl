@@ -3,6 +3,7 @@ import { parseVisual, type Card, type Direction, type FlowEdge, type FlowNode, t
 import { ChecklistView } from './checklist.tsx'
 import { edgeMid, edgePath, layered } from './layout.ts'
 import { StatsView } from './stats.tsx'
+import { StatusView } from './status.tsx'
 import { AppIcon, hasAppIcon } from '../../os/icons'
 import { useIsMobile } from '../../os/useIsMobile'
 import { useTheme } from '../../os/theme'
@@ -1043,6 +1044,9 @@ function One({ v }: { v: Visual }) {
       break
     case 'stats':
       body = <StatsView v={v} />
+      break
+    case 'status':
+      body = <StatusView v={v} Icon={VIcon} />
       break
   }
   return (
