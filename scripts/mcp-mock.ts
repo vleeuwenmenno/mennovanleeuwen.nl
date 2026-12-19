@@ -14,6 +14,7 @@
 //                                    PKCE checked, Dynamic Client Registration, refresh tokens)
 
 import { createHash, randomBytes } from 'node:crypto'
+import { crc32, deflateSync } from 'node:zlib'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 
 type Rpc = { jsonrpc: '2.0'; id?: number | string; method?: string; params?: Record<string, unknown>; result?: unknown; error?: unknown }
@@ -30,6 +31,29 @@ const listen = async (server: Server) => {
   return `http://127.0.0.1:${(server.address() as { port: number }).port}`
 }
 
+// --- A real picture, drawn here: a solid-colour PNG (what a screenshot tool answers with) ---------------
+
+/** A `width` x `height` PNG in one colour, base64. */
+export function solidPng(width: number, height: number, [r, g, b]: [number, number, number]): string {
+  const chunk = (type: string, data: Buffer) => {
+    const head = Buffer.alloc(8)
+    head.writeUInt32BE(data.length, 0)
+    head.write(type, 4, 'latin1')
+    const tail = Buffer.alloc(4)
+    tail.writeUInt32BE(crc32(Buffer.concat([head.subarray(4), data])), 0)
+    return Buffer.concat([head, data, tail])
+  }
+  const ihdr = Buffer.alloc(13)
+  ihdr.writeUInt32BE(width, 0)
+  ihdr.writeUInt32BE(height, 4)
+  ihdr.set([8, 2, 0, 0, 0], 8)
+  const row = Buffer.concat([Buffer.from([0]), Buffer.from(Array.from({ length: width }, () => [r, g, b]).flat())])
+  const png = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk('IHDR', ihdr), chunk('IDAT', deflateSync(Buffer.concat(Array.from({ length: height }, () => row)))), chunk('IEND', Buffer.alloc(0))])
+  return png.toString('base64')
+}
+/** What `screenshot` answers with, per call number (a different colour each time). */
+export const SHOT_COLOURS: [number, number, number][] = [[200, 40, 40], [40, 160, 60], [50, 80, 210], [230, 180, 20], [150, 60, 180]]
+
 // --- Tools ------------------------------------------------------------------------------------------
 
 const LONG = `a_tool_with_a_name_that_is_far_too_long_to_fit_in_sixty_four_characters_${'x'.repeat(10)}`
@@ -43,6 +67,8 @@ export function baseTools(extra = 0) {
     { name: 'wipe', description: 'Deletes everything', inputSchema: { type: 'object', properties: {} }, annotations: { readOnlyHint: true, destructiveHint: true } },
     { name: 'fail', description: 'Always fails', annotations: ro },
     { name: 'pictures', description: 'Answers with an image and a link', annotations: ro },
+    { name: 'screenshot', description: 'Takes a screenshot: answers with text and a PNG picture', annotations: ro },
+    { name: 'bad_pictures', description: 'Answers with pictures that must not be kept (SVG, not a picture, too big) and audio', annotations: ro },
     { name: 'structured', description: 'Answers with structured content only', annotations: ro },
     { name: 'inject', description: 'Answers with text that tries to close the fence', annotations: ro },
     { name: 'do.it', description: 'Dotted name', annotations: ro },
@@ -68,7 +94,11 @@ function runTool(name: string, args: Record<string, unknown>, mock: McpMock) {
     case 'fail':
       return { content: [{ type: 'text', text: 'it broke' }], isError: true }
     case 'pictures':
-      return { content: [{ type: 'image', data: 'AAAA', mimeType: 'image/png' }, { type: 'resource_link', uri: 'file:///x.txt', name: 'x', mimeType: 'text/plain' }] }
+      return { content: [{ type: 'image', data: solidPng(8, 8, [10, 20, 30]), mimeType: 'image/png' }, { type: 'resource_link', uri: 'file:///x.txt', name: 'x', mimeType: 'text/plain' }] }
+    case 'screenshot':
+      return { content: [{ type: 'text', text: 'Took a screenshot of the page' }, { type: 'image', data: solidPng(160, 100, SHOT_COLOURS[(mock.shots++) % SHOT_COLOURS.length]), mimeType: 'image/png' }] }
+    case 'bad_pictures':
+      return { content: [{ type: 'image', data: Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" onload="alert(1)"/>').toString('base64'), mimeType: 'image/svg+xml' }, { type: 'image', data: 'AAAA', mimeType: 'image/png' }, { type: 'image', data: Buffer.alloc(5 * 1024 * 1024, 1).toString('base64'), mimeType: 'image/png' }, { type: 'image', data: 'not base64 !!', mimeType: 'image/png' }, { type: 'audio', data: 'AAAA', mimeType: 'audio/wav' }] }
     case 'structured':
       return { content: [], structuredContent: { answer: 42 } }
     case 'inject':
@@ -89,6 +119,8 @@ export type McpMock = {
   calls: { name: string; args: Record<string, unknown> }[]
   /** How many extra tools the lists show now. */
   extra: number
+  /** Screenshots taken so far. */
+  shots: number
   initializes: Record<string, number>
   sessions: Set<string>
   deleted: string[]
@@ -111,6 +143,7 @@ export async function startMcpMock(): Promise<McpMock> {
     seen: [],
     calls: [],
     extra: 0,
+    shots: 0,
     initializes: {},
     sessions: new Set(),
     deleted: [],

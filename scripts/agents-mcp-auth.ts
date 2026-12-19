@@ -82,7 +82,7 @@ async function signIn(id: string, rewrite?: string) {
 const runCall = async (name: string, args: Record<string, unknown> = {}) => {
   const entry = plugins.pluginToolOf(1, name)
   if (!entry) return `no tool ${name}`
-  return plugins.runPluginCall(user, entry, args, plugins.pluginDecision('default', entry), async () => ({ allow: true }), AbortSignal.timeout(20_000))
+  return plugins.runPluginCall(user, entry, args, plugins.pluginDecision('default', entry), async () => ({ allow: true }), AbortSignal.timeout(20_000)).then((r) => r.output)
 }
 const statusOf = async (id: string) => (await api<View>('GET', `/api/agents/plugins/${id}`)).status
 

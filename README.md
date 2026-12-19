@@ -3710,11 +3710,27 @@ the plugin).
   card (server, tool, the full arguments) in every permission mode, Bypass too, with no "allow
   always" (one function, `pluginDecision`, decides), and Plan refuses it. Results go to the model
   fenced in `<mcp_result server="…" tool="…">` as data from an outside server, not instructions:
-  text parts, structured content as JSON when there's no text, placeholders for pictures, audio
-  and resources, cut in the middle past about 24,000 characters; `isError` comes back as an
-  error. A plugin result counts as private data for the web-read rules. Every call (allowed,
+  text parts, structured content as JSON when there's no text, placeholders for audio and
+  resources, cut in the middle past about 24,000 characters; `isError` comes back as an error.
+  A plugin result counts as private data for the web-read rules. Every call (allowed,
   failed, declined, refused or needing re-auth) is logged with its arguments (to 4 KB) and time,
   the last 1,000 per account; each server's recent calls show in Settings.
+- *Pictures in results* (a screenshot from Playwright's MCP server, say): an `image` part is
+  kept when its bytes really are a PNG, JPEG, WebP or GIF (the type is read from the first bytes,
+  not taken from what the server says; SVG and anything else is never kept), at most 4 MB each,
+  8 MB and 4 pictures a result; the text says `[image 1: image/png, 12 KB]`, or why one was left
+  out. Kept pictures are saved as attachments of the tool message, the same way as pictures you
+  send (`agent_messages.attachments`), so they survive a reload, show as thumbnails under the call
+  (click or tap to enlarge, in the same full view as sent pictures, swipe between several) and are
+  served only to the thread's owner, like any attachment. A model that can see (vision) gets them
+  in a message right after the tool results of that round (providers want a round's results
+  together, and many don't take pictures inside a result): at most the latest 3 pictures in the
+  thread, older ones become a line saying so. For a model that can't see, the tool text says the
+  picture is shown to the user only (decided when the request is built, so switching a thread's
+  model works either way). A picture is data from an outside server like the text: that message
+  says so, and instructions shown in a picture are never followed. Audio stays a placeholder.
+  Approval is unchanged: a screenshot tool that isn't marked read-only still asks. Shares leave
+  tool results out, so these pictures are never in one.
 - *Learn names for dictation*: dictation's vocabulary (see Dictation) learns names from plugins,
   as *Auto* terms with the origin `mcp:<plugin id>`. When a plugin connects, its own name and its
   server's (`serverInfo` name or title, without "mcp"/"server") are added if they look like proper
@@ -3732,7 +3748,7 @@ the plugin).
   again after a crash with a growing wait.
 
 ```sh
-pnpm check:agents-mcp     # OAuth (discovery, path insertion, PKCE, CIMD vs DCR, scopes, encryption at rest, refresh ahead of expiry and after a 401, failed refresh, one refresh at a time), then end to end: Streamable HTTP (JSON, SSE, sessions), list_changed, HTTP+SSE fallback, header and OAuth servers, stdio and its flag, names, results, approvals in every mode, the call log, names learned for dictation (tool choice, once a day, tombstones, removal), isolation between accounts, and the unchanged tool list without plugins
+pnpm check:agents-mcp     # OAuth (discovery, path insertion, PKCE, CIMD vs DCR, scopes, encryption at rest, refresh ahead of expiry and after a 401, failed refresh, one refresh at a time), then end to end: Streamable HTTP (JSON, SSE, sessions), list_changed, HTTP+SSE fallback, header and OAuth servers, stdio and its flag, names, results (pictures in them: kept, shown, seen by a vision model, words for one that can't see, private to the owner), approvals in every mode, the call log, names learned for dictation (tool choice, once a day, tombstones, removal), isolation between accounts, and the unchanged tool list without plugins
 ```
 
 **ChatGPT and OpenAI models** ([`server/agentChatGPT.ts`](server/agentChatGPT.ts)). With *Sign in

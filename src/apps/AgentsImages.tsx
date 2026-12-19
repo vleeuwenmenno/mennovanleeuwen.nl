@@ -40,6 +40,18 @@ export const sentPicture = (thread: string, m: AgentMessage) => (f: AttachmentIn
   f.kind === 'image' ? { name: f.name, src: pictureUrl(thread, m.id, i), size: f.size, source: f.source, preview: true } : null
 
 /**
+ * The pictures a plugin's tool (an MCP server's, a screenshot say) returned, under its call: the
+ * thumbnails open in the same full view as a sent picture. They are the thread owner's alone, served
+ * like any attachment of a message.
+ */
+export function ToolPictures({ threadId, result }: { threadId: string | null; result: AgentMessage }) {
+  if (!threadId || !result.attachments?.some((f) => f.kind === 'image')) return null
+  const toPicture = sentPicture(threadId, result)
+  const pictures = result.attachments.flatMap((f, i) => { const p = toPicture(f, i); return p ? [p] : [] })
+  return pictures.length ? <div className="agt-gpt-picture agt-tool-pictures"><Thumbnails wide pictures={pictures} /></div> : null
+}
+
+/**
  * A message's files: pictures as thumbnails, everything else (and a picture that cannot be shown)
  * as a chip with its name. In the message box (`onRemove`) chips show the size and an ×.
  */
