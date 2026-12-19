@@ -30,6 +30,8 @@ import type { AwayVote, SeatStatus } from './empires/protocol'
 import { useHighScore, useIsFocused } from './shared'
 import './empires/empires.css'
 import './empires/touch-battle.css'
+// Orbitron for the HUD headings, served from this site: fetched once the game is opened.
+import '../../fonts/orbitron.css'
 
 // Empires At War: a space RTS in the spirit of Empire at War, set in a Clone Wars style war
 // between a Republic navy and a droid Confederacy. One skirmish map against the AI: mine ore,
@@ -40,18 +42,6 @@ import './empires/touch-battle.css'
 /** Closest the camera zooms in: near enough to read a frigate's guns and shield domes. */
 const MAX_ZOOM = 3
 
-/** Orbitron for the HUD headings, loaded only once the game is opened. */
-function useDisplayFont() {
-  useEffect(() => {
-    if (document.getElementById('ew-font')) return
-    const l = document.createElement('link')
-    l.id = 'ew-font'
-    l.rel = 'stylesheet'
-    l.href = 'https://fonts.googleapis.com/css2?family=Orbitron:wght@500;700;900&display=swap'
-    document.head.appendChild(l)
-  }, [])
-}
-
 /** Right-click gives orders here, so it must not open the browser's or the window's menu. */
 const noMenu = (e: React.MouseEvent) => {
   e.preventDefault()
@@ -59,7 +49,6 @@ const noMenu = (e: React.MouseEvent) => {
 }
 
 export function EmpiresAtWar({ win }: { win: WinState }) {
-  useDisplayFont()
   // What this window keeps to carry on after a reload is stored under its session, and goes when
   // the window is closed (../session.ts): a closed window opens on the main menu next time.
   const session = win.props.session

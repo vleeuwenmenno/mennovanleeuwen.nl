@@ -15,6 +15,8 @@ import { gladiatorMusic, gladiatorMuted } from './prefs'
 import { Apothecary, ArenaBoard, Bracket, GearShop, Hub, MageShop, PLACE_BG, Sheet, TopBar, Training, type Place } from './gladiator/Town'
 import { Gold } from './gladiator/ui'
 import './gladiator/gladiator.css'
+// Cinzel for the Roman headings, served from this site: fetched once the game is opened.
+import '../../fonts/cinzel.css'
 
 // Gladiator: a Swords and Sandals style arena game. This file holds the screens together: the
 // title and save slots, the creator, the town and its shops, and the fights, with saves going to
@@ -43,20 +45,7 @@ const AMBIENCE: Record<Place, AmbiencePlace> = {
 const SKILL: Record<LeagueId, number> = { pits: 0.45, city: 0.65, colosseum: 0.85 }
 const ROUND_NAMES = ['quarter-final', 'semi-final', 'final']
 
-/** Cinzel for the Roman headings, loaded only once the game is opened. */
-function useDisplayFont() {
-  useEffect(() => {
-    if (document.getElementById('gl-font')) return
-    const l = document.createElement('link')
-    l.id = 'gl-font'
-    l.rel = 'stylesheet'
-    l.href = 'https://fonts.googleapis.com/css2?family=Cinzel:wght@600;800&display=swap'
-    document.head.appendChild(l)
-  }, [])
-}
-
 export function Gladiator({ win }: { win: WinState }) {
-  useDisplayFont()
   const sound = useRef<GladiatorSound>(null as unknown as GladiatorSound)
   if (!sound.current) sound.current = new GladiatorSound()
   const snd = sound.current

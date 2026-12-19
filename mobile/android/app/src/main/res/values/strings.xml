@@ -34,6 +34,12 @@
     <string name="cloud_error_body">%1$s did not answer. Check your connection and the address, then try again.</string>
     <string name="cloud_ssl_error">The secure connection to %1$s failed: its certificate is not trusted. The app does not open servers without a valid HTTPS certificate.</string>
     <string name="cloud_retry">Try again</string>
+    <string name="clear_cache">Clear cache</string>
+    <string name="clear_cache_retry">Clear cache and try again</string>
+    <string name="clear_cache_title">Clear the cache?</string>
+    <string name="clear_cache_message">Deletes the copy of %1$s the app keeps for starting fast and offline, and loads it again from the server. Android can\'t keep the rest of the site\'s data apart, so what the page kept only in this app goes too: settings that apply to this device only and files kept in the app. You stay signed in, and everything synced to your account comes back. If the page loads, its own Clear cache (Settings → About, or Agents settings) keeps all of that.</string>
+    <string name="clear_cache_hint">If the app shows an old or broken page: Clear cache deletes the copy it keeps and loads it again. You stay signed in.</string>
+    <string name="clear_cache_failed">The cache could not be cleared. Try again.</string>
     <string name="cloud_no_downloads">Downloads are not supported in the app yet. Use the site in a browser to download files.</string>
     <string name="login_old_server_title">Sign-in needs a server update</string>
     <string name="login_old_server_body">%1$s does not support signing in from the app yet: it needs a newer MvL OS version with app sign-in. You can keep using it here as a guest, or sign in on the site in a browser.</string>

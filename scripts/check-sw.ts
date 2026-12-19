@@ -1,14 +1,20 @@
 // The service worker and how the server sends the built files (pwa/sw.js, the mvlos-sw and
 // mvlos-precompress plugins in vite.config.ts, server/index.ts):
 //
-// 1. dist/sw.js precaches /, the main script and CSS and the games (Gladiator, Empires At War),
-//    but not pdf.js.
+// 1. dist/sw.js precaches what booting needs (/, /agents, the main script, everything index.html
+//    preloads, the CSS and the UI font), but not the games or pdf.js: those are cached on first use.
 // 2. The real server (node server/index.ts, scratch DATA_DIR) sends Brotli or gzip copies by
 //    Accept-Encoding q values, the raw file without one and for Range requests, with the right headers.
 // 3. In headless Chromium, through a proxy that counts the bytes the server sends: a cold first
-//    load and the worker installing, then with the server gone: the desktop boots and a game opens.
-//    A game whose code is missing from the caches shows its error in its window (no white page),
-//    and opens once back online.
+//    load and the worker installing; a game opened once online lands in the runtime cache; with the
+//    network stalled (the proxy takes connections and never answers) the cached page comes after
+//    about 2.5 s; then with the server gone: the desktop boots and that game opens. A game whose code
+//    is missing from the caches shows its error in its window (no white page), and opens once back
+//    online.
+// 4. As the native apps (a user agent ending in " MvLAgentsApp/1.0"): the worker is registered as
+//    /sw.js?app=1 and serves the cached page at once, even with the network stalled; Settings → About
+//    has "Check for update & reload" and "Clear cache & reload", and the latter (after the OS's own
+//    dialog) removes the worker and its caches but keeps a share waiting for the Agents page.
 //
 // Uses dist/ when it is there (run `pnpm build` first for a fresh one), builds otherwise.
 // SW_CHECK_PORT (default 5283) is the server's port; the proxy uses the next one.
@@ -64,10 +70,19 @@ if (!MEASURE) {
     assert.ok(entry && css, 'index.html names its script and CSS')
     for (const f of ['/', entry!, css!]) assert.ok(precache.includes(f), `${f} missing`)
   })
-  check('precache has both games (script and CSS) and every file it lists is built', () => {
-    // Both games, script and CSS each.
-    assert.ok(precache.filter((f) => GAME.test(f)).length >= 4, `game files: ${precache.filter((f) => GAME.test(f)).join(', ') || 'none'}`)
+  check('precache has /agents, every file index.html preloads and the UI font', () => {
+    assert.ok(precache.includes('/agents'))
+    const preloads = [...html.matchAll(/<link[^>]+rel="(?:modulepreload|preload)"[^>]+href="([^"]+)"/g)].map((m) => m[1])
+    assert.ok(preloads.some((f) => /jetbrains-mono-latin-[^/]*\.woff2$/.test(f)), 'index.html preloads the UI font')
+    for (const f of preloads) assert.ok(precache.includes(f), `${f} missing`)
+    assert.ok(precache.some((f) => /\/assets\/jetbrains-mono-latin-(?!ext-)[^/]*\.woff2$/.test(f)), 'JetBrains Mono (latin)')
+  })
+  check('precache leaves out the games, and every file it lists is built', () => {
+    assert.deepEqual(precache.filter((f) => GAME.test(f)), [])
     for (const f of precache.filter((f) => f.startsWith('/assets/'))) assert.ok(existsSync(join(DIST, f)), `${f} listed but not built`)
+  })
+  check('nothing loads from Google Fonts', () => {
+    assert.ok(!/fonts\.(googleapis|gstatic)\.com/.test(html + sw), 'index.html or sw.js names Google Fonts')
   })
   check('precache leaves out pdf.js', () => assert.deepEqual(precache.filter((f) => /\/pdf[-.]/.test(f)), []))
 }
@@ -80,6 +95,14 @@ const sockets = new Set<Socket>()
 let sent = 0
 /** The paths asked for through the proxy. */
 const asked: string[] = []
+/** A stalled network: the proxy takes new connections and never answers them. */
+let stalled = false
+function stall(on: boolean) {
+  stalled = on
+  // Stalling: connections already open would still answer. Ending it: the held ones drop, as a real
+  // network's would in the end (the worker's update check waits on one, and an unregister behind it).
+  for (const s of sockets) s.destroy()
+}
 
 type Got = { status: number; headers: Record<string, string | string[] | undefined>; body: Buffer }
 function get(path: string, headers: Record<string, string> = {}, method = 'GET'): Promise<Got> {
@@ -124,6 +147,10 @@ async function startServer(root = ROOT) {
 function startProxy() {
   proxy = createServer((client) => {
     sockets.add(client)
+    if (stalled) {
+      client.on('error', () => {}).on('close', () => sockets.delete(client))
+      return
+    }
     const up = createConnection(PORT, '127.0.0.1')
     sockets.add(up)
     up.on('data', (d: Buffer) => (sent += d.length))
@@ -303,10 +330,33 @@ async function browserChecks() {
 
     const first = await cached(page)
     const shell = Object.keys(first).find((k) => k.startsWith('mvlos-shell-'))
-    check('the worker installed with the whole precache, games included', () => {
+    check('the worker installed with the whole precache', () => {
       assert.ok(shell)
       for (const f of precache) assert.ok(first[shell!].includes(f), `${f} missing`)
     })
+
+    // A game opened once online is kept for offline (the runtime cache).
+    await page.send('Page.navigate', { url: `${origin}/play/gladiator` })
+    await page.waitFor(`!!document.querySelector('.games-play [class*="gl-"]')`, 30_000)
+    await settle()
+    const used = await cached(page)
+    check('Gladiator, opened once, is cached on first use (script, CSS and its font)', () => {
+      const runtime = used['mvlos-runtime'] ?? []
+      assert.ok(runtime.some((f) => /\/assets\/Gladiator-[^/]*\.js$/.test(f)), 'script')
+      assert.ok(runtime.some((f) => /\/assets\/Gladiator-[^/]*\.css$/.test(f)), 'CSS')
+      assert.ok(runtime.some((f) => /\/assets\/cinzel-latin-[^/]*\.woff2$/.test(f)), 'Cinzel')
+    })
+
+    // A stalled network (the server never answers): the cached page after the worker's 2.5 s.
+    stall(true)
+    await page.eval(`window.__before = 1`)
+    const t0 = Date.now()
+    void page.send('Page.navigate', { url: `${origin}/` }).catch(() => {})
+    await page.waitFor(`!window.__before && document.readyState !== 'loading' && !!document.getElementById('root')`, 20_000)
+    const took = Date.now() - t0
+    console.log(`stalled network: the page came after ${took} ms`)
+    check('stalled network: the cached page after about 2.5 s', () => assert.ok(took >= 2000 && took < 8000, `${took} ms`))
+    stall(false)
 
     // Offline: the page's network off, and the server gone. Gladiator was never opened online.
     await page.send('Network.emulateNetworkConditions', { offline: true, latency: 0, downloadThroughput: 0, uploadThroughput: 0 })
@@ -317,7 +367,7 @@ async function browserChecks() {
     check('offline: the desktop boots', () => assert.ok(true))
     await page.send('Page.navigate', { url: `${origin}/play/gladiator` })
     await page.waitFor(`!!document.querySelector('.games-play [class*="gl-"]')`, 30_000)
-    check('offline: Gladiator opens from the precache', () => assert.ok(true))
+    check('offline: Gladiator, used before, opens from the cache', () => assert.ok(true))
 
     // A game whose code isn't in the caches (cleared, or not saved yet) fails in its own window.
     await page.eval(`(async () => {
@@ -363,6 +413,9 @@ async function upgradeCheck(from: string) {
     await page.send('Page.navigate', { url: `${origin}/` })
     await boot(page)
     await page.waitFor(`(async () => (await caches.keys()).some((k) => k.startsWith('mvlos-shell-')) && !!(await navigator.serviceWorker.getRegistration())?.active && !!navigator.serviceWorker.controller)()`, 30_000)
+    // Gladiator used once on the old build (older builds precached it; newer ones cache it on use).
+    await page.send('Page.navigate', { url: `${origin}/play/gladiator` })
+    await page.waitFor(`!!document.querySelector('.games-play [class*="gl-"]')`, 30_000)
     await settle()
     const before = await cached(page)
     const oldShell = Object.keys(before).find((k) => k.startsWith('mvlos-shell-'))
@@ -394,6 +447,13 @@ async function upgradeCheck(from: string) {
       for (const f of precache) assert.ok(after[shell!].includes(f), `${f} missing`)
       assert.equal(Object.keys(after).filter((k) => k.startsWith('mvlos-shell-')).length, 1, 'old shell deleted')
     })
+    const keptGame = Object.values(before).flat().filter((f) => /\/assets\/Gladiator-[^/]*\.js$/.test(f))
+    check('upgrade: a game cached before, unchanged, is still cached (moved out of the old shell)', () => {
+      const now = Object.values(after).flat()
+      const built = existsSync(join(DIST, keptGame[0] ?? '/-'))
+      if (built) assert.ok(now.includes(keptGame[0]), `${keptGame[0]} dropped`)
+      for (const f of now.filter((f) => f.startsWith('/assets/'))) assert.ok(existsSync(join(DIST, f)), `${f} kept, but no longer built`)
+    })
     check('upgrade: unchanged hashed files are reused, not downloaded again', () => {
       const again = fetchedOnInstall.filter((f) => unchanged.includes(f))
       assert.deepEqual(again, [])
@@ -416,11 +476,65 @@ async function upgradeCheck(from: string) {
   }
 }
 
+/** As the native apps: their user agent, a stalled network, and the in-page cache controls. */
+async function appChecks() {
+  const origin = `http://127.0.0.1:${PROXY}`
+  const browser = await launch(1280, 800, ['--user-agent=Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Mobile Safari/537.36 MvLAgentsApp/1.0'])
+  try {
+    const page = await newPage(browser, 1280, 800, '')
+    await page.send('Page.navigate', { url: `${origin}/agents` })
+    await page.waitFor(`document.readyState === 'complete'`)
+    await page.waitFor(`(async () => (await caches.keys()).some((k) => k.startsWith('mvlos-shell-')) && !!(await navigator.serviceWorker.getRegistration())?.active && !!navigator.serviceWorker.controller)()`, 30_000)
+    await settle()
+    const script = await page.eval<string>(`navigator.serviceWorker.getRegistration().then((r) => r.active.scriptURL)`)
+    check('app: the worker is registered as /sw.js?app=1', () => assert.match(script, /\/sw\.js\?app=1$/))
+
+    stall(true)
+    await page.eval(`window.__before = 1`)
+    const t0 = Date.now()
+    void page.send('Page.navigate', { url: `${origin}/agents` }).catch(() => {})
+    await page.waitFor(`!window.__before && document.readyState !== 'loading' && !!document.getElementById('root')`, 20_000)
+    const took = Date.now() - t0
+    console.log(`app, stalled network: the page came after ${took} ms`)
+    check('app: the cached page at once, without waiting for the network', () => assert.ok(took < 1500, `${took} ms`))
+    stall(false)
+
+    // The cache controls, in Settings → About on the desktop.
+    await page.send('Page.navigate', { url: `${origin}/?open=settings&section=about` })
+    await boot(page)
+    await page.waitFor(`[...document.querySelectorAll('.set-row strong')].some((e) => e.textContent === 'Clear cache & reload')`, 30_000)
+    check('app: Settings → About has "Check for update & reload" and "Clear cache & reload"', () => assert.ok(true))
+    const got = await page.eval<boolean>(`[...document.querySelectorAll('.set-row strong')].some((e) => e.textContent === 'Check for update & reload')`)
+    check('app: "Check for update & reload" is there', () => assert.ok(got))
+    // A share waiting for the Agents page must survive the clear.
+    await page.eval(`caches.open('mvlos-share').then((c) => c.put('/__share/meta', new Response('{}')))`)
+    await page.clickText('.set-row button', 'Clear')
+    await page.waitFor(`!!document.querySelector('.dlg')`, 10_000)
+    await page.eval(`window.__before = 1`)
+    await page.clickText('.dlg-actions button', 'Clear & reload')
+    await page.waitFor(`!window.__before && document.readyState === 'complete'`, 30_000)
+    const keys = await page.eval<string[]>(`caches.keys()`)
+    check('app: Clear cache & reload removed the caches and kept the share', () => {
+      assert.ok(keys.includes('mvlos-share'), 'share kept')
+      assert.ok(!keys.includes('mvlos-runtime'), 'runtime cache gone')
+    })
+    // The page registers the worker again and it caches anew.
+    await page.waitFor(`(async () => (await caches.keys()).some((k) => k.startsWith('mvlos-shell-')) && !!(await navigator.serviceWorker.getRegistration())?.active)()`, 30_000)
+    check('app: after the clear, the worker installs again', () => assert.ok(true))
+  } finally {
+    await browser.close()
+  }
+}
+
 try {
   await startServer()
   if (!MEASURE) await serverChecks()
   await startProxy()
   await browserChecks()
+  if (!MEASURE) {
+    if (!proxy?.listening) await startProxy()
+    await appChecks()
+  }
   // One or more older builds, separated by ':'; each upgrade in a fresh browser.
   for (const from of MEASURE ? [] : (process.env.SW_CHECK_FROM ?? '').split(':').filter(Boolean)) {
     console.log(`-- upgrade from ${from}`)

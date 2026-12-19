@@ -84,6 +84,21 @@
                     android:minHeight="48dp"
                     android:text="@string/disconnect" />
             </LinearLayout>
+
+            <!-- For a page stuck on an old or broken copy: "Open Agents" above reloads it. -->
+            <Button
+                android:id="@+id/clear_cache"
+                style="@style/Widget.AppCompat.Button.Borderless.Colored"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:minHeight="48dp"
+                android:text="@string/clear_cache" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="@string/clear_cache_hint"
+                android:textAppearance="@style/TextAppearance.AppCompat.Caption" />
         </LinearLayout>
 
         <TextView

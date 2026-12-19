@@ -1,4 +1,4 @@
-import { inNativeApp } from './nativeApp'
+import { inCloudApp, inNativeApp } from './nativeApp'
 import { notify } from './notify'
 
 /** A new release installed and waiting (src/os/alerts.ts shows it in Settings and the notification center). */
@@ -37,6 +37,33 @@ export async function reloadIntoLatest() {
   reload()
 }
 
+/** The share waiting for the Agents page (pwa/sw.js receiveShare): kept by a cache clear. */
+const SHARE_CACHE = 'mvlos-share'
+
+/**
+ * For when the app seems stuck on an old or broken copy: removes the service worker and the files
+ * it cached (not a share waiting for the Agents page), then reloads from the network. The sign-in,
+ * this browser's settings and files and everything synced stay. The next load installs the worker
+ * again and caches the files anew.
+ */
+export async function clearCacheAndReload() {
+  try {
+    const regs = (await navigator.serviceWorker?.getRegistrations()) ?? []
+    // Not forever: an unregister waits behind the worker's update check, which a stalled network
+    // can hold up. It still goes through later; the page reloads without the caches either way.
+    await Promise.race([Promise.all(regs.map((r) => r.unregister())), new Promise((r) => setTimeout(r, 3000))])
+  } catch {
+    /* no service worker here */
+  }
+  try {
+    const keys = await caches.keys()
+    await Promise.all(keys.filter((k) => k !== SHARE_CACHE).map((k) => caches.delete(k)))
+  } catch {
+    /* no Cache Storage (private mode, blocked) */
+  }
+  location.reload()
+}
+
 /** A release still installing after the update check, once it is ready (or null if it isn't soon). */
 function installed(reg: ServiceWorkerRegistration): Promise<ServiceWorker | null> {
   const worker = reg.installing
@@ -62,10 +89,26 @@ export function registerServiceWorker() {
     void navigator.serviceWorker.getRegistrations().then((regs) => Promise.all(regs.map((r) => r.unregister())), () => {})
     return
   }
+  // A page from the cache (the apps, a slow network) can belong to a release the server no longer
+  // runs: an app it hasn't cached yet then fails to load, because that release's file is gone. Start
+  // again on the latest release instead, at most once a minute so an offline page doesn't loop.
+  window.addEventListener('vite:preloadError', (event) => {
+    const KEY = 'mvlos.chunkReload'
+    try {
+      if (Date.now() - Number(sessionStorage.getItem(KEY) ?? 0) < 60_000) return
+      sessionStorage.setItem(KEY, String(Date.now()))
+    } catch {
+      return // no session storage: no way to tell a loop, so leave the error as it is
+    }
+    event.preventDefault()
+    void reloadIntoLatest()
+  })
   window.addEventListener('load', async () => {
     let reg: ServiceWorkerRegistration
     try {
-      reg = await navigator.serviceWorker.register('/sw.js', { updateViaCache: 'none' })
+      // In the native apps the worker starts the app from its cache without waiting for the
+      // network (pwa/sw.js). It is told by its address: the WebView's user agent doesn't always reach it.
+      reg = await navigator.serviceWorker.register(inCloudApp() ? '/sw.js?app=1' : '/sw.js', { updateViaCache: 'none' })
     } catch {
       return // private mode, or blocked: the site works the same without it
     }

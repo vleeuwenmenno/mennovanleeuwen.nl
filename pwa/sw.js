@@ -1,22 +1,33 @@
-// MvL OS service worker. Generated at build time: VERSION and PRECACHE are filled in by the
+// MvL OS service worker. Generated at build time: VERSION, PRECACHE and BUILT are filled in by the
 // Vite plugin in vite.config.ts, so every release ships a different worker and visitors are
 // offered the update.
 //
-// - The app shell (index.html, the built JS/CSS, icons) is cached up front, so the OS boots
-//   offline.
-// - Pages: network first, the cached shell when offline.
+// - What booting the desktop and the Agents page needs (the page, the entry script and the scripts
+//   and CSS it loads up front, the OS's fonts, icons) is cached up front, so they boot offline.
+//   The rest of the build (games, big apps) is cached the first time it is used.
+// - Pages: from the network, but the cached page after 2.5 s without an answer, or offline. Inside
+//   the native apps (Android and iOS, `IN_APP` below) the cached page at once, and the worker checks
+//   for a release in the background: a slow phone network never holds up the start. A new release
+//   is offered as an update either way (src/os/pwa.ts).
 // - Hashed /assets/: cache first (they never change under the same name). A release reuses the
 //   ones already cached and downloads only those that changed.
-// - Data snapshots (*.json) and Google Fonts: network first / stale-while-revalidate.
-// - /api/*, Agents shared links (/s/*), artifacts (/a/*) and other sites: always the network, never cached (a link
-//   that was revoked must stop showing, offline too).
+// - Data snapshots (*.json): network first.
+// - /api/*, Agents shared links (/s/*), artifacts (/a/*) and other sites: always the network, never
+//   cached (a link that was revoked must stop showing, offline too).
 // - A share to the installed Agents app (POST /agents/share, the share_target in
 //   public/agents.webmanifest) is kept here for the page, which opens a new chat with it.
 
 const VERSION = '__VERSION__'
 const PRECACHE = __PRECACHE__
+// Every hashed file of this build (/assets/…): what the runtime cache may keep (see activate).
+const BUILT = new Set(__BUILT__)
 const SHELL = `mvlos-shell-${VERSION}`
 const RUNTIME = 'mvlos-runtime'
+// The native apps (src/os/nativeApp.ts) register the worker as /sw.js?app=1 (src/os/pwa.ts): their
+// WebView's own user agent does not always reach a worker. The user agent counts too where it does.
+const IN_APP = new URL(self.location.href).searchParams.has('app') || / MvL(?:OS|Agents)App\/[\w.-]+$/.test(self.navigator.userAgent)
+// How long a page waits for the network before the cached one is used (outside the apps).
+const PAGE_TIMEOUT = 2500
 // The server sends Vary: Accept-Encoding with its compressed files. A cached body is already
 // decoded, so the encoding a request would accept must not stop it from matching.
 const MATCH = { ignoreVary: true }
@@ -58,13 +69,32 @@ self.addEventListener('install', (event) => {
   event.waitUntil(precache())
 })
 
+// The release takes over: earlier releases' shells go. Their hashed files that this build still has
+// (a game that didn't change, cached on first use) move to the runtime cache first, so they aren't
+// downloaded again; files of the runtime cache that this build no longer has are dropped, so it
+// doesn't grow with every release.
+async function tidy() {
+  const runtime = await caches.open(RUNTIME)
+  for (const key of await caches.keys()) {
+    if (!key.startsWith('mvlos-shell-') || key === SHELL) continue
+    const old = await caches.open(key)
+    for (const req of await old.keys()) {
+      const path = decodeURI(new URL(req.url).pathname)
+      if (!BUILT.has(path) || (await caches.match(req, { ...MATCH, cacheName: SHELL }))) continue
+      const res = await old.match(req, MATCH)
+      if (res) await runtime.put(req, res)
+    }
+    await caches.delete(key)
+  }
+  for (const req of await runtime.keys()) {
+    const path = decodeURI(new URL(req.url).pathname)
+    if (path.startsWith('/assets/') && !BUILT.has(path)) await runtime.delete(req)
+  }
+}
+
 self.addEventListener('activate', (event) => {
-  event.waitUntil(
-    caches
-      .keys()
-      .then((keys) => Promise.all(keys.filter((k) => k.startsWith('mvlos-shell-') && k !== SHELL).map((k) => caches.delete(k))))
-      .then(() => self.clients.claim()),
-  )
+  // Tidying is housekeeping: a failure must not stop the release from taking over.
+  event.waitUntil(tidy().catch(() => {}).then(() => self.clients.claim()))
 })
 
 // Web Push from the server (server/webpush.ts): an Agents answer or question while MvL OS is
@@ -161,15 +191,60 @@ async function receiveShare(request) {
   }
 }
 
-async function networkFirst(request, cacheName, fallback) {
+async function networkFirst(request, cacheName) {
   try {
     const res = await fetch(request)
     if (res.ok) (await caches.open(cacheName)).put(request, res.clone())
     return res
   } catch (err) {
-    const hit = (await caches.match(request, MATCH)) ?? (fallback && (await caches.match(fallback, MATCH)))
+    const hit = await caches.match(request, MATCH)
     if (hit) return hit
     throw err
+  }
+}
+
+/** A check for a new release, in the background: found, it installs and is offered as an update. */
+const checkForRelease = () => self.registration.update().catch(() => {})
+
+/**
+ * A page of the app (/, /agents/…, /play/…, /cv). Only the page this worker installed with is ever
+ * served from the cache ('/' or '/agents'): its scripts are this release's, which this worker has
+ * or can still fetch. A page from the network is never stored over it, since the server may already
+ * run a newer release whose scripts aren't cached; that release reaches the cache through its own
+ * worker (checkForRelease), as a whole.
+ */
+async function page(event, shellKey) {
+  const shell = () => caches.match(shellKey, { ...MATCH, cacheName: SHELL })
+  if (IN_APP) {
+    const hit = await shell()
+    if (hit) {
+      event.waitUntil(checkForRelease())
+      return hit
+    }
+  }
+  const net = fetch(event.request)
+  // The network answered with the page (or a 4xx, which is the server's to say): that one. A 5xx
+  // (the server restarting, a proxy in front of it) gets the cached page when there is one.
+  const usable = (res) => res.status < 500
+  let timer
+  const slow = new Promise((resolve) => (timer = setTimeout(resolve, PAGE_TIMEOUT, 'slow')))
+  try {
+    const first = await Promise.race([net, slow])
+    if (first !== 'slow' && usable(first)) return first
+    const hit = await shell()
+    if (hit) {
+      // Too slow: the cached page now. Once the network does answer, check for a release, which
+      // brings a newer page (with its scripts) into the cache.
+      if (first === 'slow') event.waitUntil(net.then(checkForRelease, () => {}))
+      return hit
+    }
+    return first === 'slow' ? await net : first
+  } catch (err) {
+    const hit = await shell()
+    if (hit) return hit
+    throw err
+  } finally {
+    clearTimeout(timer)
   }
 }
 
@@ -183,10 +258,11 @@ async function cacheFirst(request) {
 
 async function staleWhileRevalidate(request) {
   const cache = await caches.open(RUNTIME)
-  const hit = await cache.match(request, MATCH)
+  // The precached copy counts too (the icons, the manifests).
+  const hit = await caches.match(request, MATCH)
   const fresh = fetch(request)
     .then((res) => {
-      if (res.ok || res.type === 'opaque') cache.put(request, res.clone())
+      if (res.ok) cache.put(request, res.clone())
       return res
     })
     .catch(() => hit)
@@ -201,12 +277,13 @@ self.addEventListener('fetch', (event) => {
 
   if (url.origin === self.location.origin) {
     if (url.pathname.startsWith('/api/') || url.pathname.startsWith('/s/') || url.pathname.startsWith('/a/') || url.pathname === '/healthz') return
-    // The Agents page offline (and the installed Agents app's start) falls back to its own page, which
-    // links its own manifest; everything else to the desktop.
-    if (request.mode === 'navigate') return event.respondWith(networkFirst(request, SHELL, /^\/agents(\/|$)/.test(url.pathname) ? '/agents' : '/'))
+    // The app's pages have no file extension (the server answers those with the page). The Agents
+    // page (and the installed Agents app's start) uses its own, which links its own manifest;
+    // everything else the desktop's.
+    if (request.mode === 'navigate' && !/\.[^/]*$/.test(url.pathname)) return event.respondWith(page(event, /^\/agents(\/|$)/.test(url.pathname) ? '/agents' : '/'))
+    if (request.mode === 'navigate') return event.respondWith(networkFirst(request, RUNTIME))
     if (url.pathname.startsWith('/assets/')) return event.respondWith(cacheFirst(request))
     if (url.pathname.endsWith('.json')) return event.respondWith(networkFirst(request, RUNTIME))
     return event.respondWith(staleWhileRevalidate(request))
   }
-  if (url.hostname === 'fonts.googleapis.com' || url.hostname === 'fonts.gstatic.com') return event.respondWith(staleWhileRevalidate(request))
 })

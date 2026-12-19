@@ -224,10 +224,22 @@ final class WebViewController: UIViewController, WKNavigationDelegate, WKUIDeleg
             self.errorView.isHidden = true
             self.webView.load(URLRequest(url: self.home))
         })
+        // A stuck or broken copy of the page: the caches and service worker go (cookies and the
+        // page's storage stay, so the person stays signed in), then the page loads again.
+        var clearConfig = UIButton.Configuration.plain()
+        clearConfig.title = "Clear cache and try again"
+        let clear = UIButton(configuration: clearConfig, primaryAction: UIAction { [weak self] _ in
+            guard let self else { return }
+            self.errorView.isHidden = true
+            Task { @MainActor in
+                await AppSettings.clearCache()
+                self.webView.load(URLRequest(url: self.home))
+            }
+        })
         var settingsConfig = UIButton.Configuration.plain()
         settingsConfig.title = "Server settings"
         let settings = UIButton(configuration: settingsConfig, primaryAction: UIAction { [weak self] _ in self?.showSettings() })
-        [title, errorLabel, retry, settings].forEach(errorView.addArrangedSubview)
+        [title, errorLabel, retry, clear, settings].forEach(errorView.addArrangedSubview)
         errorView.axis = .vertical
         errorView.alignment = .center
         errorView.spacing = 12

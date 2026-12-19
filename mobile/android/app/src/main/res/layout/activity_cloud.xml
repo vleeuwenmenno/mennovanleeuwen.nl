@@ -51,6 +51,13 @@
             android:text="@string/cloud_retry" />
 
         <Button
+            android:id="@+id/cloud_clear_cache"
+            style="?android:attr/borderlessButtonStyle"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="@string/clear_cache_retry" />
+
+        <Button
             android:id="@+id/cloud_choose"
             style="?android:attr/borderlessButtonStyle"
             android:layout_width="wrap_content"

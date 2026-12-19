@@ -3,6 +3,7 @@ import UIKit
 /// The server whose Agents the app opens. Reached from the home screen icon's quick action
 /// ("Server settings") and from the "can't reach the server" screen. Changing the server signs the
 /// app out of the old one and deletes what the WebView kept for it first, like the Android app.
+/// Reload and Clear cache are here too, for when the page itself doesn't load.
 final class SettingsViewController: UITableViewController, UITextFieldDelegate {
     private let current: String
     private let onOpen: (String) -> Void
@@ -35,17 +36,24 @@ final class SettingsViewController: UITableViewController, UITextFieldDelegate {
         field.delegate = self
     }
 
-    override func numberOfSections(in tableView: UITableView) -> Int { 2 }
-    override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int { 1 }
+    // 0: the address, 1: reload and clear cache, 2: sign out.
+    override func numberOfSections(in tableView: UITableView) -> Int { 3 }
+    override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int { section == 1 ? 2 : 1 }
 
     override func tableView(_ tableView: UITableView, titleForHeaderInSection section: Int) -> String? {
-        section == 0 ? "Server address" : nil
+        switch section {
+        case 0: return "Server address"
+        case 1: return "If the page won't load"
+        default: return nil
+        }
     }
 
     override func tableView(_ tableView: UITableView, titleForFooterInSection section: Int) -> String? {
-        section == 0
-            ? "Agents runs on your MvL OS server and opens inside the app. Signing in with GitHub or Google opens a sign-in sheet and comes back here. The page gets no access to the phone beyond what a website has, and the microphone only for dictation, when you allow it. Default: \(AppSettings.defaultServer). Version \(AppSettings.version)."
-            : "Signs the app out of \(current) and deletes everything it kept for it (cookies, saved data, cache). A server you entered is forgotten. Safari is not affected."
+        switch section {
+        case 0: return "Agents runs on your MvL OS server and opens inside the app. Signing in with GitHub or Google opens a sign-in sheet and comes back here. The page gets no access to the phone beyond what a website has, and the microphone only for dictation, when you allow it. Default: \(AppSettings.defaultServer). Version \(AppSettings.version)."
+        case 1: return "Clear cache deletes the copy of the page the app keeps (its cache and service worker) and loads it again from the server. You stay signed in, and your settings stay."
+        default: return "Signs the app out of \(current) and deletes everything it kept for it (cookies, saved data, cache). A server you entered is forgotten. Safari is not affected."
+        }
     }
 
     override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
@@ -61,6 +69,11 @@ final class SettingsViewController: UITableViewController, UITextFieldDelegate {
                 field.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
             ])
             cell.selectionStyle = .none
+        } else if indexPath.section == 1 {
+            var content = cell.defaultContentConfiguration()
+            content.text = indexPath.row == 0 ? "Reload" : "Clear cache"
+            content.textProperties.color = .tintColor
+            cell.contentConfiguration = content
         } else {
             var content = cell.defaultContentConfiguration()
             content.text = "Sign out and clear data"
@@ -72,7 +85,15 @@ final class SettingsViewController: UITableViewController, UITextFieldDelegate {
 
     override func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
         tableView.deselectRow(at: indexPath, animated: true)
-        guard indexPath.section == 1, !busy else { return }
+        guard indexPath.section > 0, !busy else { return }
+        if indexPath.section == 1 {
+            if indexPath.row == 0 {
+                dismiss(animated: true) { self.onOpen(self.current) }
+            } else {
+                clearCache()
+            }
+            return
+        }
         let alert = UIAlertController(title: "Sign out of \(current)?", message: "The app signs out and deletes what it kept for this server. Safari is not affected.", preferredStyle: .alert)
         alert.addAction(UIAlertAction(title: "Cancel", style: .cancel))
         alert.addAction(UIAlertAction(title: "Sign out", style: .destructive) { [weak self] _ in self?.reset(then: nil) })
@@ -100,6 +121,22 @@ final class SettingsViewController: UITableViewController, UITextFieldDelegate {
             alert.addAction(UIAlertAction(title: "Switch", style: .default) { [weak self] _ in self?.reset(then: origin) })
             present(alert, animated: true)
         }
+    }
+
+    /// Deletes the WebView's caches and service worker (not cookies or storage), then opens the server again.
+    private func clearCache() {
+        let alert = UIAlertController(title: "Clear the cache?", message: "The app deletes the copy of the page it keeps and loads it again from \(current). You stay signed in.", preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: "Cancel", style: .cancel))
+        alert.addAction(UIAlertAction(title: "Clear cache", style: .default) { [weak self] _ in
+            guard let self else { return }
+            self.busy = true
+            Task { @MainActor in
+                await AppSettings.clearCache()
+                self.busy = false
+                self.dismiss(animated: true) { self.onOpen(self.current) }
+            }
+        })
+        present(alert, animated: true)
     }
 
     /// Signs out of the current server and deletes the WebView's data, then opens `next` (nil: the default server).

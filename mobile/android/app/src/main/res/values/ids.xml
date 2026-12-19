@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Only MvL Agents' server settings (src/agents/res/layout/activity_launcher.xml) has a "Clear cache"
+     button: declared here so LauncherActivity compiles in MvL OS too, where findViewById finds none. -->
+<resources>
+    <item name="clear_cache" type="id" />
+</resources>
