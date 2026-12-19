@@ -103,6 +103,20 @@ public class CloudActivity extends AppCompatActivity {
             web.loadUrl(home());
         });
         choose.setOnClickListener(v -> LauncherActivity.showChooser(this));
+        // A stuck or broken copy of the page (its service worker's cache): cleared, then loaded again.
+        Button clear = findViewById(R.id.cloud_clear_cache);
+        clear.setOnClickListener(v -> new AlertDialog.Builder(this)
+            .setTitle(R.string.clear_cache_title)
+            .setMessage(getString(R.string.clear_cache_message, origin))
+            .setPositiveButton(R.string.clear_cache, (d, w) -> {
+                errorView.setVisibility(View.GONE);
+                progress.setVisibility(View.VISIBLE);
+                CloudResetActivity.clearCache(this, origin, () -> {
+                    if (!isFinishing()) web.loadUrl(home());
+                });
+            })
+            .setNegativeButton(android.R.string.cancel, null)
+            .show());
 
         filePicker = registerForActivityResult(new ActivityResultContracts.StartActivityForResult(), result -> {
             if (fileCallback == null) return;

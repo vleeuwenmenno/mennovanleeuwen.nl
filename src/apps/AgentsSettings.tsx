@@ -3,6 +3,8 @@ import { AgentsOpenAISettings } from './AgentsOpenAISettings'
 import { ProvidersSettings } from './AgentsProviders'
 import { NotifySourceRows, PushRow } from './NotifySettingsRows'
 import { agentsPageMode } from '../os/agentsPageMode'
+import { inCloudApp } from '../os/nativeApp'
+import { AppCacheRows } from '../os/AppCacheRows'
 import { leaveLabel } from './agentsTarget'
 import { isOff, NOTIFY_SOURCES, useNotifyPrefs } from '../os/notifyPrefs'
 import { PluginsSettings } from './AgentsPlugins'
@@ -242,7 +244,18 @@ export function AgentsSettings({ layout = 'tabs', onSection }: { layout?: 'sideb
           : 'Built in, read-only'
 
   const pages: Record<SectionId, ReactNode> = {
-    overview: <AgentsOverview pick={pick} models={models} auto={auto} prompt={prompt} memories={memories} />,
+    overview: (
+      <>
+        <AgentsOverview pick={pick} models={models} auto={auto} prompt={prompt} memories={memories} />
+        {/* The MvL Agents app has no OS settings around it: its reload and cache clear are here. */}
+        {inCloudApp() && agentsPageMode() && (
+          <>
+            <h4 className="set-subhead">App</h4>
+            <AppCacheRows />
+          </>
+        )}
+      </>
+    ),
     providers: <ProvidersSettings />,
     sidebar: (
       <>

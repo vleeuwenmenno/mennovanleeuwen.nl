@@ -1,5 +1,6 @@
 package nl.mvlos.experiment;
 
+import android.app.Activity;
 import android.os.Bundle;
 import android.webkit.CookieManager;
 import android.webkit.WebStorage;
@@ -27,6 +28,11 @@ public class CloudResetActivity extends androidx.activity.ComponentActivity {
     static final String EXTRA_WIPE_DIRS = "wipeDirs";
     /** Result extra: whether the app had a session with that server. */
     static final String EXTRA_HAD_SESSION = "hadSession";
+    /**
+     * Only the cache (clearCache below), for a page stuck on an old or broken copy: no sign-out, the
+     * cookies stay. From the Agents server settings, which run in the main process.
+     */
+    static final String EXTRA_CACHE_ONLY = "cacheOnly";
     private volatile boolean signedOut;
     private boolean hadSession;
 
@@ -47,6 +53,13 @@ public class CloudResetActivity extends androidx.activity.ComponentActivity {
         String origin = checked != null && checked.ok() ? checked.origin : null;
         // Nothing may write to the cloud WebView's data while it is deleted.
         CloudActivity.closeLive();
+        if (getIntent().getBooleanExtra(EXTRA_CACHE_ONLY, false)) {
+            clearCache(this, origin, () -> {
+                setResult(RESULT_OK);
+                finish();
+            });
+            return;
+        }
         CloudLogin.clear(this);
         CookieManager cookies = CookieManager.getInstance();
         String cookie = origin == null ? null : cookies.getCookie(origin + "/");
@@ -55,6 +68,26 @@ public class CloudResetActivity extends androidx.activity.ComponentActivity {
             signedOut = origin != null && cookie != null && signOut(origin, cookie);
             runOnUiThread(this::wipe);
         }).start();
+    }
+
+    /**
+     * "Clear cache": the WebView's HTTP cache, and the server's site data except its cookies (its
+     * service worker and the copy of the site it cached, so the page loads from the network again).
+     * Android has no way to delete only a site's service worker and Cache Storage:
+     * WebStorage.deleteOrigin also takes the page's localStorage and IndexedDB (settings kept only on
+     * this device, files kept in the app). Cookies are in CookieManager and stay, so the person stays
+     * signed in; what is synced to the account comes back. Cloud process only. `done` runs on the
+     * main thread once the deletion has gone through.
+     */
+    static void clearCache(Activity activity, String origin, Runnable done) {
+        WebView scratch = new WebView(activity);
+        scratch.clearCache(true);
+        scratch.destroy();
+        WebStorage storage = WebStorage.getInstance();
+        if (origin != null) storage.deleteOrigin(origin);
+        // deleteOrigin reports nothing back; a query of the same storage queues behind it.
+        android.os.Handler main = new android.os.Handler(android.os.Looper.getMainLooper());
+        storage.getOrigins(origins -> main.postDelayed(done, 200));
     }
 
     private static boolean signOut(String origin, String cookie) {

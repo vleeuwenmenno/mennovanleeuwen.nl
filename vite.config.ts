@@ -58,24 +58,55 @@ const liveApi = (): Plugin => {
 }
 
 /**
- * Builds dist/sw.js from pwa/sw.js with this build's files to precache and a version derived from
- * them, so each release ships a new worker and installed copies are offered the update.
+ * Builds dist/sw.js from pwa/sw.js with the files to precache, every hashed file of the build and
+ * a version derived from them, so each release ships a new worker and installed copies are offered
+ * the update.
+ *
+ * The precache is what booting the desktop and the Agents page needs (both are index.html): the
+ * entry script and everything it imports up front (the bundle graph's static imports, the same set
+ * index.html modulepreloads), their CSS, the fonts the first screen draws with, and the listed
+ * statics. Chunks loaded on demand (games, big apps, pdf.js, the terminal's programs) are cached by
+ * the worker the first time they are used, which keeps a first visit on a slow network light.
  */
+// The fonts worth having before they are drawn: JetBrains Mono (the UI) and its symbols, and
+// Caveat (notes on the desktop). Other scripts' subsets (latin-ext) and the games' fonts come on use.
+const BOOT_FONT = /^assets\/(jetbrains-mono-latin|jetbrains-mono-symbols|caveat-latin)-(?!ext-)[\w-]+\.woff2$/
 const serviceWorker = (): Plugin => ({
   name: 'mvlos-sw',
   apply: 'build',
-  generateBundle(_, bundle) {
-    // pdf.js (1.7 MB) only loads when the owner opens a PDF: not something every visitor should download.
-    const built = Object.keys(bundle)
-      .filter((f) => !f.endsWith('.map') && f !== 'index.html' && !/(^|\/)pdf(\.worker\.min)?[-.]/.test(f))
-      .map((f) => `/${f}`)
-    const statics = ['/', '/favicon.svg', '/manifest.webmanifest', '/icons/app.svg', '/icons/app-192.png', '/icons/boltwarden.svg', '/agents', '/agents.webmanifest', '/icons/agents.svg', '/icons/agents-192.png', '/recents.json', '/contributions.json']
-    const precache = [...statics, ...built]
-    const template = readFileSync(new URL('./pwa/sw.js', import.meta.url), 'utf8')
-    // The worker's own code counts too, so a change to it alone still gets a fresh shell cache.
-    const version = createHash('sha256').update(`${template}\n${precache.join('\n')}`).digest('hex').slice(0, 12)
-    const source = template.replace('__VERSION__', version).replace('__PRECACHE__', JSON.stringify(precache))
-    this.emitFile({ type: 'asset', fileName: 'sw.js', source })
+  generateBundle: {
+    // After Vite's own steps, so the CSS and index.html are final.
+    order: 'post',
+    handler(_, bundle) {
+      const boot = new Set<string>()
+      const visit = (name: string) => {
+        const file = bundle[name]
+        if (!file || boot.has(name)) return
+        boot.add(name)
+        if (file.type === 'chunk') {
+          file.imports.forEach(visit)
+          file.viteMetadata?.importedCss.forEach(visit)
+          // Not its other assets: the widget worker and its 500 KB of WebAssembly only run for
+          // custom desktop widgets, and the fonts are picked from the CSS below.
+        } else if (name.endsWith('.css')) {
+          for (const [, ref] of String(file.source).matchAll(/url\(["']?\/?(assets\/[^)"'?#]+)/g)) if (BOOT_FONT.test(ref)) visit(ref)
+        }
+      }
+      for (const [name, file] of Object.entries(bundle)) if (file.type === 'chunk' && file.isEntry) visit(name)
+      // And whatever index.html itself names (its script, CSS, modulepreloads and preloads).
+      const html = bundle['index.html']
+      if (html?.type === 'asset') for (const [, ref] of String(html.source).matchAll(/(?:href|src)="\/(assets\/[^"]+)"/g)) visit(ref)
+      const built = Object.keys(bundle)
+        .filter((f) => f.startsWith('assets/') && !f.endsWith('.map'))
+        .map((f) => `/${f}`)
+      const statics = ['/', '/favicon.svg', '/manifest.webmanifest', '/icons/app.svg', '/icons/app-192.png', '/icons/boltwarden.svg', '/agents', '/agents.webmanifest', '/icons/agents.svg', '/icons/agents-192.png', '/recents.json', '/contributions.json']
+      const precache = [...statics, ...[...boot].filter((f) => !f.endsWith('.map')).map((f) => `/${f}`)]
+      const template = readFileSync(new URL('./pwa/sw.js', import.meta.url), 'utf8')
+      // The worker's own code counts too, so a change to it alone still gets a fresh shell cache.
+      const version = createHash('sha256').update(`${template}\n${precache.join('\n')}\n${built.join('\n')}`).digest('hex').slice(0, 12)
+      const source = template.replace('__VERSION__', () => version).replace('__PRECACHE__', () => JSON.stringify(precache)).replace('__BUILT__', () => JSON.stringify(built))
+      this.emitFile({ type: 'asset', fileName: 'sw.js', source })
+    },
   },
 })
 

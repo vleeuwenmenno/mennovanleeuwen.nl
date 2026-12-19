@@ -71,6 +71,13 @@ public class LauncherActivity extends AppCompatActivity {
             }
         });
 
+    /** "Clear cache" (MvL Agents' server settings): done in the cloud process, then Agents opens again. */
+    private final androidx.activity.result.ActivityResultLauncher<Intent> clearCache =
+        registerForActivityResult(new androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult(), r -> {
+            if (r.getResultCode() == RESULT_OK) openCloud();
+            else android.widget.Toast.makeText(this, R.string.clear_cache_failed, android.widget.Toast.LENGTH_LONG).show();
+        });
+
     @Override
     protected void onSaveInstanceState(Bundle out) {
         super.onSaveInstanceState(out);
@@ -165,6 +172,9 @@ public class LauncherActivity extends AppCompatActivity {
             openCloud();
         });
         disconnect.setOnClickListener(v -> confirmDisconnect());
+        // Only MvL Agents' layout has it; MvL OS's cloud desktop has its own in Settings → About.
+        Button clear = findViewById(R.id.clear_cache);
+        if (clear != null) clear.setOnClickListener(v -> confirmClearCache());
         if (auto != null) auto.setOnCheckedChangeListener((v, checked) -> AppPrefs.setAutoOpen(this, checked));
 
         if (autoServer != null) openCloud();
@@ -238,6 +248,21 @@ public class LauncherActivity extends AppCompatActivity {
             .setTitle(getString(R.string.disconnect_title, saved))
             .setMessage(R.string.disconnect_message)
             .setPositiveButton(R.string.disconnect, (d, w) -> resetCloud(saved, "disconnect", null))
+            .setNegativeButton(android.R.string.cancel, null)
+            .show();
+    }
+
+    private void confirmClearCache() {
+        String saved = AppPrefs.server(this);
+        if (saved == null) {
+            refreshSaved();
+            return;
+        }
+        new AlertDialog.Builder(this)
+            .setTitle(R.string.clear_cache_title)
+            .setMessage(getString(R.string.clear_cache_message, saved))
+            .setPositiveButton(R.string.clear_cache, (d, w) -> clearCache.launch(new Intent(this, CloudResetActivity.class)
+                .putExtra(CloudResetActivity.EXTRA_ORIGIN, saved).putExtra(CloudResetActivity.EXTRA_CACHE_ONLY, true)))
             .setNegativeButton(android.R.string.cancel, null)
             .show();
     }

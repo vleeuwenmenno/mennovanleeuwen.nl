@@ -145,6 +145,11 @@ export async function newPage(b: Browser, width: number, height: number, inject:
   await s('Emulation.setTimezoneOverride', { timezoneId: 'Europe/Amsterdam' })
   await s('Emulation.setLocaleOverride', { locale: 'en-GB' })
   await s('Page.addScriptToEvaluateOnNewDocument', { source: inject })
+  // The OS's text fonts (src/styles.css) stay out, as when they came from Google Fonts, which these
+  // browsers never reach: text keeps the fallback font the pixel baselines were made with. The
+  // symbols subset loads as before.
+  await s('Network.enable')
+  await s('Network.setBlockedURLs', { urls: ['*/assets/jetbrains-mono-latin-*', '*/assets/space-grotesk-*', '*/assets/caveat-*'] })
   const page: Page = {
     send: s,
     errors,

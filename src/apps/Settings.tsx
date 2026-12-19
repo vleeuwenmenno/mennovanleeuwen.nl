@@ -18,6 +18,7 @@ import { setSwing, useSwingPrefs } from '../os/swing'
 import { ask } from '../os/Dialogs'
 import { CLOUD_APP_CHOOSER, inCloudApp, inCloudDesktopApp, inNativeApp, openAppChooser } from '../os/nativeApp'
 import { SignInButtons } from '../os/SignInButtons'
+import { AppCacheRows } from '../os/AppCacheRows'
 import { UsersSettings } from './UsersSettings'
 import { StorageUsage } from './StorageUsage'
 import { openAlert, useAlerts } from '../os/alerts'
@@ -587,6 +588,12 @@ function About() {
           </span>
         </li>
       </ul>
+      {inCloudApp() && (
+        <>
+          <h4 className="set-subhead">App</h4>
+          <AppCacheRows />
+        </>
+      )}
       <p className="muted set-help">Menno's CV as a tiny operating system. Built with Vite, React and TypeScript; themes from Omarchy.</p>
     </>
   )
@@ -2301,7 +2308,7 @@ const GROUPS: Group[] = [
     panes: [
       { id: 'sync', label: 'Sync', hue: 'var(--green)', account: true, icon: svg(<><path d="M20 12a8 8 0 0 1-14 5.3M4 12a8 8 0 0 1 14-5.3" /><path d="M18 3v4h-4M6 21v-4h4" /></>), keywords: 'sync devices cloud storage space quota used usage full limit disk how much left remaining breakdown size', blurb: 'What follows you between devices, and how much storage your account uses.', render: () => <SyncPane /> },
       { id: 'users', label: 'Users', hue: 'var(--accent)', account: true, admin: true, icon: svg(<><circle cx="9" cy="8" r="3.5" /><path d="M3 20c0-3.5 2.7-6 6-6s6 2.5 6 6" /><circle cx="17" cy="9" r="2.5" /><path d="M16 14.2c2.9.1 5 2.4 5 5.8" /></>), keywords: 'users accounts admin sign-up registration ban delete cap full speech to text stt whisper speaches dictation transcription model', blurb: 'Every account, sign-up and the cap. Only for admins.', render: () => <UsersSettings /> },
-      { id: 'about', label: 'About', hue: 'var(--text)', icon: svg(<><circle cx="12" cy="12" r="9" /><path d="M12 11v6M12 7.5v.5" /></>), keywords: 'about version update release build', blurb: 'Which version this is, and whether a newer one is out.', render: () => <About /> },
+      { id: 'about', label: 'About', hue: 'var(--text)', icon: svg(<><circle cx="12" cy="12" r="9" /><path d="M12 11v6M12 7.5v.5" /></>), keywords: 'about version update release build reload check for update cache clear cache offline app android ios stuck old', blurb: 'Which version this is, and whether a newer one is out.', render: () => <About /> },
     ],
   },
 ]

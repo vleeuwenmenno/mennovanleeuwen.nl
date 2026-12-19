@@ -1,4 +1,5 @@
 import UIKit
+import WebKit
 
 /// The server whose /agents the app opens: the saved one (re-validated), or the built-in default.
 enum AppSettings {
@@ -12,6 +13,16 @@ enum AppSettings {
 
     static func setServer(_ origin: String?) {
         if let origin { UserDefaults.standard.set(origin, forKey: key) } else { UserDefaults.standard.removeObject(forKey: key) }
+    }
+
+    /// What "Clear cache" deletes: the caches only (HTTP, memory, the page's Cache Storage) and the
+    /// service worker, never cookies or the page's storage, so the person stays signed in.
+    static let cacheTypes: Set<String> = [WKWebsiteDataTypeDiskCache, WKWebsiteDataTypeMemoryCache, WKWebsiteDataTypeFetchCache, WKWebsiteDataTypeServiceWorkerRegistrations]
+
+    /// Deletes what the WebView cached (see cacheTypes): for when the page seems stuck on an old or broken copy.
+    @MainActor
+    static func clearCache() async {
+        await WKWebsiteDataStore.default().removeData(ofTypes: cacheTypes, modifiedSince: .distantPast)
     }
 
     static var version: String {

@@ -152,6 +152,8 @@ const AGENTS_HEAD = (html: string) =>
     .replace('href="/icons/apple-touch-icon.png"', 'href="/icons/agents-apple-touch-icon.png"')
     .replace('<meta name="apple-mobile-web-app-title" content="MvL OS" />', '<meta name="apple-mobile-web-app-title" content="Agents" />')
     .replace('<link rel="icon" href="/favicon.svg" type="image/svg+xml" />', '<link rel="icon" href="/icons/agents.svg" type="image/svg+xml" />')
+    // Its text is the system's sans-serif: the desktop's font (JetBrains Mono) only shows in code there.
+    .replace(/\n\s*<!-- The UI's font[^\n]*-->\n\s*<link rel="preload"[^>]*as="font"[^>]*>/, '')
 
 const NONCE = '__CSP_NONCE__'
 /** index.html with another page's title, description, link preview and noscript text (or as built, for

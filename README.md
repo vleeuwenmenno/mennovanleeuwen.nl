@@ -82,6 +82,18 @@ user agent ends in ` MvLOSApp/<version>` so the site can show app hints
 (`src/os/nativeApp.ts inCloudApp`); it grants nothing. `mvlosapp://chooser`, followed from a tap,
 opens the chooser and does nothing else.
 
+**Starting on a slow network.** The page registers the service worker as `/sw.js?app=1` in the
+app, so the worker starts the page from its cache at once and checks for a release in the background
+(see "Installable app"). When the page seems stuck on an old or broken copy, Settings → About has
+*Check for update & reload* and *Clear cache & reload*; when the page doesn't load at all, the "can't
+reach the server" screen has *Try again* and *Clear cache and try again*. That native clear runs in
+the `:cloud` process (`CloudResetActivity.clearCache`): the WebView's HTTP cache, then
+`WebStorage.deleteOrigin` for the server. Android has no way to delete only a site's service worker
+and Cache Storage, so `deleteOrigin` also takes what the page kept only in the app (its
+localStorage and IndexedDB: this device's settings and files kept in the app); cookies are kept by
+`CookieManager` and stay, so the user stays signed in, and what is synced to the account comes
+back. The confirmation says so, and points to the page's own clear, which keeps all of that.
+
 **Signing in from the app** never shows GitHub's or Google's pages inside the app (RFC 8252: no
 embedded user-agents; Google refuses it too). When the cloud desktop navigates to
 `/api/auth/github/login` or `/api/auth/google/login`, the app takes over
@@ -244,6 +256,23 @@ The server defaults to `https://mennovanleeuwen.nl` and can be changed in the ap
 settings* (long-press the app icon; also on the "can't reach the server" screen), with the same
 HTTPS and address checks as the MvL OS app. Changing the server, or *Sign out and clear*, signs
 the app out of the old server (best effort) and deletes everything the app kept for it first.
+
+**Reload and clear cache.** Inside the page, the Agents settings' Overview has *Check for update &
+reload* and *Clear cache & reload* (as on the desktop: the service worker and its caches go, the
+sign-in and the page's own storage stay). For when the page won't load: on Android, *Server
+settings* has *Clear cache* (*Open Agents* reloads) and the error screen *Clear cache and try
+again*, which work as in the MvL OS app (cookies stay; the page's storage in the app goes too, see
+"Starting on a slow network" above). On iOS, *Server settings* has *Reload* and *Clear cache*, and
+the error screen *Clear cache and try again*; iOS can delete by type, so only the disk, memory and
+Cache Storage caches and the service worker registrations go
+(`WKWebsiteDataStore.removeData`), never cookies or the page's storage.
+
+**iOS and the service worker.** WKWebView in an app runs service workers only for the app's
+*app-bound domains* (`WKAppBoundDomains` in Info.plist), so the iOS app doesn't get the cached
+start yet: it loads the page from the network every time. Adding the key isn't free: once an app
+has it, WebKit limits cookie access through `WKHTTPCookieStore` (which the app sign-in uses to put
+the session into the WebView) to those domains, so signing in to a server entered in *Server
+settings* would stop working. It needs another way to hand the session to the WebView first.
 The site recognises the app by the user agent suffix ` MvLAgentsApp/<version>`
 (`src/os/nativeApp.ts inAgentsApp`, and `<html data-native-app="agents">` on the page for
 styles); like ` MvLOSApp/` it grants nothing.
@@ -1131,7 +1160,7 @@ the on-screen keyboard or the extra keys row opening (the window follows the vis
 is measured on a real one in the terminal's own element
 ([`cellWidth`](src/apps/Terminal.tsx)), not on a canvas, whose idea of a font family can differ
 from what is drawn. Box drawing, blocks, braille, arrows and symbols like ❯ ▸ ⚠ are not in the
-JetBrains Mono files Google serves, so a browser takes them from another font, which on iOS is a
+JetBrains Mono subsets the site serves (Google Fonts' latin and latin-ext, see "Installable app"), so a browser takes them from another font, which on iOS is a
 little wider than the text: the border of the agents' boxes wrapped and the right-hand side drifted.
 [`src/fonts/jetbrains-mono-symbols.woff2`](src/fonts/jetbrains-mono-symbols.woff2) (a subset of
 the same typeface, SIL OFL, loaded only once a page shows one of them) supplies them in the same
@@ -8165,12 +8194,40 @@ release; clicking it restarts into the new version. Live data (`/api/*`, other s
 cached. The worker only registers in production builds; `.claude/launch.json` has a `prod`
 configuration that builds and serves one on port 4180.
 
-The worker precaches the page, the main script and CSS, the chunks loaded later (the terminal's
-editors, figlet fonts, Gladiator and Empires At War), the icons and the data snapshots; only pdf.js
-is left for when a PDF is opened. On a release, the new worker reuses every hashed `/assets/` file
-it already has in any of its caches (the names carry a hash of the content) and downloads only the
-ones that changed. The install is all or nothing: if any file fails, the running release stays as
-it was. A game whose code can't be loaded anyway (no worker, its cache not filled yet) says so in
+The worker precaches what booting the desktop and the Agents page needs: the page (`/` and
+`/agents`), the entry script and everything it imports up front (the same chunks `index.html`
+modulepreloads, taken from the bundle graph by the `mvlos-sw` plugin in `vite.config.ts`), the
+CSS, the fonts the desktop draws with, the icons and the data snapshots. That is about 1.1 MB
+(Brotli), down from 1.9 MB when every chunk was precached. Chunks loaded later (the terminal's
+editors, figlet fonts, the games, pdf.js, the widget runtime) are cached the first time they are
+used, so what was used once keeps working offline. On a release, the new worker reuses every hashed
+`/assets/` file it already has in any of its caches (the names carry a hash of the content) and
+downloads only the ones that changed; a chunk cached on use that the release didn't change moves to
+the runtime cache, and files the release no longer has are dropped from it. The install is all or
+nothing: if any file fails, the running release stays as it was.
+
+**Slow networks.** A page asked for (`/`, `/agents/…`, `/play/…`) comes from the network, but when
+the network hasn't answered after 2.5 s the worker shows the cached page instead; the network's
+answer, when it comes, starts a check for a new release. In the native apps (the Android app's cloud
+desktop and MvL Agents, which register the worker as `/sw.js?app=1`) the cached page comes at once
+and the release check runs in the background, so a stalling phone network never holds up the start.
+Either way a new release installs in the background and is offered with the "update" notification.
+Only the page the worker installed with is served from its cache, never one fetched later: that
+page's scripts are the ones the worker has.
+
+**Cache controls in the apps.** In the native apps, Settings → About (the cloud desktop) and the
+Agents settings' Overview (MvL Agents) have **Check for update & reload** and **Clear cache &
+reload**. The second asks first, then removes the service worker and its caches (a share waiting for
+the Agents page stays) and loads everything again from the server; the sign-in, this device's
+settings and files and everything synced stay. The apps' own screens have the same for when the page
+doesn't load at all (see the Android and MvL Agents sections).
+
+**Fonts.** Caveat, JetBrains Mono and Space Grotesk (and the games' Orbitron and Cinzel) are served
+from this site, not Google Fonts: the latin and latin-ext subsets of Google's variable fonts as
+hashed `woff2` files in [`src/fonts/`](src/fonts/) (SIL Open Font License, one `OFL-*.txt` per
+family there), with `font-display: swap`. A subset is only fetched once a page uses a character in
+it. `index.html` preloads JetBrains Mono's latin subset, the desktop's font (the Agents page, whose
+text is the system's sans-serif, leaves it out). No page asks another site for a font. A game whose code can't be loaded anyway (no worker, its cache not filled yet) says so in
 its window instead of taking the page down: offline with a Try again button, online with a Reload
 into the latest version (most likely a release replaced its files while the page was open).
 
@@ -8183,8 +8240,10 @@ and a release about 0.9 MB instead of 3.7 MB (the main chunk and the two game ch
 it, change with nearly every release).
 
 Run `pnpm build && pnpm check:sw` to check all of this: the precache list, the server's
-encodings and headers, and in headless Chromium a cold load, offline boot with a game, and a game
-failing cleanly when its code is missing. It runs the server on port 5283 (`SW_CHECK_PORT`; the
+encodings and headers, and in headless Chromium a cold load, a game cached on first use, the cached
+page after 2.5 s on a stalled network, offline boot with that game, a game failing cleanly when its
+code is missing, and, with an app's user agent, the cached page at once on a stalled network and
+the in-page cache controls. It runs the server on port 5283 (`SW_CHECK_PORT`; the
 byte-counting proxy uses the next port) with a scratch `DATA_DIR`. `SW_CHECK_FROM` takes older
 builds (directories with `server/`, `src/` and a built `dist/`, separated by `:`) and checks the
 upgrade from each: unchanged files reused, changed ones downloaded, and offline boot afterwards.
@@ -8208,7 +8267,7 @@ Browsers that block service workers or storage require a connection to reopen th
 The Agents page (`/agents`) is a second installable app with its own manifest and share target:
 see "Agents as an app of its own" under Agents. On phones there is also a native MvL Agents app
 (see "MvL Agents app (Android and iOS)"), which can hide the iPhone keyboard's accessory bar. The same worker serves both; it precaches `/agents`
-too, and an `/agents` address offline falls back to that page rather than the desktop.
+too, and an `/agents` address offline (or on a slow network) falls back to that page rather than the desktop.
 
 Run `pnpm build && pnpm check:pwa-mobile` to check phone Notes navigation, maximize/rotation/restore
 and production offline startup in isolated Chromium. The static test server uses port 5296

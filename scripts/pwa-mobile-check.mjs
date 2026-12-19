@@ -46,6 +46,11 @@ try {
     await sleep(300)
   }
   await skipBoot()
+  // The service worker taking over the first visit reloads the page once (src/os/pwa.ts): with only
+  // the boot files to cache that comes within seconds, so let it happen before using the desktop.
+  await page.waitFor(`!!navigator.serviceWorker.controller`)
+  await sleep(1500)
+  await skipBoot()
   await page.eval(`window.dispatchEvent(new CustomEvent('mvlos:open', { detail: 'notebook' }))`)
   await page.waitFor(`!!document.querySelector('.notebook')`)
   assert.equal(await page.eval(`getComputedStyle(document.querySelector('.notebook .nb-main')).display`), 'none')
@@ -63,11 +68,7 @@ try {
   assert.ok(await page.eval(`(document.querySelector('.nb-editor')?.value ?? document.querySelector('.notebook').innerText).includes('Saved text')`))
   console.log('PASS Notes list, create, edit, back, reopen')
 
-  // The service worker taking over the first visit reloads the page once: let that happen, and
-  // skip the boot console it brings, before going on (the window layout brings Notes back).
   await page.waitFor(`!!navigator.serviceWorker.controller`)
-  await sleep(1500)
-  await skipBoot()
   await page.eval(`window.dispatchEvent(new CustomEvent('mvlos:open', { detail: 'notebook' }))`)
   await page.waitFor(`!!document.querySelector('[data-app="notebook"]')`)
   await sleep(400) // Let the window entrance animation settle before tapping a title-bar control.
