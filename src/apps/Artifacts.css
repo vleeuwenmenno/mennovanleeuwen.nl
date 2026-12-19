@@ -43,3 +43,7 @@
 .artifacts.is-mobile .art-btn,
 .artifacts.is-mobile .art-select,
 .artifacts.is-mobile .art-card { min-height: 40px; }
+
+.art-head-actions { display: flex; gap: 6px; margin-right: auto; }
+.art-link { margin: 0; overflow-wrap: anywhere; user-select: text; }
+.art-frame > .art-editor { flex: 1; min-width: 0; }

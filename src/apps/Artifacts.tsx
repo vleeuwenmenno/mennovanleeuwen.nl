@@ -1,9 +1,11 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { ARTIFACT_LIMITS, ARTIFACT_SANDBOX, type ArtifactDetail, type ArtifactListResponse } from '../data/artifacts'
-import { deleteArtifact, getArtifact, listArtifacts, renderUrl, updateArtifact } from '../data/artifactsClient'
+import { createArtifact, createShare, deleteArtifact, getArtifact, listArtifacts, renderUrl, updateArtifact } from '../data/artifactsClient'
+import { downloadArtifact, exportToFolder, importArtifact } from '../data/artifactExport'
 import { timeAgo } from '../data/recents'
 import { useAccount } from '../os/account'
-import { ask, askText, tell } from '../os/Dialogs'
+import { ask, askText, choose, tell } from '../os/Dialogs'
+import { ArtifactsEditor } from './ArtifactsEditor'
 import { useIsMobile } from '../os/useIsMobile'
 import type { WinState } from '../os/wm'
 import './Artifacts.css'
@@ -20,12 +22,35 @@ function formatBytes(n: number) {
   return `${(n / (1024 * 1024)).toFixed(1).replace(/\.0$/, '')} MB`
 }
 
+/** What a new artifact starts with: one page to change in the editor or with an agent. */
+const STARTER = `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>New artifact</title>
+<style>
+  body { font: 16px system-ui, sans-serif; display: grid; place-items: center; min-height: 100vh; margin: 0; }
+</style>
+</head>
+<body>
+<h1>Hello!</h1>
+<script>
+  document.querySelector('h1').addEventListener('click', (e) => (e.target.textContent += '!'))
+</script>
+</body>
+</html>
+`
+
 // The Artifacts app: the gallery of the account's artifacts and the read-only viewer (a sandboxed
 // frame per version). The server API is in src/data/artifacts.ts; the wrappers in artifactsClient.ts.
 export function Artifacts({ win }: { win: WinState }) {
   const account = useAccount()
   const mobile = useIsMobile()
   const uid = account.status === 'user' ? (account.user?.id ?? null) : null
+  const admin = account.status === 'user' && !!account.user?.admin
+  const [editing, setEditing] = useState(false)
+  const importRef = useRef<HTMLInputElement>(null)
 
   // The open artifact is ours; win.props.artifact only asks to open one (it is not written back).
   const [openId, setOpenId] = useState<string | null>(win.props.artifact ?? null)
@@ -69,6 +94,7 @@ export function Artifacts({ win }: { win: WinState }) {
     setDetail({ detail: null, loading: true, error: '' })
     setVersion(null)
     setFrameTick(0)
+    setEditing(false)
     getArtifact(openId).then(
       (d) => {
         if (!alive) return
@@ -150,6 +176,78 @@ export function Artifacts({ win }: { win: WinState }) {
     }
   }
 
+  const make = async () => {
+    const title = await askText({ title: 'New artifact', label: 'Title', confirm: 'Create', validate: (t) => (!t.trim() ? 'Type a title.' : t.length > ARTIFACT_LIMITS.titleChars ? `Use at most ${ARTIFACT_LIMITS.titleChars} characters.` : null) })
+    if (title === null) return
+    try {
+      const made = await createArtifact({ title: title.trim(), files: [{ path: 'index.html', text: STARTER }] })
+      setOpenId(made.id)
+      setEditing(true)
+    } catch (e) {
+      await tell({ title: 'Could not create', body: message(e) })
+    }
+  }
+
+  const importZip = async (file: File | undefined) => {
+    if (!file) return
+    try {
+      const made = await importArtifact(file)
+      setOpenId(made.id)
+    } catch (e) {
+      await tell({ title: 'Could not import', body: message(e) })
+    }
+  }
+
+  const share = async (d: ArtifactDetail, v: number) => {
+    const pick = await choose({
+      title: `Share v${v} publicly?`,
+      body: 'Anyone with the link can open this version, in a sandbox, until the link expires or you remove it.',
+      buttons: [
+        { id: '86400', label: 'For a day' },
+        { id: '604800', label: 'For a week', primary: true },
+        { id: 'none', label: 'Until removed' },
+      ],
+    })
+    if (pick === null) return
+    try {
+      const made = await createShare(d.id, { version: v, expiresIn: pick === 'none' ? null : Number(pick) })
+      const link = `${location.origin}${made.url}`
+      await navigator.clipboard?.writeText(link).catch(() => {})
+      await tell({ title: 'Share link', body: <p className="art-link">{link}<br /><span className="muted">Copied to the clipboard, where the browser allows it.</span></p> })
+    } catch (e) {
+      await tell({ title: 'Could not share', body: message(e) })
+    }
+  }
+
+  const more = async (d: ArtifactDetail, v: number) => {
+    const pick = await choose({
+      title: d.title,
+      buttons: [
+        { id: 'download', label: 'Download .zip' },
+        { id: 'files', label: 'Save to Files…' },
+        { id: 'network', label: d.network ? 'Turn network off' : 'Allow network…' },
+        { id: 'rename', label: 'Rename…' },
+        { id: 'delete', label: 'Delete…', danger: true },
+      ],
+    })
+    try {
+      if (pick === 'download') await downloadArtifact(d, v)
+      else if (pick === 'files') {
+        const where = await exportToFolder(d, v)
+        if (where) await tell({ title: 'Saved to Files', body: where })
+      } else if (pick === 'network') {
+        const on = !d.network
+        if (on && !(await ask({ title: 'Allow network?', body: 'The artifact may then load and send data to any https address. It still cannot reach your account.', confirm: 'Allow' }))) return
+        const next = await updateArtifact(d.id, { network: on })
+        setDetail((s) => ({ ...s, detail: next }))
+        setUrlTick((n) => n + 1)
+      } else if (pick === 'rename') await rename(d)
+      else if (pick === 'delete') await remove(d)
+    } catch (e) {
+      await tell({ title: 'Something went wrong', body: message(e) })
+    }
+  }
+
   const rootClass = `artifacts${mobile ? ' is-mobile' : ''}`
 
   if (uid === null)
@@ -218,15 +316,31 @@ export function Artifacts({ win }: { win: WinState }) {
               Open in new tab
             </a>
           ) : null}
-          <button type="button" className="art-btn" onClick={() => void rename(d)}>
-            Rename
+          <button type="button" className="art-btn" aria-pressed={editing} onClick={() => setEditing((e) => !e)}>
+            {editing ? 'Preview' : 'Edit'}
           </button>
-          <button type="button" className="art-btn art-danger" onClick={() => void remove(d)}>
-            Delete
+          {admin ? (
+            <button type="button" className="art-btn" onClick={() => void share(d, version ?? d.currentVersion)}>
+              Share
+            </button>
+          ) : null}
+          <button type="button" className="art-btn" onClick={() => void more(d, version ?? d.currentVersion)}>
+            More…
           </button>
         </div>
         <div className="art-frame">
-          {render.url ? (
+          {editing ? (
+            <ArtifactsEditor
+              artifact={d}
+              version={version ?? d.currentVersion}
+              onSaved={(next) => {
+                setDetail((s) => ({ ...s, detail: next }))
+                setVersion(next.currentVersion)
+                setEditing(false)
+              }}
+              onClose={() => setEditing(false)}
+            />
+          ) : render.url ? (
             <iframe
               key={`${d.id}:${version ?? d.currentVersion}:${frameTick}`}
               src={render.url}
@@ -257,6 +371,25 @@ export function Artifacts({ win }: { win: WinState }) {
     <div className={`${rootClass} art-gallery`}>
       <header className="art-head">
         <h2>Artifacts</h2>
+        <span className="art-head-actions">
+          <button type="button" className="art-btn" onClick={() => void make()}>
+            New
+          </button>
+          <button type="button" className="art-btn" onClick={() => importRef.current?.click()}>
+            Import .zip
+          </button>
+          <input
+            ref={importRef}
+            hidden
+            type="file"
+            accept=".zip,application/zip"
+            onChange={(e) => {
+              const file = e.target.files?.[0]
+              e.target.value = ''
+              void importZip(file)
+            }}
+          />
+        </span>
         {data && (
           <span className="muted art-usage">
             {formatBytes(data.usage.bytes)} of {formatBytes(data.usage.limit)}
