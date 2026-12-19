@@ -4,7 +4,8 @@
 //    - CRUD (add, /v1 auto-detection, edit preserving/clearing key, test, delete)
 //    - Optional API key, keys never leaked to the browser
 //    - Egress protection: non-admin blocked from loopback/private IPs while admin succeeds
-//    - Model discovery metadata (context length, vision, thinking, providerLabel, manualModels)
+//    - Model discovery metadata (context length, vision, thinking, providerLabel)
+//    - Custom model entries (label, context window, vision, thinking overrides) and legacy manualModels
 //    - Offline endpoint resilience (does not break other endpoints or providers)
 //    - Chat Completions streaming: text deltas, reasoning_content thinking deltas, parallel tool
 //      calls + paired tool_call_ids, vision image_url data URLs, usage & stats (provider: 'custom'),
@@ -243,14 +244,60 @@ try {
     manualModels: ['custom-manual-7b'],
   })
   check('server without /models saves when manualModels are given', !!manualAdded.endpoint.id)
-  // Inject an offline endpoint directly into the encrypted config to verify offline resilience.
+
+  // 5b. Custom model entries: label, context window, vision and thinking overrides, plus added IDs.
+  const customAdded = await api<{
+    endpoint: { id: string; customModels: { id: string; label?: string; contextLength?: number; vision?: boolean; thinking?: boolean }[]; manualModels: string[] }
+  }>('POST', '/api/agents/custom-openai', {
+    name: 'Curated Strata',
+    url: `${strataBareUrl}/v1`,
+    customModels: [
+      { id: 'strata-fast', label: 'My Pretty Fast', contextLength: 32768, vision: true, thinking: false },
+      { id: 'llama-local', label: 'Local Llama', contextLength: 8192, vision: false, thinking: true },
+    ],
+  })
+  check(
+    'customModels are stored, returned in the view, and kept in manualModels for older clients',
+    customAdded.endpoint.customModels.length === 2 &&
+      customAdded.endpoint.customModels[0].label === 'My Pretty Fast' &&
+      customAdded.endpoint.manualModels.join(',') === 'strata-fast,llama-local',
+  )
+  const curatedId = customAdded.endpoint.id
+  list = await api<Model[]>('GET', '/api/agents/models')
+  const curatedFast = list.find((m) => m.name === `custom/${curatedId}/strata-fast`)
+  const curatedLlama = list.find((m) => m.name === `custom/${curatedId}/llama-local`)
+  check(
+    'custom entry overrides discovered label, contextLength, vision and thinking',
+    !!curatedFast && curatedFast.label === 'My Pretty Fast' && curatedFast.contextLength === 32768 && curatedFast.vision === true && curatedFast.thinking === false,
+  )
+  check(
+    'custom-only model appears with its label, contextLength, vision and thinking',
+    !!curatedLlama && curatedLlama.label === 'Local Llama' && curatedLlama.contextLength === 8192 && curatedLlama.vision === false && curatedLlama.thinking === true,
+  )
+  const curatedRenamed = await api<{ endpoint: { customModels: unknown[] } }>('PUT', `/api/agents/custom-openai/${curatedId}`, { name: 'Curated Strata 2' })
+  check('editing without sending models keeps custom models', curatedRenamed.endpoint.customModels.length === 2)
+  const badModel = await callAs(sidAdmin, 'POST', '/api/agents/custom-openai', {
+    name: 'Bad Model',
+    url: `${strataBareUrl}/v1`,
+    customModels: [{ id: 'x', contextLength: -5 }],
+  })
+  check('invalid custom model metadata is rejected with 400', badModel.status === 400)
+  await api('DELETE', `/api/agents/custom-openai/${curatedId}`)
+
+  // Inject an offline endpoint with legacy manualModels directly into the encrypted config:
+  // verifies offline resilience and that old stored model IDs still load.
   const row = database().prepare("SELECT secret FROM integrations WHERE user_id = 1 AND name = 'agents-custom-openai'").get() as { secret: string }
   const { decrypt } = await import('../server/db.ts')
   const stored = JSON.parse(decrypt(row.secret)) as { endpoints: { id: string; name: string; url: string; apiKey: string; manualModels: string[] }[] }
-  stored.endpoints.push({ id: 'e99999999', name: 'Offline PC', url: `http://127.0.0.1:${deadPort}/v1`, apiKey: '', manualModels: [] })
+  stored.endpoints.push({ id: 'e99999999', name: 'Offline PC', url: `http://127.0.0.1:${deadPort}/v1`, apiKey: '', manualModels: ['legacy-offline-7b'] })
   database().prepare("UPDATE integrations SET secret = ? WHERE user_id = 1 AND name = 'agents-custom-openai'").run(encrypt(JSON.stringify(stored)))
   list = await api<Model[]>('GET', '/api/agents/models')
-  check('offline endpoint does not break /api/agents/models for healthy endpoints', list.some((m) => m.name === `custom/${epId}/strata-fast`) && list.some((m) => m.name === `custom/${manualAdded.endpoint.id}/custom-manual-7b`))
+  check(
+    'offline endpoint does not break /api/agents/models for healthy endpoints and legacy manualModels still load',
+    list.some((m) => m.name === `custom/${epId}/strata-fast`) &&
+      list.some((m) => m.name === `custom/${manualAdded.endpoint.id}/custom-manual-7b`) &&
+      list.some((m) => m.name === 'custom/e99999999/legacy-offline-7b'),
+  )
   await api('DELETE', '/api/agents/custom-openai/e99999999')
   await api('DELETE', `/api/agents/custom-openai/${manualAdded.endpoint.id}`)
 

@@ -3,11 +3,23 @@ import { api } from '../os/account'
 // Client helpers for custom OpenAI-compatible API endpoints (server/agentCustomOpenAI.ts).
 // API keys stay encrypted on the server; the browser only sees whether an endpoint has one.
 
+export type CustomOpenAIModel = {
+  /** Model ID sent to the endpoint. */
+  id: string
+  /** Pretty name shown in the model picker. */
+  label?: string
+  contextLength?: number
+  vision?: boolean
+  thinking?: boolean
+}
+
 export type CustomOpenAIEndpoint = {
   id: string
   name: string
   url: string
   hasKey: boolean
+  customModels: CustomOpenAIModel[]
+  /** Model IDs only, for older clients. */
   manualModels: string[]
 }
 
@@ -16,6 +28,8 @@ export type CustomOpenAIInput = {
   url: string
   apiKey?: string
   clearKey?: boolean
+  customModels?: CustomOpenAIModel[]
+  /** Legacy: model IDs only. */
   manualModels?: string[]
 }
 

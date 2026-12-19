@@ -772,6 +772,145 @@
 }
 
 
+/* ---------- Menus, dialogs and other portals ---------- */
+
+/* Right-click menus, Select dropdowns, dialogs, the folder picker, the model picker, notifications
+   and the image, mask and task windows all mount under <body>, outside .agp. On the Agents page
+   they take the page's face and its rounded, line-bordered surfaces instead of the desktop's
+   square accent-bordered ones. */
+:root.is-agents-page body {
+  font-family: system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+}
+:root.is-agents-page :is(.ctx-menu, .dlg, .amp, .image-dialog, .agt-mask, .agt-tk-dialog, .notice) {
+  border: 1px solid var(--line-strong);
+  box-shadow: 0 18px 44px -14px color-mix(in srgb, var(--bg-darker) 75%, transparent);
+}
+:root.is-agents-page :is(.ctx-menu, .amp, .notice) {
+  border-radius: 14px;
+}
+:root.is-agents-page :is(.dlg, .image-dialog, .agt-mask, .agt-tk-dialog) {
+  border-radius: 16px;
+  background: var(--bg);
+}
+
+/* Menus: soft rows inside a rounded panel. */
+:root.is-agents-page .ctx-menu {
+  padding: 6px;
+  font-size: 13.5px;
+}
+:root.is-agents-page .ctx-item {
+  border-radius: 8px;
+  padding: 7px 10px;
+}
+:root.is-agents-page .ctx-sep {
+  margin: 5px 6px;
+}
+:root.is-agents-page .ctx-two small {
+  opacity: 1;
+  color: var(--muted);
+}
+
+/* Dialogs and the folder picker. */
+:root.is-agents-page .dlg {
+  gap: 12px;
+  padding: 20px;
+  font-size: 14px;
+}
+:root.is-agents-page .dlg-title {
+  font-size: 16px;
+  letter-spacing: -0.01em;
+}
+:root.is-agents-page .dlg-body {
+  font-size: 13.5px;
+  line-height: 1.55;
+}
+:root.is-agents-page .dlg-actions {
+  gap: 8px;
+  margin-top: 6px;
+}
+:root.is-agents-page .dlg :is(.btn, .ui-select, .dlg-input),
+:root.is-agents-page .image-dialog :is(.btn, .ui-select, .image-pick, .image-preset, .image-recommendations button),
+:root.is-agents-page .agt-mask button,
+:root.is-agents-page .agt-tk-dialog .btn,
+:root.is-agents-page .notice .btn {
+  border-radius: 10px;
+}
+:root.is-agents-page .dlg .btn {
+  min-height: 34px;
+  padding: 4px 14px;
+  font-size: 13.5px;
+}
+:root.is-agents-page .dlg :is(input:not([type='checkbox']):not([type='radio']):not([type='range']), textarea, select),
+:root.is-agents-page .image-dialog :is(input:not([type='checkbox']):not([type='radio']):not([type='range']), textarea, select) {
+  border-radius: 10px;
+}
+:root.is-agents-page .fp-list {
+  padding: 4px;
+  border-color: var(--line);
+  border-radius: 12px;
+}
+:root.is-agents-page .fp-list button {
+  border-radius: 8px;
+  padding: 6px 10px;
+  font-size: 13.5px;
+}
+:root.is-agents-page .dlg .agt-share-link {
+  padding: 10px;
+  border-color: var(--line);
+  border-radius: 10px;
+}
+:root.is-agents-page .dlg .agt-share-url {
+  border-radius: 8px;
+  padding: 6px 8px;
+}
+
+/* The model picker. */
+:root.is-agents-page .amp {
+  overflow: hidden;
+  font-size: 13.5px;
+}
+:root.is-agents-page .amp-search {
+  padding: 10px 12px;
+}
+:root.is-agents-page .amp-list {
+  padding: 6px;
+}
+:root.is-agents-page .amp-rail {
+  padding: 6px;
+}
+:root.is-agents-page .amp-row,
+:root.is-agents-page .amp-rail-item {
+  border-radius: 8px;
+}
+
+/* Windows: images, mask editor, task approval, notifications. */
+:root.is-agents-page .image-dialog-head h2 {
+  font-size: 16px;
+  letter-spacing: -0.01em;
+}
+:root.is-agents-page .image-dialog-intro {
+  font-size: 13px;
+}
+:root.is-agents-page .agt-mask {
+  font-size: 14px;
+}
+:root.is-agents-page .agt-mask-stage {
+  border-radius: 12px;
+  overflow: hidden;
+}
+:root.is-agents-page .notice {
+  overflow: hidden;
+}
+:root.is-agents-page .notice-text {
+  font-size: 14px;
+}
+:root.is-agents-page .notice-text .muted {
+  font-size: 12.5px;
+}
+:root.is-agents-page .notice-close {
+  border-radius: 8px;
+}
+
 /* ---------- Phone scale ---------- */
 
 /* One set of sizes for Agents on a phone (the page below 720 px, its sheets and menus): body text
@@ -794,7 +933,6 @@
    used to get the desktop's monospace, about a fifth wider, at touch sizes. */
 @media (max-width: 719px) {
   :root.is-agents-page body {
-    font-family: system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
     font-size: var(--ph-text-2);
   }
   :root.is-agents-page .ctx-menu {

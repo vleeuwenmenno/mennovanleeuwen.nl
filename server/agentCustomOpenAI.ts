@@ -17,6 +17,8 @@ import type { Effort, ProviderModel } from './agentChatGPT.ts'
 const INTEGRATION = 'agents-custom-openai'
 const MAX_ENDPOINTS = 8
 const MAX_MANUAL_MODELS = 32
+const MAX_MODEL_LABEL = 60
+const MAX_CONTEXT = 10_000_000
 const ENDPOINT_ID = /^e[0-9a-f]{8}$/
 const MODEL_ID = /^[\w.:/@+-]{1,140}$/
 const FULL_MODEL = /^custom\/(e[0-9a-f]{8})\/(.+)$/
@@ -25,12 +27,20 @@ const MODELS_ERR_TTL = 30_000
 const MAX_MODELS_BYTES = 2 * 1024 * 1024
 const MAX_JSON_CHAT_BYTES = 16 * 1024 * 1024
 
+type CustomModel = {
+  id: string
+  label?: string
+  contextLength?: number
+  vision?: boolean
+  thinking?: boolean
+}
+
 type StoredEndpoint = {
   id: string
   name: string
   url: string
   apiKey: string
-  manualModels: string[]
+  customModels: CustomModel[]
 }
 
 export type CustomEndpointView = {
@@ -38,6 +48,8 @@ export type CustomEndpointView = {
   name: string
   url: string
   hasKey: boolean
+  customModels: CustomModel[]
+  /** Model IDs only, kept for older clients. */
   manualModels: string[]
 }
 
@@ -61,7 +73,7 @@ function readStored(user: Pick<User, 'id'>): StoredEndpoint[] {
         name: e.name,
         url: e.url,
         apiKey: typeof e.apiKey === 'string' ? e.apiKey : '',
-        manualModels: Array.isArray(e.manualModels) ? e.manualModels.filter((m): m is string => typeof m === 'string' && MODEL_ID.test(m)).slice(0, MAX_MANUAL_MODELS) : [],
+        customModels: readCustomModels(e),
       }))
       .slice(0, MAX_ENDPOINTS)
   } catch {
@@ -85,7 +97,8 @@ const toView = (e: StoredEndpoint): CustomEndpointView => ({
   name: e.name,
   url: e.url,
   hasKey: !!e.apiKey,
-  manualModels: e.manualModels,
+  customModels: e.customModels,
+  manualModels: e.customModels.map((m) => m.id),
 })
 
 const configVersion = new Map<number, number>()
@@ -174,24 +187,70 @@ function cleanApiKey(v: unknown): string {
   return key
 }
 
-function cleanManualModels(v: unknown): string[] {
-  if (v === undefined || v === null) return []
-  const list = typeof v === 'string' ? v.split(/[\n,]/) : Array.isArray(v) ? v : null
-  if (!list) throw new HttpError(400, 'Manual models must be a list of model IDs')
-  const out: string[] = []
-  const seen = new Set<string>()
-  for (const item of list) {
-    if (typeof item !== 'string') continue
+/** Reads stored models leniently: old `manualModels` strings and new `customModels` objects. */
+function readCustomModels(e: { customModels?: unknown; manualModels?: unknown }): CustomModel[] {
+  const raw = Array.isArray(e.customModels) ? e.customModels : Array.isArray(e.manualModels) ? e.manualModels : []
+  return listToCustomModels(raw, false)
+}
+
+function itemToCustomModel(item: unknown, strict: boolean): CustomModel | null {
+  const bad = (msg: string): null => {
+    if (strict) throw new HttpError(400, msg)
+    return null
+  }
+  if (typeof item === 'string') {
     const id = item.trim()
-    if (!id) continue
-    if (!MODEL_ID.test(id)) throw new HttpError(400, `Invalid model ID "${id.slice(0, 60)}"`)
-    if (!seen.has(id)) {
-      seen.add(id)
-      out.push(id)
-    }
-    if (out.length > MAX_MANUAL_MODELS) throw new HttpError(400, `At most ${MAX_MANUAL_MODELS} manual models per endpoint`)
+    if (!id) return null
+    if (!MODEL_ID.test(id)) return bad(`Invalid model ID "${id.slice(0, 60)}"`)
+    return { id }
+  }
+  if (!item || typeof item !== 'object' || Array.isArray(item)) return strict ? bad('Each model must be a model ID or an object with an id') : null
+  const raw = item as Record<string, unknown>
+  const id = typeof raw.id === 'string' ? raw.id.trim() : ''
+  if (!id) return strict ? bad('Each model needs a model ID') : null
+  if (!MODEL_ID.test(id)) return bad(`Invalid model ID "${id.slice(0, 60)}"`)
+  const out: CustomModel = { id }
+  if (raw.label !== undefined && raw.label !== null) {
+    if (typeof raw.label !== 'string') return bad(`The label for "${id.slice(0, 60)}" must be text`)
+    const label = raw.label.replace(/\s+/g, ' ').trim()
+    if (label.length > MAX_MODEL_LABEL) return bad(`The label for "${id.slice(0, 60)}" is longer than ${MAX_MODEL_LABEL} characters`)
+    if (label) out.label = label
+  }
+  if (raw.contextLength !== undefined && raw.contextLength !== null && raw.contextLength !== '') {
+    const n = typeof raw.contextLength === 'number' ? raw.contextLength : typeof raw.contextLength === 'string' && raw.contextLength.trim() ? Number(raw.contextLength) : NaN
+    if (!Number.isFinite(n) || n <= 0) return bad(`The context window for "${id.slice(0, 60)}" must be a positive number of tokens`)
+    out.contextLength = Math.min(MAX_CONTEXT, Math.round(n))
+  }
+  for (const key of ['vision', 'thinking'] as const) {
+    const v = raw[key]
+    if (v === undefined || v === null) continue
+    if (typeof v !== 'boolean') return bad(`${key} for "${id.slice(0, 60)}" must be true or false`)
+    out[key] = v
   }
   return out
+}
+
+function listToCustomModels(list: unknown[], strict: boolean): CustomModel[] {
+  const out: CustomModel[] = []
+  const seen = new Set<string>()
+  for (const item of list) {
+    const model = itemToCustomModel(item, strict)
+    if (!model || seen.has(model.id)) continue
+    seen.add(model.id)
+    out.push(model)
+  }
+  if (out.length > MAX_MANUAL_MODELS) {
+    if (strict) throw new HttpError(400, `At most ${MAX_MANUAL_MODELS} custom models per endpoint`)
+    return out.slice(0, MAX_MANUAL_MODELS)
+  }
+  return out
+}
+
+function cleanCustomModels(v: unknown): CustomModel[] {
+  if (v === undefined || v === null) return []
+  const list = typeof v === 'string' ? v.split(/[\n,]/) : Array.isArray(v) ? v : null
+  if (!list) throw new HttpError(400, 'Custom models must be a list of models')
+  return listToCustomModels(list, true)
 }
 
 // --- model discovery & probing --------------------------------------------------------------------
@@ -218,11 +277,13 @@ function positiveInt(v: unknown): number | null {
   return typeof v === 'number' && Number.isFinite(v) && v > 0 ? Math.round(v) : null
 }
 
-function toProviderModel(endpoint: Pick<StoredEndpoint, 'id' | 'name'>, modelId: string, raw?: RawModel): ProviderModel {
+function toProviderModel(endpoint: Pick<StoredEndpoint, 'id' | 'name'>, modelId: string, raw?: RawModel, custom?: CustomModel): ProviderModel {
   const display =
+    custom?.label ??
     (typeof raw?.display_name === 'string' && raw.display_name.trim() && raw.display_name.trim() !== modelId ? raw.display_name.trim().slice(0, 60) : undefined) ??
     (typeof raw?.name === 'string' && raw.name.trim() && raw.name.trim() !== modelId ? raw.name.trim().slice(0, 60) : undefined)
   const contextLength =
+    custom?.contextLength ??
     positiveInt(raw?.context_length) ??
     positiveInt(raw?.max_model_len) ??
     positiveInt(raw?.context_window) ??
@@ -230,13 +291,14 @@ function toProviderModel(endpoint: Pick<StoredEndpoint, 'id' | 'name'>, modelId:
     positiveInt(raw?.top_provider?.context_length) ??
     null
   const vision =
-    raw?.capabilities?.vision === true ||
-    (Array.isArray(raw?.input_modalities) && raw.input_modalities.includes('image')) ||
-    (Array.isArray(raw?.architecture?.input_modalities) && raw.architecture.input_modalities.includes('image')) ||
-    (typeof raw?.architecture?.modality === 'string' && raw.architecture.modality.toLowerCase().includes('image')) ||
-    raw?.multimodal === true ||
-    VISION_RE.test(modelId)
-  const thinking = raw?.capabilities?.thinking === true || raw?.capabilities?.reasoning === true || THINKING_RE.test(modelId)
+    custom?.vision ??
+    (raw?.capabilities?.vision === true ||
+      (Array.isArray(raw?.input_modalities) && raw.input_modalities.includes('image')) ||
+      (Array.isArray(raw?.architecture?.input_modalities) && raw.architecture.input_modalities.includes('image')) ||
+      (typeof raw?.architecture?.modality === 'string' && raw.architecture.modality.toLowerCase().includes('image')) ||
+      raw?.multimodal === true ||
+      VISION_RE.test(modelId))
+  const thinking = custom?.thinking ?? (raw?.capabilities?.thinking === true || raw?.capabilities?.reasoning === true || THINKING_RE.test(modelId))
   return {
     name: `custom/${endpoint.id}/${modelId}`,
     ...(display ? { label: display } : {}),
@@ -248,26 +310,25 @@ function toProviderModel(endpoint: Pick<StoredEndpoint, 'id' | 'name'>, modelId:
   }
 }
 
-function parseModelsBody(endpoint: Pick<StoredEndpoint, 'id' | 'name'>, body: unknown, manualModels: string[]): ProviderModel[] {
+function parseModelsBody(endpoint: Pick<StoredEndpoint, 'id' | 'name'>, body: unknown, customModels: CustomModel[]): ProviderModel[] {
   const obj = body && typeof body === 'object' ? (body as { data?: unknown; models?: unknown }) : null
   const rawList = Array.isArray(obj?.data) ? obj.data : Array.isArray(obj?.models) ? obj.models : []
-  const byId = new Map<string, ProviderModel>()
+  const byId = new Map<string, { raw?: RawModel }>()
   for (const item of rawList) {
     if (typeof item === 'string') {
       const id = item.trim()
-      if (MODEL_ID.test(id) && !byId.has(id)) byId.set(id, toProviderModel(endpoint, id))
+      if (MODEL_ID.test(id) && !byId.has(id)) byId.set(id, {})
       continue
     }
     if (!item || typeof item !== 'object') continue
     const raw = item as RawModel
     const id = typeof raw.id === 'string' ? raw.id.trim() : typeof raw.name === 'string' ? raw.name.trim() : ''
     if (!MODEL_ID.test(id) || byId.has(id)) continue
-    byId.set(id, toProviderModel(endpoint, id, raw))
+    byId.set(id, { raw })
   }
-  for (const id of manualModels) {
-    if (!byId.has(id)) byId.set(id, toProviderModel(endpoint, id))
-  }
-  return [...byId.values()].sort((a, b) => a.name.localeCompare(b.name))
+  const customById = new Map(customModels.map((m) => [m.id, m]))
+  for (const m of customModels) if (!byId.has(m.id)) byId.set(m.id, {})
+  return [...byId.entries()].map(([id, { raw }]) => toProviderModel(endpoint, id, raw, customById.get(id))).sort((a, b) => a.name.localeCompare(b.name))
 }
 
 async function fetchModelsOnce(user: User, url: string, apiKey: string, timeoutMs: number): Promise<Response> {
@@ -296,7 +357,7 @@ async function readModelsJson(res: Response): Promise<unknown> {
  */
 async function probeEndpoint(
   user: User,
-  endpoint: { id: string; name: string; url: string; apiKey: string; manualModels: string[] },
+  endpoint: { id: string; name: string; url: string; apiKey: string; customModels: CustomModel[] },
 ): Promise<{ url: string; models: ProviderModel[] }> {
   const parsed = new URL(endpoint.url)
   const bare = parsed.pathname === '/' || parsed.pathname === ''
@@ -307,8 +368,8 @@ async function probeEndpoint(
     const res = await fetchModelsOnce(user, base, endpoint.apiKey, 8_000)
     if (res.ok) {
       const body = await readModelsJson(res)
-      const list = parseModelsBody(endpoint, body, endpoint.manualModels)
-      if (!list.length) throw new HttpError(400, 'The endpoint returned no models: add model IDs manually if it does not list them')
+      const list = parseModelsBody(endpoint, body, endpoint.customModels)
+      if (!list.length) throw new HttpError(400, 'The endpoint returned no models: add a model manually if it does not list them')
       return { url: base, models: list }
     }
     await res.body?.cancel().catch(() => {})
@@ -316,10 +377,10 @@ async function probeEndpoint(
     if (res.status === 401 || res.status === 403) throw new HttpError(400, 'The endpoint refused that API key')
     if (res.status === 404 || res.status === 405) {
       if (i + 1 < candidates.length) continue
-      if (endpoint.manualModels.length) {
-        return { url: endpoint.url, models: endpoint.manualModels.map((id) => toProviderModel(endpoint, id)) }
+      if (endpoint.customModels.length) {
+        return { url: endpoint.url, models: endpoint.customModels.map((m) => toProviderModel(endpoint, m.id, undefined, m)) }
       }
-      throw new HttpError(400, `The endpoint answered ${res.status} for /models: add model IDs manually or check the URL`)
+      throw new HttpError(400, `The endpoint answered ${res.status} for /models: add a model manually or check the URL`)
     }
     throw new HttpError(502, `The endpoint answered ${res.status} for /models`)
   }
@@ -336,7 +397,7 @@ export async function customOpenAIModels(user: User): Promise<ProviderModel[]> {
       const key = `${user.id}:${ep.id}`
       const hit = modelCache.get(key)
       if (hit && Date.now() - hit.at < hit.ttl && (!hit.pending || hit.authority === privateRequestAuthority())) return hit.value
-      const fallback = ep.manualModels.map((id) => toProviderModel(ep, id))
+      const fallback = ep.customModels.map((m) => toProviderModel(ep, m.id, undefined, m))
       const entry: CacheEntry = {
         at: Date.now(),
         ttl: MODELS_OK_TTL,
@@ -354,7 +415,7 @@ export async function customOpenAIModels(user: User): Promise<ProviderModel[]> {
           }
           const body = await readModelsJson(res)
           if (versionOf(user.id) !== version) return []
-          return parseModelsBody(ep, body, ep.manualModels)
+          return parseModelsBody(ep, body, ep.customModels)
         } catch {
           entry.ttl = MODELS_ERR_TTL
           return fallback
@@ -711,7 +772,7 @@ export async function customOpenAIChat(
 
 // --- CRUD & HTTP API ------------------------------------------------------------------------------
 
-type EndpointBody = { name?: unknown; url?: unknown; apiKey?: unknown; clearKey?: unknown; manualModels?: unknown }
+type EndpointBody = { name?: unknown; url?: unknown; apiKey?: unknown; clearKey?: unknown; customModels?: unknown; manualModels?: unknown }
 
 async function addEndpoint(user: User, body: EndpointBody) {
   const existing = readStored(user)
@@ -720,10 +781,10 @@ async function addEndpoint(user: User, body: EndpointBody) {
   if (existing.some((e) => e.name.toLowerCase() === name.toLowerCase())) throw new HttpError(400, `An endpoint named "${name}" already exists`)
   const url = cleanUrl(body.url)
   const apiKey = cleanApiKey(body.apiKey)
-  const manualModels = cleanManualModels(body.manualModels)
+  const customModels = cleanCustomModels(body.customModels !== undefined ? body.customModels : body.manualModels)
   const id = `e${randomBytes(4).toString('hex')}`
-  const probed = await probeEndpoint(user, { id, name, url, apiKey, manualModels })
-  const created: StoredEndpoint = { id, name, url: probed.url, apiKey, manualModels }
+  const probed = await probeEndpoint(user, { id, name, url, apiKey, customModels })
+  const created: StoredEndpoint = { id, name, url: probed.url, apiKey, customModels }
   // Re-read after await in case another request raced.
   const latest = readStored(user)
   if (latest.length >= MAX_ENDPOINTS) throw new HttpError(400, `At most ${MAX_ENDPOINTS} OpenAI-compatible endpoints per account`)
@@ -743,9 +804,14 @@ async function updateEndpoint(user: User, id: string, body: EndpointBody) {
   const clearKey = body.clearKey === true
   const rawKey = body.apiKey !== undefined ? cleanApiKey(body.apiKey) : ''
   const apiKey = clearKey ? '' : rawKey || current.apiKey
-  const manualModels = body.manualModels !== undefined ? cleanManualModels(body.manualModels) : current.manualModels
-  const probed = await probeEndpoint(user, { id, name, url, apiKey, manualModels })
-  const updated: StoredEndpoint = { id, name, url: probed.url, apiKey, manualModels }
+  const customModels =
+    body.customModels !== undefined
+      ? cleanCustomModels(body.customModels)
+      : body.manualModels !== undefined
+        ? cleanCustomModels(body.manualModels)
+        : current.customModels
+  const probed = await probeEndpoint(user, { id, name, url, apiKey, customModels })
+  const updated: StoredEndpoint = { id, name, url: probed.url, apiKey, customModels }
   const latest = readStored(user)
   if (!latest.some((e) => e.id === id)) throw new HttpError(404, 'No such endpoint')
   if (latest.some((e) => e.id !== id && e.name.toLowerCase() === name.toLowerCase())) throw new HttpError(400, `An endpoint named "${name}" already exists`)

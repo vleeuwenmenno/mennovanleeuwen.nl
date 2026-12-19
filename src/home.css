@@ -1679,6 +1679,68 @@
 .agt-prov-add {
   margin: -4px 0 12px;
 }
+/* Custom model rows in the OpenAI-compatible API form. */
+.agt-models {
+  display: grid;
+  gap: 6px;
+}
+.agt-models-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  color: var(--muted);
+}
+.agt-models-help {
+  margin: 0;
+}
+.agt-model-row {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px 8px;
+  align-items: end;
+  padding: 8px;
+  border: 1px solid var(--line);
+}
+.agt-model-row .is-wide {
+  grid-column: span 2;
+}
+.set-form .agt-model-row label {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 2px;
+  align-items: start;
+}
+.set-form .agt-model-row label span {
+  font-size: 11px;
+}
+.agt-model-row select {
+  min-width: 0;
+  padding: 5px 6px;
+  border: 1px solid var(--line-strong);
+  background: var(--bg-dark);
+  color: var(--fg-bright);
+  font: inherit;
+}
+.agt-model-row select:focus {
+  border-color: var(--accent);
+  outline: 0;
+}
+.agt-model-remove {
+  justify-self: start;
+}
+@media (max-width: 719px) {
+  .agt-model-row {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (pointer: coarse) {
+  .agt-model-row select,
+  .agt-model-row input,
+  .agt-model-row .btn {
+    min-height: 44px;
+  }
+}
 .agt-inline-link.btn {
   vertical-align: baseline;
 }

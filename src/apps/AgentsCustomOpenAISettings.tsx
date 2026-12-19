@@ -3,28 +3,77 @@ import { ask } from '../os/Dialogs'
 import { SecretInput } from '../os/SecretInput'
 import { loadAccount, useAccount } from '../os/account'
 import { forgetAgentModels } from '../data/agents'
-import { addCustomOpenAI, deleteCustomOpenAI, listCustomOpenAI, testCustomOpenAI, updateCustomOpenAI, type CustomOpenAIEndpoint } from '../data/customOpenAI'
+import {
+  addCustomOpenAI,
+  deleteCustomOpenAI,
+  listCustomOpenAI,
+  testCustomOpenAI,
+  updateCustomOpenAI,
+  type CustomOpenAIEndpoint,
+  type CustomOpenAIModel,
+} from '../data/customOpenAI'
 import { ProviderCard } from './AgentsProviders'
 
 // Custom OpenAI-compatible API endpoints (Strata API over NetBird, vLLM, llama.cpp, LM Studio,
 // LiteLLM, OpenRouter, etc.): shown in Settings → Agents → Providers and Settings → Integrations →
 // OpenAI-compatible APIs, each endpoint a provider card (AgentsProviders.tsx).
 
+type ModelForm = {
+  id: string
+  label: string
+  contextLength: string
+  vision: '' | 'yes' | 'no'
+  thinking: '' | 'yes' | 'no'
+}
+
 type FormState = {
   name: string
   url: string
   apiKey: string
   clearKey: boolean
-  manualModels: string
+  customModels: ModelForm[]
 }
 
-const EMPTY_FORM: FormState = { name: '', url: '', apiKey: '', clearKey: false, manualModels: '' }
+const EMPTY_MODEL: ModelForm = { id: '', label: '', contextLength: '', vision: '', thinking: '' }
+const EMPTY_FORM: FormState = { name: '', url: '', apiKey: '', clearKey: false, customModels: [] }
+const MAX_CUSTOM_MODELS = 32
+const MODEL_ID = /^[\w.:/@+-]{1,140}$/
 
-const parseManual = (raw: string) =>
-  raw
-    .split(/[\n,]/)
-    .map((s) => s.trim())
-    .filter(Boolean)
+const modelFromEndpoint = (m: CustomOpenAIModel): ModelForm => ({
+  id: m.id,
+  label: m.label ?? '',
+  contextLength: m.contextLength != null ? String(m.contextLength) : '',
+  vision: m.vision === undefined ? '' : m.vision ? 'yes' : 'no',
+  thinking: m.thinking === undefined ? '' : m.thinking ? 'yes' : 'no',
+})
+
+function modelsFromForm(rows: ModelForm[]): { models: CustomOpenAIModel[]; error?: string } {
+  const models: CustomOpenAIModel[] = []
+  const seen = new Set<string>()
+  for (const row of rows) {
+    const id = row.id.trim()
+    const label = row.label.replace(/\s+/g, ' ').trim()
+    const ctx = row.contextLength.trim()
+    if (!id) {
+      if (label || ctx || row.vision || row.thinking) return { models: [], error: 'Give each model a model ID (the name the server expects)' }
+      continue
+    }
+    if (!MODEL_ID.test(id)) return { models: [], error: `Invalid model ID "${id.slice(0, 60)}"` }
+    if (seen.has(id)) continue
+    seen.add(id)
+    const model: CustomOpenAIModel = { id }
+    if (label) model.label = label
+    if (ctx) {
+      const n = Number(ctx)
+      if (!Number.isFinite(n) || !Number.isInteger(n) || n <= 0) return { models: [], error: `The context window for "${id.slice(0, 60)}" must be a positive whole number of tokens` }
+      model.contextLength = n
+    }
+    if (row.vision) model.vision = row.vision === 'yes'
+    if (row.thinking) model.thinking = row.thinking === 'yes'
+    models.push(model)
+  }
+  return { models }
+}
 
 export function AgentsCustomOpenAISettings({ heading = false }: { heading?: boolean; /** Kept for callers: endpoints are always cards now */ cards?: boolean }) {
   const account = useAccount()
@@ -63,7 +112,7 @@ export function AgentsCustomOpenAISettings({ heading = false }: { heading?: bool
       url: ep.url,
       apiKey: '',
       clearKey: false,
-      manualModels: ep.manualModels.join(', '),
+      customModels: ep.customModels.map(modelFromEndpoint),
     })
     setEditing(ep.id)
   }
@@ -79,9 +128,19 @@ export function AgentsCustomOpenAISettings({ heading = false }: { heading?: bool
     void loadAccount()
   }
 
+  const updateModel = (index: number, patch: Partial<ModelForm>) =>
+    setForm((f) => ({ ...f, customModels: f.customModels.map((m, i) => (i === index ? { ...m, ...patch } : m)) }))
+  const addModel = () => setForm((f) => (f.customModels.length >= MAX_CUSTOM_MODELS ? f : { ...f, customModels: [...f.customModels, { ...EMPTY_MODEL }] }))
+  const removeModel = (index: number) => setForm((f) => ({ ...f, customModels: f.customModels.filter((_, i) => i !== index) }))
+
   const submit = async (e: FormEvent) => {
     e.preventDefault()
     if (!editing) return
+    const parsed = modelsFromForm(form.customModels)
+    if (parsed.error) {
+      setError(parsed.error)
+      return
+    }
     setBusy('save')
     setError('')
     setNotice('')
@@ -91,7 +150,7 @@ export function AgentsCustomOpenAISettings({ heading = false }: { heading?: bool
         url: form.url.trim(),
         ...(form.apiKey.trim() ? { apiKey: form.apiKey.trim() } : {}),
         ...(editing !== 'new' && form.clearKey ? { clearKey: true } : {}),
-        manualModels: parseManual(form.manualModels),
+        customModels: parsed.models,
       }
       const res = editing === 'new' ? await addCustomOpenAI(payload) : await updateCustomOpenAI(editing, payload)
       setEndpoints(res.endpoints)
@@ -200,17 +259,73 @@ export function AgentsCustomOpenAISettings({ heading = false }: { heading?: bool
                   <span>Remove saved API key</span>
                 </label>
               )}
-              <label>
-                <span>Manual model IDs (optional, comma-separated)</span>
-                <input
-                  value={form.manualModels}
-                  onChange={(e) => setForm({ ...form, manualModels: e.target.value })}
-                  placeholder="Only needed if the server does not expose /models"
-                  spellCheck={false}
-                  autoComplete="off"
-                  disabled={!!busy}
-                />
-              </label>
+              <div className="agt-models">
+                <div className="agt-models-head">
+                  <span>Models (optional)</span>
+                  <button type="button" className="btn btn-small" disabled={!!busy || form.customModels.length >= MAX_CUSTOM_MODELS} onClick={addModel}>
+                    Add model
+                  </button>
+                </div>
+                <p className="muted set-help agt-models-help">
+                  Added alongside whatever <code>/models</code> returns. For a model it already lists, these details override its name, context window and capabilities.
+                </p>
+                {form.customModels.map((m, i) => (
+                  <div className="agt-model-row" key={i}>
+                    <label className="is-wide">
+                      <span>Model ID</span>
+                      <input
+                        value={m.id}
+                        onChange={(e) => updateModel(i, { id: e.target.value })}
+                        placeholder="my-model"
+                        spellCheck={false}
+                        autoComplete="off"
+                        disabled={!!busy}
+                      />
+                    </label>
+                    <label className="is-wide">
+                      <span>Label</span>
+                      <input
+                        value={m.label}
+                        onChange={(e) => updateModel(i, { label: e.target.value })}
+                        placeholder="Pretty name in the picker"
+                        maxLength={60}
+                        disabled={!!busy}
+                      />
+                    </label>
+                    <label>
+                      <span>Context</span>
+                      <input
+                        value={m.contextLength}
+                        onChange={(e) => updateModel(i, { contextLength: e.target.value })}
+                        placeholder="32768"
+                        inputMode="numeric"
+                        spellCheck={false}
+                        autoComplete="off"
+                        disabled={!!busy}
+                      />
+                    </label>
+                    <label>
+                      <span>Sees images</span>
+                      <select value={m.vision} onChange={(e) => updateModel(i, { vision: e.target.value as ModelForm['vision'] })} disabled={!!busy}>
+                        <option value="">Auto</option>
+                        <option value="yes">Yes</option>
+                        <option value="no">No</option>
+                      </select>
+                    </label>
+                    <label>
+                      <span>Thinks</span>
+                      <select value={m.thinking} onChange={(e) => updateModel(i, { thinking: e.target.value as ModelForm['thinking'] })} disabled={!!busy}>
+                        <option value="">Auto</option>
+                        <option value="yes">Yes</option>
+                        <option value="no">No</option>
+                      </select>
+                    </label>
+                    <button type="button" className="btn btn-small agt-model-remove" disabled={!!busy} onClick={() => removeModel(i)} aria-label={`Remove ${m.id || 'model'}`}>
+                      Remove
+                    </button>
+                  </div>
+                ))}
+              </div>
               <div className="set-actions">
                 <button type="submit" className="btn btn-small btn-primary" disabled={!!busy || !form.name.trim() || !form.url.trim()}>
                   {busy === 'save' ? 'Checking…' : editing === 'new' ? 'Add endpoint' : 'Save changes'}
@@ -243,7 +358,7 @@ export function AgentsCustomOpenAISettings({ heading = false }: { heading?: bool
                   key={ep.id}
                   name={ep.name}
                   state={busy === `test:${ep.id}` ? 'busy' : t && !t.ok ? 'error' : 'connected'}
-                  detail={`${t && !t.ok ? `${t.error || 'Could not reach it'} · ` : ''}${ep.url}${ep.hasKey ? ' · key set' : ''}${ep.manualModels.length > 0 ? ` · ${ep.manualModels.length} manual ${ep.manualModels.length === 1 ? 'model' : 'models'}` : ''}`}
+                  detail={`${t && !t.ok ? `${t.error || 'Could not reach it'} · ` : ''}${ep.url}${ep.hasKey ? ' · key set' : ''}${ep.customModels.length > 0 ? ` · ${ep.customModels.length} custom ${ep.customModels.length === 1 ? 'model' : 'models'}` : ''}`}
                   actions={
                     <>
                       <button type="button" className="btn btn-small" disabled={!!busy} onClick={() => void test(ep)}>

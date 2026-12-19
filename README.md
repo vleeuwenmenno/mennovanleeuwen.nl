@@ -2927,7 +2927,8 @@ tasks, memory, settings, sharing, the model and effort pickers, attachments and 
 - Signed out, the page is a sign-in screen (GitHub, or Google where the server offers it), and
   signing in comes back to the same address. What an account may use is decided by the server, as in
   the window. Notifications, dialogs, menus and the Seafile file picker are the OS's own, drawn on
-  the page; the browser's zoom applies instead of Settings → UI scale.
+  the page in the page's rounded, line-bordered style; the browser's zoom applies instead of
+  Settings → UI scale.
 - The page keeps you on the page. One helper decides where things go
   ([`src/apps/agentsTarget.ts`](src/apps/agentsTarget.ts)): Settings → Agents, the model keys
   (Settings → Integrations in MvL OS, Providers here), Notifications, and a thread asked for by a
@@ -3600,18 +3601,22 @@ nearest it has.
 custom OpenAI-compatible servers (such as Strata API over NetBird, vLLM, llama.cpp, LM Studio,
 LiteLLM or OpenRouter) in **Settings → Agents → Providers** or **Settings → Integrations →
 OpenAI-compatible APIs**. Each endpoint stores its name, base URL (auto-detecting `/v1` when omitted),
-optional API key (stored encrypted, never returned to the browser) and optional manual model IDs for
-servers without `/models`. Every outbound request goes through `guardedFetch`, so admins can connect
-to LAN, loopback or NetBird addresses while non-admin accounts are limited to public addresses.
-Models appear under `custom/<endpointId>/<modelId>` with the endpoint's name as provider label and
-are searchable by endpoint name; an offline endpoint never blocks other endpoints or providers.
+optional API key (stored encrypted, never returned to the browser) and optional custom model entries.
+A custom entry has a model ID plus optional label, context window, vision and thinking overrides
+(`vision`/`thinking` left out means auto-detect from the server's metadata or the model ID). Custom
+entries are added alongside whatever `/models` returns; when the server lists the same ID, the entry
+overrides the label, context window and capabilities, and servers without `/models` work too. Every
+outbound request goes through `guardedFetch`, so admins can connect to LAN, loopback or NetBird
+addresses while non-admin accounts are limited to public addresses. Models appear under
+`custom/<endpointId>/<modelId>` with the endpoint's name as provider label and are searchable by
+endpoint name; an offline endpoint never blocks other endpoints or providers.
 Turns stream via `POST /chat/completions` (supporting text deltas, `reasoning_content`/`reasoning`
 thinking deltas, parallel tool calls with call-ID pairing, vision `image_url` data URLs, usage
 stats, Stop abort, automatic retry without `stream_options` on HTTP 400, and non-streaming JSON
 responses).
 
 ```sh
-pnpm check:agents-custom-openai     # Removing Ollama key hides Ollama models; CRUD, /v1 auto-detection, admin vs non-admin egress guard, offline endpoint resilience, and full Chat Completions streaming (text, reasoning, parallel tools, vision, stats, Stop, stream_options fallback, non-streaming JSON)
+pnpm check:agents-custom-openai     # Removing Ollama key hides Ollama models; CRUD, /v1 auto-detection, custom model metadata, admin vs non-admin egress guard, offline endpoint resilience, and full Chat Completions streaming (text, reasoning, parallel tools, vision, stats, Stop, stream_options fallback, non-streaming JSON)
 ```
 
 **Plugins: MCP servers** ([`server/agentPlugins.ts`](server/agentPlugins.ts),
