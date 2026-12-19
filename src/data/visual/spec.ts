@@ -116,6 +116,23 @@ export type VisualSpec =
       /** Icon library pictures on top of the drawing */
       icons?: { icon: string; x: number; y: number; size?: number; width?: number; height?: number }[]
     }
+  | {
+      type: 'calendar'
+      title?: string
+      /** "2026-12" or "December 2026"; inferred from the dates when left out */
+      month?: string
+      /** "monday" (default) or "sunday" */
+      weekStart?: string
+      /** Shown after numeric values ("€", "h") */
+      unit?: string
+      /**
+       * Marked days: an object keyed by date ("2026-12-03" or "3" for a day of `month`), a list of
+       * {date, value, mark, label, color}, or a plain list of date strings (all marked ✓).
+       */
+      days?: Record<string, unknown> | unknown[]
+      /** Several months, each "2026-12" or {month, days, title}; or an object keyed by month */
+      months?: unknown
+    }
 
 /** One grid: rows × cols of slots, an arrow (with `via` on it) and what comes out. */
 export type GridSpec = {
@@ -176,6 +193,9 @@ export type Series = { name: string; values: (number | null)[] }
 export type Card = VItem & { text?: string; value?: string; tags: string[] }
 export type TimelineEvent = VItem & { when?: string }
 export type ListRow = { title: string; picture?: VItem; text?: string; fields: [string, string][]; note?: string; checked?: boolean; value?: string; tags: string[] }
+export type CalendarHue = 'accent' | 'red' | 'orange' | 'yellow' | 'green' | 'cyan' | 'blue' | 'magenta'
+export type CalendarDay = { date: string; value?: number; label?: string; mark?: string; color?: CalendarHue }
+export type CalendarMonth = { title?: string; year: number; month: number; days: CalendarDay[] }
 
 export type Visual =
   | { type: 'flow'; title?: string; direction: Direction; nodes: FlowNode[]; edges: FlowEdge[]; groups: { id: string; label: string }[] }
@@ -187,15 +207,16 @@ export type Visual =
   | { type: 'list'; title?: string; numbered: boolean; items: ListRow[] }
   | { type: 'table'; title?: string; columns: string[]; rows: (VItem | null)[][] }
   | { type: 'scene'; title?: string; caption?: string; scene: SceneSvg }
+  | { type: 'calendar'; title?: string; weekStart: 0 | 1; unit?: string; months: CalendarMonth[] }
 
 export type VisualType = Visual['type']
-export const VISUAL_TYPES: VisualType[] = ['flow', 'grid', 'tree', 'timeline', 'chart', 'cards', 'list', 'table', 'scene']
+export const VISUAL_TYPES: VisualType[] = ['flow', 'grid', 'tree', 'timeline', 'chart', 'cards', 'list', 'table', 'scene', 'calendar']
 
 export type VisualProblem = { path: string; message: string }
 export type VisualResult = { ok: true; visuals: Visual[]; warnings: VisualProblem[] } | { ok: false; errors: VisualProblem[]; warnings: VisualProblem[] }
 
 /** Limits that keep a spec cheap to lay out and draw; past them the rest is left out (a warning). */
-export const LIMITS = { visuals: 12, nodes: 150, edges: 300, gridSide: 12, grids: 24, results: 6, series: 8, points: 400, cards: 100, items: 100, fields: 12, events: 200, treeNodes: 300, columns: 20, rows: 300, text: 200 }
+export const LIMITS = { visuals: 12, nodes: 150, edges: 300, gridSide: 12, grids: 24, results: 6, series: 8, points: 400, cards: 100, items: 100, fields: 12, events: 200, treeNodes: 300, columns: 20, rows: 300, calendarMonths: 12, calendarDays: 400, text: 200 }
 
 import { sanitizeSvg, type IconPlacement, type SceneSvg } from './svg.ts'
 
@@ -469,13 +490,14 @@ function guessType(o: Obj): VisualType | undefined {
   if (o.root || o.children || o.tree) return 'tree'
   if (o.events || o.timeline || o.milestones) return 'timeline'
   if (o.series || o.data || o.values) return 'chart'
+  if (o.months || o.days) return 'calendar'
   if (o.cards) return 'cards'
   if (o.items || o.products) return 'list'
   if (o.columns || o.rows || o.headers) return 'table'
   return undefined
 }
 
-const TYPE_ALIASES: Record<string, VisualType> = { flowchart: 'flow', diagram: 'flow', graph: 'flow', process: 'flow', recipe: 'grid', recipes: 'grid', crafting: 'grid', bar: 'chart', line: 'chart', pie: 'chart', card: 'cards', list: 'list', checklist: 'list', shopping: 'list', shopping_list: 'list', shoppinglist: 'list', items: 'list', timeline: 'timeline', events: 'timeline', table: 'table', tree: 'tree', mindmap: 'tree', drawing: 'scene', svg: 'scene', picture: 'scene', illustration: 'scene', sketch: 'scene' }
+const TYPE_ALIASES: Record<string, VisualType> = { flowchart: 'flow', diagram: 'flow', graph: 'flow', process: 'flow', recipe: 'grid', recipes: 'grid', crafting: 'grid', bar: 'chart', line: 'chart', pie: 'chart', card: 'cards', list: 'list', checklist: 'list', shopping: 'list', shopping_list: 'list', shoppinglist: 'list', items: 'list', timeline: 'timeline', events: 'timeline', table: 'table', tree: 'tree', mindmap: 'tree', drawing: 'scene', svg: 'scene', picture: 'scene', illustration: 'scene', sketch: 'scene', month: 'calendar', months: 'calendar', habits: 'calendar', habit: 'calendar', streak: 'calendar', streaks: 'calendar', heatcalendar: 'calendar', heatmap: 'calendar', dates: 'calendar' }
 
 type Ctx = { errors: VisualProblem[]; warnings: VisualProblem[] }
 const warn = (c: Ctx, path: string, message: string) => void c.warnings.push({ path, message })
@@ -766,6 +788,342 @@ function readScene(o: Obj, c: Ctx, p: string): Visual | null {
   return { type: 'scene', title: text(o.title), ...(caption ? { caption: clip(caption, 400) } : {}), scene: r.scene }
 }
 
+// --- calendars -----------------------------------------------------------------------------------
+
+type MonthRef = { year: number; month: number }
+type DayFields = Omit<CalendarDay, 'date'>
+const MONTH_LABELS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December']
+const CALENDAR_HUES = ['accent', 'red', 'orange', 'yellow', 'green', 'cyan', 'blue', 'magenta'] as const
+const pad2 = (n: number) => String(n).padStart(2, '0')
+const isoOf = (y: number, m: number, d: number) => `${y}-${pad2(m + 1)}-${pad2(d)}`
+const daysInMonth = (y: number, m: number) => new Date(Date.UTC(y, m + 1, 0)).getUTCDate()
+
+/** A month name (full or a 3+ letter start, "sept" included) as 0-11, or null. */
+function monthNumber(word: string): number | null {
+  const w = word.trim().toLowerCase().replace(/\.$/, '')
+  if (w.length < 3) return null
+  const i = MONTH_LABELS.findIndex((n) => n.toLowerCase().startsWith(w))
+  return i >= 0 ? i : null
+}
+
+/** "2026-12", "December 2026", "Dec 2026", "12/2026" or 12 (with a fallback year). */
+function parseMonth(v: unknown, fallbackYear?: number): MonthRef | null {
+  if (typeof v === 'number' && Number.isFinite(v)) {
+    const m = Math.trunc(v)
+    return m >= 1 && m <= 12 ? { year: fallbackYear ?? new Date().getFullYear(), month: m - 1 } : null
+  }
+  if (typeof v !== 'string') return null
+  const s = v.trim()
+  if (!s) return null
+  let m = /^(\d{4})[-/.](\d{1,2})(?:[-/.]\d{1,2})?$/.exec(s)
+  if (m) {
+    const mo = Number(m[2]) - 1
+    return mo >= 0 && mo <= 11 ? { year: Number(m[1]), month: mo } : null
+  }
+  m = /^(\d{1,2})[-/.](\d{4})$/.exec(s)
+  if (m) {
+    const mo = Number(m[1]) - 1
+    return mo >= 0 && mo <= 11 ? { year: Number(m[2]), month: mo } : null
+  }
+  m = /^([A-Za-z]+)\.?,?\s+(\d{4})$/.exec(s)
+  if (m) {
+    const mo = monthNumber(m[1])
+    if (mo !== null) return { year: Number(m[2]), month: mo }
+  }
+  m = /^(\d{4})\s+([A-Za-z]+)$/.exec(s)
+  if (m) {
+    const mo = monthNumber(m[2])
+    if (mo !== null) return { year: Number(m[1]), month: mo }
+  }
+  const mo = monthNumber(s)
+  if (mo !== null && fallbackYear) return { year: fallbackYear, month: mo }
+  return null
+}
+
+/** A day key as a date and day: "2026-12-03", "3" (in ctx), "Dec 3", "3 Dec 2026", "12-03". */
+function parseDayKey(raw: unknown, ctx: MonthRef | null, fallbackYear?: number): { ref: MonthRef; day: number } | null {
+  if (typeof raw === 'number' && Number.isFinite(raw)) {
+    const day = Math.trunc(raw)
+    return ctx && day >= 1 && day <= daysInMonth(ctx.year, ctx.month) ? { ref: ctx, day } : null
+  }
+  if (typeof raw !== 'string') return null
+  const s = raw.trim()
+  if (!s) return null
+  let m = /^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})(?:[T\s].*)?$/.exec(s)
+  if (m) {
+    const year = Number(m[1])
+    const month = Number(m[2]) - 1
+    const day = Number(m[3])
+    return month >= 0 && month <= 11 && day >= 1 && day <= daysInMonth(year, month) ? { ref: { year, month }, day } : null
+  }
+  m = /^(\d{1,2})[-/.](\d{1,2})$/.exec(s)
+  if (m) {
+    const month = Number(m[1]) - 1
+    const day = Number(m[2])
+    const year = ctx?.year ?? fallbackYear ?? new Date().getFullYear()
+    return month >= 0 && month <= 11 && day >= 1 && day <= daysInMonth(year, month) ? { ref: { year, month }, day } : null
+  }
+  m = /^(\d{1,2})$/.exec(s)
+  if (m) {
+    const day = Number(m[1])
+    return ctx && day >= 1 && day <= daysInMonth(ctx.year, ctx.month) ? { ref: ctx, day } : null
+  }
+  m = /^([A-Za-z]+)\.?\s+(\d{1,2})(?:,?\s+(\d{4}))?$/.exec(s)
+  if (m) {
+    const month = monthNumber(m[1])
+    if (month === null) return null
+    const day = Number(m[2])
+    const year = m[3] ? Number(m[3]) : ctx?.year ?? fallbackYear ?? new Date().getFullYear()
+    return day >= 1 && day <= daysInMonth(year, month) ? { ref: { year, month }, day } : null
+  }
+  m = /^(\d{1,2})\s+([A-Za-z]+)\.?(?:,?\s+(\d{4}))?$/.exec(s)
+  if (m) {
+    const month = monthNumber(m[2])
+    if (month === null) return null
+    const day = Number(m[1])
+    const year = m[3] ? Number(m[3]) : ctx?.year ?? fallbackYear ?? new Date().getFullYear()
+    return day >= 1 && day <= daysInMonth(year, month) ? { ref: { year, month }, day } : null
+  }
+  return null
+}
+
+/** A theme colour name (red, orange, yellow, green, cyan, blue, magenta, accent), or null. */
+function hueName(v: unknown): CalendarHue | null {
+  if (typeof v !== 'string') return null
+  const s = v.trim().toLowerCase().replace(/^var\(--([a-z-]+)\)$/, '$1').replace(/^--/, '')
+  const aliases: Record<string, CalendarHue> = { grey: 'accent', gray: 'accent', neutral: 'accent', amber: 'orange', teal: 'cyan', indigo: 'blue', purple: 'magenta', violet: 'magenta', pink: 'magenta' }
+  return (CALENDAR_HUES as readonly string[]).includes(s) ? (s as CalendarHue) : aliases[s] ?? null
+}
+
+/** A day's value from a bare value: number, "42.5", "€42.5", true/false, "✓" or a label. */
+function readDayScalar(v: unknown): DayFields | null {
+  if (typeof v === 'number') return Number.isFinite(v) ? { value: v } : null
+  if (typeof v === 'boolean') return v ? { mark: '✓' } : null
+  if (typeof v !== 'string') return null
+  const s = v.trim()
+  if (!s) return null
+  if (/^[-+]?\s*(?:[$€£¥]\s*)?[\d.,]+(?:\s*(?:[$€£¥%]|[A-Za-z]{1,6}))?$/.test(s)) {
+    const n = num(s)
+    if (n !== null) return { value: n }
+  }
+  if (s.length <= 3 || /^\p{Extended_Pictographic}/u.test(s) || /^(done|yes|x|✓|✔|•|·|●|○|×|✗)$/i.test(s)) return { mark: clip(s, 16) }
+  return { label: clip(s) }
+}
+
+/** A day object's fields (value, mark, label, colour). */
+function readCalendarDayFields(raw: Obj, c: Ctx, path: string): DayFields | null {
+  const out: DayFields = {}
+  const valRaw = pick(raw, 'value', 'amount', 'spend', 'spent', 'cost', 'total', 'count', 'number', 'n', 'v', 'minutes', 'hours', 'steps', 'score')
+  if (valRaw !== undefined) {
+    const n = num(valRaw)
+    if (n !== null) out.value = n
+    else warn(c, `${path}.value`, 'Not a number; left out')
+  }
+  const markRaw = pick(raw, 'mark', 'symbol', 'tick', 'emoji', 'icon', 'status')
+  if (markRaw !== undefined) {
+    if (typeof markRaw === 'boolean') {
+      if (markRaw) out.mark = '✓'
+    } else if (typeof markRaw === 'number') {
+      if (out.value === undefined && num(markRaw) !== null) out.value = num(markRaw)!
+    } else {
+      const m = text(markRaw)
+      if (m) out.mark = clip(m, 16)
+    }
+  }
+  const done = pick(raw, 'done', 'checked', 'completed', 'complete')
+  if (out.mark === undefined && (done === true || done === 'true' || done === 'yes')) out.mark = '✓'
+  const labelRaw = pick(raw, 'label', 'note', 'text', 'name', 'title', 'desc', 'description', 'event', 'reason')
+  if (labelRaw !== undefined) {
+    const l = text(labelRaw)
+    if (l) out.label = l
+  }
+  const colRaw = pick(raw, 'color', 'colour', 'hue', 'tone')
+  if (colRaw !== undefined) {
+    const col = hueName(colRaw)
+    if (col) out.color = col
+    else if (typeof colRaw === 'string' && colRaw.trim()) warn(c, `${path}.color`, `Unknown colour "${clip(colRaw, 20)}"; using the accent colour`)
+  }
+  return Object.keys(out).length ? out : null
+}
+
+type RawDayEntry = { dateKey: unknown; fields: DayFields }
+
+/** The days of one month (or the top-level days): an object keyed by date, or a list. */
+function readCalendarDaysRaw(raw: unknown, c: Ctx, path: string): RawDayEntry[] {
+  const out: RawDayEntry[] = []
+  if (isObj(raw)) {
+    for (const [k, v] of Object.entries(raw)) {
+      const at = `${path}.${k}`
+      if (isObj(v)) {
+        const date = pick(v, 'date', 'day', 'when', 'on', 'd')
+        const fields = readCalendarDayFields(v, c, at)
+        if (fields) out.push({ dateKey: date !== undefined ? date : k, fields })
+      } else {
+        const fields = readDayScalar(v)
+        if (fields) out.push({ dateKey: k, fields })
+      }
+    }
+  } else if (Array.isArray(raw)) {
+    raw.forEach((v, i) => {
+      const at = `${path}[${i}]`
+      if (typeof v === 'string' || typeof v === 'number') {
+        out.push({ dateKey: v, fields: { mark: '✓' } })
+      } else if (isObj(v)) {
+        const date = pick(v, 'date', 'day', 'when', 'on', 'd')
+        if (date === undefined) return warn(c, at, 'A day needs a "date"; left out')
+        const fields = readCalendarDayFields(v, c, at)
+        if (fields) out.push({ dateKey: date, fields })
+      } else warn(c, at, 'A day is a date string or {"date": "...", "value": 3}; left out')
+    })
+  } else if (raw !== undefined) warn(c, path, 'Days should be an object keyed by date, or a list')
+  return out
+}
+
+/** The first full date in a days collection, to infer the month from. */
+function firstDayRef(raw: unknown): MonthRef | null {
+  const check = (k: unknown, v: unknown): MonthRef | null => {
+    for (const x of [k, isObj(v) ? pick(v, 'date', 'day', 'when', 'on', 'd') : undefined]) {
+      if (typeof x !== 'string') continue
+      const m = /^(\d{4})[-/.](\d{1,2})[-/.]\d{1,2}/.exec(x.trim())
+      if (m) {
+        const mo = Number(m[2]) - 1
+        if (mo >= 0 && mo <= 11) return { year: Number(m[1]), month: mo }
+      }
+    }
+    return null
+  }
+  if (isObj(raw)) {
+    for (const [k, v] of Object.entries(raw)) {
+      const r = check(k, v)
+      if (r) return r
+    }
+  } else if (Array.isArray(raw)) {
+    for (const v of raw) {
+      const r = check(v, v)
+      if (r) return r
+    }
+  }
+  return null
+}
+
+function readCalendar(o: Obj, c: Ctx, p: string): Visual | null {
+  const curYear = new Date().getFullYear()
+  const yearField = num(pick(o, 'year'))
+  const baseMonth = parseMonth(pick(o, 'month', 'for', 'period'), yearField ?? curYear)
+  const topDays = pick(o, 'days', 'dates', 'data', 'entries', 'log', 'logs')
+  type MonthEntry = { ref: MonthRef; title?: string; daysRaw?: unknown; path: string }
+  const entries: MonthEntry[] = []
+  const monthsRaw = pick(o, 'months')
+  if (Array.isArray(monthsRaw)) {
+    monthsRaw.forEach((m, i) => {
+      const at = `${p}months[${i}]`
+      if (typeof m === 'string' || typeof m === 'number') {
+        const ref = parseMonth(m, yearField ?? curYear)
+        if (!ref) return warn(c, at, `"${clip(String(m), 20)}" is not a month like "2026-12"; left out`)
+        entries.push({ ref, path: `${at}.days` })
+      } else if (isObj(m)) {
+        const rawMonth = pick(m, 'month', 'm', 'when', 'date', 'for', 'period')
+        let ref = rawMonth !== undefined ? parseMonth(rawMonth, yearField ?? curYear) : null
+        const rawTitle = text(pick(m, 'title', 'name', 'label'))
+        if (!ref && rawTitle) ref = parseMonth(rawTitle, yearField ?? curYear)
+        if (!ref) ref = baseMonth
+        if (!ref) return warn(c, at, 'A month needs "month": "2026-12"; left out')
+        const daysRaw = pick(m, 'days', 'dates', 'data', 'entries', 'log', 'logs')
+        entries.push({ ref, title: rawTitle && rawTitle !== rawMonth ? rawTitle : undefined, daysRaw, path: `${at}.days` })
+      } else warn(c, at, 'A month is "2026-12" or {"month": "2026-12", "days": {...}}; left out')
+    })
+  } else if (isObj(monthsRaw)) {
+    for (const [k, v] of Object.entries(monthsRaw)) {
+      const ref = parseMonth(k, yearField ?? curYear)
+      if (!ref) {
+        warn(c, `${p}months`, `"${clip(k, 20)}" is not a month like "2026-12"; left out`)
+        continue
+      }
+      const daysRaw = isObj(v) ? pick(v, 'days', 'dates', 'data', 'entries', 'log', 'logs') ?? v : v
+      entries.push({ ref, title: isObj(v) ? text(v.title) : undefined, daysRaw, path: `${p}months.${k}` })
+    }
+  } else if (monthsRaw !== undefined) warn(c, `${p}months`, 'Should be a list of months')
+  else if (baseMonth) entries.push({ ref: baseMonth, path: `${p}days` })
+  if (entries.length > LIMITS.calendarMonths) warn(c, `${p}months`, `Only the first ${LIMITS.calendarMonths} months are shown`)
+  const rawEntries = entries.slice(0, LIMITS.calendarMonths)
+
+  const months: CalendarMonth[] = []
+  const byKey = new Map<string, CalendarMonth>()
+  const daysByKey = new Map<string, Map<string, CalendarDay>>()
+  let warnedMonths = false
+  let warnedDays = false
+  const keyOf = (r: MonthRef) => `${r.year}-${pad2(r.month + 1)}`
+  const ensure = (r: MonthRef, title?: string): CalendarMonth | null => {
+    const key = keyOf(r)
+    let m = byKey.get(key)
+    if (m) {
+      if (title && !m.title) m.title = title
+      return m
+    }
+    if (months.length >= LIMITS.calendarMonths) {
+      if (!warnedMonths) warn(c, `${p}months`, `Only the first ${LIMITS.calendarMonths} months are shown`)
+      warnedMonths = true
+      return null
+    }
+    m = { year: r.year, month: r.month, days: [], ...(title ? { title } : {}) }
+    byKey.set(key, m)
+    months.push(m)
+    return m
+  }
+  const addDay = (r: MonthRef, day: number, fields: DayFields, path: string) => {
+    if (!ensure(r)) return
+    const key = keyOf(r)
+    let byDate = daysByKey.get(key)
+    if (!byDate) daysByKey.set(key, (byDate = new Map()))
+    const iso = isoOf(r.year, r.month, day)
+    if (!byDate.has(iso) && [...daysByKey.values()].reduce((n, m) => n + m.size, 0) >= LIMITS.calendarDays) {
+      if (!warnedDays) warn(c, path, `Only the first ${LIMITS.calendarDays} days are shown`)
+      warnedDays = true
+      return
+    }
+    const prev = byDate.get(iso)
+    byDate.set(iso, prev ? { ...prev, ...fields, date: iso } : { date: iso, ...fields })
+  }
+  const place = (r: RawDayEntry, ctx: MonthRef | null, path: string) => {
+    const parsed = parseDayKey(r.dateKey, ctx, yearField ?? undefined)
+    if (!parsed) return warn(c, path, `"${clip(String(r.dateKey), 24)}" is not a date in this month; left out`)
+    addDay(parsed.ref, parsed.day, r.fields, path)
+  }
+
+  for (const e of rawEntries) {
+    ensure(e.ref, e.title)
+    for (const d of readCalendarDaysRaw(e.daysRaw, c, e.path)) place(d, e.ref, e.path)
+  }
+  const inferred = baseMonth ?? rawEntries[0]?.ref ?? firstDayRef(topDays) ?? null
+  const topCtx = inferred ?? { year: curYear, month: new Date().getMonth() }
+  if (topDays !== undefined) {
+    const list = readCalendarDaysRaw(topDays, c, `${p}days`)
+    if (!inferred && list.length) warn(c, `${p}month`, `No month given; using ${MONTH_LABELS[topCtx.month]} ${topCtx.year}`)
+    for (const d of list) place(d, topCtx, `${p}days`)
+  }
+
+  const shown = months
+    .map((m) => ({ ...m, days: [...(daysByKey.get(keyOf(m))?.values() ?? [])].sort((a, b) => a.date.localeCompare(b.date)) }))
+    .filter((m) => m.days.length > 0)
+  if (!shown.length) {
+    if (!c.errors.length) err(c, `${p}days`, 'A calendar needs marked days, e.g. "days": {"2026-12-03": {"value": 42.5, "label": "Groceries"}}')
+    return null
+  }
+  if (!rawEntries.length) shown.sort((a, b) => a.year - b.year || a.month - b.month)
+
+  const wsRaw = pick(o, 'weekStart', 'week_start', 'weekstart', 'firstDay', 'first_day', 'startDay')
+  let weekStart: 0 | 1 = 1
+  if (typeof wsRaw === 'number') weekStart = wsRaw === 0 ? 0 : 1
+  else if (typeof wsRaw === 'string') {
+    const s = wsRaw.trim().toLowerCase()
+    if (s === '0' || s.startsWith('sun')) weekStart = 0
+    else if (s === '1' || s.startsWith('mon')) weekStart = 1
+    else warn(c, `${p}weekStart`, `"${clip(s, 12)}" is not Sunday or Monday; using Monday`)
+  }
+  const unit = text(pick(o, 'unit', 'units', 'suffix'))
+  return { type: 'calendar', title: text(o.title), weekStart, ...(unit ? { unit: clip(unit, 12) } : {}), months: shown }
+}
+
 /** A list row's picture: image:<id>, icon:<slug>, app:<id> or an emoji. */
 function pictureOf(r: Obj): VItem | undefined {
   const it: VItem = { label: '' }
@@ -911,6 +1269,8 @@ function readOne(raw: unknown, c: Ctx, p: string): Visual | null {
     }
     case 'scene':
       return readScene(o, c, p)
+    case 'calendar':
+      return readCalendar(o, c, p)
     case 'list':
       return readList(o, c, p)
     case 'table': {
@@ -1051,6 +1411,20 @@ export function visualText(v: Visual): string[] {
       if (v.caption) out.push(v.caption)
       out.push(v.scene.labels.length ? `(drawing: ${v.scene.labels.slice(0, 12).join(' · ')})` : '(drawing)')
       break
+    case 'calendar': {
+      for (const m of v.months) {
+        if (v.months.length > 1) out.push(m.title ?? `${MONTH_LABELS[m.month]} ${m.year}`)
+        else if (m.title) out.push(m.title)
+        for (const d of m.days) {
+          const parts: string[] = []
+          if (d.label) parts.push(d.label)
+          if (d.value !== undefined) parts.push(`${fmt(d.value)}${v.unit ? ` ${v.unit}` : ''}`)
+          if (d.mark) parts.push(d.mark)
+          out.push(`${d.date}  ${parts.join(' · ')}`)
+        }
+      }
+      break
+    }
   }
   return out
 }

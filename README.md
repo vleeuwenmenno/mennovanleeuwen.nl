@@ -634,7 +634,7 @@ model or a note can show a diagram instead of describing one ([`src/data/visual/
   nodes together), `grid` (rows × cols of slots, an arrow with `via` on it, the result with counts:
   a Minecraft recipe, cooking or smelting; several in `grids` for a chain; `pattern` and `key` as
   Minecraft writes them), `tree`, `timeline`, `chart` (bar, line or pie), `cards`, `list` (below),
-  `table` and `scene` (a free drawing, below). A list of specs in one block draws them one under the other. The whole schema is the
+  `table` and `scene` (a free drawing, below), and `calendar` (a month grid with marked days, below). A list of specs in one block draws them one under the other. The whole schema is the
   `VisualSpec` type in [`spec.ts`](src/data/visual/spec.ts).
 - **Forgiving.** Small models write it, so comments, trailing commas, single quotes, unquoted keys
   and missing commas are fine, fields have aliases (`edges`/`links`, `from`/`source`), a missing
@@ -673,6 +673,15 @@ model or a note can show a diagram instead of describing one ([`src/data/visual/
   `"checked": false` adds a checkbox; ticking it only changes what is shown (the answer itself is
   not edited, so a reload shows it as written). The old `"type": "list"` that meant cards still
   reads, as a list.
+- **Calendars.** `{"type": "calendar", "month": "2026-12", "unit": "€", "days": {"2026-12-03": {"value": 42.5, "label": "Groceries"}, "2026-12-15": {"mark": "✓"}, "2026-12-24": {"label": "Rent due", "color": "red"}}}`
+  draws a month grid (weekday header, Monday first unless `weekStart` is `sunday`, today
+  outlined): numbers tint the cell on a sequential accent scale and show small, marks show
+  centred, labels are the tooltip (and a line under the grid once a day is tapped, for touch).
+  Colours are the theme's names (`red` … `magenta`, `accent`). `months` (`["2026-11",
+  {"month": "2026-12", "days": …}]`) draws several grids; `month` takes `"2026-12"` or
+  `"December 2026"` and is inferred from the dates when left out. `days` may be an object
+  keyed by date or bare day of the month, a list of `{date, value, mark, label, color}`, or a
+  list of date strings (all ✓). The text version lists the marked days.
 - **Pictures.** Any item can be `"icon:<slug>"` (the account's icon library,
   `/api/agents/icons/<slug>`), `"image:<id>"` (a real photo `find_image` kept, below), an emoji
   (`"🍞 Bread"`) or `"app:<id>"` (an MvL OS app's icon), with `"4x Stick"` for a count; cards,

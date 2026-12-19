@@ -6,6 +6,7 @@ import { useIsMobile } from '../../os/useIsMobile'
 import { useTheme } from '../../os/theme'
 import { PALETTE_VARS, SCENE_LIMITS, SCENE_PALETTE, serializeSvg, type ScenePalette } from './svg.ts'
 import './visual.css'
+import { CalendarView } from './calendar.tsx'
 import { toUi, uiRect, viewH } from '../../os/uiScale'
 
 // Draws a ```visual block (spec.ts reads it). Loaded on demand by MarkdownPreview, so the
@@ -1033,6 +1034,9 @@ function One({ v }: { v: Visual }) {
       break
     case 'scene':
       body = <SceneView v={v} />
+      break
+    case 'calendar':
+      body = <CalendarView v={v} />
       break
   }
   return (
