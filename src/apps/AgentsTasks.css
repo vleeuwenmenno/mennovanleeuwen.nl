@@ -83,6 +83,10 @@
 .agt-tk-cron code {
   font-size: 11px;
 }
+/* A live task's next run, at the start of its schedule line. */
+.agt-tk-next {
+  color: var(--fg-bright);
+}
 .agt-tk-actions {
   display: inline-flex;
   flex-wrap: wrap;

@@ -435,7 +435,7 @@ try {
     check('cancelling a waiting run ends it', runOf(run.id).status === 'cancelled')
   }
   {
-    // The Tasks list: Active (scheduled, running, waiting, paused) and Past (completed or expired,
+    // The Tasks list: Scheduled (scheduled, running, waiting, paused) and Past (completed or expired,
     // nothing going), a state badge each, deleting one that is going, and Clear past tasks.
     const waits = await oneRun(alice, spec('ask-site', { title: 'Delete while it waits' }))
     const listed = () => tasks.listTasks(alice).tasks

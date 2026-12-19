@@ -58,7 +58,7 @@ const STATUS_TONE: Record<RunStatus, string> = { queued: 'is-busy', running: 'is
 
 /**
  * A task's state in one badge, for the list: what it is doing now (Waiting for you, Running), what
- * it will do (Scheduled with its next run, Watching mail, Paused), or how it ended (Finished: the
+ * it will do (Scheduled, Watching mail, Paused; the next run is on the schedule line, ScheduleLine), or how it ended (Finished: the
  * agent reported it done; Cancelled; Ran once; Failed; Expired; Ended: an older task that does not
  * say). Read from the task's status, end reason and latest run (src/data/agentTaskPolicy.ts); the
  * line under it (taskEndNote) says why it stopped.
@@ -81,7 +81,6 @@ const day = (ms: number, zone: string) => new Date(ms).toLocaleDateString('en-GB
 function taskBadge(t: Task): { label: string; tone: string } {
   const state = taskState(t)
   const badge = STATE_BADGE[state]
-  if (state === 'scheduled' && t.nextRunAt) return { ...badge, label: `Scheduled · ${when(t.nextRunAt, t.timezone)}` }
   if ((state === 'finished' || state === 'cancelled' || state === 'expired') && t.endedAt) return { ...badge, label: `${badge.label} · ${day(t.endedAt, t.timezone)}` }
   return badge
 }
@@ -89,13 +88,40 @@ function taskBadge(t: Task): { label: string; tone: string } {
 /** A run's outcome in words: about that run only, never the task's own state ("OK, nothing to report"). */
 const runOutcome = (run: TaskRunInfo) => (run.status === 'succeeded' ? (run.reported ? 'OK, reported' : 'OK, nothing to report') : RUN_STATUS_LABEL[run.status]) + (run.dry ? ' · dry run' : '')
 
-/** The schedule in words, with a cron line's raw form after it, muted. */
-function ScheduleText({ task: t }: { task: Pick<Task, 'schedule' | 'timezone'> }) {
+/** A task that is over (completed or expired): its schedule is no longer current, and nothing runs. */
+const taskIsOver = (t: Pick<Task, 'status'>) => t.status === 'completed' || t.status === 'expired'
+
+/**
+ * The schedule in words, with a cron line's raw form after it, muted. For a task that is over it
+ * reads as the past ("Was every day at 03:00 · no upcoming runs"), without the cron line.
+ */
+function ScheduleText({ task: t }: { task: Pick<Task, 'schedule' | 'timezone' | 'status'> }) {
+  const words = describeSchedule(t.schedule, t.timezone)
+  if (taskIsOver(t)) return <>Was {words.replace(/^./, (c) => c.toLowerCase())} · no upcoming runs</>
   const raw = rawCron(t.schedule)
   return (
     <>
-      {describeSchedule(t.schedule, t.timezone)}
+      {words}
       {raw && <span className="muted agt-tk-cron"> · cron <code>{raw}</code></span>}
+    </>
+  )
+}
+
+/**
+ * A list row's schedule line: whether it runs again, then the schedule. "Next: Sat 20 Dec, 03:00 ·
+ * Every day at 03:00", "Paused: no runs until resumed · Every day at 03:00", or for a task that is
+ * over "Was every day at 03:00 · no upcoming runs". A mail task's badge already says Watching mail.
+ */
+function ScheduleLine({ task: t }: { task: Task }) {
+  return (
+    <>
+      {t.status === 'paused' && <>Paused: no runs until resumed · </>}
+      {t.status === 'active' && t.schedule.kind !== 'mail' && t.nextRunAt && (
+        <>
+          <span className="agt-tk-next">Next: {when(t.nextRunAt, t.timezone)}</span> ·{' '}
+        </>
+      )}
+      <ScheduleText task={t} />
     </>
   )
 }
@@ -113,10 +139,10 @@ async function confirmRestart(t: Task): Promise<boolean> {
   return ask({ title: `Restart “${t.title}”?`, body, confirm: 'Restart' })
 }
 
-/** Which tasks the list shows: the ones still going (scheduled, running, waiting, paused), the ones that are over, or all. */
-type TaskFilter = 'active' | 'past' | 'all'
+/** Which tasks the list shows: the ones with runs still to come (scheduled, running, waiting, paused), the ones that are over, or all. */
+type TaskFilter = 'scheduled' | 'past' | 'all'
 const FILTERS: [TaskFilter, string][] = [
-  ['active', 'Active'],
+  ['scheduled', 'Scheduled'],
   ['past', 'Past'],
   ['all', 'All'],
 ]
@@ -149,7 +175,7 @@ export function TasksView({ focus, fromThread, onBack, onOpenThread }: { focus: 
   const [run, setRun] = useState<string | null>(focus?.run ?? null)
   const [editing, setEditing] = useState<Task | 'new' | null>(null)
   const [version, setVersion] = useState(0)
-  const [filter, setFilter] = useState<TaskFilter>('active')
+  const [filter, setFilter] = useState<TaskFilter>('scheduled')
   useEffect(() => {
     if (!focus) return
     setTask(focus.task ?? null)
@@ -185,7 +211,7 @@ export function TasksView({ focus, fromThread, onBack, onOpenThread }: { focus: 
   const waiting = current.filter((t) => t.lastRun?.status === 'waiting')
   const busy = current.filter((t) => t.active > 0 && t.lastRun?.status !== 'waiting')
   const rest = current.filter((t) => !waiting.includes(t) && !busy.includes(t))
-  // Active first (what needs you, what runs, what will run), then Past.
+  // Scheduled first (what needs you, what runs, what will run), then Past.
   const activeGroups: { title: string; items: Task[] }[] = [
     { title: 'Needs you', items: waiting },
     { title: 'Running', items: busy },
@@ -196,7 +222,7 @@ export function TasksView({ focus, fromThread, onBack, onOpenThread }: { focus: 
     // Not past yet, but over: a completed task whose run is still being cancelled, say.
     { title: 'Ending', items: rest.filter((t) => t.status === 'completed' || t.status === 'expired') },
   ]
-  const groups: { title: string; items: Task[]; past?: boolean }[] = [...(filter === 'past' ? [] : activeGroups), ...(filter === 'active' ? [] : [{ title: 'Past', items: past, past: true }])]
+  const groups: { title: string; items: Task[]; past?: boolean }[] = [...(filter === 'past' ? [] : activeGroups), ...(filter === 'scheduled' ? [] : [{ title: 'Past', items: past, past: true }])]
   const remove = async (t: Task) => {
     if (!(await confirmDelete(t))) return
     deleteTask(t.id).then(load, (e: Error) => void tell({ title: 'The task was not deleted', body: e.message }))
@@ -229,7 +255,7 @@ export function TasksView({ focus, fromThread, onBack, onOpenThread }: { focus: 
           <div className="agt-tk-filter">
             <div className="seg seg-small" role="radiogroup" aria-label="Show tasks">
               {FILTERS.map(([v, label]) => {
-                const n = v === 'active' ? current.length : v === 'past' ? past.length : list.length
+                const n = v === 'scheduled' ? current.length : v === 'past' ? past.length : list.length
                 return (
                   <button key={v} type="button" role="radio" aria-checked={filter === v} className={filter === v ? 'is-active' : ''} onClick={() => setFilter(v)}>
                     {label} <span className="muted">{n}</span>
@@ -239,7 +265,7 @@ export function TasksView({ focus, fromThread, onBack, onOpenThread }: { focus: 
             </div>
           </div>
         )}
-        {tasks && list.length > 0 && filter === 'active' && !current.length && <p className="muted agt-tk-none">Nothing active: no task is scheduled, running or waiting for you.</p>}
+        {tasks && list.length > 0 && filter === 'scheduled' && !current.length && <p className="muted agt-tk-none">Nothing scheduled: no task has an upcoming run, is running or is waiting for you.</p>}
         {tasks && list.length > 0 && filter === 'past' && !past.length && <p className="muted agt-tk-none">No past tasks. Finished one-off tasks and expired ones show here.</p>}
         {groups
           .filter((g) => g.items.length)
@@ -319,7 +345,7 @@ function TaskRow({ task: t, onOpen, onChanged, onDelete, enabled }: { task: Task
         </span>
         {ended && <span className="agt-tk-ended">{ended}</span>}
         <span className="muted">
-          <ScheduleText task={t} />
+          <ScheduleLine task={t} />
           {t.status === 'active' && t.mailPending > 0 ? ` · ${t.mailPending} new ${t.mailPending === 1 ? 'mail' : 'mails'} waiting` : ''}
         </span>
         {t.mailAccountGone && <span className="t-yellow">Mail account unlinked: edit the task to pick another</span>}
@@ -440,11 +466,13 @@ function TaskView({ id, version, onBack, onRun, onEdit, onDeleted, onOpenThread 
             {task.status === 'active' ? 'Active' : task.status === 'paused' ? 'Paused' : taskBadge(task).label}
             {taskEndNote(task) && <span className="agt-tk-ended">{taskEndNote(task)}</span>}
           </Fact>
-          <Fact label="Runs">
-            <ScheduleText task={task} /> {task.schedule.kind !== 'mail' && <span className="muted">({task.timezone})</span>}
+          <Fact label={taskIsOver(task) ? 'Schedule (stopped)' : 'Runs'}>
+            <ScheduleText task={task} /> {task.schedule.kind !== 'mail' && !taskIsOver(task) && <span className="muted">({task.timezone})</span>}
           </Fact>
-          {task.schedule.kind !== 'once' && !task.doneWhen && <Fact label="Stops">Only when you stop it{task.expiresAt ? ', or at its end date' : ''}</Fact>}
+          {task.schedule.kind !== 'once' && !task.doneWhen && !taskIsOver(task) && <Fact label="Stops">Only when you stop it{task.expiresAt ? ', or at its end date' : ''}</Fact>}
           {task.status === 'active' && task.schedule.kind !== 'mail' && <Fact label="Next run">{when(task.nextRunAt, task.timezone)}</Fact>}
+          {task.status === 'paused' && <Fact label="Next run">None until you resume it</Fact>}
+          {taskIsOver(task) && <Fact label="Next run">None</Fact>}
           {task.mailAccountGone && <Fact label="Watch out"><span className="t-yellow">The mail account it watches is unlinked, so it never starts: edit the task to pick another.</span></Fact>}
           {task.status === 'active' && task.schedule.kind === 'mail' && <Fact label="Waiting">{task.mailPending ? `${task.mailPending} new ${task.mailPending === 1 ? 'mail' : 'mails'} for the next run` : 'No new mail yet'}</Fact>}
           <Fact label="Tells you">{task.condition ? `When: ${task.condition}` : REPORT_WHEN[task.report.when]}</Fact>
