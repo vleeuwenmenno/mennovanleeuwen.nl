@@ -783,3 +783,93 @@
   opacity: 0.5;
   cursor: default;
 }
+
+/* Stats: a row of KPI tiles (big number, change arrow, sparkline, note); up to 4 across, 2 on a
+   phone. Colours follow the theme: green when the change goes the good way, red when it does not. */
+.vis .vis-stats {
+  display: grid;
+  grid-template-columns: repeat(var(--stat-cols, 4), minmax(0, 1fr));
+  gap: 8px;
+}
+.vis .vis-stat {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  padding: 9px 10px;
+  border: 1px solid var(--line);
+  background: var(--bg-light);
+}
+.vis-stat-label {
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.25;
+  overflow-wrap: break-word;
+}
+.vis-stat-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 7px;
+  min-width: 0;
+}
+.vis-stat-value {
+  color: var(--fg-bright);
+  font-size: 22px;
+  font-weight: 700;
+  line-height: 1.15;
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: 'tnum';
+  overflow-wrap: anywhere;
+}
+.vis-stat-change {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+  font-size: 12px;
+  line-height: 1.2;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.vis-stat-change.is-good {
+  color: var(--green);
+}
+.vis-stat-change.is-bad {
+  color: var(--red);
+}
+.vis-stat-change.is-neutral {
+  color: var(--muted);
+}
+.vis-stat-note {
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
+}
+.vis-stat-spark {
+  display: block;
+  width: 100%;
+  height: 16px;
+  margin: 1px 0;
+  overflow: visible;
+}
+.vis-stat-spark .vis-stat-line {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 1.5;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+  vector-effect: non-scaling-stroke;
+}
+.vis-stat-spark .vis-stat-area {
+  fill: color-mix(in srgb, var(--accent) 12%, transparent);
+  stroke: none;
+}
+@media (max-width: 719px) {
+  .vis .vis-stats {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .vis-stat-value {
+    font-size: 19px;
+  }
+}

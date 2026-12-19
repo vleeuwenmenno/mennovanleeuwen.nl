@@ -1,6 +1,7 @@
 import { Fragment, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type PointerEvent, type ReactNode } from 'react'
 import { parseVisual, type Card, type Direction, type FlowEdge, type FlowNode, type Grid, type ListRow, type Series, type TimelineEvent, type TreeNode, type VItem, type Visual } from './spec.ts'
 import { edgeMid, edgePath, layered } from './layout.ts'
+import { StatsView } from './stats.tsx'
 import { AppIcon, hasAppIcon } from '../../os/icons'
 import { useIsMobile } from '../../os/useIsMobile'
 import { useTheme } from '../../os/theme'
@@ -1033,6 +1034,9 @@ function One({ v }: { v: Visual }) {
       break
     case 'scene':
       body = <SceneView v={v} />
+      break
+    case 'stats':
+      body = <StatsView v={v} />
       break
   }
   return (

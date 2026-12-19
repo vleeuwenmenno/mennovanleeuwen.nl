@@ -199,6 +199,44 @@ const bad = (name: string, src: string, path: string | RegExp, message?: RegExp)
   check('list: an image id outside [A-Za-z0-9_-]{6,64} is ignored', bogus?.type === 'list' && !bogus.items[0].picture && !bogus.items[1].picture, bogus)
 }
 
+// --- stats (KPI tiles) --------------------------------------------------------------------------
+{
+  const [s] = good('stats', JSON.stringify({ type: 'stats', title: 'December', stats: [
+    { label: 'Spent', value: '€192.27', change: '+12%', good: 'down', trend: [120, 150, 192], note: 'vs November' },
+    { label: 'Left', value: 1128, prefix: '€' },
+    { label: 'Days to go', value: 14, unit: 'days' },
+    { label: 'Savings rate', value: 12.5, unit: '%', change: -3 },
+  ] }))
+  if (s?.type === 'stats') {
+    check('stats: title and four tiles', s.title === 'December' && s.stats.length === 4, s)
+    check('stats: string value, change text, direction and good', s.stats[0].value === '€192.27' && s.stats[0].change === '12%' && s.stats[0].dir === 'up' && s.stats[0].good === 'down', s.stats[0])
+    check('stats: trend and note kept', s.stats[0].trend?.join() === '120,150,192' && s.stats[0].note === 'vs November', s.stats[0])
+    check('stats: a number with prefix or unit', s.stats[1].value === '€1,128' && s.stats[2].value === '14 days' && s.stats[3].value === '12.5%', [s.stats[1], s.stats[2], s.stats[3]])
+    check('stats: good defaults to up; a negative change goes down', s.stats[1].good === 'up' && s.stats[3].dir === 'down' && s.stats[3].change === '3%', s.stats[3])
+  }
+  const [m] = good('stats map', '{"type":"kpi","metrics":{"Spent":"€192","Left":"€1,128","Days":14}}')
+  if (m?.type === 'stats') check('stats: alias type, metrics field, an object map', m.stats.length === 3 && m.stats[0].label === 'Spent' && m.stats[0].value === '€192' && m.stats[2].value === '14', m.stats)
+  const [t] = good('stats aliases', '{"type":"summary","tiles":[{"name":"Spent","value":192,"prefix":"€","delta":12.5,"invert":true,"spark":["1","4",9],"subtitle":"vs last month"},"Saved: €30"]}')
+  if (t?.type === 'stats') {
+    check('stats: tiles alias, name/value/prefix/delta/invert/spark/note', t.stats[0].label === 'Spent' && t.stats[0].value === '€192' && t.stats[0].change === '12.5%' && t.stats[0].dir === 'up' && t.stats[0].good === 'down' && t.stats[0].trend?.join() === '1,4,9' && t.stats[0].note === 'vs last month', t.stats[0])
+    check('stats: a "Label: value" string tile', t.stats[1].label === 'Saved' && t.stats[1].value === '€30', t.stats[1])
+  }
+  check('stats: type guessed from metrics', good('stats guessed', '{"metrics":[{"label":"A","value":1}]}')[0]?.type === 'stats')
+  check('stats: "stat"/"numbers"/"kpis" aliases', good('stat alias', '{"type":"stat","stats":[{"label":"A","value":1}]}')[0]?.type === 'stats' && good('numbers alias', '{"type":"numbers","data":[{"label":"A","value":1}]}')[0]?.type === 'stats' && good('kpis alias', '{"type":"kpis","items":[{"label":"A","value":1}]}')[0]?.type === 'stats')
+  const w = parseVisual('{"type":"stats","stats":[{"label":"A","value":1,"trend":[5],"change":true,"good":"sideways"},{"label":"B","value":"2","trend":["x",2,3]}]}')
+  check('stats: bad trend, change and good are warnings, not errors', w.ok && w.warnings.some((x) => x.path === 'stats[0].trend') && w.warnings.some((x) => x.path === 'stats[0].change') && w.warnings.some((x) => x.path === 'stats[0].good') && w.warnings.some((x) => x.path === 'stats[1].trend'), w.ok ? w.warnings : w)
+  const empty = parseVisual('{"type":"stats","stats":[{"label":"A","value":"1"},{}]}')
+  check('stats: an empty tile is a warning, not an error', empty.ok && empty.warnings.some((x) => x.path === 'stats[1]'), empty.ok ? empty.warnings : empty)
+  bad('stats without stats', '{"type":"stats","title":"x"}', 'stats')
+  bad('stats not a list or map', '{"type":"stats","stats":"€192"}', 'stats')
+  bad('stats with only empty tiles', '{"type":"stats","stats":[{}]}', 'stats', /tile/i)
+  const many = validateVisual({ type: 'stats', stats: Array.from({ length: 20 }, (_, i) => ({ label: `S${i}`, value: i })) })
+  check('stats: over the tile limit it draws the first 12, with a warning', many.ok && many.visuals[0].type === 'stats' && many.visuals[0].stats.length === 12 && many.warnings.some((x) => x.path === 'stats'), many.ok ? many.warnings : many.errors)
+  const txt = visualBlockText('{"type":"stats","title":"December","stats":[{"label":"Spent","value":"€192.27","change":"+12%","good":"down","note":"vs November"},{"label":"Left","value":"€1,128","change":-4}]}')
+  check('stats: text version', JSON.stringify(txt) === JSON.stringify(['December', '• Spent: €192.27 (▲ 12%) — vs November', '• Left: €1,128 (▼ 4%)']), txt)
+  check('stats: the prompt mentions stats', VISUAL_PROMPT.includes('"type":"stats"'))
+}
+
 // --- scene: the SVG sanitizer -------------------------------------------------------------------
 {
   const colours = Object.fromEntries(SCENE_PALETTE.map((k, i) => [k, `rgb(${i}, ${i}, ${i})`])) as ScenePalette
@@ -387,7 +425,7 @@ const bad = (name: string, src: string, path: string | RegExp, message?: RegExp)
   const listVisual = listExample?.ok ? listExample.visuals[0] : undefined
   const firstItem = listVisual?.type === 'list' ? listVisual.items[0] : undefined
   check('prompt: list example has quantity field and checked:false', !!firstItem?.fields.find(([k]) => k === 'Quantity') && firstItem.checked === false, firstItem)
-  check('prompt: short (under 4700 characters)', VISUAL_PROMPT.length < 4700, VISUAL_PROMPT.length)
+  check('prompt: short (under 5000 characters)', VISUAL_PROMPT.length < 5000, VISUAL_PROMPT.length)
 }
 
 console.log(`${passed} passed, ${failed} failed`)
