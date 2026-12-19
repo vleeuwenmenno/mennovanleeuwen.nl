@@ -170,6 +170,33 @@ const bad = (name: string, src: string, path: string | RegExp, message?: RegExp)
   check('text: progress rows with bar, numbers and left/over', !!text && text[0] === 'Budgets' && text[1].includes('€81.99 / €125 · €43.01 left') && text[2].includes('€15 over'), text)
 }
 
+// --- heatmap -------------------------------------------------------------------------------------
+{
+  const [h] = good('heatmap', '{"type":"heatmap","title":"Spending by weekday","rows":["Groceries","Dining"],"columns":["Mon","Tue","Wed"],"values":[[12,0,30],[0,25,null]],"unit":"€"}')
+  if (h?.type === 'heatmap') check('heatmap: rows, columns, values, null and unit', h.rows.length === 2 && h.columns.length === 3 && h.values[0][2] === 30 && h.values[1][2] === null && h.unit === '€' && h.scale === 'sequential', h)
+  const [a] = good('heatmap aliases', '{"type":"heat_map","y":["A"],"x":["Mon","Tue"],"values":[["€12","0"]]}')
+  if (a?.type === 'heatmap') check('heatmap: y/x aliases and numeric strings', a.rows.join() === 'A' && a.columns.join() === 'Mon,Tue' && a.values[0][0] === 12 && a.values[0][1] === 0, a)
+  const [ym] = good('heatmap yLabels xLabels', '{"type":"heat","yLabels":["A","B"],"xLabels":["Mon","Tue"],"values":[[1,2],[3,4]]}')
+  if (ym?.type === 'heatmap') check('heatmap: yLabels/xLabels and the "heat" alias', ym.rows.join() === 'A,B' && ym.columns.join() === 'Mon,Tue', ym)
+  const [obj] = good('heatmap object of objects', '{"type":"matrixmap","rows":["Groceries","Dining"],"columns":["Mon","Tue"],"values":{"Groceries":{"Mon":12,"Tue":0},"Dining":{"Mon":0,"Tue":25}}}')
+  if (obj?.type === 'heatmap') check('heatmap: object of objects', obj.values[0].join() === '12,0' && obj.values[1].join() === '0,25', obj)
+  const [tri] = good('heatmap triples', '{"type":"intensity","values":[{"row":"Groceries","column":"Mon","value":12},{"row":"Dining","column":"Tue","value":"25"}]}')
+  if (tri?.type === 'heatmap') check('heatmap: triples make rows and columns', tri.rows.join() === 'Groceries,Dining' && tri.columns.join() === 'Mon,Tue' && tri.values[0][1] === null && tri.values[1][1] === 25, tri)
+  const [dv] = good('heatmap diverging', '{"type":"heatmap","rows":["A"],"columns":["Mon","Tue"],"values":[[-5,10]],"scale":"diverging","mid":0}')
+  if (dv?.type === 'heatmap') check('heatmap: diverging with mid', dv.scale === 'diverging' && dv.mid === 0, dv)
+  const [dvm] = good('heatmap diverging mid', '{"type":"heatmap","rows":["A"],"columns":["Mon"],"values":[[3]],"scale":"diverging","mid":"mid"}')
+  if (dvm?.type === 'heatmap') check('heatmap: mid "mid" centres on the range', dvm.mid === 3, dvm)
+  const [lim] = good('heatmap no labels', '{"type":"heatmap","values":[[1,2],[3,4]]}')
+  if (lim?.type === 'heatmap') check('heatmap: labels are made when missing', lim.rows.length === 2 && lim.columns.length === 2, lim)
+  const [badCell] = good('heatmap non-numbers', '{"type":"heatmap","rows":["A"],"columns":["Mon","Tue"],"values":[["1","lots"]]}')
+  const badCellRes = parseVisual('{"type":"heatmap","rows":["A"],"columns":["Mon","Tue"],"values":[["1","lots"]]}')
+  check('heatmap: a non-number is a warning and left empty', badCell?.type === 'heatmap' && badCell.values[0][1] === null && badCellRes.warnings.some((w) => w.path === 'values'), badCellRes.warnings)
+  const text = visualBlockText('{"type":"heatmap","rows":["Groceries","Dining"],"columns":["Mon","Tue"],"values":[[12,null],[0,25]],"unit":"€"}')
+  check('heatmap: text fallback is a table of numbers', JSON.stringify(text) === JSON.stringify([' | Mon | Tue', 'Groceries | €12 | –', 'Dining | €0 | €25']), text)
+  bad('heatmap without values', '{"type":"heatmap","rows":["A"],"columns":["Mon"]}', 'values')
+  bad('heatmap without numbers', '{"type":"heatmap","rows":["A"],"columns":["Mon"],"values":[["no"]]}', 'values', /no numbers/)
+}
+
 // --- cards, table, several, errors ----------------------------------------------------------------
 {
   const [c] = good('cards', '{"type":"cards","cards":[{"label":"Iron","icon":"iron_ingot","text":"Smelt ore","value":"x3","tags":["metal"]},"🍎 Apple"]}')
@@ -654,7 +681,7 @@ const bad = (name: string, src: string, path: string | RegExp, message?: RegExp)
     }
     examples.push(VISUAL_PROMPT.slice(i, j + 1))
   }
-  check('prompt: has examples of every type', ['flow', 'grid', 'tree', 'timeline', 'chart', 'cards', 'list', 'table', 'scene', 'status', 'progress', 'calendar', 'compare'].every((t) => examples.some((e) => e.includes(`"type":"${t}"`))), examples.length)
+  check('prompt: has examples of every type', ['flow', 'grid', 'tree', 'timeline', 'chart', 'cards', 'list', 'table', 'scene', 'status', 'progress', 'calendar', 'compare', 'heatmap'].every((t) => examples.some((e) => e.includes(`"type":"${t}"`))), examples.length)
   for (const e of examples) {
     const r = parseVisual(e)
     check(`prompt example is valid: ${e.slice(0, 50)}…`, r.ok && !r.warnings.length, r.ok ? r.warnings : r.errors)

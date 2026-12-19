@@ -6,6 +6,7 @@ import { StatsView } from './stats.tsx'
 import { StatusView } from './status.tsx'
 import { ProgressView } from './progress.tsx'
 import { CompareView } from './compare.tsx'
+import HeatmapView from './heatmap.tsx'
 import { AppIcon, hasAppIcon } from '../../os/icons'
 import { useIsMobile } from '../../os/useIsMobile'
 import { useTheme } from '../../os/theme'
@@ -1074,6 +1075,9 @@ function One({ v }: { v: Visual }) {
       break
     case 'progress':
       body = <ProgressView v={v} />
+      break
+    case 'heatmap':
+      body = <HeatmapView v={v} />
       break
     case 'cards':
       body = <CardsView v={v} />

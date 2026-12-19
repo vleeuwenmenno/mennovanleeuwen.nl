@@ -664,6 +664,14 @@ model or a note can show a diagram instead of describing one ([`src/data/visual/
   with its first letter. Up to 120,000 characters and 3,000 elements; a drawing with nothing safe
   left shows what was left out. It zooms like a flow, with *SVG* and *PNG* buttons that save it
   with the theme's background.
+- **Heatmaps.** `{"type": "heatmap", "title": "Spending by weekday", "rows": ["Groceries"],
+  "columns": ["Mon", "Tue"], "values": [[12, 0]], "unit": "€"}` draws numbers as a grid of
+  tinted cells: row labels stay put while a narrow screen scrolls the grid sideways, cells mix the
+  accent with the panel colour by value, `null` is hatched and empty, and a legend shows min → max.
+  `"scale": "diverging"` centres on 0 (or a numeric `mid`) with red below and green above; tapping a
+  cell shows its `row · column: value` under the grid and the *Table* button shows plain numbers.
+  `rows`/`columns` also read as `y`/`x` with labels, and `values` as a 2D list, an object of
+  objects (`{"Groceries": {"Mon": 12}}`) or `{row, column, value}` triples.
 - **Lists.** `{"type": "list", "items": [{"image": "image:<id>", "title": "Calbee Jagabee うすしお味",
   "text": "…", "fields": {"Quantity": "Lots!"}, "note": "…"}]}` draws rows as a saved shopping list
   does: a big rounded picture on the left (104 px, 72 px on a phone, where the text wraps beside

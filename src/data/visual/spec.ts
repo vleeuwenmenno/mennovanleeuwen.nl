@@ -89,6 +89,18 @@ export type VisualSpec =
       total?: boolean
     }
   | {
+      type: 'heatmap'
+      title?: string
+      rows: string[]
+      columns: string[]
+      /** One number (or null) per row × column */
+      values: (number | null)[][]
+      unit?: string
+      /** sequential (default) or diverging (centred on 0 or mid) */
+      scale?: string
+      mid?: number | string
+    }
+  | {
       type: 'cards'
       title?: string
       cards: (string | (ItemObject & { text?: string; value?: string | number; tags?: string[] }))[]
@@ -257,6 +269,7 @@ export type CompareRow = { label: string; a: number | null; b: number | null }
 export type MatrixCell = { kind: 'num'; value: number } | { kind: 'bool'; value: boolean } | { kind: 'text'; text: string }
 export type MatrixCriterion = { label: string; weight: number }
 export type MatrixOption = VItem & { pros: string[]; cons: string[] }
+export type Heatmap = { type: 'heatmap'; title?: string; rows: string[]; columns: string[]; values: (number | null)[][]; unit?: string; scale: 'sequential' | 'diverging'; mid?: number }
 
 export type Visual =
   | { type: 'flow'; title?: string; direction: Direction; nodes: FlowNode[]; edges: FlowEdge[]; groups: { id: string; label: string }[] }
@@ -264,6 +277,7 @@ export type Visual =
   | { type: 'tree'; title?: string; direction: Direction; roots: TreeNode[] }
   | { type: 'timeline'; title?: string; events: TimelineEvent[] }
   | { type: 'chart'; title?: string; chart: 'bar' | 'line' | 'pie'; labels: string[]; series: Series[]; unit?: string; x?: string; y?: string }
+  | Heatmap
   | { type: 'progress'; title?: string; unit?: string; items: ProgressRow[]; total: boolean }
   | { type: 'cards'; title?: string; cards: Card[] }
   | { type: 'list'; title?: string; numbered: boolean; items: ListRow[]; hideDone?: boolean }
@@ -276,13 +290,13 @@ export type Visual =
   | { type: 'calendar'; title?: string; weekStart: 0 | 1; unit?: string; months: CalendarMonth[] }
 
 export type VisualType = Visual['type']
-export const VISUAL_TYPES: VisualType[] = ['flow', 'grid', 'tree', 'timeline', 'chart', 'cards', 'list', 'table', 'scene', 'stats', 'status', 'progress', 'calendar', 'compare', 'matrix']
+export const VISUAL_TYPES: VisualType[] = ['flow', 'grid', 'tree', 'timeline', 'chart', 'cards', 'list', 'table', 'scene', 'stats', 'status', 'progress', 'calendar', 'compare', 'matrix', 'heatmap']
 
 export type VisualProblem = { path: string; message: string }
 export type VisualResult = { ok: true; visuals: Visual[]; warnings: VisualProblem[] } | { ok: false; errors: VisualProblem[]; warnings: VisualProblem[] }
 
 /** Limits that keep a spec cheap to lay out and draw; past them the rest is left out (a warning). */
-export const LIMITS = { visuals: 12, nodes: 150, edges: 300, gridSide: 12, grids: 24, results: 6, series: 8, points: 400, cards: 100, items: 100, fields: 12, events: 200, treeNodes: 300, columns: 20, rows: 300, text: 200, stats: 12, trend: 24, calendarMonths: 12, calendarDays: 400 }
+export const LIMITS = { visuals: 12, nodes: 150, edges: 300, gridSide: 12, grids: 24, results: 6, series: 8, points: 400, cards: 100, items: 100, fields: 12, events: 200, treeNodes: 300, columns: 20, rows: 300, text: 200, stats: 12, trend: 24, calendarMonths: 12, calendarDays: 400, heatmapRows: 60, heatmapCols: 24 }
 
 import { sanitizeSvg, type IconPlacement, type SceneSvg } from './svg.ts'
 
@@ -558,6 +572,7 @@ function guessType(o: Obj): VisualType | undefined {
   if (o.root || o.children || o.tree) return 'tree'
   if (o.events || o.timeline || o.milestones) return 'timeline'
   if (o.stats || o.kpis || o.metrics || o.tiles) return 'stats'
+  if (o.values && ((Array.isArray(o.values) && o.values.some(Array.isArray)) || (isObj(o.values) && Object.values(o.values).some(isObj)))) return 'heatmap'
   if (o.series || o.data || o.values) return 'chart'
   if (o.months || o.days) return 'calendar'
   if (o.cards) return 'cards'
@@ -570,7 +585,7 @@ function guessType(o: Obj): VisualType | undefined {
   return undefined
 }
 
-const TYPE_ALIASES: Record<string, VisualType> = { status: 'status', statuses: 'status', health: 'status', monitor: 'status', uptime: 'status', services: 'status', checks: 'status', statusboard: 'status', status_board: 'status', flowchart: 'flow', diagram: 'flow', graph: 'flow', process: 'flow', recipe: 'grid', recipes: 'grid', crafting: 'grid', bar: 'chart', line: 'chart', pie: 'chart', card: 'cards', list: 'list', checklist: 'list', todo: 'list', todos: 'list', packing: 'list', tasks: 'list', shopping: 'list', shopping_list: 'list', shoppinglist: 'list', items: 'list', timeline: 'timeline', events: 'timeline', table: 'table', tree: 'tree', mindmap: 'tree', drawing: 'scene', svg: 'scene', picture: 'scene', illustration: 'scene', sketch: 'scene', kpi: 'stats', kpis: 'stats', metrics: 'stats', numbers: 'stats', stat: 'stats', summary: 'stats', tiles: 'stats', progress: 'progress', meter: 'progress', meters: 'progress', budget: 'progress', budgets: 'progress', gauge: 'progress', gauges: 'progress', goal: 'progress', goals: 'progress', quota: 'progress', quotas: 'progress', month: 'calendar', months: 'calendar', habits: 'calendar', habit: 'calendar', streak: 'calendar', streaks: 'calendar', heatcalendar: 'calendar', heatmap: 'calendar', dates: 'calendar', comparison: 'compare', versus: 'compare', vs: 'compare', delta: 'compare', diff: 'compare', change: 'compare', changes: 'compare', decision: 'matrix', decision_matrix: 'matrix', decisionmatrix: 'matrix', comparison_table: 'matrix', proscons: 'matrix', pros_cons: 'matrix', pros_and_cons: 'matrix', scorecard: 'matrix', score_card: 'matrix', versus_table: 'matrix' }
+const TYPE_ALIASES: Record<string, VisualType> = { status: 'status', statuses: 'status', health: 'status', monitor: 'status', uptime: 'status', services: 'status', checks: 'status', statusboard: 'status', status_board: 'status', flowchart: 'flow', diagram: 'flow', graph: 'flow', process: 'flow', recipe: 'grid', recipes: 'grid', crafting: 'grid', bar: 'chart', line: 'chart', pie: 'chart', card: 'cards', list: 'list', checklist: 'list', todo: 'list', todos: 'list', packing: 'list', tasks: 'list', shopping: 'list', shopping_list: 'list', shoppinglist: 'list', items: 'list', timeline: 'timeline', events: 'timeline', table: 'table', tree: 'tree', mindmap: 'tree', drawing: 'scene', svg: 'scene', picture: 'scene', illustration: 'scene', sketch: 'scene', kpi: 'stats', kpis: 'stats', metrics: 'stats', numbers: 'stats', stat: 'stats', summary: 'stats', tiles: 'stats', progress: 'progress', meter: 'progress', meters: 'progress', budget: 'progress', budgets: 'progress', gauge: 'progress', gauges: 'progress', goal: 'progress', goals: 'progress', quota: 'progress', quotas: 'progress', month: 'calendar', months: 'calendar', habits: 'calendar', habit: 'calendar', streak: 'calendar', streaks: 'calendar', heatcalendar: 'calendar', heatmap: 'calendar', dates: 'calendar', comparison: 'compare', versus: 'compare', vs: 'compare', delta: 'compare', diff: 'compare', change: 'compare', changes: 'compare', decision: 'matrix', decision_matrix: 'matrix', decisionmatrix: 'matrix', comparison_table: 'matrix', proscons: 'matrix', pros_cons: 'matrix', pros_and_cons: 'matrix', scorecard: 'matrix', score_card: 'matrix', versus_table: 'matrix', heat: 'heatmap', heat_map: 'heatmap', heat_map_chart: 'heatmap', matrixmap: 'heatmap', grid_values: 'heatmap', intensity: 'heatmap' }
 /** Aliases that make every row a checkbox (items without `checked` start unchecked). */
 const CHECKLIST_ALIASES = new Set(['checklist', 'todo', 'todos', 'packing', 'tasks'])
 
@@ -1041,6 +1056,193 @@ function readProgress(o: Obj, c: Ctx, p: string): Visual | null {
   const t = pick(o, 'total', 'showTotal', 'grandTotal')
   const total = t === true || t === 'true' ? true : t === false || t === 'false' ? false : items.length >= 2 && unit !== '%'
   return { type: 'progress', title: text(o.title), ...(unit ? { unit: clip(unit, 12) } : {}), items, total }
+}
+
+function readHeatmap(o: Obj, c: Ctx, p: string): Visual | null {
+  const labelOf = (v: unknown, fallback: string): string => {
+    if (isObj(v)) return clip(text(pick(v, 'label', 'name', 'id', 'key', 'title')) ?? fallback, 40)
+    return clip(text(v) ?? fallback, 40)
+  }
+  const labelsOf = (raw: unknown, what: string, fallback: string): string[] => {
+    if (raw === undefined) return []
+    if (Array.isArray(raw)) return raw.map((x, i) => labelOf(x, `${fallback} ${i + 1}`))
+    if (isObj(raw)) return Object.keys(raw).map((k, i) => labelOf(k, `${fallback} ${i + 1}`))
+    warn(c, `${p}${what}`, 'Should be a list of labels; left out')
+    return []
+  }
+  let rows = labelsOf(pick(o, 'rows', 'y', 'yLabels', 'y_labels', 'ylabels', 'rowLabels', 'row_labels', 'rowlabels'), 'rows', 'Row')
+  let columns = labelsOf(pick(o, 'columns', 'cols', 'x', 'xLabels', 'x_labels', 'xlabels', 'colLabels', 'col_labels', 'collabels'), 'columns', 'Column')
+  const rawVals = pick(o, 'values', 'data', 'matrix', 'cells', 'numbers', 'scores', 'table')
+  if (rawVals === undefined) {
+    err(c, `${p}values`, 'A heatmap needs "values": [[12, 0], [0, 25]] with "rows" and "columns"')
+    return null
+  }
+  let bad = 0
+  const cellNum = (v: unknown): number | null => {
+    if (v === null || v === undefined) return null
+    let x: unknown = v
+    if (isObj(v)) x = pick(v, 'value', 'v', 'val', 'amount', 'n', 'count', 'score')
+    if (x === null || x === undefined) return null
+    if (typeof x === 'string') {
+      const s = x.trim().toLowerCase()
+      if (s === '' || s === '-' || s === '–' || s === '.' || s === 'null' || s === 'n/a' || s === 'na') return null
+    }
+    const n = num(x)
+    if (n === null) {
+      bad++
+      return null
+    }
+    return n
+  }
+  let grid: (number | null)[][] = []
+  const ensureRow = (raw: unknown): number => {
+    const label = labelOf(raw, '')
+    if (!label) return -1
+    const key = label.trim().toLowerCase()
+    const found = rows.findIndex((r) => r.trim().toLowerCase() === key)
+    if (found >= 0) return found
+    if (rows.length >= LIMITS.heatmapRows) return -1
+    rows.push(label)
+    return rows.length - 1
+  }
+  const ensureCol = (raw: unknown): number => {
+    const label = labelOf(raw, '')
+    if (!label) return -1
+    const key = label.trim().toLowerCase()
+    const found = columns.findIndex((col) => col.trim().toLowerCase() === key)
+    if (found >= 0) return found
+    if (columns.length >= LIMITS.heatmapCols) return -1
+    columns.push(label)
+    return columns.length - 1
+  }
+  const tripleArrays =
+    Array.isArray(rawVals) &&
+    rawVals.length > 0 &&
+    rawVals.every((r) => Array.isArray(r) && r.length === 3 && num(r[0]) === null && num(r[1]) === null) &&
+    !(rows.length && columns.length && rawVals.length === rows.length && rawVals.every((r) => Array.isArray(r) && r.length === columns.length))
+  const tripleObjects = Array.isArray(rawVals) && rawVals.length > 0 && rawVals.every(isObj)
+  if (tripleObjects || tripleArrays) {
+    const entries: { row: unknown; col: unknown; val: unknown }[] = tripleObjects
+      ? (rawVals as Obj[]).map((t) => ({
+          row: pick(t, 'row', 'r', 'y', 'rowLabel', 'row_label', 'rowlabel', 'name', 'label'),
+          col: pick(t, 'column', 'col', 'c', 'x', 'columnLabel', 'column_label', 'columnlabel', 'column'),
+          val: pick(t, 'value', 'v', 'val', 'amount', 'count', 'n', 'score'),
+        }))
+      : (rawVals as unknown[][]).map((t) => ({ row: t[0], col: t[1], val: t[2] }))
+    const cells = new Map<number, Map<number, number | null>>()
+    let badTriples = 0
+    entries.forEach((e, i) => {
+      const ri = ensureRow(e.row)
+      const ci = ensureCol(e.col)
+      if (ri < 0 || ci < 0) {
+        if (badTriples++ < 3) warn(c, `${p}values[${i}]`, 'A cell needs a row, a column and a value')
+        return
+      }
+      let line = cells.get(ri)
+      if (!line) cells.set(ri, (line = new Map()))
+      line.set(ci, cellNum(e.val))
+    })
+    grid = rows.map((_, ri) => columns.map((_, ci) => cells.get(ri)?.get(ci) ?? null))
+  } else if (Array.isArray(rawVals) && !isObj(rawVals[0]) && rawVals.every((v) => !Array.isArray(v) && !isObj(v))) {
+    // A flat list of numbers: reshape it into rows × columns.
+    const nums = rawVals.map(cellNum)
+    if (!columns.length && rows.length) {
+      const nc = Math.max(1, Math.ceil(nums.length / rows.length))
+      columns = Array.from({ length: nc }, (_, i) => `Column ${i + 1}`)
+    } else if (!columns.length) columns = nums.length <= LIMITS.heatmapCols ? nums.map((_, i) => `Column ${i + 1}`) : []
+    if (!columns.length) {
+      err(c, `${p}values`, 'A heatmap of numbers needs "columns" (or rows of values)')
+      return null
+    }
+    if (!rows.length) rows = Array.from({ length: Math.ceil(nums.length / columns.length) }, (_, i) => `Row ${i + 1}`)
+    grid = rows.map((_, ri) => columns.map((_, ci) => nums[ri * columns.length + ci] ?? null))
+  } else if (Array.isArray(rawVals)) {
+    const matrix = rawVals.map((r) => (Array.isArray(r) ? r : [r]))
+    if (!rows.length) rows = matrix.map((_, i) => `Row ${i + 1}`)
+    if (!columns.length) columns = Array.from({ length: Math.max(0, ...matrix.map((r) => r.length)) }, (_, i) => `Column ${i + 1}`)
+    if (matrix.length > rows.length) warn(c, `${p}rows`, `Only ${rows.length} row labels for ${matrix.length} rows of values; the rest are left out`)
+    if (matrix.some((r) => r.length > columns.length)) warn(c, `${p}columns`, `Only ${columns.length} column labels for the widest row of values; the rest are left out`)
+    grid = rows.map((_, ri) => columns.map((_, ci) => cellNum(matrix[ri]?.[ci])))
+  } else if (isObj(rawVals) && Object.values(rawVals).some(isObj)) {
+    // { "Groceries": { "Mon": 12, "Tue": 0 }, "Dining": { "Mon": 0, "Tue": 25 } }
+    const entries = Object.entries(rawVals).filter(([, v]) => isObj(v)) as [string, Obj][]
+    const lookup = new Map(entries.map(([k, v]) => [k.trim().toLowerCase(), v]))
+    let rowKeys: string[] = []
+    if (!rows.length) {
+      rowKeys = entries.map(([k]) => k)
+      rows = rowKeys.map((k) => clip(k, 40))
+    } else rowKeys = rows.map((r) => entries.find(([k]) => k.trim().toLowerCase() === r.trim().toLowerCase())?.[0] ?? r)
+    let colKeys: string[] = []
+    if (!columns.length) {
+      for (const [, inner] of entries) for (const k of Object.keys(inner)) if (!colKeys.some((x) => x.trim().toLowerCase() === k.trim().toLowerCase())) colKeys.push(k)
+      columns = colKeys.map((k) => clip(k, 40))
+    } else colKeys = columns.map((col) => {
+      for (const [, inner] of entries) for (const k of Object.keys(inner)) if (k.trim().toLowerCase() === col.trim().toLowerCase()) return k
+      return col
+    })
+    grid = rows.map((_, ri) => {
+      const inner = lookup.get((rowKeys[ri] ?? '').trim().toLowerCase()) ?? (isObj(rawVals[rowKeys[ri]]) ? (rawVals[rowKeys[ri]] as Obj) : undefined)
+      if (!inner) return columns.map(() => null)
+      const keys = new Map(Object.keys(inner).map((k) => [k.trim().toLowerCase(), k]))
+      return columns.map((_, ci) => {
+        const k = keys.get((colKeys[ci] ?? '').trim().toLowerCase()) ?? colKeys[ci]
+        return k === undefined ? null : cellNum(inner[k])
+      })
+    })
+  } else if (isObj(rawVals) && Object.values(rawVals).some(Array.isArray)) {
+    const entries = Object.entries(rawVals).filter(([, v]) => Array.isArray(v)) as [string, unknown[]][]
+    if (!rows.length) rows = entries.map(([k]) => clip(k, 40))
+    if (!columns.length) columns = Array.from({ length: Math.max(0, ...entries.map(([, v]) => v.length)) }, (_, i) => `Column ${i + 1}`)
+    const lookup = new Map(entries.map(([k, v]) => [k.trim().toLowerCase(), v]))
+    grid = rows.map((r, ri) => {
+      const arr = lookup.get(r.trim().toLowerCase()) ?? entries[ri]?.[1] ?? []
+      return columns.map((_, ci) => cellNum(arr[ci]))
+    })
+  } else {
+    err(c, `${p}values`, 'A heatmap needs numbers: rows of values, an object of objects or a list of {row, column, value}')
+    return null
+  }
+  if (bad) warn(c, `${p}values`, `${bad} value${bad === 1 ? '' : 's'} could not be read as numbers and are left out`)
+  if (!rows.length || !columns.length || grid.length === 0) {
+    if (!c.errors.length) err(c, `${p}values`, 'The heatmap has no numbers to draw')
+    return null
+  }
+  if (rows.length > LIMITS.heatmapRows) {
+    warn(c, `${p}rows`, `Only the first ${LIMITS.heatmapRows} rows are shown`)
+    rows = rows.slice(0, LIMITS.heatmapRows)
+    grid = grid.slice(0, LIMITS.heatmapRows)
+  }
+  if (columns.length > LIMITS.heatmapCols) {
+    warn(c, `${p}columns`, `Only the first ${LIMITS.heatmapCols} columns are shown`)
+    columns = columns.slice(0, LIMITS.heatmapCols)
+    grid = grid.map((r) => r.slice(0, LIMITS.heatmapCols))
+  }
+  grid = grid.map((r) => Array.from({ length: columns.length }, (_, i) => r[i] ?? null))
+  if (!grid.some((r) => r.some((v) => v !== null))) {
+    err(c, `${p}values`, 'The heatmap has no numbers to draw')
+    return null
+  }
+  const rawScale = pick(o, 'scale', 'colorScale', 'color_scale', 'colorscale', 'palette', 'mode')
+  const scaleText = String(rawScale ?? 'sequential').trim().toLowerCase()
+  const DIVERGING = new Set(['diverging', 'div', 'divergent', 'diverging_scale', 'signed', 'rdbu', 'redgreen', 'greenred', 'red_green', 'green_red', 'red-green', 'green-red', 'balance', 'balanced', 'bipolar', 'positive_negative'])
+  const SEQUENTIAL = new Set(['sequential', 'seq', 'linear', 'mono', 'monochrome', 'blues', 'reds', 'greens', 'viridis', 'heat', 'single', 'accent', 'absolute', 'one', 'default'])
+  let scale: Heatmap['scale'] = DIVERGING.has(scaleText) || scaleText.startsWith('div') ? 'diverging' : 'sequential'
+  if (rawScale !== undefined && !scaleText.startsWith('div') && !DIVERGING.has(scaleText) && !SEQUENTIAL.has(scaleText)) {
+    warn(c, `${p}scale`, `Unknown scale "${clip(scaleText, 20)}"; using sequential`)
+    scale = 'sequential'
+  }
+  let mid: number | undefined
+  if (scale === 'diverging') {
+    const m = pick(o, 'mid', 'center', 'centre', 'midpoint', 'zero')
+    const n = num(m)
+    if (n !== null) mid = n
+    else if (typeof m === 'string' && /^(mid|middle|mean|avg|average|median|auto)$/i.test(m.trim())) {
+      const ns = grid.flat().filter((x): x is number => x !== null)
+      if (ns.length) mid = (Math.min(...ns) + Math.max(...ns)) / 2
+    }
+  }
+  const unit = text(pick(o, 'unit', 'units', 'suffix'))
+  return { type: 'heatmap', title: text(pick(o, 'title', 'name', 'label')), rows, columns, values: grid, ...(unit ? { unit: clip(unit, 12) } : {}), scale, ...(mid !== undefined ? { mid } : {}) }
 }
 
 function readScene(o: Obj, c: Ctx, p: string): Visual | null {
@@ -2149,6 +2351,8 @@ function readOne(raw: unknown, c: Ctx, p: string): Visual | null {
       return readChart(o, c, p)
     case 'progress':
       return readProgress(o, c, p)
+    case 'heatmap':
+      return readHeatmap(o, c, p)
     case 'cards': {
       const raw = list(pick(o, 'cards', 'items', 'entries'))
       if (!raw) return (err(c, `${p}cards`, 'Cards need a list of "cards"'), null)
@@ -2340,6 +2544,13 @@ export function visualText(v: Visual): string[] {
     case 'cards':
       for (const c of v.cards) out.push(`• ${[itemText(c), c.value && `[${c.value}]`].filter(Boolean).join(' ')}${c.text || c.note ? ` — ${c.text ?? c.note}` : ''}${c.tags.length ? ` (${c.tags.join(', ')})` : ''}`)
       break
+    case 'heatmap': {
+      const cur = v.unit && /^[€$£¥₹]$/.test(v.unit) ? v.unit : ''
+      const u = v.unit && !cur ? ` ${v.unit}` : ''
+      out.push(['', ...v.columns].join(' | '))
+      v.rows.forEach((r, i) => out.push([r, ...v.columns.map((_, j) => (v.values[i]?.[j] === null || v.values[i]?.[j] === undefined ? '–' : cur + fmt(v.values[i]![j]!) + u))].join(' | ')))
+      break
+    }
     case 'list': {
       const boxes = v.items.filter((it) => it.checked !== undefined)
       if (boxes.length) out.push(`${boxes.filter((it) => it.checked).length} of ${boxes.length} done`)
