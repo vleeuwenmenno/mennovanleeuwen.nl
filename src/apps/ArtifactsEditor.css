@@ -1,0 +1,35 @@
+/* The artifact editor (src/apps/ArtifactsEditor.tsx): file list, textarea and toolbar. Theme colours only. */
+.art-editor { display: flex; flex: 1; flex-direction: column; min-width: 0; min-height: 0; height: 100%; overflow: hidden; background: var(--bg); color: var(--fg); }
+.art-ed-state { display: flex; flex-direction: column; align-items: center; gap: 10px; margin: auto; padding: 20px; text-align: center; }
+.art-ed-row { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; }
+
+.art-ed-bar { display: flex; flex: none; align-items: center; gap: 8px; flex-wrap: wrap; padding: 8px 12px; border-bottom: 1px solid var(--line); background: var(--bg-dark); }
+.art-ed-spacer { flex: 1; min-width: 0; }
+.art-ed-input { display: none; }
+.art-editor .art-btn:disabled { opacity: 0.5; cursor: default; }
+.art-editor .art-btn:disabled:hover { border-color: var(--line-strong); color: var(--fg); }
+.art-editor .art-btn.art-danger:disabled:hover { border-color: var(--line-strong); color: var(--fg); }
+
+.art-ed-body { display: flex; flex: 1; min-width: 0; min-height: 0; }
+.art-ed-select { display: none; }
+.art-ed-files { display: flex; flex: none; flex-direction: column; gap: 2px; width: 220px; min-height: 0; overflow: auto; padding: 6px; border-right: 1px solid var(--line); background: var(--bg-dark); }
+.art-ed-item { display: flex; align-items: center; gap: 6px; width: 100%; min-width: 0; padding: 5px 6px; border: 1px solid transparent; background: transparent; color: var(--fg); font: inherit; font-size: 12px; text-align: left; cursor: pointer; }
+.art-ed-item:hover { background: var(--bg); }
+.art-ed-item.is-selected { border-color: var(--accent); background: var(--bg-light); color: var(--fg-bright); }
+.art-ed-path { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.art-ed-dot { flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); }
+.art-ed-new { flex: none; color: var(--accent); font-size: 10px; text-transform: uppercase; }
+
+.art-ed-pane { display: flex; flex: 1; min-width: 0; min-height: 0; }
+.art-ed-text { flex: 1; width: 100%; min-width: 0; min-height: 0; margin: 0; padding: 10px 12px; border: 0; background: var(--bg); color: var(--fg); font-family: var(--mono); font-size: 12.5px; line-height: 1.5; tab-size: 2; white-space: pre; overflow: auto; resize: none; box-sizing: border-box; outline: 0; }
+
+/* Phones: a select above the textarea, no sideways page scroll, touch-sized controls. */
+.art-editor.is-mobile .art-ed-bar { padding: 8px; }
+.art-editor.is-mobile .art-btn,
+.art-editor.is-mobile .art-ed-select { min-height: 40px; }
+.art-editor.is-mobile .art-ed-body { flex-direction: column; }
+.art-editor.is-mobile .art-ed-files { display: none; }
+.art-editor.is-mobile .art-ed-select { display: block; flex: none; margin: 8px 8px 0; padding: 6px; border: 1px solid var(--line-strong); background: var(--bg); color: var(--fg-bright); font: inherit; font-size: 12px; max-width: calc(100% - 16px); }
+.art-editor.is-mobile .art-ed-select:focus { border-color: var(--accent); outline: 0; }
+.art-editor.is-mobile .art-ed-pane { border-top: 1px solid var(--line); }
+.art-editor.is-mobile .art-ed-text { padding: 8px; font-size: 12px; }
