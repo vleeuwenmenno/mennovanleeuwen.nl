@@ -61,7 +61,8 @@ export function Artifacts({ win, onBack }: { win: WinState; /** When shown insid
   const [openId, setOpenId] = useState<string | null>(installedId ?? win.props.artifact ?? null)
   useEffect(() => {
     setOpenId(installedId ?? win.props.artifact ?? null)
-  }, [uid, installedId, win.props.artifact])
+    // The stamp too: asking for the same artifact again (Open in a chat card) opens it again.
+  }, [uid, installedId, win.props.artifact, win.props.t])
 
   const [list, setList] = useState<ListState>({ data: null, loading: false, error: '' })
   const [listTick, setListTick] = useState(0)
