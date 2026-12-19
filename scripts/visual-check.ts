@@ -454,6 +454,44 @@ const bad = (name: string, src: string, path: string | RegExp, message?: RegExp)
   check('status: past the item limit the rest is cut, with a warning', capped.ok && capped.visuals[0].type === 'status' && capped.visuals[0].items.length === 100 && capped.warnings.length > 0, capped.ok ? capped.warnings : capped.errors)
 }
 
+// --- calendar ------------------------------------------------------------------------------------
+{
+  const [c] = good('calendar', '{"type":"calendar","title":"December","month":"2026-12","weekStart":"monday","unit":"€","days":{"2026-12-03":{"value":42.5,"label":"Groceries"},"2026-12-15":{"mark":"✓"},"2026-12-24":{"label":"Rent due","color":"red"}}}')
+  if (c?.type === 'calendar') {
+    check('calendar: one month, December 2026', c.months.length === 1 && c.months[0].year === 2026 && c.months[0].month === 11, c.months)
+    const days = c.months[0].days
+    check('calendar: days sorted, value/label/mark/color kept', days.length === 3 && days[0].date === '2026-12-03' && days[0].value === 42.5 && days[0].label === 'Groceries' && days[1].mark === '✓' && days[2].color === 'red' && days[2].label === 'Rent due', days)
+    check('calendar: weekStart monday and unit', c.weekStart === 1 && c.unit === '€' && c.title === 'December')
+  }
+  const [d] = good('calendar day numbers', '{"type":"calendar","month":"December 2026","days":{"3":"42.5","15":true,"24":"Rent due"}}')
+  if (d?.type === 'calendar') {
+    const days = d.months[0].days
+    check('calendar: "December 2026" and bare day keys', d.months[0].month === 11 && days[0].date === '2026-12-03' && days[0].value === 42.5 && days[1].mark === '✓' && days[2].label === 'Rent due', days)
+  }
+  const [a] = good('calendar days list', '{"type":"calendar","month":"2026-12","days":[{"date":"2026-12-03","value":42.5,"label":"Groceries"},{"date":"2026-12-15","mark":"✓"}]}')
+  if (a?.type === 'calendar') check('calendar: days as a list of objects', a.months[0].days.length === 2 && a.months[0].days[1].mark === '✓')
+  const [h] = good('calendar dates list', '{"type":"habits","month":"2026-12","dates":["2026-12-01","15"]}')
+  if (h?.type === 'calendar') check('calendar: "habits" alias, a plain list of dates all ✓', h.type === 'calendar' && h.months[0].days.length === 2 && h.months[0].days.every((x) => x.mark === '✓'), h.months[0].days)
+  const [i] = good('calendar inferred month', '{"type":"heatcalendar","days":{"2026-11-07":{"value":3},"2026-11-08":{"value":5}}}')
+  if (i?.type === 'calendar') check('calendar: month inferred from the dates', i.months.length === 1 && i.months[0].month === 10 && i.months[0].days.length === 2)
+  const [m] = good('calendar months', '{"type":"calendar","months":["2026-11",{"month":"2026-12","title":"Spending","days":{"1":{"value":5},"2":{"mark":"✓"}}}],"days":{"2026-11-30":{"value":1}}}')
+  if (m?.type === 'calendar') {
+    check('calendar: several months, the named one keeps its title', m.months.length === 2 && m.months[0].month === 10 && m.months[0].days[0].date === '2026-11-30' && m.months[1].month === 11 && m.months[1].title === 'Spending', m.months)
+  }
+  const [s] = good('calendar sunday', '{"type":"calendar","month":"2026-12","weekStart":"sunday","days":["2026-12-01"]}')
+  if (s?.type === 'calendar') check('calendar: weekStart sunday', s.weekStart === 0)
+  const [warned] = good('calendar unknown colour', '{"type":"calendar","month":"2026-12","days":{"1":{"value":1,"color":"chartreuse"}}}')
+  const wr = parseVisual('{"type":"calendar","month":"2026-12","days":{"1":{"value":1,"color":"chartreuse"}}}')
+  check('calendar: an unknown colour warns and falls back to accent', warned?.type === 'calendar' && warned.months[0].days[0].color === undefined && wr.warnings.some((w) => /color/.test(w.path)), wr.ok ? wr.warnings : wr)
+  const ct = visualBlockText('{"type":"calendar","month":"2026-12","unit":"€","days":{"2026-12-03":{"value":42.5,"label":"Groceries"},"2026-12-15":{"mark":"✓"},"2026-12-24":{"label":"Rent due"}}}')
+  check('calendar: text version lists the marked days', JSON.stringify(ct) === JSON.stringify(['2026-12-03  Groceries · 42.5 €', '2026-12-15  ✓', '2026-12-24  Rent due']), ct)
+  bad('calendar without days', '{"type":"calendar","month":"2026-12"}', 'days', /marked days/)
+  const p = parseVisual('{"type":"calendar","month":"2026-12","days":{"1":{"value":1},"99":{"value":2}}}')
+  check('calendar: an impossible day is a warning, not an error', p.ok && p.warnings.some((w) => /not a date/.test(w.message)), p.ok ? p.warnings : p.errors)
+  const t2 = parseVisual('{"type":"calendar","month":"2026-12","days":{"1":{"value":1},"2":{"value":2}},"months":5}')
+  check('calendar: bad months is a warning when days still read', t2.ok, t2.ok ? t2.warnings : t2.errors)
+}
+
 // --- text version --------------------------------------------------------------------------------
 {
   const flow = visualBlockText('{"type":"flow","title":"Bread","nodes":[{"id":"m","label":"Mix"},{"id":"b","label":"Bake"},{"id":"x","label":"Alone"}],"edges":[{"from":"m","to":"b","label":"1 h"}]}')
@@ -529,7 +567,7 @@ const bad = (name: string, src: string, path: string | RegExp, message?: RegExp)
     }
     examples.push(VISUAL_PROMPT.slice(i, j + 1))
   }
-  check('prompt: has examples of every type', ['flow', 'grid', 'tree', 'timeline', 'chart', 'cards', 'list', 'table', 'scene', 'status', 'progress'].every((t) => examples.some((e) => e.includes(`"type":"${t}"`))), examples.length)
+  check('prompt: has examples of every type', ['flow', 'grid', 'tree', 'timeline', 'chart', 'cards', 'list', 'table', 'scene', 'status', 'progress', 'calendar'].every((t) => examples.some((e) => e.includes(`"type":"${t}"`))), examples.length)
   for (const e of examples) {
     const r = parseVisual(e)
     check(`prompt example is valid: ${e.slice(0, 50)}…`, r.ok && !r.warnings.length, r.ok ? r.warnings : r.errors)
