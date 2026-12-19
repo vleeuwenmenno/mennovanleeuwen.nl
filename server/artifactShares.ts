@@ -3,6 +3,7 @@ import type { ArtifactShare } from '../src/data/artifacts.ts'
 import { ARTIFACT_SANDBOX } from '../src/data/artifacts.ts'
 import { database } from './db.ts'
 import { HttpError } from './http.ts'
+import { artifactsOrigin } from './artifactHeaders.ts'
 import { ensureArtifactTables, getArtifact, renderInfo } from './artifactStore.ts'
 import { newShareToken } from './artifactTokens.ts'
 
@@ -92,14 +93,17 @@ export function shareTarget(token: string): { id: string; version: number } | nu
   return { id: row.artifact_id, version: row.version }
 }
 
-const SECURITY_HEADERS = {
-  'Cache-Control': 'no-store',
-  'X-Content-Type-Options': 'nosniff',
-  'Referrer-Policy': 'no-referrer',
-  'X-Frame-Options': 'DENY',
-  'Strict-Transport-Security': 'max-age=31536000',
-  'Content-Security-Policy':
-    "default-src 'none'; style-src 'unsafe-inline'; frame-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+function securityHeaders(): Record<string, string> {
+  const origin = artifactsOrigin()
+  const frameSrc = origin ? `'self' ${origin}` : "'self'"
+  return {
+    'Cache-Control': 'no-store',
+    'X-Content-Type-Options': 'nosniff',
+    'Referrer-Policy': 'no-referrer',
+    'X-Frame-Options': 'DENY',
+    'Strict-Transport-Security': 'max-age=31536000',
+    'Content-Security-Policy': `default-src 'none'; style-src 'unsafe-inline'; frame-src ${frameSrc}; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`,
+  }
 }
 
 function escapeHtml(s: string): string {
@@ -115,7 +119,7 @@ function send(res: ServerResponse, status: number, body: string, contentType: st
   res.writeHead(status, {
     'Content-Type': contentType,
     'Content-Length': String(Buffer.byteLength(body)),
-    ...SECURITY_HEADERS,
+    ...securityHeaders(),
     ...extra,
   })
   res.end(head ? undefined : body)
@@ -191,7 +195,7 @@ export async function handleArtifactShare(req: IncomingMessage, res: ServerRespo
   }
   // The frame loads through the share itself (server/artifactRender.ts checks it on every file), so
   // a removed or expired share stops working at once: never the owner's render token.
-  const html = sharePage(row.title, `/a/r/s-${token}/`)
+  const html = sharePage(row.title, `${artifactsOrigin() ?? ''}/a/r/s-${token}/`)
   send(res, 200, html, 'text/html; charset=utf-8', head)
   return true
 }

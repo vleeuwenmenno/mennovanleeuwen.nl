@@ -8,7 +8,7 @@ import zlib, { brotliCompress, gzip } from 'node:zlib'
 import { defineConfig, loadEnv, type Plugin } from 'vite'
 import react from '@vitejs/plugin-react'
 import { handleApi } from './server/api.ts'
-import { handleArtifactRender } from './server/artifactRender.ts'
+import { checkArtifactsConfig, handleArtifactHost, handleArtifactRender, onArtifactsHost } from './server/artifactRender.ts'
 import { handleArtifactShare } from './server/artifactShares.ts'
 import { empiresUpgrade, startEmpires } from './server/empires.ts'
 import { startAgents } from './server/agents.ts'
@@ -20,6 +20,7 @@ import { startNotifications } from './server/watchers.ts'
 const liveApi = (): Plugin => {
   const artifacts = async (req: import('node:http').IncomingMessage, res: import('node:http').ServerResponse) => {
     const path = new URL(req.url ?? '/', 'http://localhost').pathname
+    if (await handleArtifactHost(req, res, path)) return true
     return path.startsWith('/a/') && ((await handleArtifactRender(req, res, path)) || (await handleArtifactShare(req, res, path)))
   }
   const handler = (req: import('node:http').IncomingMessage, res: import('node:http').ServerResponse, next: () => void) => {
@@ -27,11 +28,13 @@ const liveApi = (): Plugin => {
   }
   // The Empires At War multiplayer socket; other upgrades (Vite's hot reload) are left alone.
   const upgrade = (req: import('node:http').IncomingMessage, socket: import('node:stream').Duplex, head: Buffer) => {
+    if (onArtifactsHost(req)) return void socket.destroy()
     empiresUpgrade(req, socket, head)
   }
   return {
     name: 'live-api',
     configureServer: (server) => {
+      checkArtifactsConfig()
       server.middlewares.use(handler)
       server.httpServer?.on('upgrade', upgrade)
       startEmpires()
@@ -42,6 +45,7 @@ const liveApi = (): Plugin => {
       startNotifications()
     },
     configurePreviewServer: (server) => {
+      checkArtifactsConfig()
       server.middlewares.use(handler)
       server.httpServer.on('upgrade', upgrade)
       startEmpires()

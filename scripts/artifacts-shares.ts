@@ -146,6 +146,28 @@ try {
 
   assert.equal(await shares.handleArtifactShare({} as never, {} as never, '/a/r/x'), false)
   console.log('handleArtifactShare: /a/r/x returns false')
+
+  // With ARTIFACTS_ORIGIN set, the iframe src is absolute on that host and frame-src allows it.
+  {
+    const shared = shares.listShares(1, many.id)[0]
+    process.env.ARTIFACTS_ORIGIN = 'http://art.test'
+    try {
+      const artBody = await (await req(shared.url)).text()
+      const artIframe = iframeRe.exec(artBody)
+      assert.ok(artIframe, 'iframe present on artifacts host')
+      assert.equal(artIframe[1], `http://art.test/a/r/s-${shared.token}/`)
+      const headers = await req(shared.url)
+      assert.equal(
+        headers.headers.get('content-security-policy'),
+        "default-src 'none'; style-src 'unsafe-inline'; frame-src 'self' http://art.test; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+      )
+      console.log('ARTIFACTS_ORIGIN: absolute iframe src, frame-src includes the artifacts origin')
+    } finally {
+      delete process.env.ARTIFACTS_ORIGIN
+    }
+    const backBody = await (await req(shared.url)).text()
+    assert.equal(iframeRe.exec(backBody)?.[1], `/a/r/s-${shared.token}/`)
+  }
 } finally {
   if (server) await new Promise<void>((resolve) => server!.close(() => resolve()))
   rmSync(dir, { recursive: true, force: true })

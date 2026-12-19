@@ -15,6 +15,7 @@ import {
   updateArtifact,
   usage,
 } from './artifactStore.ts'
+import { artifactsOrigin } from './artifactHeaders.ts'
 import { renderToken } from './artifactTokens.ts'
 import { createShare, deleteShare, listShares } from './artifactShares.ts'
 import { HttpError, json, readJson, SECURITY, UNTRUSTED } from './http.ts'
@@ -196,7 +197,7 @@ export async function handleArtifactsApi(req: IncomingMessage, res: ServerRespon
       const info = renderInfo(id)
       if (!info) notFound()
       const token = renderToken(id, version, info.epoch)
-      return json(res, 200, { url: `/a/r/${token}/`, version }), true
+      return json(res, 200, { url: `${artifactsOrigin() ?? ''}/a/r/${token}/`, version }), true
     }
     throw new HttpError(405, 'Method not allowed')
   }

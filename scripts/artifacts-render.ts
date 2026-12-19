@@ -17,19 +17,20 @@ process.env.DATA_DIR = scratch
 process.env.SESSION_SECRET = 'test-secret'
 delete process.env.PUBLIC_URL
 
-const { handleArtifactRender } = await import('../server/artifactRender.ts')
+const { checkArtifactsConfig, handleArtifactHost, handleArtifactRender, onArtifactsHost } = await import('../server/artifactRender.ts')
+const { artifactsOrigin } = await import('../server/artifactHeaders.ts')
 const { createArtifact, renderInfo, rotateEpoch } = await import('../server/artifactStore.ts')
 const { renderToken } = await import('../server/artifactTokens.ts')
 
 const server = createServer((req, res) => {
-  handleArtifactRender(req, res, new URL(req.url!, 'http://x').pathname).then(
-    (handled) => {
-      if (!handled) res.writeHead(418).end()
-    },
-    (err) => {
-      res.writeHead(500).end(String(err))
-    },
-  )
+  const path = new URL(req.url!, 'http://x').pathname
+  void (async () => {
+    if (await handleArtifactHost(req, res, path)) return
+    if (await handleArtifactRender(req, res, path)) return
+    res.writeHead(418).end()
+  })().catch((err) => {
+    res.writeHead(500).end(String(err))
+  })
 })
 
 try {
@@ -234,6 +235,85 @@ try {
     const res = await fetch(`${base}/elsewhere`, { redirect: 'manual' })
     assert.equal(res.status, 418)
     console.log('other path: handler returns false')
+  }
+
+  // A separate artifacts host: only /a/r/… is served there, nothing on the main host, and the
+  // frame may be embedded only by the main site (PUBLIC_URL).
+  {
+    process.env.ARTIFACTS_ORIGIN = 'http://art.test'
+    process.env.PUBLIC_URL = 'http://main.test'
+    const minimalCsp = "sandbox; default-src 'none'"
+
+    const art = await rawRequest(`/a/r/${tokenA2}/`, 'GET', { Host: 'art.test' })
+    assert.equal(art.status, 200)
+    assert.match(art.body.toString(), /hello A/)
+    const artCsp = String(art.headers['content-security-policy'])
+    assert.ok(artCsp.startsWith('sandbox '), artCsp)
+    assert.ok(artCsp.includes(`http://art.test/a/r/${tokenA2}/`), artCsp)
+    assert.ok(artCsp.includes(`frame-ancestors http://main.test`), artCsp)
+    assert.equal(art.headers['set-cookie'], undefined)
+
+    const upper = await rawRequest(`/a/r/${tokenA2}/`, 'GET', { Host: 'ART.TEST' })
+    assert.equal(upper.status, 200)
+    assert.ok(String(upper.headers['content-security-policy']).includes(`frame-ancestors http://main.test`))
+
+    for (const path of ['/api/me', '/', '/a/s/x']) {
+      const res = await rawRequest(path, 'GET', { Host: 'art.test' })
+      assert.equal(res.status, 404, path)
+      assert.equal(res.body.toString(), 'Not found\n', path)
+      assert.equal(res.headers['content-type'], 'text/plain', path)
+      assert.equal(res.headers['content-security-policy'], minimalCsp, path)
+      assert.equal(res.headers['x-content-type-options'], 'nosniff', path)
+      assert.equal(res.headers['cache-control'], 'no-store', path)
+      assert.equal(res.headers['set-cookie'], undefined, path)
+    }
+
+    // On the main host: handleArtifactHost declines and the render route answers 404 with the sandbox CSP.
+    const declined = await handleArtifactHost(
+      { headers: { host: 'main.test' } } as never,
+      {} as never,
+      `/a/r/${tokenA2}/`,
+    )
+    assert.equal(declined, false)
+    const mainRes = await rawRequest(`/a/r/${tokenA2}/`, 'GET', { Host: 'main.test' })
+    assert.equal(mainRes.status, 404)
+    assert.equal(mainRes.body.toString(), 'Not found\n')
+    assert.ok(String(mainRes.headers['content-security-policy']).startsWith('sandbox '))
+    assert.equal(mainRes.headers['set-cookie'], undefined)
+    console.log('artifacts host: /a/r/ 200 with main-site frame-ancestors, everything else 404; main host 404')
+
+    // Any Host but the main site's is the artifacts host: other spellings never reach the app.
+    for (const host of ['art.test.', 'art.test:80', 'other.test', '']) {
+      const res = await rawRequest('/api/me', 'GET', { Host: host })
+      assert.equal(res.status, 404, host)
+      assert.equal(res.headers['content-security-policy'], minimalCsp, host)
+    }
+    for (const host of ['main.test', 'MAIN.test.', 'main.test:80']) assert.equal(onArtifactsHost({ headers: { host } } as never), false, host)
+    assert.equal(onArtifactsHost({ headers: { host: 'art.test' } } as never), true)
+    assert.equal(await handleArtifactHost({ headers: { host: '127.0.0.1:8080' } } as never, {} as never, '/healthz'), false)
+    console.log('artifacts host: other Host spellings get the artifacts treatment, the main host in any spelling does not')
+
+    assert.doesNotThrow(() => checkArtifactsConfig())
+    delete process.env.PUBLIC_URL
+    assert.throws(() => checkArtifactsConfig(), /PUBLIC_URL/)
+    process.env.PUBLIC_URL = 'http://art.test'
+    assert.throws(() => checkArtifactsConfig(), /another host/)
+    process.env.PUBLIC_URL = 'http://main.test'
+    console.log('checkArtifactsConfig: needs PUBLIC_URL on another host')
+
+    for (const bad of ['ftp://x', 'https://x/path', 'https://user:pw@x', 'https://x?a=1', 'https://x#f']) {
+      process.env.ARTIFACTS_ORIGIN = bad
+      assert.throws(() => artifactsOrigin(), Error, bad)
+    }
+
+    delete process.env.ARTIFACTS_ORIGIN
+    delete process.env.PUBLIC_URL
+    assert.equal(artifactsOrigin(), null)
+    const back = await fetch(`${base}/a/r/${tokenA2}/`, { redirect: 'manual' })
+    assert.equal(back.status, 200)
+    assert.ok(String(back.headers.get('content-security-policy')).includes(`frame-ancestors 'self'`))
+    assert.ok(String(back.headers.get('content-security-policy')).includes(`127.0.0.1:${port}/a/r/${tokenA2}/`))
+    console.log('ARTIFACTS_ORIGIN unset: old behaviour restored')
   }
 
   console.log('all artifact render checks passed')
