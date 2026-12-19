@@ -5061,6 +5061,22 @@ Clicking an entry opens it in the Git app; when the app can't load it (no access
 know, no answer within a few seconds) it opens on the web instead. Ctrl-, Shift- and middle-clicks
 still open the web page in a new tab.
 
+## Artifacts
+
+Artifacts are small web projects (HTML, CSS, JavaScript and assets) that you or an agent make, kept per version and shown in the **Artifacts** app. Think of a small game, a chart, a simulation or a three.js scene.
+
+- **Making one.** In Agents, the *Artifacts* tool group (on by default) gives the agent `artifact_list`, `artifact_read`, `artifact_create` and `artifact_update`. Every change is a new version, so nothing an agent does overwrites what was there. Plan mode refuses the writes; in every other mode they run without a card, since they only ever add a version within your own quota. In the app, **New** starts from a one-page template and **Import .zip** reads a zip with a root `index.html` (one wrapping folder is fine).
+- **Viewing and editing.** The viewer shows a version in a sandboxed frame, with a version picker. **Edit** opens a minimal editor (file list, text editing, uploads, delete) that saves a new version, with an optional note.
+- **Export.** *More… → Download .zip* gives the files plus `mvlos-artifact.json` (title, icon, network switch, version), so the zip imports back. *Save to Files…* writes the plain files into a folder you pick, in Seafile or this browser's files. An imported manifest never turns the network on by itself.
+- **Sharing.** Admins can share one version publicly at `/a/s/<token>`, for a day, a week or until removed. The page has no script of its own and shows the version in a sandboxed frame under a "User-made content" bar.
+- **Limits** (`src/data/artifacts.ts`): 300 files and 25 MB per version, 10 MB per file, 200 artifacts and 100 MB per account. Each distinct file content counts once, however many versions or artifacts use it. The newest 50 versions are kept, plus pinned, current and shared ones.
+
+**How it is contained.** An artifact's files are served from `/a/r/<token>/…` (`server/artifactRender.ts`) on the site's own origin. Every response from that route, errors included, carries a `Content-Security-Policy` with a `sandbox` directive (scripts, forms, popups and pointer lock, never `allow-same-origin`, modals or top navigation), so the code runs in an opaque origin even when the URL is opened directly in a tab. It can't read the session cookie or call `/api`. The policy only lets the frame load from its own folder, the library CDNs (jsDelivr, cdnjs, unpkg, esm.sh) and Google Fonts. The per-artifact **network** switch adds `https:` for fetches and media. That switch is about privacy, not containment: a frame can always navigate itself. `Permissions-Policy` turns off the camera, microphone, location, screen capture, USB, payment and passkeys, and the OS frame adds `allow=""`. The route never reads cookies and never redirects (except adding the trailing slash).
+
+A render token is `<id>.<version>.<mac>`, an HMAC with the server's secret over the artifact's *epoch* (`server/artifactTokens.ts`). Rotating the epoch, or deleting the artifact, kills every old URL. A public share's frame loads through the share itself (`/a/r/s-<share token>/…`), so a removed or expired share stops at once and never exposes the owner's token. The service worker never caches `/a/`.
+
+**Storage.** File bytes are content-addressed blobs in `DATA_DIR/artifacts/blobs` (`server/artifactBlobs.ts`). The versions, file lists and shares live in SQLite (`server/artifactStore.ts`), and blobs nothing refers to any more are removed. Checks: `pnpm check:artifacts-paths`, `-headers`, `-tokens`, `-blobs`, `-store`, `-render`, `-api`, `-shares`, `-agent` and `-export`.
+
 ## Image Studio
 
 **Image Studio** is its own app (its own window, in the dock's app list, the Launchpad and
