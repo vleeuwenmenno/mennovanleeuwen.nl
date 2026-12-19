@@ -634,7 +634,7 @@ model or a note can show a diagram instead of describing one ([`src/data/visual/
   nodes together), `grid` (rows × cols of slots, an arrow with `via` on it, the result with counts:
   a Minecraft recipe, cooking or smelting; several in `grids` for a chain; `pattern` and `key` as
   Minecraft writes them), `tree`, `timeline`, `chart` (bar, line or pie), `cards`, `list` (below),
-  `table` and `scene` (a free drawing, below). A list of specs in one block draws them one under the other. The whole schema is the
+  `table`, `scene` (a free drawing, below) and `status` (below). A list of specs in one block draws them one under the other. The whole schema is the
   `VisualSpec` type in [`spec.ts`](src/data/visual/spec.ts).
 - **Forgiving.** Small models write it, so comments, trailing commas, single quotes, unquoted keys
   and missing commas are fine, fields have aliases (`edges`/`links`, `from`/`source`), a missing
@@ -673,6 +673,16 @@ model or a note can show a diagram instead of describing one ([`src/data/visual/
   `"checked": false` adds a checkbox; ticking it only changes what is shown (the answer itself is
   not edited, so a reload shows it as written). The old `"type": "list"` that meant cards still
   reads, as a list.
+- **Status boards.** `{"type": "status", "title": "Home lab", "items": [{"label": "Backups", "state": "ok", "note": "Last run 03:00"}, {"label": "Disk", "state": "warn", "note": "82% full"}, {"label": "VPN", "state": "down"}]}`
+  draws a coloured summary with the worst state first (`5 ok · 1 warning · 1 down`) and rows with a
+  state dot plus a visible state word (never colour alone), an optional picture, a label and a note
+  that wraps on a phone. States are `ok`, `warn`, `down`, `info`, `off` (unknown) and `pending` (a
+  subtle pulse that stops under reduced motion). `groups` (or `group` on rows) makes sections and a
+  header. Reading is forgiving: `status` stands in for `state`, `detail`/`text`/`message` for `note`,
+  state synonyms (`up`, `healthy`, `✓`, `warning`, `degraded`, `error`, `critical`, `false`…), list
+  aliases (`services`, `checks`, `health`, `monitor`, `uptime`, `statuses`, `state`), `groups` as a
+  list of sections or an object map, and `items` as an object map (`{"Backups": "ok"}`). The text
+  version is lines like `✓ Backups — Last run 03:00`.
 - **Pictures.** Any item can be `"icon:<slug>"` (the account's icon library,
   `/api/agents/icons/<slug>`), `"image:<id>"` (a real photo `find_image` kept, below), an emoji
   (`"🍞 Bread"`) or `"app:<id>"` (an MvL OS app's icon), with `"4x Stick"` for a count; cards,

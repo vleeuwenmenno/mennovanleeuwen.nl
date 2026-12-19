@@ -116,6 +116,14 @@ export type VisualSpec =
       /** Icon library pictures on top of the drawing */
       icons?: { icon: string; x: number; y: number; size?: number; width?: number; height?: number }[]
     }
+  | {
+      type: 'status'
+      title?: string
+      /** Rows: `{ "label": "Backups", "state": "ok", "note": "Last run 03:00", "icon": "💾", "group": "Servers" }`; an object map `{"Backups": "ok"}` works too */
+      items?: (string | (ItemObject & { state?: string; status?: string; health?: string; group?: string; section?: string }))[]
+      /** Sections: `[{ "label": "Servers", "items": [...] }]` or `{"Servers": [...]}`; rows may name one with `group` */
+      groups?: string[] | { label?: string; name?: string; id?: string; items?: unknown }[] | Record<string, unknown>
+    }
 
 /** One grid: rows × cols of slots, an arrow (with `via` on it) and what comes out. */
 export type GridSpec = {
@@ -177,6 +185,9 @@ export type Card = VItem & { text?: string; value?: string; tags: string[] }
 export type TimelineEvent = VItem & { when?: string }
 export type ListRow = { title: string; picture?: VItem; text?: string; fields: [string, string][]; note?: string; checked?: boolean; value?: string; tags: string[] }
 
+export type StatusState = 'ok' | 'warn' | 'down' | 'info' | 'off' | 'pending'
+export type StatusRow = VItem & { state: StatusState; group?: string }
+
 export type Visual =
   | { type: 'flow'; title?: string; direction: Direction; nodes: FlowNode[]; edges: FlowEdge[]; groups: { id: string; label: string }[] }
   | { type: 'grid'; title?: string; grids: Grid[] }
@@ -187,9 +198,10 @@ export type Visual =
   | { type: 'list'; title?: string; numbered: boolean; items: ListRow[] }
   | { type: 'table'; title?: string; columns: string[]; rows: (VItem | null)[][] }
   | { type: 'scene'; title?: string; caption?: string; scene: SceneSvg }
+  | { type: 'status'; title?: string; items: StatusRow[]; groups: { id: string; label: string }[] }
 
 export type VisualType = Visual['type']
-export const VISUAL_TYPES: VisualType[] = ['flow', 'grid', 'tree', 'timeline', 'chart', 'cards', 'list', 'table', 'scene']
+export const VISUAL_TYPES: VisualType[] = ['flow', 'grid', 'tree', 'timeline', 'chart', 'cards', 'list', 'table', 'scene', 'status']
 
 export type VisualProblem = { path: string; message: string }
 export type VisualResult = { ok: true; visuals: Visual[]; warnings: VisualProblem[] } | { ok: false; errors: VisualProblem[]; warnings: VisualProblem[] }
@@ -470,12 +482,14 @@ function guessType(o: Obj): VisualType | undefined {
   if (o.events || o.timeline || o.milestones) return 'timeline'
   if (o.series || o.data || o.values) return 'chart'
   if (o.cards) return 'cards'
+  if (o.health || o.statuses || o.services || o.monitor || o.uptime || o.checks) return 'status'
+  if (Array.isArray(o.items) && o.items.some((x) => isObj(x) && pick(x, 'state', 'status', 'health') !== undefined)) return 'status'
   if (o.items || o.products) return 'list'
   if (o.columns || o.rows || o.headers) return 'table'
   return undefined
 }
 
-const TYPE_ALIASES: Record<string, VisualType> = { flowchart: 'flow', diagram: 'flow', graph: 'flow', process: 'flow', recipe: 'grid', recipes: 'grid', crafting: 'grid', bar: 'chart', line: 'chart', pie: 'chart', card: 'cards', list: 'list', checklist: 'list', shopping: 'list', shopping_list: 'list', shoppinglist: 'list', items: 'list', timeline: 'timeline', events: 'timeline', table: 'table', tree: 'tree', mindmap: 'tree', drawing: 'scene', svg: 'scene', picture: 'scene', illustration: 'scene', sketch: 'scene' }
+const TYPE_ALIASES: Record<string, VisualType> = { status: 'status', statuses: 'status', health: 'status', monitor: 'status', uptime: 'status', services: 'status', checks: 'status', statusboard: 'status', status_board: 'status', flowchart: 'flow', diagram: 'flow', graph: 'flow', process: 'flow', recipe: 'grid', recipes: 'grid', crafting: 'grid', bar: 'chart', line: 'chart', pie: 'chart', card: 'cards', list: 'list', checklist: 'list', shopping: 'list', shopping_list: 'list', shoppinglist: 'list', items: 'list', timeline: 'timeline', events: 'timeline', table: 'table', tree: 'tree', mindmap: 'tree', drawing: 'scene', svg: 'scene', picture: 'scene', illustration: 'scene', sketch: 'scene' }
 
 type Ctx = { errors: VisualProblem[]; warnings: VisualProblem[] }
 const warn = (c: Ctx, path: string, message: string) => void c.warnings.push({ path, message })
@@ -829,6 +843,169 @@ function readList(o: Obj, c: Ctx, p: string): Visual | null {
   return { type: 'list', title: text(o.title), numbered: numbered === undefined ? true : numbered !== false && numbered !== 'false', items }
 }
 
+// --- status board --------------------------------------------------------------------------------
+
+const STATE_ALIASES: Record<string, StatusState> = {
+  ok: 'ok', up: 'ok', green: 'ok', healthy: 'ok', pass: 'ok', passed: 'ok', done: 'ok', yes: 'ok', true: 'ok', good: 'ok', online: 'ok', active: 'ok', success: 'ok', succeeded: 'ok', running: 'ok', available: 'ok', '✓': 'ok', '✔': 'ok', '✅': 'ok',
+  warn: 'warn', warning: 'warn', yellow: 'warn', degraded: 'warn', slow: 'warn', partial: 'warn', attention: 'warn', amber: 'warn', minor: 'warn', issue: 'warn', '⚠': 'warn', '!': 'warn',
+  down: 'down', fail: 'down', failed: 'down', error: 'down', red: 'down', critical: 'down', false: 'down', no: 'down', offline: 'down', outage: 'down', dead: 'down', fatal: 'down', stopped: 'down', unhealthy: 'down', broken: 'down', unavailable: 'down', '✗': 'down', '✕': 'down', '✖': 'down', '✘': 'down', '❌': 'down', x: 'down',
+  info: 'info', information: 'info', blue: 'info', notice: 'info', note: 'info', i: 'info', 'ℹ': 'info',
+  off: 'off', unknown: 'off', muted: 'off', grey: 'off', gray: 'off', disabled: 'off', inactive: 'off', idle: 'off', none: 'off', 'n/a': 'off', na: 'off', skipped: 'off', hidden: 'off', paused: 'off', '-': 'off', '–': 'off', '—': 'off', '?': 'off', '○': 'off', null: 'off',
+  pending: 'pending', loading: 'pending', starting: 'pending', waiting: 'pending', queued: 'pending', in_progress: 'pending', 'in-progress': 'pending', 'in progress': 'pending', syncing: 'pending', updating: 'pending', restarting: 'pending', busy: 'pending', '~': 'pending', '…': 'pending', '...': 'pending', '⏳': 'pending',
+}
+
+/** A state's word as the models write it (ok, warning, up, degraded, false, ✓...), or undefined. */
+function readState(v: unknown): StatusState | undefined {
+  if (typeof v === 'boolean') return v ? 'ok' : 'down'
+  if (typeof v !== 'string') return undefined
+  const s = v.trim().toLowerCase().replace(/\uFE0F/g, '')
+  return s ? STATE_ALIASES[s] : undefined
+}
+
+function readStatusRow(raw: unknown, group: string | undefined, c: Ctx, path: string): StatusRow | null {
+  if (typeof raw === 'string') {
+    let s = raw.trim()
+    if (!s) return null
+    let state: StatusState | undefined
+    // "✓ Backups", "ok: Backups", "down - VPN"
+    const lead = /^([^\s:]{1,12})(?:\s*[:—–-]\s*|\s+)(.+)$/.exec(s)
+    if (lead) {
+      const st = readState(lead[1])
+      if (st) {
+        state = st
+        s = lead[2].trim()
+      }
+    }
+    const it = readItem(s)
+    if (!it) return null
+    return { ...it, state: state ?? 'off', ...(group ? { group } : {}) }
+  }
+  if (!isObj(raw)) {
+    warn(c, path, 'A status row is {"label": "Backups", "state": "ok", "note": "..."}; left out')
+    return null
+  }
+  const explicitLabel = pick(raw, 'label', 'name', 'title', 'item', 'service', 'host')
+  // "text" is a note on a status row, not the label readItem would take it for.
+  const it = readItem(explicitLabel !== undefined ? raw : { ...raw, text: undefined }) ?? { label: '' }
+  const note = text(pick(raw, 'note', 'detail', 'text', 'message', 'description', 'desc', 'subtitle')) ?? it.note
+  const rawState = pick(raw, 'state', 'status', 'health', 'level', 'value', 'result')
+  let state = readState(rawState)
+  if (state === undefined) {
+    if (typeof raw.ok === 'boolean') state = raw.ok ? 'ok' : 'down'
+    else if (typeof raw.up === 'boolean') state = raw.up ? 'ok' : 'down'
+    else if (typeof raw.down === 'boolean') state = raw.down ? 'down' : 'ok'
+  }
+  if (state === undefined && rawState !== undefined && text(rawState))
+    warn(c, `${path}.state`, `State "${clip(String(rawState), 20)}" is not one of ok, warn, down, info, off or pending; shown as unknown`)
+  const row: StatusRow = { ...it, state: state ?? 'off' }
+  if (note) row.note = note
+  else delete row.note
+  const rowGroup = text(pick(raw, 'group', 'section', 'category')) ?? group
+  if (rowGroup) row.group = rowGroup
+  if (!row.label && !row.icon && !row.emoji && !row.image && !row.app) {
+    if (row.note) {
+      row.label = row.note
+      delete row.note
+    } else {
+      warn(c, path, 'Empty status row left out')
+      return null
+    }
+  }
+  return row
+}
+
+const STATUS_LIST_KEYS = ['items', 'rows', 'entries', 'health', 'statuses', 'services', 'monitor', 'uptime', 'state', 'checks', 'list'] as const
+const GROUP_ITEM_KEYS = ['items', 'rows', 'entries', 'health', 'statuses', 'services', 'monitor', 'uptime', 'state', 'checks', 'list', 'members', 'children'] as const
+
+function readStatus(o: Obj, c: Ctx, p: string): Visual | null {
+  const items: StatusRow[] = []
+  const groups: { id: string; label: string }[] = []
+  const seenGroups = new Set<string>()
+  let capped = false
+  const addGroup = (id: string, label?: string): string => {
+    const key = clip(id.trim(), 60)
+    if (!key) return ''
+    if (!seenGroups.has(key)) {
+      seenGroups.add(key)
+      groups.push({ id: key, label: clip((label ?? key).trim() || key, 60) })
+    }
+    return key
+  }
+  const defaultGroup = text(pick(o, 'group', 'section', 'category'))
+  const addItem = (raw: unknown, group: string | undefined, path: string) => {
+    if (items.length >= LIMITS.items) {
+      if (!capped) warn(c, `${p}items`, `Only the first ${LIMITS.items} are shown`)
+      capped = true
+      return
+    }
+    const row = readStatusRow(raw, group, c, path)
+    if (!row) return
+    if (row.group) {
+      const key = addGroup(row.group)
+      if (key) row.group = key
+      else delete row.group
+    }
+    items.push(row)
+  }
+  const addEntries = (src: unknown, group: string | undefined, path: string) => {
+    if (Array.isArray(src)) return src.forEach((x, i) => addItem(x, group, `${path}[${i}]`))
+    if (isObj(src)) {
+      // An object map: { "Backups": "ok" } or { "Backups": { "state": "ok", "note": "..." } }.
+      for (const [k, v] of Object.entries(src)) {
+        if (isObj(v)) {
+          const label = text(pick(v, 'label', 'name', 'title'))
+          addItem({ ...v, label: label ?? k }, group, `${path}.${k}`)
+        } else if (typeof v === 'string' && readState(v) === undefined) addItem({ label: k, note: v }, group, `${path}.${k}`)
+        else addItem({ label: k, state: v }, group, `${path}.${k}`)
+      }
+      return
+    }
+    if (src !== undefined && src !== null) warn(c, path, 'Should be a list of items or an object map of label to state')
+  }
+  // Sections under groups: [{ label, items }], { "Web": [...] } or a flow-style label map { "web": "Web" }.
+  const rawGroups = pick(o, 'groups', 'sections')
+  if (Array.isArray(rawGroups)) {
+    rawGroups.forEach((g, i) => {
+      const gp = `${p}groups[${i}]`
+      if (typeof g === 'string') return void addGroup(g)
+      if (!isObj(g)) return warn(c, gp, 'A group is {"label": "Servers", "items": [...]}; left out')
+      const listed = pick(g, ...GROUP_ITEM_KEYS)
+      const id = text(pick(g, 'id', 'key', 'name', 'label', 'title')) ?? `group${i + 1}`
+      if (listed !== undefined) {
+        const key = addGroup(id, text(pick(g, 'label', 'name', 'title')) ?? id)
+        addEntries(listed, key, `${gp}.items`)
+      } else {
+        const idOnly = text(pick(g, 'id', 'key'))
+        if (idOnly) addGroup(idOnly, text(pick(g, 'label', 'name', 'title')))
+      }
+    })
+  } else if (isObj(rawGroups)) {
+    for (const [k, v] of Object.entries(rawGroups)) {
+      if (Array.isArray(v)) addEntries(v, addGroup(k), `${p}groups.${k}`)
+      else if (isObj(v)) {
+        const listed = pick(v, ...GROUP_ITEM_KEYS)
+        if (listed !== undefined) addEntries(listed, addGroup(k, text(pick(v, 'label', 'name', 'title')) ?? k), `${p}groups.${k}`)
+        else addEntries(v, addGroup(k), `${p}groups.${k}`)
+      } else if (typeof v === 'string' && readState(v) === undefined) addGroup(k, v)
+      else addEntries({ [k]: v }, defaultGroup, `${p}groups`)
+    }
+  }
+  const rawItems = pick(o, ...STATUS_LIST_KEYS)
+  if (rawItems !== undefined) addEntries(rawItems, defaultGroup, `${p}items`)
+  else {
+    // A bare object map: { "type": "status", "Backups": "ok", "Disk": "warn" }.
+    const META = new Set<string>(['type', 'kind', 'title', 'name', 'subtitle', 'description', 'note', 'groups', 'group', 'sections', 'section', 'category', ...STATUS_LIST_KEYS])
+    const extra: Obj = {}
+    for (const [k, v] of Object.entries(o)) if (!META.has(k)) extra[k] = v
+    if (Object.keys(extra).length) addEntries(extra, defaultGroup, `${p}items`)
+  }
+  if (!items.length) {
+    err(c, `${p}items`, 'A status board needs "items": [{"label": "Backups", "state": "ok", "note": "Last run 03:00"}]')
+    return null
+  }
+  return { type: 'status', title: text(o.title), items, groups }
+}
+
 function readOne(raw: unknown, c: Ctx, p: string): Visual | null {
   if (!isObj(raw)) {
     err(c, p || '(spec)', 'A visual is a JSON object with a "type", such as {"type": "flow", ...}')
@@ -911,6 +1088,8 @@ function readOne(raw: unknown, c: Ctx, p: string): Visual | null {
     }
     case 'scene':
       return readScene(o, c, p)
+    case 'status':
+      return readStatus(o, c, p)
     case 'list':
       return readList(o, c, p)
     case 'table': {
@@ -1051,6 +1230,19 @@ export function visualText(v: Visual): string[] {
       if (v.caption) out.push(v.caption)
       out.push(v.scene.labels.length ? `(drawing: ${v.scene.labels.slice(0, 12).join(' · ')})` : '(drawing)')
       break
+    case 'status': {
+      const glyph: Record<StatusState, string> = { ok: '✓', warn: '!', down: '✗', info: 'i', off: '·', pending: '…' }
+      const labelOf = (id: string) => v.groups.find((g) => g.id === id)?.label ?? id
+      let shown: string | undefined
+      for (const it of v.items) {
+        if (it.group && it.group !== shown) {
+          out.push(labelOf(it.group))
+          shown = it.group
+        }
+        out.push(`${glyph[it.state]} ${itemText(it)}${it.note ? ` — ${it.note}` : ''}`)
+      }
+      break
+    }
   }
   return out
 }

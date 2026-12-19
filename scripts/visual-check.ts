@@ -302,6 +302,64 @@ const bad = (name: string, src: string, path: string | RegExp, message?: RegExp)
   bad('scene svg not a string', '{"type":"scene","svg":42}', 'svg')
 }
 
+// --- status boards -------------------------------------------------------------------------
+{
+  const [s] = good('status', JSON.stringify({ type: 'status', title: 'Home lab', items: [
+    { label: 'Backups', state: 'ok', note: 'Last run 03:00', icon: '💾' },
+    { label: 'Disk', state: 'warn', note: '82% full' },
+    { label: 'VPN', state: 'down', note: 'No handshake since 14:20' },
+  ] }))
+  if (s?.type === 'status') {
+    check('status: title, rows, states and notes', s.title === 'Home lab' && s.items.length === 3 && s.items[0].state === 'ok' && s.items[1].state === 'warn' && s.items[2].state === 'down' && s.items[0].note === 'Last run 03:00', s)
+    check('status: an emoji icon on a row', s.items[0].emoji === '💾' && s.items[0].label === 'Backups', s.items[0])
+  }
+  const [syn] = good('status synonyms', JSON.stringify({ type: 'status', items: [
+    { label: 'a', status: 'up' }, { label: 'b', status: 'green' }, { label: 'c', status: 'healthy' }, { label: 'd', status: 'pass' }, { label: 'e', status: 'passed' }, { label: 'f', status: 'done' }, { label: 'g', status: '✓' }, { label: 'h', status: 'true' },
+    { label: 'i', status: 'warning' }, { label: 'j', status: 'yellow' }, { label: 'k', status: 'degraded' }, { label: 'l', status: 'slow' },
+    { label: 'm', status: 'fail' }, { label: 'n', status: 'failed' }, { label: 'o', status: 'error' }, { label: 'p', status: 'red' }, { label: 'q', status: 'critical' }, { label: 'r', status: 'false' }, { label: 's', status: '✗' },
+    { label: 't', status: 'blue' }, { label: 'u', status: 'warn' }, { label: 'v', status: 'pending' }, { label: 'w', status: 'unknown' }, { label: 'x', status: 'off' },
+  ] }))
+  if (syn?.type === 'status') {
+    const got = syn.items.map((i) => i.state).join(',')
+    check('status: state synonyms', got === 'ok,ok,ok,ok,ok,ok,ok,ok,warn,warn,warn,warn,down,down,down,down,down,down,down,info,warn,pending,off,off', got)
+  }
+  const [notes] = good('status note aliases', JSON.stringify({ type: 'status', items: [
+    { label: 'a', state: 'ok', detail: 'one' }, { label: 'b', state: 'ok', text: 'two' }, { label: 'c', state: 'ok', message: 'three' },
+  ] }))
+  if (notes?.type === 'status') check('status: detail, text and message are notes, not labels', notes.items.map((i) => `${i.label}=${i.note}`).join() === 'a=one,b=two,c=three', notes.items)
+  const [map] = good('status object map', '{"type":"status","items":{"Backups":"ok","Disk":"warn","VPN":{"state":"down","note":"No handshake"}}}')
+  if (map?.type === 'status') check('status: items as an object map, object values', map.items.length === 3 && map.items[0].label === 'Backups' && map.items[0].state === 'ok' && map.items[2].state === 'down' && map.items[2].note === 'No handshake', map.items)
+  const [bare] = good('status bare map', '{"type":"status","Backups":"ok","Disk":"warn"}')
+  check('status: a bare object map works', bare?.type === 'status' && bare.items.length === 2 && bare.items[1].state === 'warn', bare)
+  for (const key of ['health', 'statuses', 'services', 'monitor', 'uptime', 'state', 'checks']) {
+    const [r] = good(`status list alias ${key}`, JSON.stringify({ type: 'status', [key]: [{ label: 'x', state: 'ok' }] }))
+    check(`status: "${key}" is the item list`, r?.type === 'status' && r.items[0]?.label === 'x', r)
+  }
+  const [alias] = good('status type alias', '{"type":"health","services":[{"label":"Web","state":"up"}]}')
+  check('status: type alias health, guessed from services', alias?.type === 'status' && alias.items[0].state === 'ok', alias)
+  const guessed = good('status guessed from items', '{"items":[{"label":"Disk","state":"warn"}]}')
+  check('status: guessed from items with states', guessed[0]?.type === 'status', guessed)
+  const [grouped] = good('status groups', JSON.stringify({ type: 'status', items: [
+    { label: 'Web', state: 'ok', group: 'web' }, { label: 'DB', state: 'warn', group: 'web' }, { label: 'Backups', state: 'down', group: 'jobs' },
+  ], groups: [{ id: 'web', label: 'Web' }, { id: 'jobs', label: 'Nightly jobs' }] }))
+  if (grouped?.type === 'status') check('status: groups label the sections, rows keep their group', grouped.groups.length === 2 && grouped.groups[1].label === 'Nightly jobs' && grouped.items[2].group === 'jobs', grouped)
+  const [sections] = good('status sections', JSON.stringify({ type: 'status', groups: [{ label: 'Servers', items: [{ label: 'VPN', state: 'down' }, '✓ SSH'] }, { label: 'Jobs', items: { Backups: 'ok' } }] }))
+  if (sections?.type === 'status') check('status: groups as sections with rows, including a state map and a "✓ Name" string', sections.items.length === 3 && sections.items[0].group === 'Servers' && sections.items[1].state === 'ok' && sections.items[2].group === 'Jobs', sections)
+  const [gmap] = good('status groups map', '{"type":"status","groups":{"Web":[{"label":"Site","state":"ok"}],"Jobs":{"Backups":"ok"}}}')
+  if (gmap?.type === 'status') check('status: groups as an object map', gmap.items.length === 2 && gmap.groups.map((g) => g.label).join() === 'Web,Jobs', gmap)
+  const warnUnknown = parseVisual('{"type":"status","items":[{"label":"x","state":"purple"}]}')
+  check('status: an unknown state warns and reads as unknown, not an error', warnUnknown.ok && warnUnknown.visuals[0].type === 'status' && warnUnknown.visuals[0].items[0].state === 'off' && warnUnknown.warnings.some((w) => w.path === 'items[0].state'), warnUnknown)
+  const [noState] = good('status without states', '{"type":"status","items":[{"label":"Mystery"},{"label":"Known","ok":false}]}')
+  if (noState?.type === 'status') check('status: missing state is off; ok:false is down', noState.items[0].state === 'off' && noState.items[1].state === 'down', noState.items)
+  bad('status without items', '{"type":"status"}', 'items')
+  const text = visualBlockText(JSON.stringify({ type: 'status', title: 'Home lab', items: [
+    { label: 'Backups', state: 'ok', note: 'Last run 03:00' }, { label: 'Disk', state: 'warn', note: '82% full' }, { label: 'VPN', state: 'down' },
+  ] }))
+  check('status: text version with glyphs', JSON.stringify(text) === JSON.stringify(['Home lab', '✓ Backups — Last run 03:00', '! Disk — 82% full', '✗ VPN']), text)
+  const capped = validateVisual({ type: 'status', items: Array.from({ length: 120 }, (_, i) => ({ label: `s${i}`, state: 'ok' })) })
+  check('status: past the item limit the rest is cut, with a warning', capped.ok && capped.visuals[0].type === 'status' && capped.visuals[0].items.length === 100 && capped.warnings.length > 0, capped.ok ? capped.warnings : capped.errors)
+}
+
 // --- text version --------------------------------------------------------------------------------
 {
   const flow = visualBlockText('{"type":"flow","title":"Bread","nodes":[{"id":"m","label":"Mix"},{"id":"b","label":"Bake"},{"id":"x","label":"Alone"}],"edges":[{"from":"m","to":"b","label":"1 h"}]}')
@@ -377,7 +435,7 @@ const bad = (name: string, src: string, path: string | RegExp, message?: RegExp)
     }
     examples.push(VISUAL_PROMPT.slice(i, j + 1))
   }
-  check('prompt: has examples of every type', ['flow', 'grid', 'tree', 'timeline', 'chart', 'cards', 'list', 'table', 'scene'].every((t) => examples.some((e) => e.includes(`"type":"${t}"`))), examples.length)
+  check('prompt: has examples of every type', ['flow', 'grid', 'tree', 'timeline', 'chart', 'cards', 'list', 'table', 'scene', 'status'].every((t) => examples.some((e) => e.includes(`"type":"${t}"`))), examples.length)
   for (const e of examples) {
     const r = parseVisual(e)
     check(`prompt example is valid: ${e.slice(0, 50)}…`, r.ok && !r.warnings.length, r.ok ? r.warnings : r.errors)
