@@ -1,8 +1,8 @@
 import { Fragment, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type PointerEvent, type ReactNode } from 'react'
-import { parseVisual, type Card, type Direction, type FlowEdge, type FlowNode, type Grid, type Series, type TimelineEvent, type TreeNode, type VItem, type Visual } from './spec.ts'
+import { parseVisual, sparkText, type Card, type Direction, type FlowEdge, type FlowNode, type Grid, type Series, type TimelineEvent, type TreeNode, type VItem, type Visual } from './spec.ts'
 import { ChecklistView, ListRowItem } from './checklist.tsx'
 import { edgeMid, edgePath, layered } from './layout.ts'
-import { StatsView } from './stats.tsx'
+import { Sparkline, StatsView } from './stats.tsx'
 import { StatusView } from './status.tsx'
 import { ProgressView } from './progress.tsx'
 import { CompareView } from './compare.tsx'
@@ -541,13 +541,19 @@ function Cell({ it }: { it: VItem | null }) {
     <span className="vis-cell" title={it.note}>
       <VIcon it={it} size={18} />
       {it.count !== undefined && it.count !== 1 ? `${it.count}× ` : ''}
+      {it.spark && it.spark.length > 1 && (
+        <>
+          <Sparkline points={it.spark} width={44} height={14} className="vis-stat-spark vis-cell-sparkline" />
+          <span className="vis-sr-only">{sparkText(it.spark)}</span>
+        </>
+      )}
       {it.label}
     </span>
   )
 }
 
 function TableView({ v }: { v: Extract<Visual, { type: 'table' }> }) {
-  const numeric = v.columns.map((_, j) => v.rows.length > 0 && v.rows.every((r) => !r[j] || (/^[-+]?[\d.,]+\s*\S{0,4}$/.test(r[j]!.label) && !hasPicture(r[j]!))))
+  const numeric = v.columns.map((_, j) => v.rows.length > 0 && v.rows.every((r) => !r[j] || (/^[-+]?[\d.,]+\s*\S{0,4}$/.test(r[j]!.label) && !hasPicture(r[j]!) && !r[j]!.spark)))
   return (
     <div className="vis-table md-table">
       <table>

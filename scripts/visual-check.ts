@@ -4,7 +4,7 @@
 // nodes apart, every example in the Agents prompt is itself a valid spec, and the scene kind's SVG
 // sanitizer (svg.ts) lets no script, handler, outside reference or loading CSS through.
 
-import { parseLoose, parseVisual, visualBlockText, validateVisual, compareChange, withUnit, type Visual, type VisualResult } from '../src/data/visual/spec.ts'
+import { parseLoose, parseVisual, visualBlockText, validateVisual, compareChange, withUnit, sparkText, type Visual, type VisualResult } from '../src/data/visual/spec.ts'
 import { layered } from '../src/data/visual/layout.ts'
 import { VISUAL_PROMPT } from '../src/data/visual/prompt.ts'
 import { parseMarkdown } from '../src/data/markdown/parse.ts'
@@ -215,6 +215,33 @@ const bad = (name: string, src: string, path: string | RegExp, message?: RegExp)
   bad('json error', '{"type": "flow", "edges": [}', /^line 1, column \d+$/)
   bad('error in the second of several', '[{"type":"cards","cards":["x"]},{"type":"flow","edges":[{"from":"a"}]}]', '[1].edges[0].to')
   check('aliases: "kind": "flowchart"', good('kind alias', '{"kind":"flowchart","links":[["a","b"]]}')[0]?.type === 'flow')
+}
+
+// --- table sparklines -----------------------------------------------------------------------------
+{
+  const src = JSON.stringify({ type: 'table', title: 'Sales', columns: ['Month', 'Trend', 'Note'], rows: [
+    ['Jan', 'spark:1,4,2,6 €380', 'ok'],
+    ['Feb', 'spark: 1, 4, 2, 6', null],
+    ['Mar', { spark: [1, 4, 2, 6], label: 'Sales' }, 'x'],
+    ['Apr', { spark: '1, 4, 2', text: 'near miss' }, 'y'],
+  ] })
+  const [t] = good('table sparklines', src)
+  if (t?.type === 'table') {
+    check('spark: string cell has numbers and trailing label', t.rows[0][1]?.spark?.join() === '1,4,2,6' && t.rows[0][1]?.label === '€380', t.rows[0][1])
+    check('spark: spaces after commas are accepted', t.rows[1][1]?.spark?.join() === '1,4,2,6' && t.rows[1][1]?.label === '', t.rows[1][1])
+    check('spark: object cell with array and label', t.rows[2][1]?.spark?.join() === '1,4,2,6' && t.rows[2][1]?.label === 'Sales', t.rows[2][1])
+    check('spark: near-miss object string form and text label', t.rows[3][1]?.spark?.join() === '1,4,2' && t.rows[3][1]?.label === 'near miss', t.rows[3][1])
+  }
+  const near = parseVisual('{"type":"table","columns":["A"],"rows":[[{"spark":[1,4,2]}],[{"sparkline":"2 3 4","label":"x"}],[{"spark":[5,6],"name":"n"}]]}')
+  check('spark: near-miss aliases read without warnings', near.ok && near.visuals[0].type === 'table' && near.visuals[0].rows[0][0]?.spark?.join() === '1,4,2' && near.visuals[0].rows[1][0]?.spark?.join() === '2,3,4' && near.visuals[0].rows[2][0]?.label === 'n' && near.warnings.length === 0, near.ok ? near.warnings : near)
+  const badNum = parseVisual('{"type":"table","columns":["A","B"],"rows":[["spark:1,x,3","spark:5"]]}')
+  check('spark: invalid numbers warn and the cell stays text', badNum.ok && badNum.visuals[0].type === 'table' && !badNum.visuals[0].rows[0][0]?.spark && badNum.visuals[0].rows[0][0]?.label === 'spark:1,x,3' && badNum.visuals[0].rows[0][1]?.label === 'spark:5' && badNum.warnings.some((w) => w.path === 'rows[0][0].spark') && badNum.warnings.some((w) => w.path === 'rows[0][1].spark'), badNum.ok ? badNum.warnings : badNum)
+  const badObj = parseVisual('{"type":"table","columns":["A"],"rows":[[{"spark":[1,"x",3],"label":"Bad"}]]}')
+  check('spark: invalid object numbers warn and show the label', badObj.ok && badObj.visuals[0].type === 'table' && !badObj.visuals[0].rows[0][0]?.spark && badObj.visuals[0].rows[0][0]?.label === 'Bad' && badObj.warnings.some((w) => w.path === 'rows[0][0].spark'), badObj.ok ? badObj.warnings : badObj)
+  const many = parseVisual(JSON.stringify({ type: 'table', columns: ['A'], rows: [['spark:' + Array.from({ length: 30 }, (_, i) => i).join(',')]] }))
+  check('spark: over the point limit warns and cuts', many.ok && many.visuals[0].type === 'table' && many.visuals[0].rows[0][0]?.spark?.length === 24 && many.warnings.some((w) => /spark/.test(w.path)), many.ok ? many.warnings : many)
+  check('spark: text fallback uses block bars then the label', sparkText([1, 4, 2, 6]) === '▁▅▂█' && JSON.stringify(visualBlockText('{"type":"table","columns":["Month","Trend"],"rows":[["Jan","spark:1,4,2,6 €380"],["Feb","plain"]]}')) === JSON.stringify(['Month | Trend', 'Jan | ▁▅▂█ €380', 'Feb | plain']), visualBlockText('{"type":"table","columns":["Month","Trend"],"rows":[["Jan","spark:1,4,2,6 €380"],["Feb","plain"]]}'))
+  check('prompt: mentions spark table cells', VISUAL_PROMPT.includes('"spark:1,4,2,6"'))
 }
 
 // --- list, and found pictures (image:<id>) --------------------------------------------------------

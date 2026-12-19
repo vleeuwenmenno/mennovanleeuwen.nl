@@ -246,6 +246,8 @@ export type VItem = {
   emoji?: string
   count?: number
   note?: string
+  /** Sparkline numbers (table cells: `"spark:1,4,2,6 €380"` or `{"spark": [1,4,2,6]}`) */
+  spark?: number[]
 }
 export type Shape = 'box' | 'round' | 'diamond' | 'circle'
 export type Direction = 'down' | 'right' | 'up' | 'left'
@@ -2307,6 +2309,101 @@ function readMatrix(o: Obj, c: Ctx, p: string): Visual | null {
   }
 }
 
+/** A sparkline's numbers as unicode block bars, for the text version (`▁▅▂█`). */
+export function sparkText(points: number[]): string {
+  if (!points.length) return ''
+  const bars = '▁▂▃▄▅▆▇█'
+  const min = Math.min(...points)
+  const max = Math.max(...points)
+  const span = max - min
+  return points.map((p) => bars[span === 0 ? 3 : Math.round(((p - min) / span) * (bars.length - 1))]).join('')
+}
+
+/** Reads `spark:1,4,2,6 €380`'s numbers and optional trailing label. */
+function readSparkString(raw: string): { points: number[]; label: string } | null {
+  const m = /^\s*spark(?:line)?\s*:\s*(.*)$/i.exec(raw)
+  if (!m) return null
+  const rest = m[1]
+  const numbers = /^[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?/
+  const points: number[] = []
+  let i = 0
+  while (i < rest.length) {
+    while (i < rest.length && /\s/.test(rest[i])) i++
+    if (i >= rest.length) break
+    const num = numbers.exec(rest.slice(i))
+    if (!num) break
+    const n = Number(num[0])
+    if (!Number.isFinite(n)) return null
+    points.push(n)
+    i += num[0].length
+    while (i < rest.length && /\s/.test(rest[i])) i++
+    if (rest[i] === ',' || rest[i] === ';') {
+      i++
+      while (i < rest.length && /\s/.test(rest[i])) i++
+      if (i >= rest.length) break
+      if (!/^[-+.\d]/.test(rest[i]) || !numbers.test(rest.slice(i))) return null
+      continue
+    }
+    if (i < rest.length && /^[-+.\d]/.test(rest[i]) && numbers.test(rest.slice(i))) continue
+    break
+  }
+  while (i < rest.length && /\s/.test(rest[i])) i++
+  return { points, label: rest.slice(i).trim() }
+}
+
+/** Sparkline numbers from an array, a string ("1, 4, 2") or a single number (invalid). */
+function readSparkValues(raw: unknown): number[] | null {
+  if (typeof raw === 'string') {
+    const parsed = readSparkString(`spark:${raw}`)
+    return parsed ? parsed.points : null
+  }
+  const arr = list(raw)
+  if (!arr) return null
+  const points: number[] = []
+  for (const x of arr) {
+    const n = num(x)
+    if (n === null) return null
+    points.push(n)
+  }
+  return points
+}
+
+/** A table cell, also accepting a sparkline cell (`"spark:1,4,2,6 €380"` or `{"spark":[...]}`). */
+function readTableCell(v: unknown, c: Ctx, path: string): VItem | null {
+  if (typeof v === 'string' && /^\s*spark(?:line)?\s*:/i.test(v)) {
+    const parsed = readSparkString(v)
+    if (!parsed || parsed.points.length < 2) {
+      warn(c, `${path}.spark`, 'A sparkline needs at least two numbers (e.g. "spark:1,4,2,6"); shown as text')
+      return readItem(v)
+    }
+    let points = parsed.points
+    if (points.length > LIMITS.trend) {
+      warn(c, `${path}.spark`, `Only the first ${LIMITS.trend} points of the sparkline are shown`)
+      points = points.slice(0, LIMITS.trend)
+    }
+    return { label: clip(parsed.label), spark: points }
+  }
+  if (isObj(v)) {
+    const rawSpark = pick(v, 'spark', 'sparkline', 'trend')
+    if (rawSpark !== undefined) {
+      const base = readItem(v) ?? { label: '' }
+      const points = readSparkValues(rawSpark)
+      if (!points || points.length < 2) {
+        warn(c, `${path}.spark`, 'A sparkline needs at least two numbers (e.g. "spark":[1,4,2,6]); shown as text')
+        if (!base.label) base.label = clip(Array.isArray(rawSpark) ? rawSpark.map(String).join(', ') : String(rawSpark))
+        return base
+      }
+      let shown = points
+      if (shown.length > LIMITS.trend) {
+        warn(c, `${path}.spark`, `Only the first ${LIMITS.trend} points of the sparkline are shown`)
+        shown = shown.slice(0, LIMITS.trend)
+      }
+      return { ...base, spark: shown }
+    }
+  }
+  return readItem(v)
+}
+
 function readOne(raw: unknown, c: Ctx, p: string): Visual | null {
   if (!isObj(raw)) {
     err(c, p || '(spec)', 'A visual is a JSON object with a "type", such as {"type": "flow", ...}')
@@ -2414,14 +2511,14 @@ function readOne(raw: unknown, c: Ctx, p: string): Visual | null {
       if (raw.every(isObj) && raw.length) {
         if (!columns.length) columns = [...new Set((raw as Obj[]).flatMap((r) => Object.keys(r)))]
         const keys = columns
-        return { type: 'table', title, columns: capped(c, `${p}columns`, columns, LIMITS.columns), rows: capped(c, `${p}rows`, raw as Obj[], LIMITS.rows).map((r) => keys.slice(0, LIMITS.columns).map((k) => readItem(r[k]))) }
+        return { type: 'table', title, columns: capped(c, `${p}columns`, columns, LIMITS.columns), rows: capped(c, `${p}rows`, raw as Obj[], LIMITS.rows).map((r, i) => keys.slice(0, LIMITS.columns).map((k) => readTableCell(r[k], c, `${p}rows[${i}].${k}`))) }
       }
       const rows = capped(c, `${p}rows`, raw, LIMITS.rows).map((r, i) => {
         if (!Array.isArray(r)) {
           warn(c, `${p}rows[${i}]`, 'A row is a list of cells')
-          return [readItem(r)]
+          return [readTableCell(r, c, `${p}rows[${i}]`)]
         }
-        return r.slice(0, LIMITS.columns).map(readItem)
+        return r.slice(0, LIMITS.columns).map((cell, j) => readTableCell(cell, c, `${p}rows[${i}][${j}]`))
       })
       const width = Math.max(columns.length, ...rows.map((r) => r.length))
       columns = capped(c, `${p}columns`, columns, LIMITS.columns)
@@ -2602,7 +2699,7 @@ export function visualText(v: Visual): string[] {
     }
     case 'table':
       if (v.columns.some(Boolean)) out.push(v.columns.join(' | '))
-      for (const r of v.rows) out.push(r.map(itemText).join(' | '))
+      for (const r of v.rows) out.push(r.map((it) => (it?.spark ? `${sparkText(it.spark)}${it.label ? ` ${it.label}` : ''}` : itemText(it))).join(' | '))
       break
     case 'compare':
       if (v.a || v.b) out.push(`${v.a ?? 'A'} vs ${v.b ?? 'B'}`)

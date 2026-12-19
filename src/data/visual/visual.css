@@ -1104,6 +1104,12 @@
   margin: 1px 0;
   overflow: visible;
 }
+.vis .vis-cell-sparkline {
+  flex: none;
+  width: 44px;
+  height: 14px;
+  margin: 0;
+}
 .vis-stat-spark .vis-stat-line {
   fill: none;
   stroke: var(--accent);
