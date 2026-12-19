@@ -1,0 +1,102 @@
+// Artifact ZIP packages: the manifest, the file layout and the pure parts of exporting and
+// importing an artifact (src/data/artifactExport.ts has the browser and API side). Shared with
+// scripts/artifacts-export.ts, so no browser-only APIs.
+
+import { ARTIFACT_LIMITS, type ArtifactFileInput } from './artifacts.ts'
+import { checkArtifactPath } from './artifactPaths.ts'
+import { readEntry, readZip, writeZip, type ZipInput } from './zip.ts'
+
+export const MANIFEST = 'mvlos-artifact.json'
+
+export type ArtifactManifest = {
+  format: 'mvlos-artifact'
+  formatVersion: 1
+  title: string
+  icon: string | null
+  network: boolean
+  version: number
+}
+
+export type ImportedFiles = { title: string | null; icon: string | null; network: boolean; files: ArtifactFileInput[] }
+
+/** A file name for downloads and folders: lower-case, dashes, at most 60 characters. */
+export function slugOf(title: string): string {
+  return title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60) || 'artifact'
+}
+
+/** Base64 of bytes, in chunks (each a multiple of 3, so the parts join cleanly). */
+export function toBase64(bytes: Uint8Array): string {
+  const CHUNK = 3 * 1024
+  let out = ''
+  for (let i = 0; i < bytes.length; i += CHUNK) {
+    const part = bytes.subarray(i, i + CHUNK)
+    let s = ''
+    for (let j = 0; j < part.length; j++) s += String.fromCharCode(part[j])
+    out += btoa(s)
+  }
+  return out
+}
+
+/** The package's ZIP: the manifest first, then the files. */
+export async function zipFiles(manifest: ArtifactManifest, files: { path: string; bytes: Uint8Array }[]): Promise<Blob> {
+  const inputs: ZipInput[] = []
+  const add = (path: string, bytes: Uint8Array) => {
+    inputs.push({ name: path, mtime: Date.now(), open: async () => ({ body: [bytes], size: bytes.length }) })
+  }
+  add(MANIFEST, new TextEncoder().encode(`${JSON.stringify(manifest, null, 2)}\n`))
+  for (const f of files) add(f.path, f.bytes)
+  const chunks: Uint8Array[] = []
+  for await (const chunk of writeZip(inputs, { folders: true })) chunks.push(chunk)
+  return new Blob(chunks as BlobPart[], { type: 'application/zip' })
+}
+
+const JUNK = (path: string) => path === '__MACOSX' || path.startsWith('__MACOSX/') || path === '.DS_Store' || path.endsWith('/.DS_Store')
+
+/** Reads an artifact package: its files as base64, and the manifest's fields when it has a valid one. */
+export async function readArtifactZip(zip: Blob): Promise<ImportedFiles> {
+  const index = await readZip(zip)
+  const range = async (from: number, to: number) => new Uint8Array(await zip.slice(from, to + 1).arrayBuffer())
+
+  let title: string | null = null
+  let icon: string | null = null
+  let network = false
+  const manifestEntry = index.entries.find((e) => e.path === MANIFEST && !e.dir)
+  if (manifestEntry) {
+    try {
+      const parsed: unknown = JSON.parse(new TextDecoder().decode(await readEntry(manifestEntry, range)))
+      if (parsed && typeof parsed === 'object' && (parsed as Record<string, unknown>).format === 'mvlos-artifact') {
+        const m = parsed as Record<string, unknown>
+        if (typeof m.title === 'string') title = m.title
+        if (typeof m.icon === 'string') icon = m.icon
+        if (typeof m.network === 'boolean') network = m.network
+      }
+    } catch {
+      /* no manifest we understand */
+    }
+  }
+
+  let entries = index.entries.filter((e) => !e.dir && e.path !== MANIFEST && !JUNK(e.path))
+
+  // A ZIP of one top folder (as a zip tool makes it) has its index.html inside that folder.
+  if (!entries.some((e) => e.path === 'index.html')) {
+    const tops = new Set(entries.map((e) => e.path.split('/')[0]))
+    const top = tops.size === 1 ? [...tops][0] : null
+    const prefix = top ? `${top}/` : ''
+    if (top && entries.every((e) => e.path.startsWith(prefix)) && entries.some((e) => e.path === `${prefix}index.html`)) {
+      entries = entries.map((e) => ({ ...e, path: e.path.slice(prefix.length) }))
+    }
+  }
+
+  if (entries.length > ARTIFACT_LIMITS.files) throw new Error(`more than ${ARTIFACT_LIMITS.files} files`)
+
+  const files: ArtifactFileInput[] = []
+  for (const entry of entries) {
+    const checked = checkArtifactPath(entry.path)
+    if (!checked.ok) throw new Error(`${entry.path}: ${checked.reason}`)
+    const bytes = await readEntry(entry, range)
+    files.push({ path: checked.path, base64: toBase64(bytes) })
+  }
+  if (!files.some((f) => f.path === 'index.html')) throw new Error('No index.html in this zip')
+
+  return { title, icon, network, files }
+}
