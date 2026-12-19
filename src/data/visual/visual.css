@@ -730,6 +730,161 @@
   font-weight: 700;
 }
 
+/* Progress: values measured against a limit or goal (progress.tsx). */
+.vis-progress {
+  position: relative;
+}
+.vis .vis-prog-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.vis-prog-row {
+  min-width: 0;
+}
+.vis-prog-row.is-total {
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+}
+.vis-prog-row.is-total .vis-prog-name {
+  font-weight: 700;
+}
+.vis-prog-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 10px;
+  margin-bottom: 4px;
+}
+.vis-prog-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  color: var(--fg-bright);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.vis-prog-text {
+  margin-left: auto;
+  color: var(--fg);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.vis-prog-track {
+  position: relative;
+  height: 9px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: var(--bg-dark);
+  overflow: hidden;
+}
+.vis-prog-fill {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  border-radius: 4px;
+  background: var(--green);
+}
+.vis-prog-fill.is-near {
+  background: var(--yellow);
+}
+.vis-prog-fill.is-over {
+  background: var(--red);
+}
+/* When the value is past the max (the bar is scaled to the value): the line where the max sits. */
+.vis-prog-goal {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  margin-left: -1px;
+  background: var(--bg);
+}
+@media (max-width: 719px) {
+  .vis-prog-text {
+    flex-basis: 100%;
+    margin-left: 0;
+    white-space: normal;
+  }
+}
+
+/* Horizontal bars: a bar chart whose labels would not fit under vertical bars. */
+.vis-hbars {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.vis-hbar-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.vis-hbar-label {
+  flex: none;
+  width: 30%;
+  max-width: 180px;
+  min-width: 0;
+  color: var(--fg);
+  font-size: 12px;
+  text-align: right;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.vis-hbar-tracks {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.vis-hbar-line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.vis-hbar-track {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  height: 10px;
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--fg) 7%, transparent);
+  overflow: hidden;
+}
+.vis-hbar-fill {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  border-radius: 2px;
+}
+.vis-hbar-val {
+  flex: none;
+  min-width: 3em;
+  color: var(--muted);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.vis-hbars .vis-legend {
+  margin-top: 4px;
+}
+@media (max-width: 719px) {
+  .vis-hbar-label {
+    width: 36%;
+    max-width: 130px;
+    font-size: 11px;
+  }
+}
+
 /* Touch: the buttons always show and are easier to hit. */
 @media (pointer: coarse) {
   .vis .vis-tools,

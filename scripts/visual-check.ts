@@ -141,6 +141,35 @@ const bad = (name: string, src: string, path: string | RegExp, message?: RegExp)
   bad('chart without data', '{"type":"chart"}', 'series')
 }
 
+// --- progress ------------------------------------------------------------------------------------
+{
+  const [p] = good('progress', JSON.stringify({ type: 'progress', title: 'December budgets', unit: '€', items: [
+    { label: 'Entertainment', value: 81.99, max: 125, icon: '🎬' },
+    { label: 'Groceries', spent: '410', limit: '400' },
+    { label: 'Savings', used: 60, goal: 250 },
+  ] }))
+  if (p?.type === 'progress') {
+    check('progress: rows, icon emoji, value/max', p.items.length === 3 && p.items[0].value === 81.99 && p.items[0].max === 125 && p.items[0].emoji === '🎬', p.items[0])
+    check('progress: value and max aliases', p.items[1].value === 410 && p.items[1].max === 400, p.items[1])
+    check('progress: unit kept, total on by default for two or more rows', p.unit === '€' && p.total === true)
+  }
+  const [aliases] = good('progress aliases', '{"type":"budgets","unit":"GB","data":[{"label":"Photos","current":40,"target":100},{"label":"Docs","done":3,"budget":100}],"total":false}')
+  if (aliases?.type === 'progress') check('progress: data, current/target/done/budget aliases, total:false', aliases.items.length === 2 && aliases.items[0].value === 40 && aliases.items[0].max === 100 && aliases.items[1].value === 3 && aliases.total === false, aliases)
+  for (const t of ['meter', 'budget', 'gauge', 'goal', 'goals', 'quota'])
+    check(`progress: type alias ${t}`, good(`alias ${t}`, JSON.stringify({ type: t, items: [{ label: 'x', value: 1, max: 2 }] }))[0]?.type === 'progress')
+  check('progress: chart:"progress"', good('chart progress', '{"type":"chart","chart":"progress","items":[{"label":"x","value":1,"max":2}]}')[0]?.type === 'progress')
+  const [pct] = good('progress percent', '{"type":"progress","items":[{"label":"Sleep","value":80},{"label":"Run","percent":30}]}')
+  if (pct?.type === 'progress') check('progress: a missing max with value <= 100 becomes 100 and %', pct.unit === '%' && pct.items[0].max === 100 && pct.items[1].value === 30 && pct.total === false, pct)
+  const [forced] = good('progress explicit total', '{"type":"progress","unit":"%","total":true,"items":[{"label":"a","value":10},{"label":"b","value":20}]}')
+  check('progress: total:true is kept', forced?.type === 'progress' && forced.total === true)
+  const r = parseVisual('{"type":"progress","items":[{"label":"Huge","value":300},{"label":"Okay","value":1,"max":2}]}')
+  check('progress: a value without max is a warning and left out', r.ok && r.visuals[0].type === 'progress' && r.visuals[0].items.length === 1 && r.warnings.some((w) => w.path === 'items[0]'), r)
+  bad('progress without items', '{"type":"progress","title":"x"}', 'items')
+  bad('progress with no values', '{"type":"progress","items":[{"label":"x"}]}', 'items', /no rows/)
+  const text = visualBlockText('{"type":"progress","title":"Budgets","unit":"€","items":[{"label":"Fun","value":81.99,"max":125},{"label":"Food","value":140,"max":125}],"total":false}')
+  check('text: progress rows with bar, numbers and left/over', !!text && text[0] === 'Budgets' && text[1].includes('€81.99 / €125 · €43.01 left') && text[2].includes('€15 over'), text)
+}
+
 // --- cards, table, several, errors ----------------------------------------------------------------
 {
   const [c] = good('cards', '{"type":"cards","cards":[{"label":"Iron","icon":"iron_ingot","text":"Smelt ore","value":"x3","tags":["metal"]},"🍎 Apple"]}')
@@ -500,7 +529,7 @@ const bad = (name: string, src: string, path: string | RegExp, message?: RegExp)
     }
     examples.push(VISUAL_PROMPT.slice(i, j + 1))
   }
-  check('prompt: has examples of every type', ['flow', 'grid', 'tree', 'timeline', 'chart', 'cards', 'list', 'table', 'scene', 'status'].every((t) => examples.some((e) => e.includes(`"type":"${t}"`))), examples.length)
+  check('prompt: has examples of every type', ['flow', 'grid', 'tree', 'timeline', 'chart', 'cards', 'list', 'table', 'scene', 'status', 'progress'].every((t) => examples.some((e) => e.includes(`"type":"${t}"`))), examples.length)
   for (const e of examples) {
     const r = parseVisual(e)
     check(`prompt example is valid: ${e.slice(0, 50)}…`, r.ok && !r.warnings.length, r.ok ? r.warnings : r.errors)
