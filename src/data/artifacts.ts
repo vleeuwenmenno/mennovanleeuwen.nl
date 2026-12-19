@@ -26,6 +26,10 @@ export const ARTIFACT_LIMITS = {
   noteChars: 200,
 } as const
 
+/** The iframe's sandbox flags; the server sends the same in its CSP sandbox directive
+ * (server/artifactHeaders.ts). Never allow-same-origin, allow-modals or allow-top-navigation. */
+export const ARTIFACT_SANDBOX = 'allow-scripts allow-forms allow-popups allow-pointer-lock allow-downloads'
+
 /** Who made a version. */
 export type ArtifactAuthor = 'user' | 'agent'
 
