@@ -42,6 +42,7 @@ import { notify } from './notifier.ts'
 import { isShuttingDown, onShutdown } from './shutdown.ts'
 import { AGENTS_MD } from '../src/data/agentsPrompt.ts'
 import { VISUAL_PROMPT } from '../src/data/visual/prompt.ts'
+import { visualFeedback } from './agentVisualFeedback.ts'
 import { findImages } from './findImage.ts'
 import { imagePromptSection } from './agentImagePrompt.ts'
 import { skillConfig } from './agentSkills.ts'
@@ -4258,7 +4259,13 @@ async function turn(user: User, thread: string, ask: Ask, ctl: AbortController, 
             if (list) notes.unshift(list)
           }
         }
-        return [{ role: 'system', content: system }, ...chatHistory(row.id, info?.vision ?? false, stamp), ...(notes.length ? [{ role: 'user', content: `${APP_NOTE} ${notes.join('\n\n')}` }] : [])]
+        const history = chatHistory(row.id, info?.vision ?? false, stamp)
+        // A ```visual block in the model's latest reply that did not parse cleanly: said once, here,
+        // until it writes its next reply (server/agentVisualFeedback.ts). Clean blocks add nothing.
+        const latest = [...history].reverse().find((m) => m.role === 'assistant')
+        const visual = typeof latest?.content === 'string' ? visualFeedback(latest.content) : ''
+        if (visual) notes.push(visual)
+        return [{ role: 'system', content: system }, ...history, ...(notes.length ? [{ role: 'user', content: `${APP_NOTE} ${notes.join('\n\n')}` }] : [])]
       }
       let messages = build()
       // Past the threshold: compacted first, this turn's work so far included (the message it
