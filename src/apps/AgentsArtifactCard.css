@@ -1,0 +1,23 @@
+/* The artifact card under an agent's tool step (src/apps/AgentsArtifactCard.tsx). Theme colours only. */
+.agt-art { width: 100%; min-width: 0; max-width: 760px; margin: 6px 0 10px; border: 1px solid var(--line); background: var(--bg-dark); color: var(--fg); font-size: 12px; }
+.agt-art-slim { margin: 6px 0 10px; padding: 4px 10px; border-left: 2px solid var(--line); }
+.agt-art .is-muted { color: var(--fg); opacity: 0.65; }
+.agt-art.is-muted { color: var(--fg); opacity: 0.65; }
+.agt-art-head { display: flex; align-items: center; gap: 8px; min-width: 0; padding: 8px 10px; }
+.agt-art-icon { display: grid; flex: none; place-items: center; width: 26px; height: 26px; overflow: hidden; border: 1px solid var(--line); background: var(--bg); color: var(--fg-bright); font-size: 14px; white-space: nowrap; }
+.agt-art-title { flex: 1; min-width: 0; overflow: hidden; color: var(--fg-bright); font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+.agt-art-version { flex: none; color: var(--fg); opacity: 0.65; font-variant-numeric: tabular-nums; }
+.agt-art-head .btn { flex: none; }
+.agt-art-body { border-top: 1px solid var(--line); }
+.agt-art-frame { display: block; width: 100%; height: 380px; border: 0; background: var(--bg); }
+.agt-art-state { display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 16px; text-align: center; }
+.agt-art-error { margin: 0; color: var(--red); overflow-wrap: anywhere; }
+.agt-art-head .btn:hover { border-color: var(--accent); color: var(--fg-bright); }
+.agt-art-head .btn[aria-pressed='true'] { border-color: var(--accent); color: var(--fg-bright); }
+
+@media (max-width: 600px) {
+  .agt-art-frame { height: 260px; }
+}
+@media (pointer: coarse) {
+  .agt-art .btn { min-height: 36px; }
+}
