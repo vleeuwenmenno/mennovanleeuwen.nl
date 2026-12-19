@@ -1,5 +1,7 @@
-import { askArgLines, callVerdictKind, policySummary, RUN_STATUS_LABEL, TASK_TOOLS, type Task, type TaskRunInfo } from '../../data/agentTaskPolicy'
-import { describeSchedule } from '../../data/agentTaskSchedule'
+import { askArgLines, callVerdictKind, policySummary, RUN_STATUS_LABEL, TASK_TOOLS, taskEndNote, taskState, type Task, type TaskRunInfo } from '../../data/agentTaskPolicy'
+import { describeSchedule, rawCron } from '../../data/agentTaskSchedule'
+
+const scheduleWords = (t: Task) => `${describeSchedule(t.schedule, t.timezone)}${rawCron(t.schedule) ? ` (cron ${rawCron(t.schedule)})` : ''}`
 import { approveRun, cancelRun, getRun, listRuns, listTasks, runTask, updateTask } from '../../data/agentTasks'
 import { getThread, type AgentMessage, type MessageMeta } from '../../data/agents'
 import { clipLine, seg, wrap, type Line } from './text'
@@ -11,16 +13,18 @@ export const TASKS_HELP = '/tasks [show|runs|run|dry|pause|resume <task>] [log|a
 
 const when = (ms: number | null | undefined, zone?: string) => (ms ? new Date(ms).toLocaleString('en-GB', { ...(zone ? { timeZone: zone } : {}), weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : '—')
 const tone = (r: TaskRunInfo) => (r.status === 'succeeded' ? 'green' : r.status === 'failed' ? 'red' : r.status === 'waiting' || r.status === 'denied' ? 'yellow' : 'muted')
-const runWord = (r: TaskRunInfo) => `${RUN_STATUS_LABEL[r.status]}${r.status === 'succeeded' ? (r.reported ? ', reported' : ', quiet') : ''}${r.dry ? ', dry run' : ''}`
+const runWord = (r: TaskRunInfo) => `${r.status === 'succeeded' ? (r.reported ? 'OK, reported' : 'OK, nothing to report') : RUN_STATUS_LABEL[r.status]}${r.dry ? ', dry run' : ''}`
+/** The task's own state: active and paused as they are, an ended task by how it ended. */
+const statusWord = (t: Task) => (t.status === 'active' || t.status === 'paused' ? t.status : taskState(t).replace('_', ' '))
 
 export function taskListLines(tasks: Task[], enabled: boolean, cols: number): Line[] {
   const out: Line[] = [[seg('Tasks', 'bold')]]
   if (!enabled) out.push([seg('  Switched off on this server (AGENT_TASKS): nothing runs.', 'yellow')])
   if (!tasks.length) return [...out, [seg('  None yet. Make one in the Agents app (Tasks), or ask an agent to.', 'muted')], []]
   for (const t of tasks) {
-    out.push(clipLine([seg(`  ${t.id.slice(0, 8)} `, 'muted'), seg(t.title, 'bold'), seg(`  ${t.status}`, t.status === 'active' ? 'green' : 'muted')], cols))
-    out.push(clipLine([seg(`           ${describeSchedule(t.schedule, t.timezone)}${t.status === 'active' && t.nextRunAt ? ` · next ${when(t.nextRunAt, t.timezone)}` : ''}${t.status === 'active' && t.mailPending ? ` · ${t.mailPending} mail waiting` : ''}`, 'muted')], cols))
-    if (t.lastRun) out.push(clipLine([seg('           last: ', 'muted'), seg(runWord(t.lastRun), tone(t.lastRun)), seg(` ${when(t.lastRun.startedAt ?? t.lastRun.queuedAt, t.timezone)} · run ${t.lastRun.id.slice(0, 8)}`, 'muted')], cols))
+    out.push(clipLine([seg(`  ${t.id.slice(0, 8)} `, 'muted'), seg(t.title, 'bold'), seg(`  ${statusWord(t)}`, t.status === 'active' ? 'green' : 'muted')], cols))
+    out.push(clipLine([seg(`           ${scheduleWords(t)}${t.status === 'active' && t.nextRunAt ? ` · next ${when(t.nextRunAt, t.timezone)}` : ''}${t.status === 'active' && t.mailPending ? ` · ${t.mailPending} mail waiting` : ''}`, 'muted')], cols))
+    if (t.lastRun) out.push(clipLine([seg('           last run: ', 'muted'), seg(runWord(t.lastRun), tone(t.lastRun)), seg(` ${when(t.lastRun.startedAt ?? t.lastRun.queuedAt, t.timezone)} · run ${t.lastRun.id.slice(0, 8)}`, 'muted')], cols))
   }
   return [...out, [seg(`  ${TASKS_HELP}`, 'muted')], []]
 }
@@ -30,8 +34,9 @@ export function taskLines(t: Task, runs: TaskRunInfo[], cols: number): Line[] {
   const s = policySummary(t.policy)
   return [
     [seg(t.title, 'bold'), seg(`  ${t.id}`, 'muted')],
-    ...row('status', t.status),
-    ...row(t.schedule.kind === 'mail' ? 'starts' : 'runs', t.schedule.kind === 'mail' ? describeSchedule(t.schedule, t.timezone) : `${describeSchedule(t.schedule, t.timezone)} (${t.timezone})`),
+    ...row('status', statusWord(t)),
+    ...(taskEndNote(t) ? row('ended', taskEndNote(t)!) : []),
+    ...row(t.schedule.kind === 'mail' ? 'starts' : 'runs', t.schedule.kind === 'mail' ? scheduleWords(t) : `${scheduleWords(t)} (${t.timezone})`),
     ...(t.status === 'active' && t.schedule.kind !== 'mail' ? row('next', when(t.nextRunAt, t.timezone)) : []),
     ...(t.status === 'active' && t.schedule.kind === 'mail' ? row('waiting', t.mailPending ? `${t.mailPending} new mail for the next run` : 'no new mail yet') : []),
     ...row('tells you', t.condition ? `when ${t.condition}` : t.report.when),

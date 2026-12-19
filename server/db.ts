@@ -541,6 +541,14 @@ export function database(): DatabaseSync {
   if (!cols('agent_tasks').includes('mail_dropped')) db.exec('ALTER TABLE agent_tasks ADD COLUMN mail_dropped INTEGER NOT NULL DEFAULT 0')
   // A task's work folder ({repo, path, label}, JSON; null: none), taken from the thread it was made in.
   if (!cols('agent_tasks').includes('workdir')) db.exec('ALTER TABLE agent_tasks ADD COLUMN workdir TEXT')
+  // How a task that is over ended (src/data/agentTaskPolicy.ts TaskEnd), and when. Tasks that ended
+  // before this was kept get what can be told: expired, a one-off that ran, a repeating one whose
+  // last run reported done (finished), or a neutral "ended" (it was cancelled, or nothing says).
+  if (!cols('agent_tasks').includes('ended_reason')) {
+    db.exec('ALTER TABLE agent_tasks ADD COLUMN ended_reason TEXT')
+    db.exec('ALTER TABLE agent_tasks ADD COLUMN ended_at INTEGER')
+    backfillTaskEnds(db)
+  }
   // A run's own model (Run now on another model; null: the task's), its number within the task
   // (run #n), and the chat thread it continues (report "Continue in the thread it was made in"):
   // the thread whose context it was seeded with, and the message it landed as there.
@@ -735,6 +743,21 @@ export function database(): DatabaseSync {
  * rebuilt once without that constraint, the way SQLite documents it (foreign keys off for the copy,
  * so nothing that refers to users is cascaded away; ids, rows and columns stay as they were).
  */
+/**
+ * Gives tasks that ended before their end reason was kept the reason that can be told (once, when
+ * the column is added; scripts/agents-tasks-check.ts runs it too): expired, a one-off that ran, a
+ * repeating task whose last real run reported done (finished), else a neutral "ended" (it was
+ * cancelled, or nothing says). Such tasks are not restarted: the user decides.
+ */
+export function backfillTaskEnds(db: DatabaseSync) {
+  db.exec(`UPDATE agent_tasks SET ended_at = COALESCE(ended_at, updated_at), ended_reason = CASE
+    WHEN status = 'expired' THEN 'expired'
+    WHEN json_extract(schedule, '$.kind') = 'once' THEN 'one_off'
+    WHEN (SELECT json_extract(r.verdict, '$.done') FROM agent_task_runs r WHERE r.task_id = agent_tasks.id AND r.status = 'succeeded' AND r.dry = 0 ORDER BY r.queued_at DESC LIMIT 1) = 1 THEN 'finished'
+    ELSE 'ended' END
+    WHERE status IN ('completed', 'expired') AND ended_reason IS NULL`)
+}
+
 function migrateIdentities(db: DatabaseSync) {
   const needed = () => !!(db.prepare('PRAGMA table_info(users)').all() as { name: string; notnull: number }[]).find((c) => c.name === 'github_id')?.notnull
   if (needed()) {

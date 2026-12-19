@@ -238,7 +238,55 @@ export function cleanSchedule(v: unknown): Schedule {
 
 const WEEKDAY_LABELS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']
 
-/** "Every weekday at 08:00", "Once, 3 Nov 14:00", "Cron: 0 9 * * 1". */
+const listWords = (xs: string[]) => (xs.length < 2 ? xs.join('') : `${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1]}`)
+const pad2 = (n: number) => String(n).padStart(2, '0')
+
+/**
+ * A cron line in plain words when it is a common shape: some times of day (at most six) on every
+ * day, weekdays, some days of the week or some days of the month; every hour at some minutes; or
+ * every n minutes or hours. Null for anything else (the raw line says it best then).
+ * "0 3 * * *" → "Every day at 03:00"; "30 6,12,21 * * *" → "Every day at 06:30, 12:30 and 21:30".
+ */
+export function describeCron(expr: string): string | null {
+  let c: Cron
+  try {
+    c = parseCron(expr)
+  } catch {
+    return null
+  }
+  const parts = expr.trim().split(/\s+/)
+  if (!c.anyDay && !c.anyWeekday) return null
+  if (c.months.size !== 12) return null
+  const days = (() => {
+    if (!c.anyWeekday) {
+      const wd = [...c.weekdays].sort()
+      if (wd.join() === '1,2,3,4,5') return 'Every weekday'
+      if (wd.join() === '0,6') return 'Every weekend day'
+      return `Every ${listWords(wd.map((d) => WEEKDAY_LABELS[d]))}`
+    }
+    if (!c.anyDay) {
+      const ds = [...c.days].sort((a, b) => a - b)
+      return ds.length > 6 ? null : `On day ${listWords(ds.map(String))} of the month`
+    }
+    return 'Every day'
+  })()
+  if (!days) return null
+  const everyDay = days === 'Every day'
+  // Every n minutes / every hour at some minutes, all day.
+  if (c.hours.length === 24) {
+    const step = /^\*\/(\d+)$/.exec(parts[0])
+    if (step && Number(step[1]) > 1) return `${everyDay ? 'Every' : `${days}, every`} ${step[1]} minutes`
+    if (c.minutes.length <= 4) return `${everyDay ? 'Every hour' : `${days}, every hour`} at ${listWords(c.minutes.map((m) => `:${pad2(m)}`))}`
+    return null
+  }
+  const hourStep = /^\*\/(\d+)$/.exec(parts[1])
+  if (hourStep && c.minutes.length === 1) return `${everyDay ? 'Every' : `${days}, every`} ${hourStep[1]} hours at :${pad2(c.minutes[0])}`
+  if (c.hours.length * c.minutes.length > 6) return null
+  const times = c.hours.flatMap((h) => c.minutes.map((m) => `${pad2(h)}:${pad2(m)}`))
+  return `${days} at ${listWords(times)}`
+}
+
+/** "Every weekday at 08:00", "Once, 3 Nov 14:00", a cron line in words when it can be ("Every day at 03:00"), else "Cron: 0 9 1-7 * 1". */
 export function describeSchedule(s: Schedule, zone: string): string {
   switch (s.kind) {
     case 'once':
@@ -250,8 +298,11 @@ export function describeSchedule(s: Schedule, zone: string): string {
     case 'weekly':
       return `Every ${s.days.map((d) => WEEKDAY_LABELS[d]).join(', ')} at ${s.time}`
     case 'cron':
-      return `Cron: ${s.expr}`
+      return describeCron(s.expr) ?? `Cron: ${s.expr}`
     case 'mail':
       return describeMailTrigger(s)
   }
 }
+
+/** The raw cron line to show next to describeSchedule's words (null when it is not a cron line, or the words already are the line). */
+export const rawCron = (s: Schedule): string | null => (s.kind === 'cron' && describeCron(s.expr) ? s.expr.trim() : null)

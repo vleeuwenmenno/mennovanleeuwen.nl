@@ -21,6 +21,7 @@ import {
   RETENTION,
   RUN_STATUS_LABEL,
   samePolicy,
+  taskEndNote,
   taskIsPast,
   taskState,
   TASK_GROUPS,
@@ -37,7 +38,7 @@ import {
   type ThreadTools,
   type Verdict,
 } from '../data/agentTaskPolicy'
-import { describeSchedule, upcoming, type Schedule } from '../data/agentTaskSchedule'
+import { describeSchedule, rawCron, upcoming, type Schedule } from '../data/agentTaskSchedule'
 import { blankMailTrigger, describeMailTrigger, MAIL_TASK_TOKENS, MAX_PER_HOUR, MAX_WINDOW_MS, NEVER_ROLES, type MailTrigger, type RunMail } from '../data/agentTaskMail'
 import { bootstrap, openMail, type Mailbox } from '../data/mail'
 
@@ -57,8 +58,10 @@ const STATUS_TONE: Record<RunStatus, string> = { queued: 'is-busy', running: 'is
 
 /**
  * A task's state in one badge, for the list: what it is doing now (Waiting for you, Running), what
- * it will do (Scheduled with its next run, Watching mail, Paused), or how it ended (Done, Failed,
- * Cancelled, Expired). Read from the task's status and its latest run (src/data/agentTaskPolicy.ts).
+ * it will do (Scheduled with its next run, Watching mail, Paused), or how it ended (Finished: the
+ * agent reported it done; Cancelled; Ran once; Failed; Expired; Ended: an older task that does not
+ * say). Read from the task's status, end reason and latest run (src/data/agentTaskPolicy.ts); the
+ * line under it (taskEndNote) says why it stopped.
  */
 const STATE_BADGE: Record<TaskState, { label: string; tone: string }> = {
   waiting: { label: 'Waiting for you', tone: 'is-ask' },
@@ -70,12 +73,44 @@ const STATE_BADGE: Record<TaskState, { label: string; tone: string }> = {
   expired: { label: 'Expired', tone: 'is-off' },
   failed: { label: 'Failed', tone: 'is-bad' },
   cancelled: { label: 'Cancelled', tone: 'is-off' },
-  done: { label: 'Done', tone: 'is-ok' },
+  finished: { label: 'Finished', tone: 'is-ok' },
+  ran_once: { label: 'Ran once', tone: 'is-ok' },
+  ended: { label: 'Ended', tone: 'is-off' },
 }
+const day = (ms: number, zone: string) => new Date(ms).toLocaleDateString('en-GB', { timeZone: zone, day: 'numeric', month: 'short' })
 function taskBadge(t: Task): { label: string; tone: string } {
   const state = taskState(t)
   const badge = STATE_BADGE[state]
-  return state === 'scheduled' && t.nextRunAt ? { ...badge, label: `Scheduled · ${when(t.nextRunAt, t.timezone)}` } : badge
+  if (state === 'scheduled' && t.nextRunAt) return { ...badge, label: `Scheduled · ${when(t.nextRunAt, t.timezone)}` }
+  if ((state === 'finished' || state === 'cancelled' || state === 'expired') && t.endedAt) return { ...badge, label: `${badge.label} · ${day(t.endedAt, t.timezone)}` }
+  return badge
+}
+
+/** A run's outcome in words: about that run only, never the task's own state ("OK, nothing to report"). */
+const runOutcome = (run: TaskRunInfo) => (run.status === 'succeeded' ? (run.reported ? 'OK, reported' : 'OK, nothing to report') : RUN_STATUS_LABEL[run.status]) + (run.dry ? ' · dry run' : '')
+
+/** The schedule in words, with a cron line's raw form after it, muted. */
+function ScheduleText({ task: t }: { task: Pick<Task, 'schedule' | 'timezone'> }) {
+  const raw = rawCron(t.schedule)
+  return (
+    <>
+      {describeSchedule(t.schedule, t.timezone)}
+      {raw && <span className="muted agt-tk-cron"> · cron <code>{raw}</code></span>}
+    </>
+  )
+}
+
+/**
+ * Asks before a task that is over runs again (Restart): what will happen, in words. A repeating
+ * task goes on with its schedule from now (an expired one for six more months); a one-off runs once
+ * more, right away.
+ */
+async function confirmRestart(t: Task): Promise<boolean> {
+  const once = t.schedule.kind === 'once'
+  const body = once
+    ? 'It runs once more, right away, with the same instructions and permissions.'
+    : `It runs on its schedule again from now (${describeSchedule(t.schedule, t.timezone).replace(/^./, (c) => c.toLowerCase())})${t.status === 'expired' || (t.expiresAt !== null && t.expiresAt <= Date.now()) ? ', for six more months' : ''}. Earlier runs stay in the history.`
+  return ask({ title: `Restart “${t.title}”?`, body, confirm: 'Restart' })
 }
 
 /** Which tasks the list shows: the ones still going (scheduled, running, waiting, paused), the ones that are over, or all. */
@@ -100,9 +135,7 @@ async function confirmDelete(t: Task): Promise<boolean> {
 function RunChip({ run }: { run: TaskRunInfo }) {
   return (
     <span className={`agt-tk-chip ${STATUS_TONE[run.status]}`} title={run.reportReason ?? undefined}>
-      {RUN_STATUS_LABEL[run.status]}
-      {run.status === 'succeeded' ? (run.reported ? ' · reported' : ' · quiet') : ''}
-      {run.dry ? ' · dry run' : ''}
+      {runOutcome(run)}
     </span>
   )
 }
@@ -275,6 +308,8 @@ const reportsTo = (r: TaskSpec['report']) =>
 function TaskRow({ task: t, onOpen, onChanged, onDelete, enabled }: { task: Task; onOpen: () => void; onChanged: () => void; onDelete: () => void; enabled: boolean }) {
   const act = (p: Promise<unknown>) => void p.then(onChanged, (e: Error) => void tell({ title: 'That did not work', body: e.message }))
   const badge = taskBadge(t)
+  const ended = taskEndNote(t)
+  const restart = () => void confirmRestart(t).then((yes) => yes && act(updateTask(t.id, { status: 'active' })))
   return (
     <li className="agt-tk-row">
       <button className="agt-tk-main" onClick={onOpen}>
@@ -282,14 +317,15 @@ function TaskRow({ task: t, onOpen, onChanged, onDelete, enabled }: { task: Task
           <strong>{t.title}</strong>
           <span className={`agt-tk-chip agt-tk-state ${badge.tone}`}>{badge.label}</span>
         </span>
+        {ended && <span className="agt-tk-ended">{ended}</span>}
         <span className="muted">
-          {describeSchedule(t.schedule, t.timezone)}
+          <ScheduleText task={t} />
           {t.status === 'active' && t.mailPending > 0 ? ` · ${t.mailPending} new ${t.mailPending === 1 ? 'mail' : 'mails'} waiting` : ''}
         </span>
         {t.mailAccountGone && <span className="t-yellow">Mail account unlinked: edit the task to pick another</span>}
         {t.lastRun && (
           <span className="agt-tk-last">
-            <RunChip run={t.lastRun} /> <span className="muted">{when(t.lastRun.endedAt ?? t.lastRun.startedAt ?? t.lastRun.queuedAt, t.timezone)}</span>
+            <span className="muted">Last run:</span> <RunChip run={t.lastRun} /> <span className="muted">{when(t.lastRun.endedAt ?? t.lastRun.startedAt ?? t.lastRun.queuedAt, t.timezone)}</span>
           </span>
         )}
       </button>
@@ -304,9 +340,14 @@ function TaskRow({ task: t, onOpen, onChanged, onDelete, enabled }: { task: Task
             Pause
           </button>
         )}
-        {t.status !== 'active' && (
-          <button className="btn btn-small" onClick={() => act(updateTask(t.id, { status: 'active' }))} title={t.status === 'paused' ? 'Go on with the schedule' : 'Start it again (an expired task gets six more months)'}>
-            {t.status === 'paused' ? 'Resume' : 'Renew'}
+        {t.status === 'paused' && (
+          <button className="btn btn-small" onClick={() => act(updateTask(t.id, { status: 'active' }))} title="Go on with the schedule">
+            Resume
+          </button>
+        )}
+        {(t.status === 'completed' || t.status === 'expired') && (
+          <button className="btn btn-small" onClick={restart} title={t.schedule.kind === 'once' ? 'Run it once more, now' : 'Runs on its schedule again from now'}>
+            Restart
           </button>
         )}
         <button className="btn btn-small agt-tk-delete" onClick={onDelete} aria-label={`Delete “${t.title}”`} title={t.active > 0 ? 'Stop and delete' : 'Delete'}>
@@ -376,9 +417,13 @@ function TaskView({ id, version, onBack, onRun, onEdit, onDeleted, onOpenThread 
             <button className="btn btn-small" onClick={() => act(updateTask(task.id, { status: 'paused' }))}>
               Pause
             </button>
+          ) : task.status === 'paused' ? (
+            <button className="btn btn-small" onClick={() => act(updateTask(task.id, { status: 'active' }))} title="Go on with the schedule">
+              Resume
+            </button>
           ) : (
-            <button className="btn btn-small" onClick={() => act(updateTask(task.id, { status: 'active' }))}>
-              {task.status === 'paused' ? 'Resume' : 'Renew'}
+            <button className="btn btn-small" onClick={() => void confirmRestart(task).then((yes) => yes && act(updateTask(task.id, { status: 'active' })))} title={task.schedule.kind === 'once' ? 'Run it once more, now' : 'Runs on its schedule again from now'}>
+              Restart
             </button>
           )}
           <button className="btn btn-small" onClick={() => onEdit(task)}>
@@ -391,15 +436,19 @@ function TaskView({ id, version, onBack, onRun, onEdit, onDeleted, onOpenThread 
       </div>
       <div className="agt-scroll agt-tk">
         <dl className="agt-tk-facts">
-          <Fact label="Status">{task.status === 'active' ? 'Active' : task.status === 'paused' ? 'Paused' : task.status === 'expired' ? 'Expired' : 'Completed'}</Fact>
-          <Fact label="Runs">
-            {describeSchedule(task.schedule, task.timezone)} {task.schedule.kind !== 'mail' && <span className="muted">({task.timezone})</span>}
+          <Fact label="Status">
+            {task.status === 'active' ? 'Active' : task.status === 'paused' ? 'Paused' : taskBadge(task).label}
+            {taskEndNote(task) && <span className="agt-tk-ended">{taskEndNote(task)}</span>}
           </Fact>
+          <Fact label="Runs">
+            <ScheduleText task={task} /> {task.schedule.kind !== 'mail' && <span className="muted">({task.timezone})</span>}
+          </Fact>
+          {task.schedule.kind !== 'once' && !task.doneWhen && <Fact label="Stops">Only when you stop it{task.expiresAt ? ', or at its end date' : ''}</Fact>}
           {task.status === 'active' && task.schedule.kind !== 'mail' && <Fact label="Next run">{when(task.nextRunAt, task.timezone)}</Fact>}
           {task.mailAccountGone && <Fact label="Watch out"><span className="t-yellow">The mail account it watches is unlinked, so it never starts: edit the task to pick another.</span></Fact>}
           {task.status === 'active' && task.schedule.kind === 'mail' && <Fact label="Waiting">{task.mailPending ? `${task.mailPending} new ${task.mailPending === 1 ? 'mail' : 'mails'} for the next run` : 'No new mail yet'}</Fact>}
           <Fact label="Tells you">{task.condition ? `When: ${task.condition}` : REPORT_WHEN[task.report.when]}</Fact>
-          {task.doneWhen && <Fact label="Done when">{task.doneWhen}</Fact>}
+          {task.doneWhen && <Fact label="Done when">{task.doneWhen}{task.schedule.kind !== 'once' && <span className="muted">{task.options.keepWatching ? ' (then it reports and keeps running)' : ' (then it stops for good)'}</span>}</Fact>}
           <Fact label="Reports to">
             {to.join(', ') || 'only the run history'}
             {(task.report.thread === 'origin' || task.report.thread === 'fixed') && task.report.threadId && (
@@ -884,6 +933,7 @@ export function TaskEditor({ initial, options, threadTools, busy, error, saveLab
       <label className="agt-tk-field">
         <span>Done when… <span className="muted">(optional)</span></span>
         <input value={spec.doneWhen} onChange={(e) => set('doneWhen', e.target.value)} maxLength={2000} placeholder="the tickets are on sale" />
+        {spec.schedule.kind !== 'once' && <span className="muted agt-tk-help">{spec.doneWhen.trim() ? 'The task stops for good once a run reports this met.' : 'Empty: it runs on its schedule until you stop it, whatever a run reports.'}</span>}
       </label>
 
       <fieldset className="agt-tk-set">

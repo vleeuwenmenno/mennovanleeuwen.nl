@@ -26,6 +26,7 @@ import {
   TASK_GROUPS,
   TASK_TOOLS,
   taskDecide,
+  taskEndsOnDone,
   TOOL_NAMES,
   toolVerdict,
   usedGroups,
@@ -36,6 +37,7 @@ import {
   type RunVerdict,
   type Task,
   type TaskCaps,
+  type TaskEnd,
   type TaskOptions,
   type TaskPolicy,
   type TaskRunInfo,
@@ -43,7 +45,7 @@ import {
   type TaskStatus,
   type ThreadTools,
 } from '../src/data/agentTaskPolicy.ts'
-import { cleanSchedule, describeSchedule, MIN_INTERVAL_MS, nextRun, shortestGap, validZone, type Schedule } from '../src/data/agentTaskSchedule.ts'
+import { cleanSchedule, describeSchedule, MIN_INTERVAL_MS, nextRun, rawCron, shortestGap, validZone, type Schedule } from '../src/data/agentTaskSchedule.ts'
 import { CAPPED_HOURS, DEFAULT_BUDGET_RUNS, DEFAULT_BUDGET_TOKENS, MAIL_BUDGET_RUNS, MAIL_BUDGET_TOKENS, MAIL_TASK_TOKENS, mailMatches, neverTrigger, NEVER_ROLES, PROMPT_MAILS, promptText, type ArrivedMail, type MailTrigger, type RunMail, type RunMailItem } from '../src/data/agentTaskMail.ts'
 
 // Background agent tasks: an agent that runs on its own, once (now or at a time) or on a schedule,
@@ -108,6 +110,8 @@ type TaskRow = {
   mail_dropped: number
   mail_capped: string | null
   workdir: string | null
+  ended_reason: string | null
+  ended_at: number | null
 }
 type RunRow = {
   id: string
@@ -240,7 +244,15 @@ function toTask(r: TaskRow): Task {
   const owner = spec.schedule.kind === 'mail' ? accountOf(r.user_id) : null
   const watchedAccount = spec.schedule.kind === 'mail' ? spec.schedule.account : null
   const gone = !!owner && !listMail(owner).some((a) => a.id === watchedAccount)
-  return { ...spec, mailAccountGone: gone, id: r.id, status: r.status as TaskStatus, stateNote: r.state_note, policyVersion: r.policy_version, nextRunAt: r.next_run_at, lastRunAt: r.last_run_at, failures: r.failures, createdFromThread: r.created_from_thread, createdAt: r.created_at, updatedAt: r.updated_at, lastRun: last ? runInfo(last) : null, active: n, mailPending: waiting }
+  return { ...spec, mailAccountGone: gone, id: r.id, status: r.status as TaskStatus, stateNote: r.state_note, policyVersion: r.policy_version, nextRunAt: r.next_run_at, lastRunAt: r.last_run_at, failures: r.failures, createdFromThread: r.created_from_thread, createdAt: r.created_at, updatedAt: r.updated_at, lastRun: last ? runInfo(last) : null, active: n, mailPending: waiting, ...taskEnd(r) }
+}
+
+const TASK_ENDS: TaskEnd[] = ['finished', 'cancelled', 'one_off', 'expired', 'ended']
+/** How a task ended (TaskEnd): what was recorded, or "ended" for one that is over without a reason (a row from before it was kept). */
+function taskEnd(r: TaskRow): Pick<Task, 'endedReason' | 'endedAt'> {
+  if (r.status !== 'completed' && r.status !== 'expired') return { endedReason: null, endedAt: null }
+  const reason = TASK_ENDS.includes(r.ended_reason as TaskEnd) ? (r.ended_reason as TaskEnd) : r.status === 'expired' ? 'expired' : 'ended'
+  return { endedReason: reason, endedAt: r.ended_at ?? null }
 }
 
 /** One of the user's own tasks, by id; another account's is "no such task". */
@@ -464,7 +476,7 @@ export function updateTask(user: User, id: string, raw: unknown): Task {
     // Resumed (or renewed when expired or completed): from now on, and for six more months when it had expired.
     const expires = row.status === 'expired' || (spec.expiresAt !== null && spec.expiresAt <= now) ? now + DEFAULT_EXPIRY_MS : spec.expiresAt
     const fresh = spec.schedule.kind === 'once' && row.status === 'completed' ? { ...spec, schedule: { kind: 'once' as const, at: null } } : spec
-    db.prepare("UPDATE agent_tasks SET status = 'active', failures = 0, expires_at = ?, next_run_at = ?, schedule = ?, updated_at = ? WHERE id = ?").run(expires, planNext(row.id, fresh, now), JSON.stringify(fresh.schedule), now, row.id)
+    db.prepare("UPDATE agent_tasks SET status = 'active', ended_reason = NULL, ended_at = NULL, failures = 0, expires_at = ?, next_run_at = ?, schedule = ?, updated_at = ? WHERE id = ?").run(expires, planNext(row.id, fresh, now), JSON.stringify(fresh.schedule), now, row.id)
   }
   changed(user.id, { task: row.id })
   kick()
@@ -766,9 +778,12 @@ function finish(runId: string, end: { status: 'succeeded' | 'failed' | 'cancelle
   const updates: string[] = ['failures = ?', 'last_run_at = ?', 'updated_at = ?']
   const values: (string | number | null)[] = [failures, now, now]
   if (verdict?.state !== undefined && !run.dry) updates.push('state_note = ?'), values.push(verdict.state.slice(0, 2000))
-  const done = !run.dry && end.status === 'succeeded' && verdict?.done && !spec.options.keepWatching
+  // The agent's "done" ends a task only when it has a done condition (and does not keep watching):
+  // a repeating task without one runs on its schedule until the user stops it (taskEndsOnDone).
+  const done = !run.dry && end.status === 'succeeded' && !!verdict?.done && taskEndsOnDone(spec)
   // A one-off is over after its run, however it ended (cancelled too): it is not active any more.
-  if (done || (spec.schedule.kind === 'once' && !run.dry && task.status === 'active' && task.next_run_at === null)) updates.push("status = 'completed'", 'next_run_at = NULL')
+  const oneOff = spec.schedule.kind === 'once' && !run.dry && task.status === 'active' && task.next_run_at === null
+  if (oneOff || done) updates.push("status = 'completed'", 'next_run_at = NULL', 'ended_reason = ?', 'ended_at = ?'), values.push(oneOff ? 'one_off' : 'finished', now)
   db.prepare(`UPDATE agent_tasks SET ${updates.join(', ')} WHERE id = ?`).run(...values, task.id)
 
   const user = accountOf(run.user_id)
@@ -1067,9 +1082,9 @@ function expireTasks(now: number) {
   const db = database()
   const rows = db.prepare("SELECT * FROM agent_tasks WHERE status = 'active' AND expires_at IS NOT NULL AND expires_at <= ?").all(now) as TaskRow[]
   for (const t of rows) {
-    if (!db.prepare("UPDATE agent_tasks SET status = 'expired', next_run_at = NULL, updated_at = ? WHERE id = ? AND status = 'active'").run(now, t.id).changes) continue
+    if (!db.prepare("UPDATE agent_tasks SET status = 'expired', ended_reason = 'expired', ended_at = ?, next_run_at = NULL, updated_at = ? WHERE id = ? AND status = 'active'").run(now, now, t.id).changes) continue
     const user = accountOf(t.user_id)
-    if (user) notify(user, { source: 'agenttasks.report', title: `${t.title} has expired`, body: 'It reached its end date and stopped. Renew it in Agents → Tasks to keep it going.', action: { app: 'agents', props: { tab: 'tasks', task: t.id } }, tag: `task-${t.id}` })
+    if (user) notify(user, { source: 'agenttasks.report', title: `${t.title} has expired`, body: 'It reached its end date and stopped. Restart it in Agents → Tasks to keep it going.', action: { app: 'agents', props: { tab: 'tasks', task: t.id } }, tag: `task-${t.id}` })
     changed(t.user_id, { task: t.id })
   }
 }
@@ -1311,7 +1326,7 @@ const specProps = {
   title: str('A short title'),
   instruction: str('What the agent does on each run, in full: it starts with nothing else'),
   condition: str('"Tell me when…": when a run should report (empty: report as `report_when` says)'),
-  done_when: str('When the task is done and stops (empty: never; a one-off ends after its run)'),
+  done_when: str('Only for a task that should stop by itself: when it is done ("the tickets are on sale"); the run that sees it met reports done and the task stops for good. Leave it empty for a job that repeats (a nightly clean-up, a daily digest): it then runs on its schedule until the user stops it, whatever a run reports. A one-off ends after its run anyway.'),
   schedule: {
     type: 'object',
     description: 'When it runs: once (at a local time "YYYY-MM-DDTHH:MM", or now when at is empty), daily, weekdays or weekly at "HH:MM" (weekly: days, 0 Sunday to 6 Saturday), or a 5-field cron line, at most every 15 minutes; or mail: when new mail arrives in one of the user\'s accounts, matching filters that all have to hold (empty: any mail). Mail the task sends itself, drafts, Sent, Trash and Junk never start it.',
@@ -1447,10 +1462,10 @@ function specRows(spec: TaskSpec, available?: (g: string) => boolean, o: { tools
   return [
     ...(o.tools ? [['Tools', same ? `Same as this thread${spec.workdir ? `, with its work folder ${spec.workdir.label}` : ''}` : "Not the same as this thread's (see May)"] as [string, string]] : []),
     ...(o.tools?.notCarried.length ? [['Not in background runs', `${o.tools.notCarried.join(', ')}: they need you there`] as [string, string]] : []),
-    ['Runs', spec.schedule.kind === 'mail' ? describeSchedule(spec.schedule, spec.timezone) : `${describeSchedule(spec.schedule, spec.timezone)} (${spec.timezone})`],
+    ['Runs', spec.schedule.kind === 'mail' ? describeSchedule(spec.schedule, spec.timezone) : `${describeSchedule(spec.schedule, spec.timezone)}${rawCron(spec.schedule) ? `, cron ${rawCron(spec.schedule)}` : ''} (${spec.timezone})`],
     ...(spec.schedule.kind === 'mail' ? [['Watch out', 'It starts on mail from anyone who matches, and reads it: a mail could try to talk it into something. Keep changes and sends on Ask.'] as [string, string]] : []),
     ['Tell you', spec.condition ? `When: ${spec.condition}` : REPORT_WHEN[spec.report.when]],
-    ...(spec.doneWhen ? [['Done when', spec.doneWhen] as [string, string]] : []),
+    ...(spec.doneWhen ? [['Done when', `${spec.doneWhen} (${taskEndsOnDone(spec) ? 'then it stops for good' : 'then it reports and keeps running'})`] as [string, string]] : spec.schedule.kind !== 'once' ? [['Stops', 'Only when you stop it, or at its end date'] as [string, string]] : []),
     ['Reports to', to.join(', ') || 'only the run history'],
     ['May', s.lines.join(' ')],
     ...s.warnings.map((w) => ['Watch out', w] as [string, string]),
@@ -1536,9 +1551,10 @@ export async function prepareTaskCall(user: User, thread: string, name: string, 
   }
   if (name === 'cancel_task')
     return {
-      summary: { title: `Cancel the task “${before.title}”`, rows: [['Runs', describeSchedule(before.schedule, before.timezone)], ['After', 'It stops for good; its runs stay in the history']] },
+      summary: { title: `Cancel the task “${before.title}”`, rows: [['Runs', describeSchedule(before.schedule, before.timezone)], ['After', 'It stops for good and shows as Cancelled; its runs stay in the history']] },
       run: async () => {
-        database().prepare("UPDATE agent_tasks SET status = 'completed', next_run_at = NULL, updated_at = ? WHERE id = ? AND user_id = ?").run(clock(), row.id, user.id)
+        const now = clock()
+        database().prepare("UPDATE agent_tasks SET status = 'completed', ended_reason = 'cancelled', ended_at = ?, next_run_at = NULL, updated_at = ? WHERE id = ? AND user_id = ?").run(now, now, row.id, user.id)
         changed(user.id, { task: row.id })
         return JSON.stringify({ cancelled: { id: row.id, title: row.title } })
       },
