@@ -41,6 +41,31 @@ check('not JSON: names the line and column', /line \d+, column \d+/.test(json) &
 const many = visualFeedback(fence(`{"visuals":[${Array.from({ length: 6 }, (_, i) => `{"type":"chart","chart":"bar","data":[{"label":"${'x'.repeat(100)}${i}"}]}`).join(',')}]}`))
 console.log(`  note (many): ${many}`)
 check(`many problems: at most 3 named and the rest counted (${many.length} chars)`, (many.split('; ').length <= 3) && /\(and \d+ more\)/.test(many) && many.length < 900)
+// The new types share one prompt line; each still finds its own shape. Aliases and guessed types use the resolved type.
+const shapes: [string, string, string][] = [
+  ['progress', 'progress', '{"type":"progress","items":[{"label":"Food","value":82,"max":125},{"label":"Rent"}]}'],
+  ['stats', 'stats', '{"type":"stats","stats":[{"label":"Spent","value":"€192"},{"label":"Saved"}]}'],
+  ['compare', 'compare', '{"type":"compare","items":[{"label":"Food","a":312,"b":380},{"label":"Rent","a":"x","b":"y"}]}'],
+  ['calendar', 'calendar', '{"type":"calendar","month":"2026-12","days":{"3":{"value":"lots"},"4":{"value":2}}}'],
+  ['heatmap', 'heatmap', '{"type":"heatmap","rows":["Food"],"columns":["Mon","Tue"],"values":[[12,"x"]]}'],
+  ['status', 'status', '{"type":"status","items":[{"label":"VPN","state":"down"},{"label":"Mail","state":"wobbly"}]}'],
+  ['matrix', 'matrix', '{"type":"matrix","options":["A","B"],"criteria":["Price"],"scores":[[4,3]],"best":"C"}'],
+  ['alias "budget"', 'progress', '{"type":"budget","items":[{"label":"Food","value":82,"max":125},{"label":"Rent"}]}'],
+  ['alias "kpi"', 'stats', '{"type":"kpi","stats":[{"label":"Spent","value":"€192"},{"label":"Saved"}]}'],
+  ['alias "bar"', 'chart', '{"type":"bar","data":[{"label":"Mon","value":3},{"label":"Tue","value":"x"}]}'],
+  ['no type (guessed)', 'compare', '{"items":[{"label":"Food","a":312,"b":380},{"label":"Rent","a":"x","b":"y"}]}'],
+]
+for (const [name, type, spec] of shapes) {
+  const note = visualFeedback(fence(spec))
+  check(`shape for ${name}: a note with the ${type} example`, note.includes(`(type "${type}")`) && note.includes(`Next time use this shape: {"type":"${type}"`))
+}
+// Size caps are not the model's mistake: a block whose only warning is a truncation adds no note.
+const points = Array.from({ length: 450 }, (_, i) => `{"label":"d${i}","value":${i}}`).join(',')
+check('truncation only: no note', visualFeedback(fence(`{"type":"chart","chart":"line","data":[${points}]}`)) === '')
+const tiles = Array.from({ length: 14 }, (_, i) => `{"label":"T${i}","value":${i}}`).join(',')
+check('too many tiles only: no note', visualFeedback(fence(`{"type":"stats","stats":[${tiles}]}`)) === '')
+const capPlusReal = visualFeedback(fence(`{"type":"stats","stats":[{"label":"Odd"},${tiles}]}`))
+check('a cap next to a real problem: only the real one is named', /Missing: the value/.test(capPlusReal) && !/Only the first/.test(capPlusReal) && !/more\)/.test(capPlusReal))
 check('two blocks: both problems, one note', /blocks/.test(visualFeedback(`${WARNS}${BROKEN}`)))
 
 // --- End to end -----------------------------------------------------------------------------------

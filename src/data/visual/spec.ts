@@ -292,7 +292,8 @@ export type Visual =
 export type VisualType = Visual['type']
 export const VISUAL_TYPES: VisualType[] = ['flow', 'grid', 'tree', 'timeline', 'chart', 'cards', 'list', 'table', 'scene', 'stats', 'status', 'progress', 'calendar', 'compare', 'matrix', 'heatmap']
 
-export type VisualProblem = { path: string; message: string }
+/** A parse problem. `kind: 'info'` marks a size cap ("Only the first N are shown"): not a mistake in the spec. */
+export type VisualProblem = { path: string; message: string; kind?: 'info' }
 export type VisualResult = { ok: true; visuals: Visual[]; warnings: VisualProblem[] } | { ok: false; errors: VisualProblem[]; warnings: VisualProblem[] }
 
 /** Limits that keep a spec cheap to lay out and draw; past them the rest is left out (a warning). */
@@ -611,12 +612,14 @@ const CHECKLIST_ALIASES = new Set(['checklist', 'todo', 'todos', 'packing', 'tas
 
 type Ctx = { errors: VisualProblem[]; warnings: VisualProblem[] }
 const warn = (c: Ctx, path: string, message: string) => void c.warnings.push({ path, message })
+/** A warning that a size cap (LIMITS) left some of a valid spec out. */
+const cap = (c: Ctx, path: string, message: string) => void c.warnings.push({ path, message, kind: 'info' })
 const err = (c: Ctx, path: string, message: string) => void c.errors.push({ path, message })
 const list = (v: unknown): unknown[] | undefined => (Array.isArray(v) ? v : undefined)
 /** `arr` cut to `max`, with a warning when that left some out. */
 function capped<T>(c: Ctx, path: string, arr: T[], max: number): T[] {
   if (arr.length <= max) return arr
-  warn(c, path, `Only the first ${max} of ${arr.length} are shown`)
+  cap(c, path, `Only the first ${max} of ${arr.length} are shown`)
   return arr.slice(0, max)
 }
 
@@ -636,7 +639,7 @@ function readFlow(o: Obj, c: Ctx, p: string): Visual | null {
   if (rawNodes !== undefined && !list(rawNodes) && !isObj(rawNodes)) err(c, `${p}nodes`, 'Should be a list of nodes')
   // `nodes` as an object: { "a": "Label", "b": { "label": ... } }.
   const entries: [string | null, unknown][] = list(rawNodes) ? (rawNodes as unknown[]).map((n) => [null, n]) : isObj(rawNodes) ? Object.entries(rawNodes) : []
-  if (entries.length > LIMITS.nodes) warn(c, `${p}nodes`, `Only the first ${LIMITS.nodes} of ${entries.length} are shown`)
+  if (entries.length > LIMITS.nodes) cap(c, `${p}nodes`, `Only the first ${LIMITS.nodes} of ${entries.length} are shown`)
   entries.slice(0, LIMITS.nodes).forEach(([k, raw], i) => {
     const it = readItem(raw)
     if (!it) return warn(c, `${p}nodes[${k ?? i}]`, 'Empty node left out')
@@ -766,7 +769,7 @@ function readGrid(o: Obj, c: Ctx, p: string): Grid | null {
     return null
   }
   if (rows.length > LIMITS.gridSide) {
-    warn(c, `${p}slots`, `Only the first ${LIMITS.gridSide} rows are shown`)
+    cap(c, `${p}slots`, `Only the first ${LIMITS.gridSide} rows are shown`)
     rows = rows.slice(0, LIMITS.gridSide)
   }
   const cols = Math.min(LIMITS.gridSide, Math.max(0, ...rows.map((r) => r.length)))
@@ -784,7 +787,7 @@ function readGrid(o: Obj, c: Ctx, p: string): Grid | null {
 
 function readTree(v: unknown, c: Ctx, path: string, count: { n: number }, depth = 0): TreeNode | null {
   if (count.n >= LIMITS.treeNodes) return null
-  if (depth > 30) return (warn(c, path, 'Nested too deeply; the rest is left out'), null)
+  if (depth > 30) return (cap(c, path, 'Nested too deeply; the rest is left out'), null)
   const it = readItem(v)
   if (!it) return null
   count.n++
@@ -864,7 +867,7 @@ function readChart(o: Obj, c: Ctx, p: string): Visual | null {
   }
   series = capped(c, `${p}series`, series, LIMITS.series)
   const n = Math.min(LIMITS.points, Math.max(labels.length, ...series.map((s) => s.values.length)))
-  if (labels.length > n || series.some((s) => s.values.length > LIMITS.points)) warn(c, `${p}data`, `Only the first ${n} values are shown`)
+  if (labels.length > n || series.some((s) => s.values.length > LIMITS.points)) cap(c, `${p}data`, `Only the first ${n} values are shown`)
   labels = Array.from({ length: n }, (_, i) => clip(labels[i] || String(i + 1), 40))
   series = series.map((s) => ({ name: clip(s.name, 40), values: Array.from({ length: n }, (_, i) => s.values[i] ?? null) }))
   series.forEach((s, i) => s.values.some((v) => v === null) && warn(c, `${p}series[${i}]`, 'Some values are not numbers and are left out'))
@@ -945,7 +948,7 @@ function readTrend(v: unknown, c: Ctx, path: string): number[] | undefined {
   if (nums.length !== vals.length) warn(c, path, 'Some trend values are not numbers and are left out')
   if (nums.length < 2) return (warn(c, path, 'A sparkline needs at least two numbers; left out'), undefined)
   if (nums.length > LIMITS.trend) {
-    warn(c, path, `Only the first ${LIMITS.trend} points of the sparkline are shown`)
+    cap(c, path, `Only the first ${LIMITS.trend} points of the sparkline are shown`)
     return nums.slice(0, LIMITS.trend)
   }
   return nums
@@ -956,7 +959,7 @@ function readStats(o: Obj, c: Ctx, p: string): Visual | null {
   if (raw === undefined) return (err(c, `${p}stats`, 'Stats need a list of tiles: "stats": [{"label": "Spent", "value": "€192.27"}]'), null)
   if (!isObj(raw) && !list(raw)) return (err(c, `${p}stats`, 'Stats should be a list of tiles (or a map of label to value)'), null)
   const entries: [string | undefined, unknown][] = isObj(raw) ? Object.entries(raw) : (raw as unknown[]).map((x) => [undefined, x])
-  if (entries.length > LIMITS.stats) warn(c, `${p}stats`, `Only the first ${LIMITS.stats} of ${entries.length} tiles are shown`)
+  if (entries.length > LIMITS.stats) cap(c, `${p}stats`, `Only the first ${LIMITS.stats} of ${entries.length} tiles are shown`)
   const allPrefix = text(pick(o, 'prefix', 'pre', 'symbol'))
   const allUnit = text(pick(o, 'unit', 'units', 'suffix'))
   const stats: Stat[] = []
@@ -1231,12 +1234,12 @@ function readHeatmap(o: Obj, c: Ctx, p: string): Visual | null {
     return null
   }
   if (rows.length > LIMITS.heatmapRows) {
-    warn(c, `${p}rows`, `Only the first ${LIMITS.heatmapRows} rows are shown`)
+    cap(c, `${p}rows`, `Only the first ${LIMITS.heatmapRows} rows are shown`)
     rows = rows.slice(0, LIMITS.heatmapRows)
     grid = grid.slice(0, LIMITS.heatmapRows)
   }
   if (columns.length > LIMITS.heatmapCols) {
-    warn(c, `${p}columns`, `Only the first ${LIMITS.heatmapCols} columns are shown`)
+    cap(c, `${p}columns`, `Only the first ${LIMITS.heatmapCols} columns are shown`)
     columns = columns.slice(0, LIMITS.heatmapCols)
     grid = grid.map((r) => r.slice(0, LIMITS.heatmapCols))
   }
@@ -1554,7 +1557,7 @@ function readCalendar(o: Obj, c: Ctx, p: string): Visual | null {
     }
   } else if (monthsRaw !== undefined) warn(c, `${p}months`, 'Should be a list of months')
   else if (baseMonth) entries.push({ ref: baseMonth, path: `${p}days` })
-  if (entries.length > LIMITS.calendarMonths) warn(c, `${p}months`, `Only the first ${LIMITS.calendarMonths} months are shown`)
+  if (entries.length > LIMITS.calendarMonths) cap(c, `${p}months`, `Only the first ${LIMITS.calendarMonths} months are shown`)
   const rawEntries = entries.slice(0, LIMITS.calendarMonths)
 
   const months: CalendarMonth[] = []
@@ -1571,7 +1574,7 @@ function readCalendar(o: Obj, c: Ctx, p: string): Visual | null {
       return m
     }
     if (months.length >= LIMITS.calendarMonths) {
-      if (!warnedMonths) warn(c, `${p}months`, `Only the first ${LIMITS.calendarMonths} months are shown`)
+      if (!warnedMonths) cap(c, `${p}months`, `Only the first ${LIMITS.calendarMonths} months are shown`)
       warnedMonths = true
       return null
     }
@@ -1587,7 +1590,7 @@ function readCalendar(o: Obj, c: Ctx, p: string): Visual | null {
     if (!byDate) daysByKey.set(key, (byDate = new Map()))
     const iso = isoOf(r.year, r.month, day)
     if (!byDate.has(iso) && [...daysByKey.values()].reduce((n, m) => n + m.size, 0) >= LIMITS.calendarDays) {
-      if (!warnedDays) warn(c, path, `Only the first ${LIMITS.calendarDays} days are shown`)
+      if (!warnedDays) cap(c, path, `Only the first ${LIMITS.calendarDays} days are shown`)
       warnedDays = true
       return
     }
@@ -1835,7 +1838,7 @@ function readStatus(o: Obj, c: Ctx, p: string): Visual | null {
   const defaultGroup = text(pick(o, 'group', 'section', 'category'))
   const addItem = (raw: unknown, group: string | undefined, path: string) => {
     if (items.length >= LIMITS.items) {
-      if (!capped) warn(c, `${p}items`, `Only the first ${LIMITS.items} are shown`)
+      if (!capped) cap(c, `${p}items`, `Only the first ${LIMITS.items} are shown`)
       capped = true
       return
     }
@@ -2042,7 +2045,7 @@ function readMatrix(o: Obj, c: Ctx, p: string): Visual | null {
     capped(c, `${p}criteria`, rawCriteria as unknown[], MAX_CRITERIA).forEach((x) => addCriterion(x))
   } else if (isObj(rawCriteria)) {
     const entries = Object.entries(rawCriteria)
-    if (entries.length > MAX_CRITERIA) warn(c, `${p}criteria`, `Only the first ${MAX_CRITERIA} of ${entries.length} are shown`)
+    if (entries.length > MAX_CRITERIA) cap(c, `${p}criteria`, `Only the first ${MAX_CRITERIA} of ${entries.length} are shown`)
     entries.slice(0, MAX_CRITERIA).forEach(([k, v]) => addCriterion(v, k))
   } else if (rawCriteria !== undefined) err(c, `${p}criteria`, 'Should be a list of criteria, or { "Price": 2 }')
   const rawOptions = pick(o, 'options', 'choices', 'alternatives', 'candidates', 'columns')
@@ -2050,7 +2053,7 @@ function readMatrix(o: Obj, c: Ctx, p: string): Visual | null {
     capped(c, `${p}options`, rawOptions as unknown[], MAX_OPTIONS).forEach((x) => addOption(x))
   } else if (isObj(rawOptions)) {
     const entries = Object.entries(rawOptions)
-    if (entries.length > MAX_OPTIONS) warn(c, `${p}options`, `Only the first ${MAX_OPTIONS} of ${entries.length} are shown`)
+    if (entries.length > MAX_OPTIONS) cap(c, `${p}options`, `Only the first ${MAX_OPTIONS} of ${entries.length} are shown`)
     entries.slice(0, MAX_OPTIONS).forEach(([k, v]) => {
       if (isObj(v)) addOption({ ...v, label: text(pick(v, 'label', 'name', 'title')) ?? k })
       else if (typeof v === 'string' && v.trim()) addOption({ label: k, note: v })
@@ -2307,16 +2310,27 @@ function readMatrix(o: Obj, c: Ctx, p: string): Visual | null {
   }
 }
 
+/** The type a spec object is drawn as (its type, an alias of one, or a guess from its fields), as readOne reads it. */
+function typeOf(o: Obj): { rawType: string; type: VisualType | undefined } {
+  const rawType = typeof pick(o, 'type', 'kind') === 'string' ? String(pick(o, 'type', 'kind')).trim().toLowerCase() : ''
+  // The fields only decide when no type was given: a type that is not known is an error, not a guess.
+  let type: VisualType | undefined = (VISUAL_TYPES as string[]).includes(rawType) ? (rawType as VisualType) : rawType ? TYPE_ALIASES[rawType] : guessType(o)
+  if (type === 'chart' && String(pick(o, 'chart', 'style', 'mark') ?? '').toLowerCase() === 'progress') type = 'progress'
+  return { rawType, type }
+}
+
+/** The type a spec object (parsed JSON, valid or not) would be drawn as, or undefined when it is not known. */
+export function resolveVisualType(raw: unknown): VisualType | undefined {
+  return isObj(raw) ? typeOf(raw).type : undefined
+}
+
 function readOne(raw: unknown, c: Ctx, p: string): Visual | null {
   if (!isObj(raw)) {
     err(c, p || '(spec)', 'A visual is a JSON object with a "type", such as {"type": "flow", ...}')
     return null
   }
   const o = raw
-  const rawType = typeof pick(o, 'type', 'kind') === 'string' ? String(pick(o, 'type', 'kind')).trim().toLowerCase() : ''
-  // The fields only decide when no type was given: a type that is not known is an error, not a guess.
-  let type: VisualType | undefined = (VISUAL_TYPES as string[]).includes(rawType) ? (rawType as VisualType) : rawType ? TYPE_ALIASES[rawType] : guessType(o)
-  if (type === 'chart' && String(pick(o, 'chart', 'style', 'mark') ?? '').toLowerCase() === 'progress') type = 'progress'
+  const { rawType, type } = typeOf(o)
   if (!type) {
     err(c, `${p}type`, rawType ? `Unknown type "${clip(rawType, 30)}"; use one of ${VISUAL_TYPES.join(', ')}` : `Missing: the type (${VISUAL_TYPES.join(', ')})`)
     return null
@@ -2346,7 +2360,7 @@ function readOne(raw: unknown, c: Ctx, p: string): Visual | null {
       const roots = (r === undefined ? (o.children ? [{ label: o.label ?? o.name ?? title ?? '', icon: o.icon, emoji: o.emoji, children: o.children }] : []) : Array.isArray(r) ? r : [r])
         .map((x, i) => readTree(x, c, `${p}root${Array.isArray(r) ? `[${i}]` : ''}`, count))
         .filter((x): x is TreeNode => !!x)
-      if (count.n >= LIMITS.treeNodes) warn(c, `${p}root`, `Only the first ${LIMITS.treeNodes} nodes are shown`)
+      if (count.n >= LIMITS.treeNodes) cap(c, `${p}root`, `Only the first ${LIMITS.treeNodes} nodes are shown`)
       if (!roots.length) {
         err(c, `${p}root`, 'A tree needs a root: {"label": "...", "children": [...]}')
         return null

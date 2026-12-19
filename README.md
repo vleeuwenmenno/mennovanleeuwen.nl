@@ -750,8 +750,9 @@ model or a note can show a diagram instead of describing one ([`src/data/visual/
   prompt is valid.
 - **Feedback to the model.** When an Agents reply has a visual block that fails to parse or parses
   only with warnings, the model's next request ends with one short note from the app (at most three
-  problems with their paths, plus the prompt's example for that type), so a small model learns the
-  shape within the conversation. It goes in the transient note after the history, never in the
+  problems with their paths, plus the prompt's example for the type it was drawn as, aliases such as
+  `budget` and guessed types included), so a small model learns the shape within the conversation.
+  Size caps ("Only the first N are shown") are not the model's mistake and add no note on their own. It goes in the transient note after the history, never in the
   cached system prompt, is never saved or shown, and is gone once the model has replied again; clean
   blocks add nothing ([`server/agentVisualFeedback.ts`](server/agentVisualFeedback.ts),
   `pnpm check:agents-visual-feedback`).

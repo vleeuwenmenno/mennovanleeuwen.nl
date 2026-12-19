@@ -4,7 +4,7 @@
 // shown), so small models learn the right shape within the conversation. Clean blocks cost nothing.
 
 import { parseMarkdown, type Block } from '../src/data/markdown/parse.ts'
-import { isVisualLang, parseLoose, parseVisual, type VisualProblem } from '../src/data/visual/spec.ts'
+import { isVisualLang, parseLoose, parseVisual, resolveVisualType, type VisualProblem } from '../src/data/visual/spec.ts'
 import { VISUAL_PROMPT } from '../src/data/visual/prompt.ts'
 
 /** At most this many problems are named, and the list is cut at about this many characters. */
@@ -28,13 +28,13 @@ export function visualBlocks(markdown: string): string[] {
   return out
 }
 
-/** The type(s) a block says it is, read loosely even when it does not validate. */
+/** The type(s) a block is drawn as (aliases and guessed types resolved), read loosely even when it does not validate. */
 function typesOf(source: string): string[] {
   const json = parseLoose(source)
   if (!json.ok) return []
   const v = json.value as Record<string, unknown> | unknown[]
   const many = Array.isArray(v) ? v : v && typeof v === 'object' && Array.isArray(v.visuals) ? v.visuals : [v]
-  return [...new Set(many.flatMap((x) => (x && typeof x === 'object' && typeof (x as Record<string, unknown>).type === 'string' ? [(x as Record<string, string>).type] : [])))]
+  return [...new Set(many.flatMap((x) => resolveVisualType(x) ?? []))]
 }
 
 /** The prompt's own example for a type ({"type":"<type>",...}), when it is short. */
@@ -63,7 +63,8 @@ export function visualFeedback(reply: string): string {
   const bad: { types: string[]; failed: boolean; problems: VisualProblem[] }[] = []
   for (const source of visualBlocks(reply)) {
     const r = parseVisual(source)
-    const problems = r.ok ? r.warnings : [...r.errors, ...r.warnings]
+    // Size caps ("Only the first N are shown") are not the model's mistake, so they alone add no note.
+    const problems = (r.ok ? r.warnings : [...r.errors, ...r.warnings]).filter((p) => p.kind !== 'info')
     if (problems.length) bad.push({ types: typesOf(source), failed: !r.ok, problems })
   }
   if (!bad.length) return ''
