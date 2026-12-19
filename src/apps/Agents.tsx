@@ -2933,6 +2933,7 @@ type MailHit = { message_id?: string; subject: string; from: string; date: strin
 
 /** One tool call: what it did in a line, and when opened, what it was given and what came back. */
 function ToolCard({ tag, call, result, checked, pending, approval, inTerminal, summary, check, mailAlways, paste }: { /** Where pasted page text goes, for a web read that failed */ paste?: PastePage; /** Mail reads are always allowed already */ mailAlways?: boolean; tag: string; call: ToolCall; result?: string; /** Why it ran without asking (a checked web read) */ checked?: string; pending: boolean; approval?: (allow: boolean, extra?: Parameters<typeof answerApproval>[3]) => void; inTerminal?: boolean; summary?: CallSummary; /** What Auto's check said about a web read it would not clear */ check?: string }) {
+  const wm = useWM()
   let parsed: unknown = null
   try {
     parsed = result ? JSON.parse(result) : null
@@ -2940,6 +2941,8 @@ function ToolCard({ tag, call, result, checked, pending, approval, inTerminal, s
     parsed = result
   }
   const failed = !!parsed && typeof parsed === 'object' && !Array.isArray(parsed) && 'error' in parsed
+  // A finished artifact step's saved id, to open it in the Artifacts app.
+  const artifactId = (call.name === 'artifact_create' || call.name === 'artifact_update') && !pending && parsed && typeof parsed === 'object' && !Array.isArray(parsed) && !('error' in parsed) && typeof (parsed as { id?: unknown }).id === 'string' && /^[0-9a-f]{16}$/.test((parsed as { id: string }).id) ? (parsed as { id: string }).id : ''
   const readFailed = !!failedWebRead(call, result)
   const hits = call.name === 'web_search' && Array.isArray(parsed) ? (parsed as SearchHit[]) : null
   const events = call.name === 'calendar_list_events' && parsed && typeof parsed === 'object' && Array.isArray((parsed as { events?: unknown }).events) ? (parsed as { events: CalendarHit[]; more?: number }) : null
@@ -2992,6 +2995,19 @@ function ToolCard({ tag, call, result, checked, pending, approval, inTerminal, s
           {pending ? '◌' : failed ? '✕' : '✓'}
         </span>
         <span className="agt-tool-label" title={call.name === 'web_fetch' && typeof call.arguments?.url === 'string' ? call.arguments.url : undefined}>{toolLabel(call, result)}</span>
+        {artifactId && (
+          <button
+            type="button"
+            className="btn btn-small agt-tool-open"
+            onClick={(e) => {
+              e.preventDefault()
+              e.stopPropagation()
+              wm.open('artifacts', { artifact: artifactId, t: String(Date.now()) })
+            }}
+          >
+            Open
+          </button>
+        )}
         {inTerminal && <span className="muted"> · running…</span>}
         {checked && (
           <span className="muted agt-tool-checked" title={checked}>
