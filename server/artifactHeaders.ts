@@ -61,6 +61,36 @@ export function contentTypeFor(path: string): string | null {
 // Characters that could break out of a CSP source or header value.
 const UNSAFE_BASE = /[\s;,'"\\]/
 
+/** The separate origin artifacts are served from (ARTIFACTS_ORIGIN); null when unset. */
+export function artifactsOrigin(): string | null {
+  const raw = process.env.ARTIFACTS_ORIGIN
+  if (!raw) return null
+  let url: URL
+  try {
+    url = new URL(raw)
+  } catch {
+    throw new Error('ARTIFACTS_ORIGIN is not a valid URL')
+  }
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') throw new Error('ARTIFACTS_ORIGIN must be http or https')
+  if (url.pathname !== '/') throw new Error('ARTIFACTS_ORIGIN must not have a path')
+  if (url.search || url.hash) throw new Error('ARTIFACTS_ORIGIN must not have a query or hash')
+  if (url.username || url.password) throw new Error('ARTIFACTS_ORIGIN must not have credentials')
+  return url.origin
+}
+
+function checkAncestors(ancestors: string) {
+  if (ancestors === "'self'") return
+  if (UNSAFE_BASE.test(ancestors)) throw new Error('Artifact frame-ancestors has unsafe characters')
+  let url: URL
+  try {
+    url = new URL(ancestors)
+  } catch {
+    throw new Error('Artifact frame-ancestors is not a valid URL')
+  }
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') throw new Error('Artifact frame-ancestors must be http or https')
+  if (url.pathname !== '/' || url.search || url.hash || url.username || url.password) throw new Error('Artifact frame-ancestors must be an origin')
+}
+
 function checkBase(base: string) {
   if (!base.endsWith('/')) throw new Error('Artifact base URL must end with a slash')
   if (UNSAFE_BASE.test(base)) throw new Error('Artifact base URL has unsafe characters')
@@ -79,9 +109,10 @@ function checkBase(base: string) {
  * `base`: the absolute URL of this render token's folder, ending in '/' (`https://host/a/r/<token>/`).
  * `network`: the artifact's network switch.
  */
-export function renderHeaders(opts: { base: string; network: boolean }): Record<string, string> {
-  const { base, network } = opts
+export function renderHeaders(opts: { base: string; network: boolean; ancestors?: string }): Record<string, string> {
+  const { base, network, ancestors = "'self'" } = opts
   checkBase(base)
+  checkAncestors(ancestors)
   const libs = LIBRARY_HOSTS.join(' ')
   const net = network ? ' https:' : ''
   const csp = [
@@ -97,7 +128,7 @@ export function renderHeaders(opts: { base: string; network: boolean }): Record<
     `frame-src 'none'`,
     `form-action 'none'`,
     `base-uri 'none'`,
-    `frame-ancestors 'self'`,
+    `frame-ancestors ${ancestors}`,
   ].join('; ')
   return {
     'Content-Security-Policy': csp,

@@ -8,7 +8,7 @@ import zlib, { brotliCompress, gzip } from 'node:zlib'
 import { defineConfig, loadEnv, type Plugin } from 'vite'
 import react from '@vitejs/plugin-react'
 import { handleApi } from './server/api.ts'
-import { handleArtifactRender } from './server/artifactRender.ts'
+import { handleArtifactHost, handleArtifactRender } from './server/artifactRender.ts'
 import { handleArtifactShare } from './server/artifactShares.ts'
 import { empiresUpgrade, startEmpires } from './server/empires.ts'
 import { startAgents } from './server/agents.ts'
@@ -20,6 +20,7 @@ import { startNotifications } from './server/watchers.ts'
 const liveApi = (): Plugin => {
   const artifacts = async (req: import('node:http').IncomingMessage, res: import('node:http').ServerResponse) => {
     const path = new URL(req.url ?? '/', 'http://localhost').pathname
+    if (await handleArtifactHost(req, res, path)) return true
     return path.startsWith('/a/') && ((await handleArtifactRender(req, res, path)) || (await handleArtifactShare(req, res, path)))
   }
   const handler = (req: import('node:http').IncomingMessage, res: import('node:http').ServerResponse, next: () => void) => {

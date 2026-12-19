@@ -13,7 +13,7 @@ import { startMinecraftWatch } from './minecraft.ts'
 import { startNotifications } from './watchers.ts'
 import { SECURITY, cachePurge, documentCsp } from './http.ts'
 import { GAME_CATALOG } from '../src/apps/games/catalog.ts'
-import { handleArtifactRender } from './artifactRender.ts'
+import { handleArtifactHost, handleArtifactRender } from './artifactRender.ts'
 import { handleArtifactShare } from './artifactShares.ts'
 
 // Serves the built site and the /api routes in server/api.ts: live status, GitHub sign-in,
@@ -182,6 +182,8 @@ async function serve(req: IncomingMessage, res: ServerResponse) {
     res.writeHead(400, { 'Content-Type': 'text/plain', ...SECURITY }).end('Bad request\n')
     return
   }
+
+  if (await handleArtifactHost(req, res, path)) return
 
   if (await handleApi(req, res)) return
 

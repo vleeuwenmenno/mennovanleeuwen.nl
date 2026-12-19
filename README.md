@@ -5075,6 +5075,8 @@ Artifacts are small web projects (HTML, CSS, JavaScript and assets) that you or 
 
 A render token is `<id>.<version>.<mac>`, an HMAC with the server's secret over the artifact's *epoch* (`server/artifactTokens.ts`). Rotating the epoch, or deleting the artifact, kills every old URL. A public share's frame loads through the share itself (`/a/r/s-<share token>/…`), so a removed or expired share stops at once and never exposes the owner's token. The service worker never caches `/a/`.
 
+**A separate host (optional).** Setting `ARTIFACTS_ORIGIN` (for example `https://artifacts.mennovanleeuwen.nl`) moves artifact files to a host of their own: only `/a/r/…` is served there (everything else, `/api` and share pages included, is a plain 404), the main host stops serving `/a/r/…`, and frames and share links point at the artifacts origin. It needs its own DNS name and Caddy site pointing at the same container. It is optional defence in depth on top of the sandbox header; with it unset, everything behaves as above.
+
 **Storage.** File bytes are content-addressed blobs in `DATA_DIR/artifacts/blobs` (`server/artifactBlobs.ts`). The versions, file lists and shares live in SQLite (`server/artifactStore.ts`), and blobs nothing refers to any more are removed. Checks: `pnpm check:artifacts-paths`, `-headers`, `-tokens`, `-blobs`, `-store`, `-render`, `-api`, `-shares`, `-agent` and `-export`.
 
 ## Image Studio

@@ -1,7 +1,7 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { checkArtifactPath } from '../src/data/artifactPaths.ts'
 import { readBlob } from './artifactBlobs.ts'
-import { contentTypeFor, renderHeaders } from './artifactHeaders.ts'
+import { artifactsOrigin, contentTypeFor, renderHeaders } from './artifactHeaders.ts'
 import { renderFile, renderInfo } from './artifactStore.ts'
 import { verifyRenderToken } from './artifactTokens.ts'
 import { shareTarget } from './artifactShares.ts'
@@ -58,6 +58,36 @@ function parseRange(header: string | undefined, size: number): ByteRange | 'unsa
   return { start: Math.max(0, size - suffix), end: size - 1 }
 }
 
+/** True when the request's Host header names the separate artifacts host. */
+function onArtifactsHost(req: IncomingMessage, origin: string): boolean {
+  const host = req.headers.host
+  return typeof host === 'string' && host.toLowerCase() === new URL(origin).host.toLowerCase()
+}
+
+/** The main site's origin for frame-ancestors, from PUBLIC_URL; 'self' when unset. */
+function mainAncestors(): string {
+  if (!process.env.PUBLIC_URL) return "'self'"
+  return new URL(process.env.PUBLIC_URL).origin
+}
+
+/**
+ * When ARTIFACTS_ORIGIN is set and this request is for that host, serves only /a/r/… there:
+ * everything else gets a plain 404. False when unset or the request is for another host.
+ */
+export async function handleArtifactHost(req: IncomingMessage, res: ServerResponse, path: string): Promise<boolean> {
+  const origin = artifactsOrigin()
+  if (!origin || !onArtifactsHost(req, origin)) return false
+  if (path.startsWith('/a/r/')) return handleArtifactRender(req, res, path)
+  res.writeHead(404, {
+    'Content-Type': 'text/plain',
+    'Content-Security-Policy': "sandbox; default-src 'none'",
+    'X-Content-Type-Options': 'nosniff',
+    'Cache-Control': 'no-store',
+  })
+  res.end('Not found\n')
+  return true
+}
+
 /** Handles /a/r/… requests; false for every other path. */
 export async function handleArtifactRender(req: IncomingMessage, res: ServerResponse, path: string): Promise<boolean> {
   if (!path.startsWith('/a/r/')) return false
@@ -70,11 +100,14 @@ export async function handleArtifactRender(req: IncomingMessage, res: ServerResp
   const wellFormed = TOKEN_SHAPE.test(token)
   const shared = wellFormed && token.startsWith('s-') ? shareTarget(token.slice(2)) : null
   const info = wellFormed ? renderInfo(shared ? shared.id : token.slice(0, 16)) : null
+  const artifactHost = artifactsOrigin()
+  const onHost = artifactHost === null || onArtifactsHost(req, artifactHost)
   let headers: Record<string, string>
   try {
     headers = renderHeaders({
-      base: `${publicOrigin(req)}/a/r/${wellFormed ? token : '-'}/`,
+      base: `${artifactHost ?? publicOrigin(req)}/a/r/${wellFormed ? token : '-'}/`,
       network: info?.network ?? false,
+      ...(artifactHost ? { ancestors: mainAncestors() } : {}),
     })
   } catch {
     res.writeHead(400, {
@@ -91,6 +124,12 @@ export async function handleArtifactRender(req: IncomingMessage, res: ServerResp
     const body = Buffer.from(message)
     res.writeHead(status, { ...headers, 'Content-Type': 'text/plain', 'Content-Length': String(body.length), ...extra })
     res.end(method === 'HEAD' ? undefined : body)
+  }
+
+  // On the main host, never serve artifact bytes when a separate artifacts host is configured.
+  if (!onHost) {
+    text(404, 'Not found\n')
+    return true
   }
 
   if (method !== 'GET' && method !== 'HEAD') {

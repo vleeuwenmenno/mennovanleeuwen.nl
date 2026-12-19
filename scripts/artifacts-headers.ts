@@ -108,6 +108,21 @@ for (const base of ['http://h/a', 'ftp://h/', 'https://h/a b/', "https://h/a';/"
 }
 console.log('headers: bad bases throw (7 cases)')
 
+// frame-ancestors: default 'self', or a validated origin for a separate artifacts host.
+{
+  const base = 'https://art.test/a/r/abc/'
+  const def = renderHeaders({ base, network: false })
+  assert.ok(def['Content-Security-Policy'].includes(`frame-ancestors 'self'`))
+  const custom = renderHeaders({ base, network: false, ancestors: 'https://main.test' })
+  assert.ok(custom['Content-Security-Policy'].includes(`frame-ancestors https://main.test`))
+  const selfAncestor = renderHeaders({ base, network: false, ancestors: "'self'" })
+  assert.ok(selfAncestor['Content-Security-Policy'].includes(`frame-ancestors 'self'`))
+  for (const bad of ['https://h/a', 'ftp://h', 'https://h/a b/', "https://h';/", 'https://h,http://x', 'https://u:p@h']) {
+    assert.throws(() => renderHeaders({ base, network: false, ancestors: bad }), Error, bad)
+  }
+  console.log('headers: ancestors (default self, origin, bad values throw)')
+}
+
 const h = renderHeaders({ base: 'https://host/a/r/abc/', network: false })
 assert.equal(h['Permissions-Policy'], 'camera=(), microphone=(), geolocation=(), display-capture=(), usb=(), serial=(), hid=(), bluetooth=(), payment=(), publickey-credentials-get=(), clipboard-read=()')
 assert.equal(h['X-Content-Type-Options'], 'nosniff')
