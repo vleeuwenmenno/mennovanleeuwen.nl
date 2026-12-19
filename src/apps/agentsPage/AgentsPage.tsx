@@ -32,6 +32,7 @@ const CARRIED: Partial<Record<AppId, string[]>> = {
   calendar: ['date', 'event'],
   contacts: ['contact'],
   settings: ['section'],
+  artifacts: ['artifact'],
 }
 
 /** Another app, asked for from the page: MvL OS at that app, in a new tab. */
