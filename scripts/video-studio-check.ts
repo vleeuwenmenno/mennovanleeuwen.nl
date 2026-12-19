@@ -495,10 +495,11 @@ try {
   hold = false
 
   // Quota: refused before queueing when there is no room for the estimate, and at save time when the real file does not fit.
-  database().prepare("INSERT INTO app_settings (key, value) VALUES ('user_storage_mb', '1') ON CONFLICT (key) DO UPDATE SET value = excluded.value").run()
+  // The owner is an admin: the admins' Storage default (server/limits.ts) is what limits it.
+  database().prepare(`INSERT INTO app_settings (key, value) VALUES ('limits_admin', '{"storageMb":1}') ON CONFLICT (key) DO UPDATE SET value = excluded.value`).run()
   const full1 = await call('POST', `/api/video/projects/${id}/render`, {})
   assert.equal(full1.status, 413); assert.match(await full1.text(), /storage is full/)
-  database().prepare("UPDATE app_settings SET value = '48' WHERE key = 'user_storage_mb'").run()
+  database().prepare(`UPDATE app_settings SET value = '{"storageMb":48}' WHERE key = 'limits_admin'`).run()
   videoBytes = 52 * 1024 * 1024
   const big = await ok('POST', `/api/video/projects/${id}/render`, {})
   const failed = await until(big.id, ['failed', 'done'])
@@ -511,7 +512,7 @@ try {
   assert.equal(chunked.status, 'failed'); assert.match(chunked.error, /storage is full.*was not kept/)
   assert.deepEqual(files(), [], 'nothing left of the refused stream')
   viewMode = 'whole'
-  database().prepare("DELETE FROM app_settings WHERE key = 'user_storage_mb'").run()
+  database().prepare("DELETE FROM app_settings WHERE key = 'limits_admin'").run()
   videoBytes = 256 * 1024
   console.log('PASS limits: four renders per account at a time, also when asked for at once; storage refused before queueing (estimate), before reading (announced size) and while streaming (no size), leaving no file')
 

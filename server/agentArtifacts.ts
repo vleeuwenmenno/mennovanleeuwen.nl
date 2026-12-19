@@ -39,7 +39,7 @@ export function artifactTools(): ToolDef[] {
   return [
     tool(
       'artifact_list',
-      "The user's artifacts (small self-contained web projects shown in the Artifacts app): each one's id, title, current version, number of versions, bytes and when it last changed, plus the account's storage usage.",
+      "The user's artifacts (small self-contained web projects shown in the Artifacts app): each one's id, title, current version, number of versions, bytes and when it last changed, plus what artifacts store (bytes), the account's whole storage used and its limit (accountBytes, accountLimit; null is unlimited), and how many artifacts it may have (maxArtifacts).",
       {},
     ),
     tool(
@@ -99,7 +99,7 @@ async function run(user: User, name: string, args: Record<string, unknown>): Pro
         updated: new Date(a.updatedAt).toISOString(),
       }))
       const use = usage(user.id)
-      return { artifacts, usage: { bytes: use.bytes, limit: use.limit } }
+      return { artifacts, usage: { bytes: use.bytes, accountBytes: use.used, accountLimit: use.limit, artifacts: use.artifacts, maxArtifacts: use.maxArtifacts } }
     }
     case 'artifact_read': {
       const id = idArg(args)
