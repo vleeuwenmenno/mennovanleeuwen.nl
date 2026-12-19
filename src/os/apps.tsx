@@ -110,9 +110,10 @@ export const APP_META: Record<AppId, AppMeta> = {
     dock: 'Artifacts',
     blurb: 'Small web projects you or an agent make, run in a sandbox',
     size: [1100, 740],
-    titleOf: (w) => (w.props.view === 'app' && w.props.title) || undefined,
+    titleOf: (w) => (w.props.installed && w.props.title) || undefined,
     render: (w) => <Artifacts win={w} />,
-    menu: (w, wm) => (w.props.view === 'app' && w.props.artifact ? [{ label: 'Open in Artifacts', onSelect: () => wm.openNew('artifacts', { artifact: w.props.artifact }) }] : []),
+    // An installed artifact's window (one per artifact): its menu opens it in the Artifacts app itself, to edit or share.
+    menu: (w, wm) => (w.props.installed ? [{ label: 'Open in Artifacts', onSelect: () => wm.open('artifacts', { artifact: w.props.installed!, t: String(Date.now()) }) }] : []),
   },
   imagestudio: { title: 'Image Studio', dock: 'Image Studio', blurb: 'Generate pictures by hand with your own ComfyUI', size: [1180, 760], render: (w) => <ImageStudioApp win={w} />, menu: settingsMenu('Image Studio', 'studio') },
   videostudio: { title: 'Video Studio', dock: 'Video Studio', blurb: 'Turn a picture into a video clip on a timeline, with your own ComfyUI', size: [1240, 800], render: (w) => <VideoStudio win={w} />, menu: settingsMenu('Video Studio', 'studio') },

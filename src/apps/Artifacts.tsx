@@ -55,11 +55,13 @@ export function Artifacts({ win }: { win: WinState }) {
   const [editing, setEditing] = useState(false)
   const importRef = useRef<HTMLInputElement>(null)
 
-  // The open artifact is ours; win.props.artifact only asks to open one (it is not written back).
-  const [openId, setOpenId] = useState<string | null>(win.props.artifact ?? null)
+  // An installed artifact's own window (a launcher's `installed` prop) shows only its frame. Otherwise
+  // the open artifact is ours; win.props.artifact only asks to open one (it is not written back).
+  const installedId = win.props.installed ?? null
+  const [openId, setOpenId] = useState<string | null>(installedId ?? win.props.artifact ?? null)
   useEffect(() => {
-    setOpenId(win.props.artifact ?? null)
-  }, [uid, win.props.artifact])
+    setOpenId(installedId ?? win.props.artifact ?? null)
+  }, [uid, installedId, win.props.artifact])
 
   const [list, setList] = useState<ListState>({ data: null, loading: false, error: '' })
   const [listTick, setListTick] = useState(0)
@@ -222,7 +224,7 @@ export function Artifacts({ win }: { win: WinState }) {
     }
   }
 
-  const installed = (d: ArtifactDetail) => launchers.some((l) => l.app === 'artifacts' && l.props?.artifact === d.id)
+  const installed = (d: ArtifactDetail) => launchers.some((l) => l.app === 'artifacts' && l.props?.installed === d.id)
 
   const more = async (d: ArtifactDetail, v: number) => {
     const pick = await choose({
@@ -240,7 +242,7 @@ export function Artifacts({ win }: { win: WinState }) {
     try {
       if (pick === 'tab') window.open(render.url, '_blank', 'noopener,noreferrer')
       else if (pick === 'install') {
-        addLauncher({ label: d.title, url: '', app: 'artifacts', props: { artifact: d.id, view: 'app', title: d.title }, desktop: false, ...(d.icon ? { glyph: d.icon } : {}) })
+        addLauncher({ label: d.title, url: '', app: 'artifacts', props: { installed: d.id, title: d.title }, desktop: false, ...(d.icon ? { glyph: d.icon } : {}) })
         await tell({ title: 'Installed', body: `“${d.title}” is in All apps and Spotlight. You can put it in the dock, and remove it in Settings → Launchers.` })
       } else if (pick === 'installed') wm.open('settings', { section: 'launchers', t: String(Date.now()) })
       else if (pick === 'download') await downloadArtifact(d, v)
@@ -269,7 +271,7 @@ export function Artifacts({ win }: { win: WinState }) {
       </div>
     )
 
-  if (win.props.view === 'app' && openId !== null) {
+  if (installedId !== null && openId !== null) {
     const d = detail.detail
     if (!d)
       return (
