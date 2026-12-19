@@ -122,7 +122,7 @@ export const ALWAYS_NEW = new Set<AppId>(['newdoc', 'newsheet', 'newslides'])
  * window already showing that thing, or opens another one (the arcade's games: one window per
  * game). Windows without it (the arcade itself) are reused among themselves as usual.
  */
-export const INSTANCE_PROP: Partial<Record<AppId, string>> = { games: 'game' }
+export const INSTANCE_PROP: Partial<Record<AppId, string>> = { games: 'game', artifacts: 'installed' }
 
 type Action =
   /** `maximized`: a new window opens maximized (Settings → Windows, on touch screens); a window

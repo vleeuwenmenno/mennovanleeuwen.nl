@@ -4,7 +4,7 @@ import type { Thread } from '../../data/agents'
 import { Icon, Scramble, shortWhen, titlePending } from './bits'
 import type { SideCtx } from './ctx'
 import { needsAttention, STATUS_LABEL, statusOf, useSidebarModel } from './model'
-import { GroupHeader, HideButton, List, ProjectsSection, SearchBox, TaskBadge, ThreadRow, ThreadsSection } from './shared'
+import { ArtifactsIcon, GroupHeader, HideButton, List, ProjectsSection, SearchBox, TaskBadge, ThreadRow, ThreadsSection } from './shared'
 
 // Focus: made to see what needs you. Chips filter the list (All, Running, Unread, Needs a look when
 // something does, and one per project when there are few), a Running now section sits on top while
@@ -16,11 +16,11 @@ type Filter = 'all' | 'running' | 'unread' | 'attention' | number
 /** Up to this many projects get a chip each; with more, the project blocks of All do the job. */
 const PROJECT_CHIPS = 4
 
-/** The foot: Image Studio, Archived, Memory and Settings as icons (their names are tooltips). */
+/** The foot: Image Studio, Archived, Memory, Tasks, Artifacts and Settings as icons (their names are tooltips). */
 function FocusFoot({ ctx }: { ctx: SideCtx }) {
-  const button = (icon: 'studio' | 'archive' | 'memory' | 'gear' | 'tasks', label: string, on: boolean, onClick: () => void, extra?: ReactNode) => (
+  const button = (icon: 'studio' | 'archive' | 'memory' | 'gear' | 'tasks' | 'artifacts', label: string, on: boolean, onClick: () => void, extra?: ReactNode) => (
     <button key={icon} className={on ? 'is-on' : ''} onClick={onClick} title={label} aria-label={label} aria-pressed={on}>
-      <Icon name={icon} size={17} />
+      {icon === 'artifacts' ? <ArtifactsIcon size={17} /> : <Icon name={icon} size={17} />}
       {extra}
     </button>
   )
@@ -30,6 +30,7 @@ function FocusFoot({ ctx }: { ctx: SideCtx }) {
       {button('archive', 'Archived threads (in Settings)', false, ctx.openArchived)}
       {button('memory', 'Memory: what the agent remembers (in Settings)', false, () => ctx.openMemory(null))}
       {button('tasks', 'Tasks: agents that run on their own', ctx.mainKind === 'tasks', ctx.openTasks, <TaskBadge badge={ctx.taskBadge} />)}
+      {button('artifacts', 'Artifacts: web pages, games and charts your agents made', ctx.mainKind === 'artifacts', () => ctx.openArtifacts())}
       {button('gear', 'Agents settings', ctx.mainKind === 'settings', ctx.openSettings)}
     </div>
   )
