@@ -1,6 +1,7 @@
 import { Fragment, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type PointerEvent, type ReactNode } from 'react'
 import { parseVisual, type Card, type Direction, type FlowEdge, type FlowNode, type Grid, type ListRow, type Series, type TimelineEvent, type TreeNode, type VItem, type Visual } from './spec.ts'
 import { edgeMid, edgePath, layered } from './layout.ts'
+import HeatmapView from './heatmap.tsx'
 import { AppIcon, hasAppIcon } from '../../os/icons'
 import { useIsMobile } from '../../os/useIsMobile'
 import { useTheme } from '../../os/theme'
@@ -1021,6 +1022,9 @@ function One({ v }: { v: Visual }) {
       break
     case 'chart':
       body = <ChartView v={v} />
+      break
+    case 'heatmap':
+      body = <HeatmapView v={v} />
       break
     case 'cards':
       body = <CardsView v={v} />

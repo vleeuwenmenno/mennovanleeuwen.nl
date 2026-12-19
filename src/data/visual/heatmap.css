@@ -1,0 +1,148 @@
+/* Heatmaps (heatmap.tsx): a scrollable grid of colour-mixed cells, sticky row labels. */
+.vis-heat {
+  position: relative;
+  min-width: 0;
+  max-width: 100%;
+}
+.vis-heat-scroll {
+  max-width: 100%;
+  overflow-x: auto;
+  overscroll-behavior: contain;
+  touch-action: pan-x pan-y;
+  min-width: 0;
+}
+.vis-heat-grid {
+  border-collapse: separate;
+  border-spacing: 3px;
+  width: max-content;
+  min-width: 100%;
+}
+.vis-heat-grid th,
+.vis-heat-grid td {
+  padding: 0;
+  font-weight: 400;
+}
+.vis-heat-col {
+  padding: 0 4px 2px !important;
+  color: var(--muted);
+  font-size: 11px;
+  white-space: nowrap;
+  text-align: center;
+  max-width: 9em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.vis-heat-corner,
+.vis-heat-row {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  background: var(--panel-solid);
+  box-shadow: 1px 0 0 var(--line-strong);
+}
+.vis-heat-corner {
+  z-index: 2;
+  min-width: 4px;
+}
+.vis-heat-row {
+  padding: 0 8px 0 4px !important;
+  color: var(--fg);
+  font-size: 12px;
+  font-weight: 600;
+  text-align: left;
+  white-space: nowrap;
+  max-width: 11em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.vis-heat-td {
+  min-width: 46px;
+  height: 34px;
+}
+.vis-heat-cell {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 46px;
+  height: 34px;
+  padding: 2px 6px;
+  border: 1px solid color-mix(in srgb, var(--line) 70%, transparent);
+  font: inherit;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.1;
+  white-space: nowrap;
+  cursor: pointer;
+  touch-action: manipulation;
+  user-select: none;
+}
+.vis-heat-cell:hover {
+  border-color: var(--line-strong);
+}
+.vis-heat-cell:focus-visible,
+.vis-heat-cell.is-selected {
+  outline: 2px solid var(--fg-bright);
+  outline-offset: -2px;
+}
+.vis-heat-null {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 46px;
+  height: 34px;
+  border: 1px dashed var(--line-strong);
+  background: repeating-linear-gradient(135deg, transparent 0 4px, color-mix(in srgb, var(--fg) 12%, transparent) 4px 6px);
+}
+.vis-heat-pick {
+  margin: 6px 0 0;
+  color: var(--fg);
+  font-size: 12px;
+}
+.vis-heat-pick strong {
+  color: var(--fg-bright);
+}
+.vis-heat-legend {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 6px 0 0;
+  color: var(--muted);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+.vis-heat-ramp {
+  display: inline-block;
+  width: 110px;
+  max-width: 30vw;
+  height: 8px;
+  border: 1px solid var(--line);
+  background: linear-gradient(to right, var(--bg-light), color-mix(in srgb, var(--accent) 72%, var(--bg-light)));
+}
+.vis-heat-ramp.is-diverging {
+  background: linear-gradient(
+    to right,
+    color-mix(in srgb, var(--red) 72%, var(--bg-light)),
+    var(--bg-light) 50%,
+    color-mix(in srgb, var(--green) 72%, var(--bg-light))
+  );
+}
+@media (pointer: coarse) {
+  .vis-heat-cell,
+  .vis-heat-null {
+    min-width: 48px;
+    height: 40px;
+  }
+  .vis-heat-td {
+    height: 40px;
+  }
+}
+@media (max-width: 719px) {
+  .vis-heat-row {
+    max-width: 7.5em;
+    font-size: 11px;
+  }
+}
