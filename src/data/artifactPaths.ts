@@ -5,6 +5,11 @@ import { ARTIFACT_LIMITS } from './artifacts.ts'
 
 export type PathCheck = { ok: true; path: string } | { ok: false; reason: string }
 
+const BAD_CHARS = /[:*?"<>|]/
+// Escapes that decode to '.', '/', '\' or NUL; everything else is kept literally.
+const BAD_ESCAPE = /%(?:2e|2f|5c|00)/i
+const BAD_CONTROL = /[\u0000-\u001f\u007f]/
+
 /**
  * Checks one file path as a client or agent sent it and returns its canonical form.
  *
@@ -18,9 +23,26 @@ export type PathCheck = { ok: true; path: string } | { ok: false; reason: string
  * A segment starting with '.' is allowed (e.g. '.nojekyll') but not '.' or '..' themselves.
  */
 export function checkArtifactPath(raw: string): PathCheck {
-  void raw
-  void ARTIFACT_LIMITS
-  throw new Error('not implemented')
+  const path = raw.normalize('NFC')
+  const fail = (reason: string): PathCheck => ({ ok: false, reason })
+
+  if (!path) return fail('path is empty')
+  if (path.startsWith('/')) return fail("path starts with '/'")
+  if (path.includes('\\')) return fail('path has a backslash')
+  if (BAD_CONTROL.test(path)) return fail('path has a control character')
+  if (BAD_ESCAPE.test(path)) return fail('path has a forbidden percent-escape')
+  if (path.length > ARTIFACT_LIMITS.pathChars) return fail(`path is longer than ${ARTIFACT_LIMITS.pathChars} characters`)
+  if (BAD_CHARS.test(path)) return fail('path has a forbidden character')
+
+  const segments = path.split('/')
+  for (const seg of segments) {
+    if (!seg) return fail('path has an empty segment')
+    if (seg === '..') return fail("path has a '..' segment")
+    if (seg === '.') return fail("path has a '.' segment")
+    if (seg.length > 100) return fail('path segment is longer than 100 characters')
+    if (seg.endsWith('.') || seg.endsWith(' ')) return fail("path segment ends with '.' or ' '")
+  }
+  return { ok: true, path }
 }
 
 /**
@@ -30,6 +52,23 @@ export function checkArtifactPath(raw: string): PathCheck {
  * folder of another (`a` and `a/b.js`); no root `index.html` (exactly that, lower case).
  */
 export function checkFileSet(paths: string[]): string | null {
-  void paths
-  throw new Error('not implemented')
+  if (paths.length > ARTIFACT_LIMITS.files) return `more than ${ARTIFACT_LIMITS.files} files`
+
+  const seen = new Set<string>()
+  for (const path of paths) {
+    const lower = path.toLowerCase()
+    if (seen.has(lower)) return `duplicate path ignoring case: ${path}`
+    seen.add(lower)
+  }
+
+  for (const path of paths) {
+    const lower = path.toLowerCase()
+    for (let i = lower.indexOf('/'); i !== -1; i = lower.indexOf('/', i + 1)) {
+      const folder = lower.slice(0, i)
+      if (seen.has(folder)) return `path '${folder}' is a folder of '${path}'`
+    }
+  }
+
+  if (!paths.includes('index.html')) return 'missing index.html at the root'
+  return null
 }
