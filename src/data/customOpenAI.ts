@@ -11,7 +11,13 @@ export type CustomOpenAIModel = {
   contextLength?: number
   vision?: boolean
   thinking?: boolean
+  /** Thinking effort levels the model takes, sent as `reasoning_effort` (clamped to the nearest). */
+  efforts?: CustomOpenAIEffort[]
 }
+
+/** The levels a custom model can list (OpenAI's `reasoning_effort` values), lowest first. */
+export const CUSTOM_OPENAI_EFFORTS = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'] as const
+export type CustomOpenAIEffort = (typeof CUSTOM_OPENAI_EFFORTS)[number]
 
 export type CustomOpenAIEndpoint = {
   id: string

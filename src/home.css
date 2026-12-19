@@ -1729,6 +1729,42 @@
 .agt-model-remove {
   justify-self: start;
 }
+/* The thinking efforts a custom model takes: a row of toggles across the whole entry. */
+.agt-model-efforts {
+  grid-column: 1 / -1;
+  display: grid;
+  gap: 2px;
+}
+.agt-model-efforts > span {
+  font-size: 11px;
+  color: var(--muted);
+}
+.agt-effort-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.agt-effort-chip {
+  padding: 3px 8px;
+  border: 1px solid var(--line-strong);
+  background: var(--bg-dark);
+  color: var(--fg);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+.agt-effort-chip:hover:not(:disabled) {
+  border-color: var(--accent);
+}
+.agt-effort-chip[aria-pressed='true'] {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--on-accent);
+}
+.agt-effort-chip:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: 1px;
+}
 @media (max-width: 719px) {
   .agt-model-row {
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -1737,7 +1773,8 @@
 @media (pointer: coarse) {
   .agt-model-row select,
   .agt-model-row input,
-  .agt-model-row .btn {
+  .agt-model-row .btn,
+  .agt-effort-chip {
     min-height: 44px;
   }
 }

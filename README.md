@@ -3639,7 +3639,12 @@ optional API key (stored encrypted, never returned to the browser) and optional 
 A custom entry has a model ID plus optional label, context window, vision and thinking overrides
 (`vision`/`thinking` left out means auto-detect from the server's metadata or the model ID). Custom
 entries are added alongside whatever `/models` returns; when the server lists the same ID, the entry
-overrides the label, context window and capabilities, and servers without `/models` work too. Every
+overrides the label, context window and capabilities, and servers without `/models` work too. A
+custom entry can also list the thinking efforts the model takes (none, minimal, low, medium, high,
+xhigh, max): the Agents app then offers the effort picker for it, and each turn sends the thread's
+effort (or the mode's: quick low, deep high) as `reasoning_effort`, clamped to the nearest listed
+level. Setting Thinks to No switches the efforts off; models without listed efforts get no
+`reasoning_effort`, and the HTTP 400 retries leave it out for servers that refuse it. Every
 outbound request goes through `guardedFetch`, so admins can connect to LAN, loopback or NetBird
 addresses while non-admin accounts are limited to public addresses. Models appear under
 `custom/<endpointId>/<modelId>` with the endpoint's name as provider label and are searchable by
@@ -3650,7 +3655,7 @@ stats, Stop abort, automatic retry without `stream_options` on HTTP 400, and non
 responses).
 
 ```sh
-pnpm check:agents-custom-openai     # Removing Ollama key hides Ollama models; CRUD, /v1 auto-detection, custom model metadata, admin vs non-admin egress guard, offline endpoint resilience, and full Chat Completions streaming (text, reasoning, parallel tools, vision, stats, Stop, stream_options fallback, non-streaming JSON)
+pnpm check:agents-custom-openai     # Removing Ollama key hides Ollama models; CRUD, /v1 auto-detection, custom model metadata and thinking efforts (`reasoning_effort`), admin vs non-admin egress guard, offline endpoint resilience, and full Chat Completions streaming (text, reasoning, parallel tools, vision, stats, Stop, stream_options fallback, non-streaming JSON)
 ```
 
 **Plugins: MCP servers** ([`server/agentPlugins.ts`](server/agentPlugins.ts),
