@@ -25,6 +25,7 @@ import { Server, check, finish } from './empires-harness.ts'
 import { startMockGoogle } from './google-mock.ts'
 import { PASSWORD, startMock, USER } from './tasks-mock.ts'
 import { asPage } from './as-page.ts'
+import { preloadDeferredTools } from './preload-deferred-tools.ts'
 
 type J = Record<string, any> // eslint-disable-line @typescript-eslint/no-explicit-any
 
@@ -289,6 +290,7 @@ try {
 
   // --- The Agents tools -------------------------------------------------------------------------------------
   // Ask first: the meeting note waits for the user.
+  preloadDeferredTools(database())
   const ask = await api('POST', '/api/agents/threads', { model: MODEL, mode: 'quick', permission: 'default' })
   let t = await turn(ask.id, 'SCENARIO meeting Planning sync', true)
   const made = t.result('make_meeting_note')

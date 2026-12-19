@@ -7,6 +7,7 @@ import { readFileSync } from 'node:fs'
 import { Server } from './empires-harness.ts'
 import { asPage } from './as-page.ts'
 import type { InpaintNodeInfo } from '../server/agentImageInpaint.ts'
+import { preloadDeferredTools } from './preload-deferred-tools.ts'
 const schemas: InpaintNodeInfo = {
   CheckpointLoaderSimple: { input: { required: { ckpt_name: [['SDXL/studio.safetensors']] } } },
   CLIPTextEncode: { input: { required: { clip: ['CLIP'], text: ['STRING'] } } },
@@ -117,6 +118,7 @@ const toolResult = (ev: any[]) => JSON.parse(ev.findLast(e => e.type === 'messag
 try {
   await server.start()
   await json('PUT', '/api/agents/images/settings', { url: comfyUrl, token: 'synthetic-token', preset: 'sdxl', model: 'SDXL/studio.safetensors' })
+  preloadDeferredTools(database())
   const t = await json('POST', '/api/agents/threads', { mode: 'quick', model: 'test-model', tools: ['images'], permission: 'auto' })
   const other = await json('POST', '/api/agents/threads', { mode: 'quick', model: 'test-model', tools: ['images'] }, 1)
   const source = randomUUID(), foreign = randomUUID(), alternate = randomUUID()

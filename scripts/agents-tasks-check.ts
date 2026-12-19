@@ -25,6 +25,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { randomBytes, randomUUID } from 'node:crypto'
+import { DEFERRED_TOOLS } from '../server/agentToolLoad.ts'
 import { Server, check, finish, sleep } from './empires-harness.ts'
 import { cleanSchedule, describeCron, describeSchedule, fromWall, nextCron, parseCron, rawCron, shortestGap, upcoming, MIN_INTERVAL_MS } from '../src/data/agentTaskSchedule.ts'
 import { askArgLines, CALL_VERDICTS, defaultPolicy, normalizePolicy, policySummary, samePolicy, scopeResult, TASK_TOOLS, taskDecide, taskEndNote, taskEndsOnDone, taskIsPast, taskState, toolVerdict, widens, type TaskPolicy } from '../src/data/agentTaskPolicy.ts'
@@ -987,8 +988,16 @@ try {
     return { status: res.status, body: parsed }
   }
 
+  // A chat thread with the deferred tools (server/agentToolLoad.ts) loaded already, as after load_tools
+  // (that itself is checked in scripts/agents-deferred-tools.ts).
+  const chatThread = async (body: J) => {
+    const t = (await api('POST', '/api/agents/threads', body)).body
+    if (t?.id) sdb.prepare('UPDATE agent_threads SET loaded_tools = ? WHERE id = ?').run(JSON.stringify(Object.keys(DEFERRED_TOOLS)), t.id)
+    return t
+  }
+
   // create_task in a Bypass thread: the card still comes, with the task to edit; the edit is what is saved.
-  const thread = (await api('POST', '/api/agents/threads', { permission: 'bypass', model: MODEL })).body
+  const thread = await chatThread({ permission: 'bypass', model: MODEL })
   const call = { name: 'create_task', arguments: { title: 'From chat', instruction: 'SCENARIO report-false', schedule: { kind: 'daily', time: '07:30' }, report_to: 'this_thread' } }
   const turn = await fetch(`${server.origin}/api/agents/threads/${thread.id}/messages`, { method: 'POST', headers: await headers(sid), body: JSON.stringify({ text: `CHAT ${JSON.stringify(call)}`, client: { timeZone: 'Europe/Amsterdam' } }) })
   const reader = turn.body!.getReader()
@@ -1025,12 +1034,12 @@ try {
     for (const line of (await res.text()).split('\n')) if (line.trim()) events.push(JSON.parse(line))
     return events
   }
-  const planned = (await api('POST', '/api/agents/threads', { permission: 'plan', model: MODEL })).body
+  const planned = await chatThread({ permission: 'plan', model: MODEL })
   const planEvents = await chatTurn(planned.id, call)
   const planOffered = (chats.at(-2)?.tools ?? []).map((t: J) => t.function.name)
   const planResult = ((await api('GET', `/api/agents/threads/${planned.id}`)).body.messages as J[]).find((m) => m.role === 'tool' && m.toolName === 'create_task')
   check('Plan mode: create_task is not offered, a call to it asks nothing and is refused', !planOffered.includes('create_task') && !planEvents.some((e) => e.type === 'approval') && /error/.test(planResult?.content ?? ''))
-  const bare = (await api('POST', '/api/agents/threads', { permission: 'auto', model: MODEL, tools: [] })).body
+  const bare = await chatThread({ permission: 'auto', model: MODEL, tools: [] })
   await chatTurn(bare.id, { name: 'update_todos', arguments: { items: [] } })
   check('a thread with every tool off is not offered the task tools', !(chats.at(-2)?.tools ?? []).some((t: J) => ['create_task', 'update_task', 'cancel_task'].includes(t.function.name)))
 
@@ -1044,7 +1053,7 @@ try {
   void reporting
 
   // B': a run that ends while its thread answers lands there once it is at rest, after that answer.
-  const busy = (await api('POST', '/api/agents/threads', { permission: 'auto', model: MODEL })).body
+  const busy = await chatThread({ permission: 'auto', model: MODEL })
   const slowChat = fetch(`${server.origin}/api/agents/threads/${busy.id}/messages`, { method: 'POST', headers: await headers(sid), body: JSON.stringify({ text: 'SLOWCHAT please', client: { timeZone: 'Europe/Amsterdam' } }) }).then((r) => r.text())
   await sleep(300)
   const landing = (await api('POST', '/api/agents/tasks', { spec: spec('report-true', { title: 'Lands later', report: { thread: 'origin', threadId: busy.id, notify: false, email: 'off', when: 'always' } }), from: busy.id })).body
@@ -1074,10 +1083,10 @@ try {
   check("B': the quiet line is shown in the thread but never sent to the model", ((await api('GET', `/api/agents/threads/${busy.id}`)).body.messages as J[]).some((m) => m.meta?.kind === 'taskQuiet') && !readQ.some((m) => /nothing new/.test(String(m.content))) && readQ.some((m) => /<task_report>[\s\S]*Lands later/.test(String(m.content))))
   void quietTask
   // Review fix (blocker): a task report in a thread can carry what its run read, so it counts as private.
-  const fresh = (await api('POST', '/api/agents/threads', { permission: 'default', model: MODEL })).body
+  const fresh = await chatThread({ permission: 'default', model: MODEL })
   const freshEvents = await fetch(`${server.origin}/api/agents/threads/${fresh.id}/messages`, { method: 'POST', headers: await headers(sid), body: JSON.stringify({ text: 'CHATBUILT', client: { timeZone: 'Europe/Amsterdam' } }) }).then((r) => r.text())
   check('control: a thread holding nothing private reads an address its agent built without asking', !freshEvents.split('\n').filter(Boolean).some((l) => JSON.parse(l).type === 'approval'))
-  const reported = (await api('POST', '/api/agents/threads', { permission: 'default', model: MODEL })).body
+  const reported = await chatThread({ permission: 'default', model: MODEL })
   await api('POST', '/api/agents/tasks', { spec: spec('report-true', { title: 'Private report', report: { thread: 'fixed', threadId: reported.id, notify: false, email: 'off', when: 'always' } }) })
   const endP = Date.now() + 10_000
   while (Date.now() < endP && !((await api('GET', `/api/agents/threads/${reported.id}`)).body.messages as J[]).some((m) => m.role === 'report')) await sleep(100)

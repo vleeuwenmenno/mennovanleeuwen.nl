@@ -31,6 +31,7 @@ import type { PreviewSource } from './imagePreview.ts'
 import { fileLink, libraries, listDir, mkdir, removeItems, rename, seafile, seafileInfo, transfer, type Library } from './seafile.ts'
 import { readState } from './state.ts'
 import { webSearch } from './websearch.ts'
+import { deferredPrompt, LOAD_TOOLS, loadTools, parseLoaded, splitTools, unloadedCall } from './agentToolLoad.ts'
 import { isPluginToolName, PLUGIN_PROMPT, pluginDecision, pluginToolOf, pluginToolset, runPluginCall } from './agentPlugins.ts'
 import { ARTIFACT_TOOLS, ARTIFACT_WRITES, artifactPrompt, artifactTools, runArtifactTool } from './agentArtifacts.ts'
 import { CALENDAR_TOOLS, CALENDAR_WRITES, calendarConnected, calendarLines, calendarTools, NOT_CONNECTED, prepareCalendarCall, sentStamp, zoneOf, type CallSummary, type Prepared } from './agentCalendar.ts'
@@ -1688,16 +1689,28 @@ export async function contextOf(user: User, id: string, terminal = terminals.has
   const tokens = (s: string) => Math.ceil(s.length / 4)
   const sum = (role: string, f: (m: ChatMessage) => string = (m) => m.content) => history.filter((m) => m.role === role).reduce((n, m) => n + tokens(f(m)), 0)
   const count = (role: string) => history.filter((m) => m.role === role).length
-  const tools = toolsFor(user, thread.tools, row.project_id !== null, { workdir: !!thread.workdir, terminal, permission: thread.permission })
+  const allowed = toolsFor(user, thread.tools, row.project_id !== null, { workdir: !!thread.workdir, terminal, permission: thread.permission, ...(row.quick === 0 ? { subagents: thread.permission === 'plan' ? 'read' : 'all' } : {}) })
+  // What is sent whole, and the deferred tools listed in the system prompt (server/agentToolLoad.ts).
+  const { sent, deferred } = splitTools(allowed, loadedOf(row.id))
+  const offered = new Set(allowed.map((t) => t.function.name))
   const always = await alwaysOnFor(user, thread, terminal).catch(() => alwaysOnPrompt([]))
-  const parts = [
+  const system = await threadSystem(user, row.id, thread, offered, deferred, { zone: zoneFor(null), terminal: offered.has('terminal'), alwaysTerminal: terminal, instructions: null, child: undefined }).catch(() => '')
+  const promptParts = [
     { label: prompt.source === 'seafile' ? 'AGENTS.md (yours, from Seafile)' : 'AGENTS.md (built in)', tokens: tokens(prompt.text) },
     { label: 'Date and mode', tokens: tokens(modeLine(mode)) + 20 },
     ...(always.used.length ? [{ label: `Always-on skills (${always.used.length})`, tokens: tokens(always.text) }] : []),
     { label: `Memories (${memories.length})`, tokens: tokens(memoryLines(memories)) },
-    { label: `Tool definitions (${tools.length})`, tokens: tokens(JSON.stringify(tools)) },
     ...(thread.workdir || thread.permission === 'plan' || thread.permission === 'bypass' ? [{ label: 'Work folder and mode', tokens: tokens(folderLines(thread, terminal, null)) }] : []),
     ...(thread.tools.includes('mail') ? [{ label: 'Mail accounts', tokens: tokens(mailLines(user, mailReadsOf(thread))) }] : []),
+    ...(deferred.length ? [{ label: `Deferred tools (${deferred.length})`, tokens: tokens(deferredPrompt(deferred)) }] : []),
+  ]
+  // The rest of the system prompt it sends (how to answer, the tool groups' guidance, the calendar…).
+  const rest = Math.max(0, tokens(system) - promptParts.reduce((n, p) => n + p.tokens, 0))
+  const parts = [
+    ...promptParts.slice(0, 2),
+    ...(rest ? [{ label: 'Instructions for the tools and answers', tokens: rest }] : []),
+    ...promptParts.slice(2),
+    { label: `Tool definitions (${sent.length})`, tokens: tokens(JSON.stringify(sent)) },
     ...(boundary ? [{ label: 'Summary of earlier messages', tokens: tokens(all[0].content) }] : []),
     { label: `Your messages (${count('user')})`, tokens: sum('user') },
     { label: `Replies (${count('assistant')})`, tokens: sum('assistant', (m) => m.content + JSON.stringify(m.tool_calls ?? '')) },
@@ -1893,6 +1906,9 @@ const todosOf = (thread: string): Todo[] => {
   const row = database().prepare('SELECT todos FROM agent_threads WHERE id = ?').get(thread) as { todos: string | null } | undefined
   return row?.todos ? (JSON.parse(row.todos) as Todo[]) : []
 }
+/** The deferred tools loaded in a thread (load_tools), in load order; kept across reloads and compaction. */
+const loadedOf = (thread: string): string[] => parseLoaded((database().prepare('SELECT loaded_tools FROM agent_threads WHERE id = ?').get(thread) as { loaded_tools: string | null } | undefined)?.loaded_tools)
+const setLoaded = (thread: string, names: string[]) => database().prepare('UPDATE agent_threads SET loaded_tools = ? WHERE id = ?').run(names.length ? JSON.stringify(names) : null, thread)
 const openTodos = (thread: string) => todosOf(thread).filter((t) => t.status !== 'done').length
 
 /** The plan as the model reads it at the start of each round, so it never forgets it is there. */
@@ -1952,6 +1968,9 @@ function videoTools(hostParam?: Record<string, unknown>): ToolDef[] {
     tool('render_video', 'Render a planned video (project_id from plan_video) on the user\'s ComfyUI. Only when the user asks for it: every render waits for their approval (it takes minutes of their GPU), and Plan mode cannot render. It is queued and runs on the server; do not wait for it. The user sees it in the Video Studio and gets a notification.', { project_id: str('From plan_video'), ...(hostParam ? { host: hostParam } : {}) }, ['project_id']),
   ]
 }
+
+/** generate_image's rules per operation: in list_image_models' answer, so the tool's own schema (sent every round) stays short. */
+const GENERATE_IMAGE_GUIDE = 'For existing-image refinement use operation=refine with source_image_id, optional scale (default 1.5, range 1–2), denoise(default 0.2), optional upscale_model and explicit sampling/component/prompt overrides. Saved owned diffusion settings are inherited; sources without those need an explicit prompt and compatible configured components. Refinement dimensions use a 64-pixel grid, 256–2048 per side, 4 megapixels. For a second pass on new generation supply hires with its own size/denoise and optional sampling/upscaler. For model upscaling use operation=upscale, source_image_id, an installed upscale_model from list_image_models, and scale (default 2, greater than 1 up to 4) OR aspect-matched dimensions. Upscale requires no prompt, diffusion model, seed, or sampling options; omit those. Source must be at most 2048 pixels per side; final size at most 4096 per side and 16 megapixels. Native model intermediate size can exceed final size; memory is not guaranteed. Set source_image_id to edit a whole existing image with configurable denoise; for localized edits use operation=inpaint (replace with something described in prompt) or operation=remove (erase it: LaMa fills it from its surroundings at full size; only source_image_id and mask_id, no prompt or settings) with a mask_id from make_image_mask, the editor or list_image_masks. White edits, black preserves the resized working source through a final composite. Inpaint cannot include hires; refine its result separately. Source and mask dimensions must match. Use list_generated_images for current generated images, read_thread for earlier generated IDs, or list_image_attachments for user attachments. Source ratio sets default dimensions; explicit dimensions center-crop without stretching. Per-call preset/model/clip/vae/loras/steps/cfg/sampler/scheduler/size/seed override session then account defaults without persistence. Empty asset strings request automatic selection. A different preset may require all matching assets. Never promise VAE swapping improves quality; use compatible assets only. Turbo CFG stays 1. When Ask before generating images is on, the approval card shows the resolved settings. Backend URLs/tokens, downloads and arbitrary graphs are forbidden.'
 
 function toolsFor(user: User, groups: readonly ToolGroup[] = TOOL_GROUPS, inProject = false, opts: ToolOptions = {}): ToolDef[] {
   const tools = [
@@ -2134,7 +2153,7 @@ function toolsFor(user: User, groups: readonly ToolGroup[] = TOOL_GROUPS, inProj
       hand_off: { type: 'boolean', description: 'Offer the mask to the user to refine in the mask editor instead of editing right away' },
       ...hostParam,
     }, ['source_image_id', 'target']),
-    tool('generate_image', 'Generate or upscale one image only when the user requests it. For existing-image refinement use operation=refine with source_image_id, optional scale (default 1.5, range 1–2), denoise(default 0.2), optional upscale_model and explicit sampling/component/prompt overrides. Saved owned diffusion settings are inherited; sources without those need an explicit prompt and compatible configured components. Refinement dimensions use a 64-pixel grid, 256–2048 per side, 4 megapixels. For a second pass on new generation supply hires with its own size/denoise and optional sampling/upscaler. For model upscaling use operation=upscale, source_image_id, an installed upscale_model from list_image_models, and scale (default 2, greater than 1 up to 4) OR aspect-matched dimensions. Upscale requires no prompt, diffusion model, seed, or sampling options; omit those. Source must be at most 2048 pixels per side; final size at most 4096 per side and 16 megapixels. Native model intermediate size can exceed final size; memory is not guaranteed. Set source_image_id to edit a whole existing image with configurable denoise; for localized edits use operation=inpaint (replace with something described in prompt) or operation=remove (erase it: LaMa fills it from its surroundings at full size; only source_image_id and mask_id, no prompt or settings) with a mask_id from make_image_mask, the editor or list_image_masks. White edits, black preserves the resized working source through a final composite. Inpaint cannot include hires; refine its result separately. Source and mask dimensions must match. Use list_generated_images for current generated images, read_thread for earlier generated IDs, or list_image_attachments for user attachments. Source ratio sets default dimensions; explicit dimensions center-crop without stretching. First discover once with list_image_models, which retrieves relevant prior image learnings. The first generate_image of a turn for a profile and operation may return status review_once with image learnings instead of submitting; this is not an error: read them and call generate_image once more, which submits. Prefer its recommended defaults and preserve explicit user model/sampling requests; tune when requested or clearly needed. Per-call preset/model/clip/vae/loras/steps/cfg/sampler/scheduler/size/seed override session then account defaults without persistence. Empty asset strings request automatic selection. A different preset may require all matching assets. Never promise VAE swapping improves quality; use compatible assets only. Turbo CFG stays 1. Runs without approval unless the owner turned on Ask before generating images; then the approval card shows the resolved settings. Backend URLs/tokens, downloads and arbitrary graphs are forbidden. Can take minutes. Success ends the turn immediately: the app/CLI displays the image, URL and settings. Do not add follow-up text or call vision after generation; inspect on a later user turn. The one exception: a result carrying quality.very_bad true (an automatic check found the picture clearly broken) does not end the turn and allows exactly one retry, as its retry.next says. Do not claim success before it succeeds.', {
+    tool('generate_image', 'Generate or upscale one image only when the user requests it; operation also refines, inpaints or removes part of an existing image. First discover once with list_image_models: it returns installed options, recommended defaults, relevant prior image learnings and generate_image_guide, the rules for each operation (sizes, masks, sources, limits); follow it. The first generate_image of a turn for a profile and operation may return status review_once with image learnings instead of submitting; this is not an error: read them and call generate_image once more, which submits. Prefer recommended defaults and preserve explicit user model/sampling requests; per-call settings apply to this image only. Runs without approval unless the owner turned on Ask before generating images. Can take minutes. Success ends the turn immediately: the app displays the image, URL and settings. Do not add follow-up text or call vision after generation; inspect on a later user turn. The one exception: a result carrying quality.very_bad true does not end the turn and allows exactly one retry, as its retry.next says. Do not claim success before it succeeds.', {
       operation: { type: 'string', enum: ['generate', 'refine', 'upscale', 'inpaint', 'remove'], description: 'Defaults to generate. Upscale enlarges existing pixels with an installed upscale model, without diffusion. Remove erases the masked area with LaMa (no prompt); inpaint redraws it from prompt.' },
       mask_id: str('Required for inpaint and remove: owned mask ID from make_image_mask, the editor or list_image_masks, matching source_image_id. Never a URL or arbitrary graph.'),
       upscale_model: str('Required for upscale: exact installed identifier from options.upscalers'),
@@ -2953,7 +2972,7 @@ async function runTool(user: User, key: string, thread: string, mode: Mode, call
           const r = resolveImageAssets({ preset, model: '', clip: '', vae: '' }, catalog)
           return { ...r.effective, selection: Object.fromEntries(Object.entries(r.selection).map(([key, value]) => [key, { ...value, candidates: value.candidates.slice(0, 10) }])), sampling: recommendedImageSampling(preset, r.effective.model, catalog) }
         })
-        return JSON.stringify({ ...hostInfo, prompt_enhancement: { note: "Optional ComfyUI TextGenerate step that rewrites the positive prompt with the model's own text encoder (negative prompt untouched). Off unless enable_prompt_enhancer is true.", presets: Object.fromEntries(Object.entries(catalog.promptEnhancer ?? {}).map(([preset, problem]) => [preset, problem ? { available: false, reason: problem } : { available: true }])) }, refinement: { available: catalog.img2img, defaultScale: 1.5, defaultDenoise: 0.2, maxSide: 2048, maxArea: 4_194_304, alignment: 64, settings: 'Inherit owned diffusion source settings; explicit overrides win' }, model_upscale: { available: catalog.upscale, reason: catalog.upscaleError, sourceMaxSide: 2048, outputMaxSide: 4096, outputMaxArea: 16_777_216, scale: [1, 4], defaultScale: 2, nativeScale: 'unknown; intermediate output can exceed requested size and memory is not guaranteed' }, image_to_image: { available: catalog.img2img, presets: catalog.img2img ? PRESETS : [], denoise: [0.1, 1], default_denoise: 0.65, resize: 'lanczos-center-crop', localized_inpainting: catalog.inpaint, inpaint_error: catalog.inpaintError, automatic_masks: catalog.autoMask, automatic_masks_error: catalog.autoMaskError, lama_remove: catalog.remove, lama_remove_error: catalog.removeError, mask: 'opaque RGB PNG; white edits, black preserves; make one with make_image_mask, or use mask_id from list_image_masks' }, learnings: findings.evidence, selected: { ...current.effective, ...resolved.effective, ...sampling }, overrides: current.overrides, selection: Object.fromEntries(Object.entries(resolved.selection).map(([key, value]) => [key, { ...value, candidates: value.candidates.slice(0, 10) }])), recommendations, options: bounded, assetFacts, loraHints: catalog.loraHints.filter((h) => bounded.loras.values.includes(h.name)), samplers: catalog.samplers.filter((s) => IMAGE_SAMPLERS.includes(s as typeof IMAGE_SAMPLERS[number])), schedulers: catalog.schedulers.filter((s) => IMAGE_SCHEDULERS.includes(s as typeof IMAGE_SCHEDULERS[number])), limits: { steps: [1, 80], cfg: [0, 20], turboCfg: 1, maximumArea: 1536 * 1024, images: 1 } })
+        return JSON.stringify({ ...hostInfo, generate_image_guide: GENERATE_IMAGE_GUIDE, prompt_enhancement: { note: "Optional ComfyUI TextGenerate step that rewrites the positive prompt with the model's own text encoder (negative prompt untouched). Off unless enable_prompt_enhancer is true.", presets: Object.fromEntries(Object.entries(catalog.promptEnhancer ?? {}).map(([preset, problem]) => [preset, problem ? { available: false, reason: problem } : { available: true }])) }, refinement: { available: catalog.img2img, defaultScale: 1.5, defaultDenoise: 0.2, maxSide: 2048, maxArea: 4_194_304, alignment: 64, settings: 'Inherit owned diffusion source settings; explicit overrides win' }, model_upscale: { available: catalog.upscale, reason: catalog.upscaleError, sourceMaxSide: 2048, outputMaxSide: 4096, outputMaxArea: 16_777_216, scale: [1, 4], defaultScale: 2, nativeScale: 'unknown; intermediate output can exceed requested size and memory is not guaranteed' }, image_to_image: { available: catalog.img2img, presets: catalog.img2img ? PRESETS : [], denoise: [0.1, 1], default_denoise: 0.65, resize: 'lanczos-center-crop', localized_inpainting: catalog.inpaint, inpaint_error: catalog.inpaintError, automatic_masks: catalog.autoMask, automatic_masks_error: catalog.autoMaskError, lama_remove: catalog.remove, lama_remove_error: catalog.removeError, mask: 'opaque RGB PNG; white edits, black preserves; make one with make_image_mask, or use mask_id from list_image_masks' }, learnings: findings.evidence, selected: { ...current.effective, ...resolved.effective, ...sampling }, overrides: current.overrides, selection: Object.fromEntries(Object.entries(resolved.selection).map(([key, value]) => [key, { ...value, candidates: value.candidates.slice(0, 10) }])), recommendations, options: bounded, assetFacts, loraHints: catalog.loraHints.filter((h) => bounded.loras.values.includes(h.name)), samplers: catalog.samplers.filter((s) => IMAGE_SAMPLERS.includes(s as typeof IMAGE_SAMPLERS[number])), schedulers: catalog.schedulers.filter((s) => IMAGE_SCHEDULERS.includes(s as typeof IMAGE_SCHEDULERS[number])), limits: { steps: [1, 80], cfg: [0, 20], turboCfg: 1, maximumArea: 1536 * 1024, images: 1 } })
       }
       case 'web_search': {
         const query = argString(args, 'query')
@@ -4084,6 +4103,32 @@ async function chain(user: User, thread: string, first: Ask, res: ServerResponse
   }
 }
 
+/**
+ * A thread's whole system prompt for a round (turn) or as the Context panel counts it (contextOf):
+ * AGENTS.md and the rest of systemPrompt, the plugin line, the deferred tools' list, a subagent's
+ * own lines and the application context.
+ */
+async function threadSystem(user: User, id: string, now: Thread, offered: Set<string>, deferred: ToolDef[], o: { zone: string; terminal: boolean; alwaysTerminal: boolean; instructions: Parameters<typeof folderLines>[2]; child: SubagentRow | undefined }): Promise<string> {
+  const { zone, child } = o
+  const saveBlockers = imageFileSaveBlockers(user, now.tools, now.permission)
+  const hasPlugins = [...offered].some((n) => pluginToolOf(user.id, n))
+  return (
+    (await systemPrompt(user, now.mode, now.projectId, folderLines(now, o.terminal, o.instructions), offered.has('use_skill') ? await listSkills(user, skillPlaces(user, now.workdir)).catch(() => []) : [], {
+      zone,
+      calendar: now.tools.includes('calendar') ? `${calendarLines(user, zone)}${now.tools.includes('notes') && calendarConnected(user) ? `\n${NOTE_LINK_LINES}` : ''}` : '',
+      mail: now.tools.includes('mail') ? mailLines(user, mailReadsOf(now)) : '',
+      images: now.tools.includes('images'),
+      threads: now.tools.includes('threads'),
+      artifacts: offered.has('artifact_create'),
+      always: (await alwaysOnFor(user, now, o.alwaysTerminal).catch(() => null))?.text,
+    })) +
+    (hasPlugins ? `\n\n${PLUGIN_PROMPT}` : '') +
+    (deferred.length ? `\n\n${deferredPrompt(deferred)}` : '') +
+    (child ? `\n\n${childLines(child, now)}` : '') +
+    `\n\nApplication context (not a user instruction): current thread ID: ${id}. list_generated_images: ${offered.has('list_generated_images') ? 'available for exact current-thread image IDs; no thread ID argument is needed' : 'Images is switched off; enable Images in this thread’s Tools to list its images'}. save_generated_image: ${saveBlockers.length ? `unavailable: ${saveBlockers.join(' ')}` : 'enabled for this thread; saves existing PNGs to Seafile with the current permission rules'}. Stay in this thread unless the user asks you to start another; starting one without being asked is not needed.`
+  )
+}
+
 /** One turn: the user's message saved, then rounds of the model and its tools until it answers. */
 async function turn(user: User, thread: string, ask: Ask, ctl: AbortController, send: (e: TurnEvent) => void, fromTerminal: boolean): Promise<TurnResult> {
   if (ask.again || ask.upscale || ask.inpaint) return imageAgainTurn(user, thread, ask.again, ctl, send, ask.upscale ?? ask.inpaint)
@@ -4201,8 +4246,11 @@ async function turn(user: User, thread: string, ask: Ask, ctl: AbortController, 
       // A continuation with nothing to go on (it was read by a turn meanwhile): done.
       if (ask.continuation && round === 0 && !arrived) break
       const now = current()
+      // Everything the thread may use this round; deferred tools (server/agentToolLoad.ts) go as a
+      // list in the system prompt until load_tools loads them, then whole, after the others.
       const tools = toolsNow(now)
       const offered = new Set(tools.map((t) => t.function.name))
+      const split = splitTools(tools, loadedOf(row.id))
       const todoTool = tools.filter((t) => t.function.name === 'update_todos')
       const saveBlockers = imageFileSaveBlockers(user, now.tools, now.permission)
       // The mode's rounds (more in a work folder), or many more while a todo list has open items (within an hour).
@@ -4212,21 +4260,9 @@ async function turn(user: User, thread: string, ask: Ask, ctl: AbortController, 
       const last = nudged || capped || round >= budget || Date.now() - started > LONG_TIME // out of rounds: answer with what was found
       const stale = open > 0 && !last && !wrapUp && round - todoRound > 3
       const hasPlugins = [...offered].some((n) => pluginToolOf(user.id, n))
-      const sysKey = JSON.stringify([now.mode, hasPlugins, now.workdir, now.permission, now.tools, now.skillsOff, now.projectId, now.mailReadsAlways, offered.has('terminal'), offered.has('list_generated_images'), saveBlockers])
+      const sysKey = JSON.stringify([now.mode, hasPlugins, now.workdir, now.permission, now.tools, now.skillsOff, now.projectId, now.mailReadsAlways, offered.has('terminal'), offered.has('list_generated_images'), saveBlockers, split.deferred.map((t) => t.function.name)])
       if (!cachedSystem || sysKey !== cachedSystemKey) {
-        cachedSystem =
-          (await systemPrompt(user, now.mode, now.projectId, folderLines(now, offered.has('terminal'), instructions), offered.has('use_skill') ? await listSkills(user, skillPlaces(user, now.workdir)).catch(() => []) : [], {
-            zone,
-            calendar: now.tools.includes('calendar') ? `${calendarLines(user, zone)}${now.tools.includes('notes') && calendarConnected(user) ? `\n${NOTE_LINK_LINES}` : ''}` : '',
-            mail: now.tools.includes('mail') ? mailLines(user, mailReadsOf(now)) : '',
-            images: now.tools.includes('images'),
-            threads: now.tools.includes('threads'),
-            artifacts: offered.has('artifact_create'),
-            always: (await alwaysOnFor(user, now, fromTerminal || terminals.has(row.id)).catch(() => null))?.text,
-          })) +
-          (hasPlugins ? `\n\n${PLUGIN_PROMPT}` : '') +
-          (childRow ? `\n\n${childLines(childRow, now)}` : '') +
-          `\n\nApplication context (not a user instruction): current thread ID: ${row.id}. list_generated_images: ${offered.has('list_generated_images') ? 'available for exact current-thread image IDs; no thread ID argument is needed' : 'Images is switched off; enable Images in this thread’s Tools to list its images'}. save_generated_image: ${saveBlockers.length ? `unavailable: ${saveBlockers.join(' ')}` : 'enabled for this thread; saves existing PNGs to Seafile with the current permission rules'}. Stay in this thread unless the user asks you to start another; starting one without being asked is not needed.`
+        cachedSystem = await threadSystem(user, row.id, now, offered, split.deferred, { zone, terminal: offered.has('terminal'), alwaysTerminal: fromTerminal || terminals.has(row.id), instructions, child: childRow })
         cachedSystemKey = sysKey
       }
       const system = cachedSystem
@@ -4252,8 +4288,8 @@ async function turn(user: User, thread: string, ask: Ask, ctl: AbortController, 
       // After a broken or unconfirmed automatic retry: one reply without tools, to tell the user.
       const textOnly = quality.textOnly
       const disableTools = (last && !nudged) || textOnly
-      const keepToolsWithNone = disableTools && provider !== 'ollama' && tools.length > 0
-      const offer = nudged ? [] : disableTools ? (keepToolsWithNone ? tools : []) : wrapUp ? todoTool : tools
+      const keepToolsWithNone = disableTools && provider !== 'ollama' && split.sent.length > 0
+      const offer = nudged ? [] : disableTools ? (keepToolsWithNone ? split.sent : []) : wrapUp ? todoTool : split.sent
       const toolChoice: 'auto' | 'none' | undefined = keepToolsWithNone ? 'none' : undefined
       // Calls are checked against what this round offered, not the thread's whole tool set.
       const offeredNow = new Set(disableTools || nudged ? [] : offer.map((t) => t.function.name))
@@ -4370,6 +4406,21 @@ async function turn(user: User, thread: string, ask: Ask, ctl: AbortController, 
           if (c.name === 'generate_image' && quality.blocked()) return JSON.stringify({ skipped: quality.blocked() })
           // Only what this thread offered: a model can still name a tool that is switched off.
           if (c.name === 'save_image_learning' && !imageSettings(user).saveImageLearnings) return JSON.stringify({ error: 'Image observations are turned off. Turn on Save image observations in Settings → Agents → Images to save new notes.' })
+          // load_tools: the named deferred tools, whole, and loaded for this thread from the next round on.
+          if (c.name === LOAD_TOOLS && offeredNow.has(LOAD_TOOLS)) {
+            const r = loadTools(c.arguments ?? {}, split.deferred, loadedOf(row.id))
+            setLoaded(row.id, r.loaded)
+            return r.output
+          }
+          // A deferred tool the thread may use but has not loaded: not run (its arguments were written
+          // without the schema); loaded now, and the answer carries the schema for the next reply.
+          if (!offeredNow.has(c.name) && offeredNow.has(LOAD_TOOLS)) {
+            const r = unloadedCall(c.name, split.deferred, loadedOf(row.id))
+            if (r) {
+              setLoaded(row.id, r.loaded)
+              return r.output
+            }
+          }
           if (!offeredNow.has(c.name)) return JSON.stringify({ error: c.name === 'save_generated_image' ? imageFileSaveBlockers(user, current().tools, current().permission).join(' ') || 'Image saving is not available in this round; continue in this same thread on the next user message.' : `${c.name} is switched off for this thread` })
           // Making, changing or cancelling a background task asks every time, in every mode
           // (Bypass too): the card shows the task as the server checked it, editable before allowing.
@@ -4840,8 +4891,8 @@ export function branchThread(user: User, id: string, body: { messageId?: unknown
   const branch = randomUUID(), now = Date.now()
   db.exec('BEGIN')
   try {
-    db.prepare(`INSERT INTO agent_threads (id, user_id, title, mode, model, tools, project_id, workdir, permission, image_config, image_profile_id, title_history, skills_off, created_at, updated_at)
-      SELECT ?, user_id, title, mode, model, tools, project_id, workdir, permission, image_config, image_profile_id, title_history, skills_off, ?, ? FROM agent_threads WHERE id = ? AND user_id = ?`).run(branch, now, now, id, user.id)
+    db.prepare(`INSERT INTO agent_threads (id, user_id, title, mode, model, tools, project_id, workdir, permission, image_config, image_profile_id, title_history, skills_off, loaded_tools, created_at, updated_at)
+      SELECT ?, user_id, title, mode, model, tools, project_id, workdir, permission, image_config, image_profile_id, title_history, skills_off, loaded_tools, ?, ? FROM agent_threads WHERE id = ? AND user_id = ?`).run(branch, now, now, id, user.id)
     const insert = db.prepare('INSERT INTO agent_messages (thread_id, role, content, thinking, tool_calls, tool_name, attachments, checked, compact, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
     for (const m of copies) {
       const copy = insert.run(branch, m.role, m.content, m.thinking, m.tool_calls, m.tool_name, m.attachments, m.checked, m.compact, m.created_at)
@@ -5606,7 +5657,7 @@ async function startSubagent(user: User, parent: Thread, args: Record<string, un
   const now = Date.now()
   const spec: SubagentSpec = { instruction, model, permission: parent.permission, tools, writeFiles }
   const db = database()
-  db.prepare("INSERT INTO agent_threads (id, user_id, title, mode, model, archived, created_at, updated_at, tools, project_id, quick, workdir, permission, title_source) VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?, ?, 4, ?, ?, 'user')").run(id, user.id, name, parent.mode, model, now, now, storeGroups(tools), parent.projectId, parent.workdir ? JSON.stringify(parent.workdir) : null, parent.permission)
+  db.prepare("INSERT INTO agent_threads (id, user_id, title, mode, model, archived, created_at, updated_at, tools, project_id, quick, workdir, permission, title_source, loaded_tools) VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?, ?, 4, ?, ?, 'user', ?)").run(id, user.id, name, parent.mode, model, now, now, storeGroups(tools), parent.projectId, parent.workdir ? JSON.stringify(parent.workdir) : null, parent.permission, loadedOf(parent.id).length ? JSON.stringify(loadedOf(parent.id)) : null)
   db.prepare("INSERT INTO agent_subagents (id, user_id, parent_thread, name, status, spec, spawned_after, created_at, updated_at) VALUES (?, ?, ?, ?, 'running', ?, ?, ?, ?)").run(id, user.id, parent.id, name, JSON.stringify(spec), budget.mark, now, now)
   startChild(user, id, { text: instruction, files: [], zone, role: 'agent' })
   pruneSubagents(user, parent.id)

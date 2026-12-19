@@ -3167,6 +3167,32 @@ truncates, and in a very narrow box the mode and effort pills drop their arrows 
 
 The **Tools** menu lists five categories (Context, Images, Personal, Files & code, Plugins), each with its on/total count. A category opens a submenu with each tool's toggle and description; **Turn all on/off** sits below them. The categories are `TOOL_CATEGORIES` in [`src/data/agents.ts`](src/data/agents.ts).
 
+**Tools loaded on demand** ([`server/agentToolLoad.ts`](server/agentToolLoad.ts)). Every tool's
+full description and parameters cost tokens on every model call, which is slow prefill on a local
+model and eats its window. So rarely used or heavy tools are *deferred*: every plugin (MCP) tool,
+and the built-ins in `DEFERRED_TOOLS` (video, image masks, profiles and learnings, `model_details`,
+Seafile changes other than writing a file, background tasks, managing threads and projects, note ↔
+event links, dictation words). The system prompt lists them instead, one line each (name and first
+sentence, under a heading per kind or plugin), and the always-sent `load_tools` tool loads them by
+name or keyword: it answers their full description and parameters, and from the next model call on
+they are sent whole and callable. Everything else (search, web, notes, memory, files, terminal,
+`ask_user`, todos, subagents, `generate_image`…) is always sent. Deferring changes only *when* a
+schema is sent, never *whether* the thread may use it: only the tools the thread is offered anyway
+(its tool groups, plan mode, settings) are listed or loadable, and approvals, plan mode and Bypass
+work as before. A call to a deferred tool that was not loaded does not run (its arguments were
+written without the schema): it is loaded on the spot and the error carries its schema, so the
+next call goes right. The loaded set is kept with the thread (column `loaded_tools`, in load
+order; older threads start with none), so it survives a reload, a restart and compaction; a branch
+and a subagent start with their thread's set, and background task runs get the tools their task
+allows whole, as before. For the prompt cache the list stays the same when something is loaded,
+and loaded tools are sent after the others. `generate_image` keeps a short description; its
+per-operation rules come back from `list_image_models` (`generate_image_guide`). The context
+breakdown shows *Tool definitions (N)* for what is sent, *Deferred tools (M)* for the list, and
+the rest of the system prompt as *Instructions for the tools and answers*. With every group on,
+the built-in tools sent on a new thread went from about 21,700 to 12,900 tokens, plus about 900
+for the list; each plugin tool now costs one line instead of its schema. `pnpm
+check:agents-deferred-tools` covers it.
+
 **Camera raws, HEIC and multi-picture JPEGs** are turned into one still JPEG in the browser before
 they are attached, wherever they come from (this computer, Seafile, Files, Photos, a drop or a
 paste), by [`src/data/rawImage.ts`](src/data/rawImage.ts) and

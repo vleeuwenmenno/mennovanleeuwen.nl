@@ -280,6 +280,9 @@ export function database(): DatabaseSync {
   if (!cols('agent_threads').includes('skills_off')) db.exec('ALTER TABLE agent_threads ADD COLUMN skills_off TEXT')
   // The thinking effort picked for a thread (server/agentChatGPT.ts EFFORTS); null follows the mode.
   if (!cols('agent_threads').includes('effort')) db.exec('ALTER TABLE agent_threads ADD COLUMN effort TEXT')
+  // Deferred tools the model loaded with load_tools in this thread (server/agentToolLoad.ts; JSON
+  // list of names, in load order). NULL: none loaded yet.
+  if (!cols('agent_threads').includes('loaded_tools')) db.exec('ALTER TABLE agent_threads ADD COLUMN loaded_tools TEXT')
   // Shared links to a thread or one answer (server/shares.ts): a snapshot taken when shared, read
   // by anyone with the token until it expires or is revoked. They go with their thread and account.
   db.exec(`CREATE TABLE IF NOT EXISTS agent_shares (
