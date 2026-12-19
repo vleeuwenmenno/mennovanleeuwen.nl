@@ -13,3 +13,5 @@
 .storage-size { display: grid; flex: none; justify-items: end; text-align: right; font-variant-numeric: tabular-nums; }
 /* The purpose wraps under the name instead of being cut off (phones, narrow windows). */
 .storage-part .set-row-text > * { white-space: normal; }
+.storage-limits { margin: 8px 0; }
+.storage-limits > summary { cursor: pointer; padding: 8px 0; color: var(--fg-bright); }

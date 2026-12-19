@@ -15,6 +15,7 @@ import { claimOnce, notify, registerWatcher, tellPages } from './notifier.ts'
 import { readState } from './state.ts'
 import { bindPrivateAccess, requirePrivateRequest, privateSessionBinding, privateSignal, runPrivateRequest, withProviderGuard, withoutPrivateRequest } from './privateRequest.ts'
 import type { SessionBinding } from './liveSessions.ts'
+import { atLimit, limitFor } from './limits.ts'
 
 // Mail over JMAP (RFC 8620, RFC 8621): Fastmail, Stalwart and other servers that speak it. An
 // account is a JMAP session URL (found from a host through /.well-known/jmap; Fastmail's is the
@@ -40,8 +41,6 @@ export const FASTMAIL_SESSION = 'https://api.fastmail.com/jmap/session'
 const CORE = 'urn:ietf:params:jmap:core'
 const MAIL = 'urn:ietf:params:jmap:mail'
 const SUBMISSION = 'urn:ietf:params:jmap:submission'
-/** Accounts one user may link. */
-const MAX_ACCOUNTS = 5
 /** A JMAP Id: 1 to 255 characters of the URL-safe base64 alphabet. Checked before any goes into a URL or a call. */
 const ID = /^[A-Za-z0-9_-]{1,255}$/
 const EMAIL = /^[^\s@<>(),;:"\\]+@[^\s@<>(),;:"\\]+$/
@@ -196,7 +195,8 @@ export async function addMail(user: User, body: { url?: string; token?: string; 
     return { id: existing.id, label, username: session.username, url }
   }
   const { n } = db.prepare('SELECT COUNT(*) AS n FROM jmap_accounts WHERE user_id = ?').get(user.id) as { n: number }
-  if (n >= MAX_ACCOUNTS) throw new HttpError(400, `At most ${MAX_ACCOUNTS} mail accounts`)
+  const max = limitFor(user, 'mailAccounts')
+  if (n >= max) throw atLimit('mailAccounts', max, 400, 'No more mail accounts', 'Remove one first')
   const r = db.prepare('INSERT INTO jmap_accounts (user_id, label, session_url, username, token, created_at, link_id) VALUES (?, ?, ?, ?, ?, ?, ?)').run(user.id, label, url, session.username, encrypt(token), Date.now(), randomBytes(32).toString('hex'))
   return { id: Number(r.lastInsertRowid), label, username: session.username, url }
 }

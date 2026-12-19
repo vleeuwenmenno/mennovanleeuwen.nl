@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { getAccount, subscribeAccount, useAccount } from '../os/account'
 import { getStorage, storageSize, type StorageReport } from '../data/accountStorage'
+import { formatLimit, limitDef } from '../data/limits'
 import './StorageUsage.css'
 
 type State = { report: StorageReport | null; loading: boolean; error: string }
@@ -40,7 +41,9 @@ export function StorageUsage() {
   }, [uid, load])
   if (uid === null) return null
   const { report, loading, error } = state
-  const fraction = report?.used != null && report.limit > 0 ? Math.min(1, report.used / report.limit) : null
+  const fraction = report?.used != null && report.limit != null && report.limit > 0 ? Math.min(1, report.used / report.limit) : null
+  const of = report?.limit != null ? ` of ${storageSize(report.limit)}` : ''
+  const counts = report?.limits?.filter((l) => limitDef(l.id).unit === 'count') ?? []
   const parts = report?.parts.filter((p) => p.bytes === null || p.bytes > 0) ?? []
   return (
     <section className="storage" aria-labelledby="storage-title" aria-busy={loading}>
@@ -58,10 +61,10 @@ export function StorageUsage() {
       {report && (
         <>
           <p className="storage-total">
-            {report.used === null ? <>Used: <strong>unknown</strong> of {storageSize(report.limit)}</> : <><strong>{storageSize(report.used)}</strong> of {storageSize(report.limit)} used{report.remaining !== null && !report.over ? ` · ${storageSize(report.remaining)} left` : ''}</>}
+            {report.used === null ? <>Used: <strong>unknown</strong>{of}</> : <><strong>{storageSize(report.used)}</strong>{of} used{report.remaining !== null && !report.over ? ` · ${storageSize(report.remaining)} left` : ''}{report.limit === null ? ' · no storage limit' : ''}</>}
           </p>
           {fraction !== null && (
-            <div className={`storage-bar ${report.over ? 'is-over' : fraction > 0.9 ? 'is-high' : ''}`} role="progressbar" aria-label="Storage used" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(fraction * 100)} aria-valuetext={`${storageSize(report.used!)} of ${storageSize(report.limit)}`}>
+            <div className={`storage-bar ${report.over ? 'is-over' : fraction > 0.9 ? 'is-high' : ''}`} role="progressbar" aria-label="Storage used" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(fraction * 100)} aria-valuetext={`${storageSize(report.used!)}${of}`}>
               <span style={{ width: `${Math.max(fraction * 100, report.used! > 0 ? 1 : 0)}%` }} />
             </div>
           )}
@@ -85,10 +88,28 @@ export function StorageUsage() {
               ))}
             </ul>
           )}
+          {counts.length > 0 && (
+            <details className="storage-limits">
+              <summary>Your other limits</summary>
+              <ul className="set-list" aria-label="Your account's limits">
+                {counts.map((l) => (
+                  <li key={l.id} className="set-row storage-part">
+                    <span className="set-row-text">
+                      <strong>{limitDef(l.id).label}</strong>
+                      <span className="muted storage-purpose">{limitDef(l.id).help}</span>
+                    </span>
+                    <span className="storage-size">
+                      {l.used !== null ? `${l.used.toLocaleString()} of ${formatLimit(l.id, l.value)}` : formatLimit(l.id, l.value)}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </details>
+          )}
         </>
       )}
       <p className="muted set-help">
-        Counted here is what your account keeps in this site's database and its video files, the same way the storage limit counts it (pictures kept as text count at that size). Not counted: files and settings kept only in this browser, your Seafile library (it is on your Seafile server), and server records the limit leaves out, such as sign-ins, linked accounts and the list of your threads.
+        Counted here is what your account keeps in this site's database and its video files, the same way the storage limit counts it (pictures kept as text count at that size). Limits are set by the site's admins. Not counted: files and settings kept only in this browser, your Seafile library (it is on your Seafile server), and server records the limit leaves out, such as sign-ins, linked accounts and the list of your threads.
       </p>
     </section>
   )

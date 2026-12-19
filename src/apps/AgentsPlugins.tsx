@@ -75,7 +75,7 @@ export function PluginsSettings() {
         (r) => {
           setPlugins(r.plugins)
           setStdio(r.stdio)
-          setMax(r.max)
+          setMax(r.max ?? Infinity)
         },
         (e: Error) => setError(e.message),
       ),

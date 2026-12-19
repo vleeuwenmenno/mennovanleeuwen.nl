@@ -86,7 +86,8 @@ try {
   assert.deepEqual(new Set(listed.map((x) => x.id)), new Set([a.id, b.id]))
   const u = usage(1)
   assert.equal(u.artifacts, 2)
-  assert.equal(u.limit, ARTIFACT_LIMITS.userBytes)
+  assert.equal(u.limit, 2048 * 1024 * 1024, 'the account storage limit (artifacts count toward it)')
+  assert.equal(u.used, u.bytes)
   assert.equal(
     u.bytes,
     Buffer.byteLength(html) + Buffer.byteLength('caf\u00e9') + img.length + Buffer.byteLength(shared),
@@ -258,7 +259,7 @@ try {
   const h7b = hashBytes(Buffer.from('u7-b'))
   await deleteUserArtifacts(7)
   assert.equal(listArtifacts(7).length, 0)
-  assert.deepEqual(usage(7), { bytes: 0, limit: ARTIFACT_LIMITS.userBytes, artifacts: 0 })
+  assert.deepEqual(usage(7), { bytes: 0, used: 0, limit: 2048 * 1024 * 1024, artifacts: 0, maxArtifacts: 200 })
   assert.equal(await readBlob(h7a), null)
   assert.equal(await readBlob(h7b), null)
   void u7a, u7b
@@ -289,6 +290,10 @@ try {
   for (const v of [2, 3, 4, 5]) assert.equal(await readBlob(hashBytes(Buffer.from(`prune-v${v}`))), null)
   console.log('pruneVersions: keeps 50 newest + pinned old, pruned blobs gone from disk')
 
+  // Artifacts count toward the account's Storage limit (server/quota.ts): 100 MB here.
+  const { setAppSetting } = await import('../server/db.ts')
+  setAppSetting('user_storage_mb', '100')
+  const QUOTA = 100 * 1024 * 1024
   for (let i = 0; i < 5; i++) {
     await createArtifact(10, {
       title: `Quota ${i}`,
@@ -299,19 +304,19 @@ try {
       ],
     })
   }
-  assert.equal(usage(10).bytes, ARTIFACT_LIMITS.userBytes)
+  assert.equal(usage(10).bytes, QUOTA)
   assert.equal(usage(10).artifacts, 5)
   await assert.rejects(
     createArtifact(10, { title: 'Over quota', author: 'user', files: [{ path: 'index.html', text: 'x' }] }),
     hasStatus(413),
   )
-  console.log('quota: 5 x 20 MB fills quota, next create is 413')
+  console.log('quota: 5 x 20 MB fills the 100 MB account storage, next create is 413')
 
   // Parallel writes: each one checks the quota after the ones before it committed.
   const big = () => ({ path: 'index.html', base64: randomBytes(ARTIFACT_LIMITS.fileBytes).toString('base64') })
   const raced = await Promise.allSettled(Array.from({ length: 12 }, (_, i) => createArtifact(11, { title: `Race ${i}`, author: 'user', files: [big()] })))
   assert.equal(raced.filter((r) => r.status === 'fulfilled').length, 10)
-  assert.equal(usage(11).bytes, ARTIFACT_LIMITS.userBytes)
+  assert.equal(usage(11).bytes, QUOTA)
   console.log('parallel creates: the quota holds (10 of 12)')
 
   // A delete running while another artifact with the same bytes is written keeps the blob.

@@ -81,7 +81,7 @@ try {
   assert.equal(listed.body.artifacts.length, 1)
   assert.equal(listed.body.artifacts[0].id, id)
   assert.equal(listed.body.usage.artifacts, 1)
-  assert.equal(listed.body.usage.limit, 100 * 1024 * 1024)
+  assert.equal(listed.body.usage.limit, 2048 * 1024 * 1024)
   assert.ok(listed.body.usage.bytes > 0)
   console.log('list: artifact and usage')
 

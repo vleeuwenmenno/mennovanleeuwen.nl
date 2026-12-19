@@ -17,6 +17,7 @@ import { handleWebSearchApi } from './websearch.ts'
 import { fxRates } from './fx.ts'
 import { privateRequestActive, runPrivateRequest } from './privateRequest.ts'
 import { servePreview } from './imagePreview.ts'
+import { clearUserLimits, limitDefaults, setLimitDefaults, setUserLimits } from './limits.ts'
 import { storageReport } from './quota.ts'
 import { assertSeafileLink, bindSeafileRequest, withSeafileLink } from './seafile.ts'
 import { handleOpenAIApi } from './agentOpenAI.ts'
@@ -209,7 +210,7 @@ export async function handleApi(req: IncomingMessage, res: ServerResponse): Prom
 
     // Settings → Sync: the signed-in account's own storage as its quota counts it (server/quota.ts).
     // Only the session's account: there is no parameter naming whose.
-    if (path === '/api/account/storage' && read) return json(res, 200, storageReport(requireUser(req).id), { 'Cache-Control': 'private, no-store' }), true
+    if (path === '/api/account/storage' && read) return json(res, 200, storageReport(requireUser(req)), { 'Cache-Control': 'private, no-store' }), true
 
     // The Minecraft server window's RCON panel, for admins only (server/minecraft.ts).
     if (path === '/api/minecraft/rcon' && read) return requireAdmin(req), json(res, 200, { configured: rconConfigured() }), true
@@ -222,12 +223,18 @@ export async function handleApi(req: IncomingMessage, res: ServerResponse): Prom
     if (path === '/api/admin/stt' && read) return requireAdmin(req), json(res, 200, sttAdminView()), true
     if (path === '/api/admin/stt' && method === 'PUT') return requireAdmin(req), json(res, 200, setSttAdmin(await readJson(req, 4096))), true
     if (path === '/api/admin/stt/test' && method === 'POST') return requireAdmin(req), json(res, 200, await testStt()), true
+    // Per-account limits (server/limits.ts): the defaults for regular accounts and for admins.
+    if (path === '/api/admin/limits' && read) return requireAdmin(req), json(res, 200, { defaults: limitDefaults() }), true
+    if (path === '/api/admin/limits' && method === 'PUT') return requireAdmin(req), json(res, 200, { defaults: setLimitDefaults(await readJson(req, 8192)) }), true
     if (path === '/api/admin/users' && read) return requireAdmin(req), json(res, 200, listUsers(url.searchParams.get('q'), url.searchParams.get('cursor'))), true
-    const adminTarget = /^\/api\/admin\/users\/(\d+)(\/ban|\/unban|\/signout)?$/.exec(path)
+    const adminTarget = /^\/api\/admin\/users\/(\d+)(\/ban|\/unban|\/signout|\/limits)?$/.exec(path)
     if (adminTarget) {
       const admin = requireAdmin(req)
       const [, uid, sub] = adminTarget
       if (!sub && read) return json(res, 200, adminUser(uid)), true
+      // One account's overrides, on any account (admins and your own included): {limit: number | null | "default"}.
+      if (sub === '/limits' && method === 'PUT') return setUserLimits(uid, await readJson(req, 8192)), json(res, 200, adminUser(uid)), true
+      if (sub === '/limits' && method === 'DELETE') return clearUserLimits(uid), json(res, 200, adminUser(uid)), true
       if (!sub && method === 'DELETE') return await removeUser(admin, uid), json(res, 200, { ok: true }), true
       if (sub === '/ban' && method === 'POST') return json(res, 200, banUser(admin, uid, await readJson(req, 4096))), true
       if (sub === '/unban' && method === 'POST') return json(res, 200, unbanUser(admin, uid)), true

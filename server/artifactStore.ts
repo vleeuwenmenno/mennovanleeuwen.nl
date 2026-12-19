@@ -7,6 +7,8 @@ import { checkArtifactPath, checkFileSet } from '../src/data/artifactPaths.ts'
 import { blobRoot, deleteBlob, hashBytes, putBlob, readBlob } from './artifactBlobs.ts'
 import { database, onUserGone } from './db.ts'
 import { HttpError } from './http.ts'
+import { atLimit, limitFor } from './limits.ts'
+import { checkRoom, usedBytes } from './quota.ts'
 
 onUserGone((id) => void deleteUserArtifacts(id).catch(() => {}))
 
@@ -27,7 +29,8 @@ onUserGone((id) => void deleteUserArtifacts(id).catch(() => {}))
 //
 // Errors are HttpError (server/http.ts): 400 for bad input (with the reason from
 // src/data/artifactPaths.ts), 404 for an artifact or version that is not the user's or does not
-// exist, 413 for limits (ARTIFACT_LIMITS) and the account's quota.
+// exist, 413 for limits (ARTIFACT_LIMITS, the account's Artifacts limit) and the account's Storage
+// limit (server/quota.ts, which counts the artifacts' unique bytes with everything else it stores).
 
 let tablesReady = false
 
@@ -204,7 +207,9 @@ export function getArtifact(userId: number, id: string): ArtifactDetail | null {
 }
 
 /**
- * Bytes: each distinct hash among all files of all versions of all this user's artifacts, counted once.
+ * Bytes: each distinct hash among all files of all versions of all this user's artifacts, counted
+ * once. `used` and `limit` are the whole account's storage (server/quota.ts; limit null when
+ * Unlimited), `maxArtifacts` its Artifacts limit (null when Unlimited).
  */
 export function usage(userId: number): ArtifactUsage {
   ensureArtifactTables()
@@ -222,7 +227,8 @@ export function usage(userId: number): ArtifactUsage {
     bytes += Number(row.size)
   }
   const { n } = db.prepare('SELECT COUNT(*) AS n FROM artifacts WHERE user_id = ?').get(userId) as { n: number }
-  return { bytes, limit: ARTIFACT_LIMITS.userBytes, artifacts: Number(n) }
+  const storage = limitFor(userId, 'storageMb'), max = limitFor(userId, 'artifacts')
+  return { bytes, used: usedBytes(userId), limit: Number.isFinite(storage) ? storage * 1024 * 1024 : null, artifacts: Number(n), maxArtifacts: Number.isFinite(max) ? max : null }
 }
 
 function ownedHashes(userId: number): Set<string> {
@@ -260,18 +266,15 @@ async function createNow(userId: number, input: { title: string; icon?: string |
 
   const db = database()
   const { n: count } = db.prepare('SELECT COUNT(*) AS n FROM artifacts WHERE user_id = ?').get(userId) as { n: number }
-  if (Number(count) >= ARTIFACT_LIMITS.artifacts) {
-    throw new HttpError(413, `more than ${ARTIFACT_LIMITS.artifacts} artifacts`)
-  }
+  const max = limitFor(userId, 'artifacts')
+  if (Number(count) >= max) throw atLimit('artifacts', max, 413, 'No more artifacts', 'Delete one first')
 
   const owned = ownedHashes(userId)
   const fresh = new Map<string, number>()
   for (const f of files) if (!owned.has(f.hash)) fresh.set(f.hash, f.size)
   let freshBytes = 0
   for (const size of fresh.values()) freshBytes += size
-  if (usage(userId).bytes + freshBytes > ARTIFACT_LIMITS.userBytes) {
-    throw new HttpError(413, 'artifact storage quota exceeded')
-  }
+  checkRoom(userId, freshBytes)
 
   await storeBlobs(files)
 
@@ -337,9 +340,7 @@ async function addVersionNow(userId: number, id: string, input: { base?: number;
   for (const f of files) if (!owned.has(f.hash)) fresh.set(f.hash, f.size)
   let freshBytes = 0
   for (const size of fresh.values()) freshBytes += size
-  if (usage(userId).bytes + freshBytes > ARTIFACT_LIMITS.userBytes) {
-    throw new HttpError(413, 'artifact storage quota exceeded')
-  }
+  checkRoom(userId, freshBytes)
 
   await storeBlobs(files)
 
@@ -469,18 +470,19 @@ export async function readFile(userId: number, id: string, version: number, path
 }
 
 /**
- * Keeps the newest ARTIFACT_LIMITS.keepVersions versions plus every pinned, current or shared one
+ * Keeps the owner's newest Artifact versions kept (server/limits.ts, default 50) plus every pinned, current or shared one
  * (a row in artifact_shares); deletes the rest's rows, then collectBlobs.
  */
 async function pruneNow(id: string): Promise<void> {
   ensureArtifactTables()
   const db = database()
-  const artifact = db.prepare('SELECT current_version FROM artifacts WHERE id = ?').get(id) as { current_version: number } | undefined
+  const artifact = db.prepare('SELECT current_version, user_id FROM artifacts WHERE id = ?').get(id) as { current_version: number; user_id: number } | undefined
   if (!artifact) return
+  const keepVersions = limitFor(Number(artifact.user_id), 'artifactVersions')
 
   const versions = db.prepare('SELECT version, pinned FROM artifact_versions WHERE artifact_id = ? ORDER BY version DESC').all(id) as unknown as { version: number; pinned: number }[]
   const keep = new Set<number>()
-  for (const v of versions.slice(0, ARTIFACT_LIMITS.keepVersions)) keep.add(Number(v.version))
+  for (const v of versions.slice(0, keepVersions)) keep.add(Number(v.version))
   for (const v of versions) if (Number(v.pinned) !== 0) keep.add(Number(v.version))
   keep.add(Number(artifact.current_version))
   // Expired shares no longer hold their version (their rows go when the share list is next read).

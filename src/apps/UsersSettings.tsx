@@ -1,12 +1,14 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
-import { adminStats, adminUsers, banUser, deleteUser, getSttAdmin, setAdminSettings, setSttAdmin, signOutUser, testSttAdmin, unbanUser, type AdminStats, type AdminUser, type SttAdmin } from '../data/admin'
+import { adminStats, adminUser, adminUsers, banUser, clearUserLimits, deleteUser, getLimitDefaults, getSttAdmin, setAdminSettings, setLimitDefaults, setSttAdmin, setUserLimits, signOutUser, testSttAdmin, unbanUser, type AdminStats, type AdminUser, type LimitPatch, type SttAdmin } from '../data/admin'
 import { fileSize } from '../data/agents'
+import { checkLimitValue, formatLimit, LIMITS, limitDef, type EffectiveLimit, type LimitDefaults, type LimitId, type LimitTier } from '../data/limits'
 import { timeAgo } from '../data/recents'
 import { useAccount } from '../os/account'
 import { ask } from '../os/Dialogs'
 
 // Settings → Users, only for admins (ADMIN_GITHUB_IDS on the server, which checks every request
-// itself): sign-up open or closed and the cap, the room each account gets, then every account,
+// itself): sign-up open or closed and the cap, the limits each account gets (src/data/limits.ts:
+// a default for regular accounts, one for admins, and per account), then every account,
 // searchable, with what it links and how much it stores. Never what it stores.
 
 const ago = (t: number | null) => (t ? timeAgo(new Date(t).toISOString()) : 'never')
@@ -23,7 +25,6 @@ export function UsersSettings() {
   const account = useAccount()
   const [stats, setStats] = useState<AdminStats | null>(null)
   const [cap, setCap] = useState('')
-  const [room, setRoom] = useState('')
   const [query, setQuery] = useState('')
   const [users, setUsers] = useState<AdminUser[] | null>(null)
   const [next, setNext] = useState<string | null>(null)
@@ -45,7 +46,6 @@ export function UsersSettings() {
     adminStats().then((s) => {
       setStats(s)
       setCap(String(s.max))
-      setRoom(String(s.storageMb))
     }, (e: Error) => setError(e.message))
   }, [])
 
@@ -62,7 +62,6 @@ export function UsersSettings() {
     setAdminSettings(body).then((s) => {
       setStats(s)
       setCap(String(s.max))
-      setRoom(String(s.storageMb))
     }, (e: Error) => setError(e.message))
 
   const changed = (u: AdminUser | null, id: number) => {
@@ -71,16 +70,11 @@ export function UsersSettings() {
     refreshStats()
   }
 
-  if (open) return <UserDetail u={open} room={stats?.storageMb} onBack={() => setOpen(null)} onChange={(u) => changed(u, open.id)} />
+  if (open) return <UserDetail u={open} onBack={() => setOpen(null)} onChange={(u) => changed(u, open.id)} />
 
   const submitCap = (e: FormEvent) => {
     e.preventDefault()
     void save({ maxUsers: Number(cap) })
-  }
-
-  const submitRoom = (e: FormEvent) => {
-    e.preventDefault()
-    void save({ storageMb: Number(room) })
   }
 
   return (
@@ -110,27 +104,7 @@ export function UsersSettings() {
         </ul>
       </section>
 
-      <section className="set-section">
-        <h4>Storage</h4>
-        <ul className="set-list">
-          <li className="set-row">
-            <span className="set-row-text">
-              <strong>Room per account</strong>
-              <span className="muted">
-                {stats
-                  ? `${fileSize(stats.storageMb * 1024 * 1024)} of synced settings, Agents threads with their attachments, generated images and memories. Over it, an account can only read and delete.`
-                  : '…'}
-              </span>
-            </span>
-            <form className="set-form set-form-row usr-cap" onSubmit={submitRoom}>
-              <input type="number" min={1} max={1000000} value={room} onChange={(e) => setRoom(e.target.value)} aria-label="Megabytes per account" />
-              <button className="btn btn-small" disabled={!stats || room === String(stats.storageMb)}>
-                Set
-              </button>
-            </form>
-          </li>
-        </ul>
-      </section>
+      <LimitsSection />
 
       <SpeechToText />
 
@@ -178,7 +152,16 @@ export function UsersSettings() {
   )
 }
 
-function UserDetail({ u, room, onBack, onChange }: { u: AdminUser; room?: number; onBack: () => void; onChange: (u: AdminUser | null) => void }) {
+function UserDetail({ u: listed, onBack, onChange }: { u: AdminUser; onBack: () => void; onChange: (u: AdminUser | null) => void }) {
+  // The list's entry first, then the account in full (with its limits).
+  const [full, setFull] = useState<AdminUser | null>(null)
+  useEffect(() => {
+    let live = true
+    adminUser(listed.id).then((x) => live && setFull(x), () => {})
+    return () => { live = false }
+  }, [listed])
+  const u = full?.id === listed.id ? full : listed
+  const storage = u.limits?.find((l) => l.id === 'storageMb')
   const [reason, setReason] = useState('')
   const [banning, setBanning] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -245,7 +228,7 @@ function UserDetail({ u, room, onBack, onChange }: { u: AdminUser; room?: number
             <strong>Stores</strong>
             <span className="muted">
               {fileSize(u.storageBytes)}
-              {room ? ` of ${fileSize(room * 1024 * 1024)}` : ''} · {u.threads} Agents {u.threads === 1 ? 'thread' : 'threads'}
+              {storage && storage.value !== null ? ` of ${fileSize(storage.value * 1024 * 1024)}` : ''} · {u.threads} Agents {u.threads === 1 ? 'thread' : 'threads'}
             </span>
           </span>
         </li>
@@ -267,6 +250,8 @@ function UserDetail({ u, room, onBack, onChange }: { u: AdminUser; room?: number
           </li>
         )}
       </ul>
+
+      {u.limits && <UserLimits u={u} onChange={(x) => (setFull(x), onChange(x))} />}
 
       {u.admin ? (
         <p className="muted set-help">Admins are managed with ADMIN_GITHUB_IDS on the server, not here.</p>
@@ -327,6 +312,206 @@ function UserDetail({ u, room, onBack, onChange }: { u: AdminUser; room?: number
       )}
       {error && <p className="t-red copyable">{error}</p>}
     </>
+  )
+}
+
+/** One value being edited: the number as typed, or Unlimited. */
+type Draft = { text: string; unlimited: boolean }
+const draftOf = (value: number | null): Draft => ({ text: value === null ? '' : String(value), unlimited: value === null })
+const draftValue = (d: Draft): number | null => (d.unlimited ? null : d.text.trim() === '' ? NaN : Number(d.text))
+const sameDraft = (d: Draft, value: number | null) => (value === null ? d.unlimited : !d.unlimited && Number(d.text) === value && d.text.trim() !== '')
+
+/** A limit's number (in its unit) with an Unlimited switch; on a phone the two wrap under each other. */
+function LimitField({ id, caption, draft, onChange, disabled }: { id: LimitId; caption: string; draft: Draft; onChange: (d: Draft) => void; disabled?: boolean }) {
+  const def = limitDef(id)
+  return (
+    <div className="usr-limit-field">
+      <span className="usr-limit-tier">{caption}</span>
+      <span className="usr-limit-input">
+        <input type="number" inputMode="numeric" min={def.min} max={def.max} step={1} value={draft.unlimited ? '' : draft.text} placeholder={draft.unlimited ? '∞' : ''} disabled={disabled || draft.unlimited} onChange={(e) => onChange({ ...draft, text: e.target.value })} aria-label={`${def.label}, ${caption}${def.unit === 'MB' ? ', in MB' : ''}`} />
+        {def.unit === 'MB' && <span className="muted">MB</span>}
+      </span>
+      <label className="set-check usr-limit-unlimited">
+        <input type="checkbox" checked={draft.unlimited} disabled={disabled} onChange={(e) => onChange({ text: draft.text || (def.unit === 'MB' ? '2048' : String(def.user ?? def.min)), unlimited: e.target.checked })} />
+        Unlimited
+      </label>
+    </div>
+  )
+}
+
+const TIERS: { tier: LimitTier; caption: string }[] = [
+  { tier: 'user', caption: 'Users' },
+  { tier: 'admin', caption: 'Admins' },
+]
+
+/** Settings → Users → Limits: each limit's default for regular accounts and for admins (server/limits.ts). */
+function LimitsSection() {
+  const [defaults, setDefaults] = useState<LimitDefaults | null>(null)
+  const [drafts, setDrafts] = useState<Record<LimitTier, Record<string, Draft>> | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [said, setSaid] = useState<{ ok: boolean; message: string } | null>(null)
+  const shown = (d: LimitDefaults) => {
+    setDefaults(d)
+    setDrafts({
+      user: Object.fromEntries(LIMITS.map((l) => [l.id, draftOf(d.user[l.id].value)])),
+      admin: Object.fromEntries(LIMITS.map((l) => [l.id, draftOf(d.admin[l.id].value)])),
+    })
+  }
+  useEffect(() => {
+    getLimitDefaults().then((r) => shown(r.defaults), (e: Error) => setSaid({ ok: false, message: e.message }))
+  }, [])
+  const changes = (): Partial<Record<LimitTier, LimitPatch>> | string => {
+    const out: Partial<Record<LimitTier, LimitPatch>> = {}
+    for (const { tier } of TIERS) {
+      for (const l of LIMITS) {
+        const d = drafts![tier][l.id]
+        if (sameDraft(d, defaults![tier][l.id].value)) continue
+        const checked = checkLimitValue(l.id, draftValue(d))
+        if (!checked.ok) return checked.reason
+        out[tier] = { ...out[tier], [l.id]: checked.value }
+      }
+    }
+    return out
+  }
+  const pending = drafts && defaults ? changes() : {}
+  const dirty = typeof pending === 'string' || Object.keys(pending).length > 0
+  const save = (e: FormEvent) => {
+    e.preventDefault()
+    const body = changes()
+    if (typeof body === 'string') return setSaid({ ok: false, message: body })
+    setBusy(true)
+    setLimitDefaults(body)
+      .then((r) => (shown(r.defaults), setSaid({ ok: true, message: 'Saved. The new limits apply right away.' })), (e: Error) => setSaid({ ok: false, message: e.message }))
+      .finally(() => setBusy(false))
+  }
+  const note = (tier: LimitTier, id: LimitId) => (defaults?.[tier][id].source === 'env' ? ' (USER_STORAGE_MB)' : '')
+  return (
+    <section className="set-section">
+      <h4>Limits</h4>
+      <p className="muted set-help">What each account may keep: a default for regular accounts and one for admins. One account can get its own limits on its page below. At a limit, an account can still read and delete, but not add more.</p>
+      {!drafts || !defaults ? (
+        <p className="muted">{said && !said.ok ? '' : 'Loading…'}</p>
+      ) : (
+        <form onSubmit={save}>
+          <ul className="set-list usr-limits">
+            {LIMITS.map((l) => (
+              <li key={l.id} className="set-row usr-limit">
+                <span className="set-row-text">
+                  <strong>{l.label}</strong>
+                  <span className="muted set-row-wrap">
+                    {l.help}
+                    {note('user', l.id)}
+                  </span>
+                </span>
+                <span className="usr-limit-fields">
+                  {TIERS.map(({ tier, caption }) => (
+                    <LimitField key={tier} id={l.id} caption={caption} draft={drafts[tier][l.id]} disabled={busy} onChange={(d) => setDrafts({ ...drafts, [tier]: { ...drafts[tier], [l.id]: d } })} />
+                  ))}
+                </span>
+              </li>
+            ))}
+          </ul>
+          <span className="usr-stt-buttons">
+            <button className="btn btn-small btn-primary" disabled={busy || !dirty}>
+              Save limits
+            </button>
+            {dirty && (
+              <button type="button" className="btn btn-small" disabled={busy} onClick={() => (shown(defaults), setSaid(null))}>
+                Undo changes
+              </button>
+            )}
+          </span>
+        </form>
+      )}
+      {said && <p className={said.ok ? 'muted' : 't-red copyable'}>{said.message}</p>}
+    </section>
+  )
+}
+
+/** One limit's use as written: `1.2 GB of 2 GB`, `12 of 200`, `Unlimited`. */
+function limitUse(l: EffectiveLimit, storageBytes: number) {
+  const of = formatLimit(l.id, l.value)
+  if (l.id === 'storageMb') return `${fileSize(storageBytes)} of ${of === 'Unlimited' ? 'unlimited' : of}`
+  return l.used === null ? of : `${l.used.toLocaleString()} of ${of === 'Unlimited' ? 'unlimited' : of}`
+}
+
+/** An account's page → Limits: each limit with where it comes from; an admin can give it its own or put it back on the default. */
+function UserLimits({ u, onChange }: { u: AdminUser; onChange: (u: AdminUser) => void }) {
+  const [editing, setEditing] = useState<{ id: LimitId; draft: Draft } | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const limits = u.limits ?? []
+  const run = (job: () => Promise<AdminUser>) => {
+    setBusy(true)
+    setError(null)
+    job()
+      .then((x) => (onChange(x), setEditing(null)), (e: Error) => setError(e.message))
+      .finally(() => setBusy(false))
+  }
+  const submit = (e: FormEvent) => {
+    e.preventDefault()
+    if (!editing) return
+    const checked = checkLimitValue(editing.id, draftValue(editing.draft))
+    if (!checked.ok) return setError(checked.reason)
+    run(() => setUserLimits(u.id, { [editing.id]: checked.value }))
+  }
+  const overrides = limits.filter((l) => l.source === 'override').length
+  const resetAll = () =>
+    void ask({ title: `Use the defaults for @${u.login}?`, body: `Their own limits (${overrides}) go, and every limit follows the ${u.admin ? 'admins’' : 'regular accounts’'} defaults again.`, confirm: 'Use defaults' }).then((ok) => ok && run(() => clearUserLimits(u.id)))
+  return (
+    <section className="set-section">
+      <h4>Limits</h4>
+      <ul className="set-list usr-user-limits">
+        {limits.map((l) => {
+          const def = limitDef(l.id)
+          const open = editing?.id === l.id
+          return (
+            <li key={l.id} className={`set-row usr-limit ${open ? 'is-open' : ''}`}>
+              <span className="set-row-text">
+                <strong>
+                  {def.label}
+                  {l.source === 'override' && <span className="set-badge">Own limit</span>}
+                </strong>
+                <span className="muted set-row-wrap">
+                  {limitUse(l, u.storageBytes)}
+                  {l.source === 'override' ? ` · default ${formatLimit(l.id, l.tierDefault)}` : ` · ${u.admin ? 'admins’' : 'users’'} default`}
+                </span>
+              </span>
+              {open ? (
+                <form className="usr-limit-edit" onSubmit={submit}>
+                  <LimitField id={l.id} caption="Own limit" draft={editing.draft} disabled={busy} onChange={(draft) => setEditing({ id: l.id, draft })} />
+                  <span className="usr-stt-buttons">
+                    <button className="btn btn-small btn-primary" disabled={busy}>
+                      Save
+                    </button>
+                    <button type="button" className="btn btn-small" disabled={busy} onClick={() => (setEditing(null), setError(null))}>
+                      Cancel
+                    </button>
+                  </span>
+                </form>
+              ) : (
+                <span className="usr-stt-buttons usr-limit-actions">
+                  {l.source === 'override' && (
+                    <button className="btn btn-small" disabled={busy} onClick={() => run(() => setUserLimits(u.id, { [l.id]: 'default' }))}>
+                      Use default
+                    </button>
+                  )}
+                  <button className="btn btn-small" disabled={busy} onClick={() => (setEditing({ id: l.id, draft: draftOf(l.value) }), setError(null))} aria-label={`Change ${def.label} for @${u.login}`}>
+                    Change…
+                  </button>
+                </span>
+              )}
+            </li>
+          )
+        })}
+      </ul>
+      {overrides > 0 && (
+        <button className="btn btn-small" disabled={busy} onClick={resetAll}>
+          Use defaults for all
+        </button>
+      )}
+      {error && <p className="t-red copyable">{error}</p>}
+    </section>
   )
 }
 

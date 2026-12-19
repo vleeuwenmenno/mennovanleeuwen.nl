@@ -41,6 +41,7 @@ import { HttpError, json, readJson } from './http.ts'
 import { notify, tellPages, type Notice } from './notifier.ts'
 import { checkRoom } from './quota.ts'
 import { readState } from './state.ts'
+import { atLimit, limitFor } from './limits.ts'
 
 // Tasks (reminders, to-dos) for the Tasks app, the Calendar app and the Agenda widget: the VTODOs
 // in the task lists of the user's CalDAV accounts (Fastmail, Nextcloud, iCloud where its reminders
@@ -117,8 +118,6 @@ type TaskInput = {
 }
 
 const LOCAL_SOURCE = 'On this site'
-const MAX_LOCAL_TASKS = 5000
-const MAX_LOCAL_LISTS = 50
 const MAX_TASK_BYTES = 64 * 1024
 /** Completed tasks sent per list: the newest ones; years of done reminders stay on the server. */
 const MAX_COMPLETED = 200
@@ -462,7 +461,8 @@ function localStore(user: User, list: TaskList): Store {
       if (etag === 'new') {
         if (r) throw new Conflict()
         const { n } = db.prepare('SELECT COUNT(*) AS n FROM task_items i JOIN task_lists l ON l.id = i.list_id WHERE l.user_id = ?').get(user.id) as { n: number }
-        if (n >= MAX_LOCAL_TASKS) throw new HttpError(400, `Lists on this site hold up to ${MAX_LOCAL_TASKS} tasks: delete some completed ones first`)
+        const max = limitFor(user, 'taskItems')
+        if (n >= max) throw atLimit('taskItems', max, 400, 'Your lists on this site are full', 'Delete some completed tasks first')
         checkRoom(user, text.length)
         db.prepare('INSERT INTO task_items (list_id, uid, ics, etag, updated_at) VALUES (?, ?, ?, 1, ?)').run(listId, href, text, Date.now())
         return '1'
@@ -775,7 +775,8 @@ const COLOR = /^#[0-9a-f]{6}$/i
 
 function createLocalList(user: User, name: string, color: string): TaskList {
   const { n } = database().prepare('SELECT COUNT(*) AS n FROM task_lists WHERE user_id = ?').get(user.id) as { n: number }
-  if (n >= MAX_LOCAL_LISTS) throw new HttpError(400, `Up to ${MAX_LOCAL_LISTS} lists on this site`)
+  const max = limitFor(user, 'taskLists')
+  if (n >= max) throw atLimit('taskLists', max, 400, 'No more lists on this site', '')
   const r = database().prepare('INSERT INTO task_lists (user_id, name, color, created_at) VALUES (?, ?, ?, ?)').run(user.id, name, color, Date.now())
   return { id: localId(Number(r.lastInsertRowid)), name, color, source: LOCAL_SOURCE, writable: true, local: true }
 }
