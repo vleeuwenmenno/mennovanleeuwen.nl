@@ -579,8 +579,8 @@
 .agp-panel h4 {
   font-size: 13px;
 }
-/* Fields and buttons: rounded like the message box. */
-.agp-panel :is(input:not([type='checkbox']):not([type='radio']):not([type='range']):not([type='color']), textarea, select) {
+/* Fields and buttons: rounded like the message box. Not Artifacts' code pane, which fills its box. */
+.agp-panel :is(input:not([type='checkbox']):not([type='radio']):not([type='range']):not([type='color']), textarea:not(.art-ed-text), select) {
   border-radius: 10px;
   padding: 8px 12px;
   font-size: 14px;
@@ -609,6 +609,111 @@
 }
 .agp-panel .agt-back.btn {
   padding: 0;
+}
+
+/* Artifacts on the page (Artifacts.tsx, .art-*): the same rounded fields, buttons and column as the
+   panes above, instead of the window's square Omarchy look, which stays as it is in the shell. */
+.agp-panel .art-btn,
+.agp-panel .art-select,
+.agp-panel .art-ed-select {
+  border-radius: 10px;
+}
+.agp-panel .art-btn {
+  min-height: 34px;
+  padding: 4px 14px;
+  font-size: 14px;
+}
+/* The version select takes the page's field rule above (padding, size); only its height here. */
+.agp-panel .art-select {
+  min-height: 34px;
+}
+.agp-panel :is(.art-card, .art-ed-item) {
+  border-radius: 12px;
+}
+.agp-panel .art-card {
+  padding: 12px;
+}
+.agp-panel .art-icon {
+  border-radius: 10px;
+}
+.agp-panel .art-card-title {
+  font-size: 14px;
+}
+.agp-panel .art-card-meta {
+  font-size: 13px;
+}
+/* The gallery's head like the panes' toolbar: title at 20 px beside the back button, in the page's
+   column, clear of a phone's status bar. */
+.agp-panel .art-head {
+  justify-content: flex-start;
+  align-items: center;
+  min-height: 56px;
+  box-sizing: border-box;
+  padding: max(6px, env(safe-area-inset-top)) max(var(--agp-pad), env(safe-area-inset-right)) 6px var(--agp-pad);
+  gap: 10px;
+}
+.agp-panel .art-head h2 {
+  font-size: 20px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+.agp-panel .art-head-actions {
+  gap: 8px;
+}
+.agp-panel .art-usage {
+  font-size: 13px;
+}
+.agp-panel .art-body {
+  padding: 8px max(var(--agp-pad), env(safe-area-inset-right)) max(48px, env(safe-area-inset-bottom)) var(--agp-pad);
+}
+.agp-panel .art-list {
+  gap: 12px;
+}
+.agp-panel .art-list-error {
+  padding: 0 var(--agp-pad) 8px;
+  font-size: 13px;
+}
+/* The viewer's and editor's bars: no dark strip, the page's room. The viewer's bar is the top of
+   the page, so it keeps clear of a phone's status bar and notch like the toolbars above; the page
+   runs edge to edge (viewport-fit=cover in index.html). */
+.agp-panel :is(.art-bar, .art-ed-bar) {
+  gap: 8px;
+  padding: 8px max(16px, env(safe-area-inset-right)) 8px 16px;
+  background: transparent;
+}
+.agp-panel .art-bar {
+  padding-top: max(8px, env(safe-area-inset-top));
+}
+/* Loading or a failed load, before the viewer's bar is there. */
+.agp-panel .art-app {
+  padding-top: env(safe-area-inset-top);
+}
+/* The artifact and the editor end above the home indicator. */
+.agp-panel .art-viewer {
+  padding-bottom: env(safe-area-inset-bottom);
+}
+.agp-panel .art-title {
+  font-size: 16px;
+  font-weight: 600;
+}
+.agp-panel .art-ed-files {
+  gap: 4px;
+  padding: 8px;
+  background: transparent;
+}
+.agp-panel .art-ed-item {
+  padding: 6px 10px;
+  font-size: 13px;
+}
+/* The code stays in mono: .agp's fields take the page's face (at the top). */
+.agp-panel .art-ed-text {
+  padding: 12px 16px;
+  font-family: var(--mono);
+  font-size: 13px;
+}
+/* Back to the chat only where the sidebar is out of sight, like Tasks' back button (above). */
+.agp.has-side:not(.is-phone) .agp-panel .art-back {
+  display: none;
 }
 
 /* Settings: the sections as a soft list on the left, the section in a column beside it. */
@@ -1211,6 +1316,53 @@
   min-height: 34px;
   padding: 0 12px;
   font-size: var(--ph-text-2);
+}
+.agp.is-phone .agp-panel .art-btn {
+  min-height: var(--ph-ctl);
+  padding: 0 14px;
+  font-size: 14px;
+}
+.agp.is-phone .agp-panel :is(.art-select, .art-ed-select) {
+  min-height: var(--ph-ctl);
+  font-size: 14px;
+}
+.agp.is-phone .agp-panel .art-head {
+  min-height: 48px;
+  padding: max(4px, env(safe-area-inset-top)) var(--ph-gutter) 4px;
+  gap: 6px 8px;
+}
+.agp.is-phone .agp-panel .art-head h2 {
+  font-size: 18px;
+}
+.agp.is-phone .agp-panel .art-back {
+  min-height: 40px;
+  padding: 0 12px;
+  border: 0;
+}
+.agp.is-phone .agp-panel .art-body {
+  padding: 4px var(--ph-gutter) max(32px, env(safe-area-inset-bottom));
+}
+.agp.is-phone .agp-panel .art-list-error {
+  padding: 0 var(--ph-gutter) 8px;
+}
+.agp.is-phone .agp-panel :is(.art-bar, .art-ed-bar) {
+  padding: 8px var(--ph-gutter);
+}
+.agp.is-phone .agp-panel .art-bar {
+  padding-top: max(8px, env(safe-area-inset-top));
+}
+.agp.is-phone .agp-panel .art-card {
+  min-height: 0;
+  padding: 12px 14px;
+}
+.agp.is-phone .agp-panel .art-card-title {
+  font-size: var(--ph-text);
+}
+.agp.is-phone .agp-panel .art-card-meta {
+  font-size: var(--ph-text-2);
+}
+.agp.is-phone .agp-panel .art-ed-text {
+  padding: 10px var(--ph-gutter);
 }
 .agp.is-phone .agp-panel .set-row {
   padding: 10px 12px;
