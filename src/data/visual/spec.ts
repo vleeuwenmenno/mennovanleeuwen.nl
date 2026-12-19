@@ -78,6 +78,16 @@ export type VisualSpec =
       y?: string
     }
   | {
+      type: 'progress'
+      title?: string
+      /** Shown before ("€") or after ("GB", "%", "h") the numbers */
+      unit?: string
+      /** Each a row: a label/picture, its value and the max (limit or goal) it is measured against */
+      items: (string | (ItemObject & { value?: number | string; max?: number | string; percent?: number | boolean }))[]
+      /** A total row under the list (default when two or more rows share the unit) */
+      total?: boolean
+    }
+  | {
       type: 'cards'
       title?: string
       cards: (string | (ItemObject & { text?: string; value?: string | number; tags?: string[] }))[]
@@ -176,6 +186,7 @@ export type Series = { name: string; values: (number | null)[] }
 export type Card = VItem & { text?: string; value?: string; tags: string[] }
 export type TimelineEvent = VItem & { when?: string }
 export type ListRow = { title: string; picture?: VItem; text?: string; fields: [string, string][]; note?: string; checked?: boolean; value?: string; tags: string[] }
+export type ProgressRow = VItem & { value: number; max: number }
 
 export type Visual =
   | { type: 'flow'; title?: string; direction: Direction; nodes: FlowNode[]; edges: FlowEdge[]; groups: { id: string; label: string }[] }
@@ -183,13 +194,14 @@ export type Visual =
   | { type: 'tree'; title?: string; direction: Direction; roots: TreeNode[] }
   | { type: 'timeline'; title?: string; events: TimelineEvent[] }
   | { type: 'chart'; title?: string; chart: 'bar' | 'line' | 'pie'; labels: string[]; series: Series[]; unit?: string; x?: string; y?: string }
+  | { type: 'progress'; title?: string; unit?: string; items: ProgressRow[]; total: boolean }
   | { type: 'cards'; title?: string; cards: Card[] }
   | { type: 'list'; title?: string; numbered: boolean; items: ListRow[] }
   | { type: 'table'; title?: string; columns: string[]; rows: (VItem | null)[][] }
   | { type: 'scene'; title?: string; caption?: string; scene: SceneSvg }
 
 export type VisualType = Visual['type']
-export const VISUAL_TYPES: VisualType[] = ['flow', 'grid', 'tree', 'timeline', 'chart', 'cards', 'list', 'table', 'scene']
+export const VISUAL_TYPES: VisualType[] = ['flow', 'grid', 'tree', 'timeline', 'chart', 'progress', 'cards', 'list', 'table', 'scene']
 
 export type VisualProblem = { path: string; message: string }
 export type VisualResult = { ok: true; visuals: Visual[]; warnings: VisualProblem[] } | { ok: false; errors: VisualProblem[]; warnings: VisualProblem[] }
@@ -470,12 +482,13 @@ function guessType(o: Obj): VisualType | undefined {
   if (o.events || o.timeline || o.milestones) return 'timeline'
   if (o.series || o.data || o.values) return 'chart'
   if (o.cards) return 'cards'
+  if (Array.isArray(o.items) && o.items.some((x) => isObj(x) && ['max', 'limit', 'budget', 'goal', 'target'].some((k) => x[k] !== undefined))) return 'progress'
   if (o.items || o.products) return 'list'
   if (o.columns || o.rows || o.headers) return 'table'
   return undefined
 }
 
-const TYPE_ALIASES: Record<string, VisualType> = { flowchart: 'flow', diagram: 'flow', graph: 'flow', process: 'flow', recipe: 'grid', recipes: 'grid', crafting: 'grid', bar: 'chart', line: 'chart', pie: 'chart', card: 'cards', list: 'list', checklist: 'list', shopping: 'list', shopping_list: 'list', shoppinglist: 'list', items: 'list', timeline: 'timeline', events: 'timeline', table: 'table', tree: 'tree', mindmap: 'tree', drawing: 'scene', svg: 'scene', picture: 'scene', illustration: 'scene', sketch: 'scene' }
+const TYPE_ALIASES: Record<string, VisualType> = { flowchart: 'flow', diagram: 'flow', graph: 'flow', process: 'flow', recipe: 'grid', recipes: 'grid', crafting: 'grid', bar: 'chart', line: 'chart', pie: 'chart', progress: 'progress', meter: 'progress', meters: 'progress', budget: 'progress', budgets: 'progress', gauge: 'progress', gauges: 'progress', goal: 'progress', goals: 'progress', quota: 'progress', quotas: 'progress', card: 'cards', list: 'list', checklist: 'list', shopping: 'list', shopping_list: 'list', shoppinglist: 'list', items: 'list', timeline: 'timeline', events: 'timeline', table: 'table', tree: 'tree', mindmap: 'tree', drawing: 'scene', svg: 'scene', picture: 'scene', illustration: 'scene', sketch: 'scene' }
 
 type Ctx = { errors: VisualProblem[]; warnings: VisualProblem[] }
 const warn = (c: Ctx, path: string, message: string) => void c.warnings.push({ path, message })
@@ -736,6 +749,59 @@ function readChart(o: Obj, c: Ctx, p: string): Visual | null {
   return { type: 'chart', title: text(o.title), chart, labels, series, ...(unit ? { unit: clip(unit, 12) } : {}), ...(x ? { x } : {}), ...(y ? { y } : {}) }
 }
 
+function readProgress(o: Obj, c: Ctx, p: string): Visual | null {
+  const raw = list(pick(o, 'items', 'data', 'entries', 'rows', 'goals', 'budgets'))
+  if (!raw) return (err(c, `${p}items`, 'Progress needs "items": [{"label": "Entertainment", "value": 81.99, "max": 125}]'), null)
+  let unit = text(pick(o, 'unit', 'units', 'suffix'))
+  let percent = false
+  const items: ProgressRow[] = []
+  for (const [i, x] of capped(c, `${p}items`, raw, LIMITS.items).entries()) {
+    const path = `${p}items[${i}]`
+    if (!isObj(x)) {
+      warn(c, path, 'A progress row is {"label": "...", "value": 81.99, "max": 125}; left out')
+      continue
+    }
+    const it = readItem(x)
+    if (!it) {
+      warn(c, path, 'Empty progress row left out')
+      continue
+    }
+    const pct = num(pick(x, 'percent', 'percentage'))
+    const isPct = pct !== null || x.percent === true || x.isPercent === true
+    let value = num(pick(x, 'value', 'spent', 'used', 'current', 'done', 'progress', 'filled'))
+    if (value === null && pct !== null) value = pct
+    if (value === null) {
+      warn(c, path, 'Needs a number: "value" (or "percent"); left out')
+      continue
+    }
+    const rawMax = pick(x, 'max', 'limit', 'budget', 'goal', 'target', 'total')
+    let max = num(rawMax)
+    if (max === null) {
+      if (isPct || (rawMax === undefined && value >= 0 && value <= 100)) {
+        max = 100
+        percent = true
+      } else {
+        warn(c, path, 'Needs a "max" to measure against; left out')
+        continue
+      }
+    }
+    if (max <= 0) {
+      warn(c, path, '"max" must be above zero; left out')
+      continue
+    }
+    if (value < 0) warn(c, path, 'A negative value is shown as zero')
+    items.push({ ...it, value: Math.max(0, value), max })
+  }
+  if (!items.length) {
+    if (!c.errors.length) err(c, `${p}items`, 'The progress list has no rows with a value')
+    return null
+  }
+  if (percent && !unit) unit = '%'
+  const t = pick(o, 'total', 'showTotal', 'grandTotal')
+  const total = t === true || t === 'true' ? true : t === false || t === 'false' ? false : items.length >= 2 && unit !== '%'
+  return { type: 'progress', title: text(o.title), ...(unit ? { unit: clip(unit, 12) } : {}), items, total }
+}
+
 function readScene(o: Obj, c: Ctx, p: string): Visual | null {
   const raw = pick(o, 'svg', 'drawing', 'markup', 'content', 'code')
   const src = typeof raw === 'string' ? raw : Array.isArray(raw) && raw.every((l) => typeof l === 'string') ? raw.join('\n') : undefined
@@ -837,7 +903,8 @@ function readOne(raw: unknown, c: Ctx, p: string): Visual | null {
   const o = raw
   const rawType = typeof pick(o, 'type', 'kind') === 'string' ? String(pick(o, 'type', 'kind')).trim().toLowerCase() : ''
   // The fields only decide when no type was given: a type that is not known is an error, not a guess.
-  const type: VisualType | undefined = (VISUAL_TYPES as string[]).includes(rawType) ? (rawType as VisualType) : rawType ? TYPE_ALIASES[rawType] : guessType(o)
+  let type: VisualType | undefined = (VISUAL_TYPES as string[]).includes(rawType) ? (rawType as VisualType) : rawType ? TYPE_ALIASES[rawType] : guessType(o)
+  if (type === 'chart' && String(pick(o, 'chart', 'style', 'mark') ?? '').toLowerCase() === 'progress') type = 'progress'
   if (!type) {
     err(c, `${p}type`, rawType ? `Unknown type "${clip(rawType, 30)}"; use one of ${VISUAL_TYPES.join(', ')}` : `Missing: the type (${VISUAL_TYPES.join(', ')})`)
     return null
@@ -893,6 +960,8 @@ function readOne(raw: unknown, c: Ctx, p: string): Visual | null {
     }
     case 'chart':
       return readChart(o, c, p)
+    case 'progress':
+      return readProgress(o, c, p)
     case 'cards': {
       const raw = list(pick(o, 'cards', 'items', 'entries'))
       if (!raw) return (err(c, `${p}cards`, 'Cards need a list of "cards"'), null)
@@ -1026,6 +1095,20 @@ export function visualText(v: Visual): string[] {
         out.push(['', ...v.series.map((s) => s.name)].join(' | '))
         v.labels.forEach((l, i) => out.push([l, ...v.series.map((s) => (s.values[i] === null ? '–' : fmt(s.values[i]!) + u))].join(' | ')))
       }
+      break
+    }
+    case 'progress': {
+      const u = v.unit ?? ''
+      const pre = !!u && u !== '%' && !/^\p{L}/u.test(u)
+      const fu = (n: number) => (pre ? `${u}${fmt(n)}` : `${fmt(n)}${u ? `${u === '%' ? '' : ' '}${u}` : ''}`)
+      const lw = Math.max(0, ...v.items.map((it) => it.label.length))
+      const row = (label: string, value: number, max: number) => {
+        const bar = '█'.repeat(Math.max(0, Math.min(10, Math.round((value / max) * 10))))
+        const left = max - value
+        return `${label.padEnd(lw)} ${bar.padEnd(10)} ${fu(value)} / ${fu(max)} · ${left >= 0 ? `${fu(left)} left` : `${fu(-left)} over`}`
+      }
+      for (const it of v.items) out.push(row(it.label, it.value, it.max))
+      if (v.total && v.items.length > 1) out.push(row('Total', v.items.reduce((a, it) => a + it.value, 0), v.items.reduce((a, it) => a + it.max, 0)))
       break
     }
     case 'cards':

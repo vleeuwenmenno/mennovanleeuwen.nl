@@ -633,7 +633,7 @@ model or a note can show a diagram instead of describing one ([`src/data/visual/
   `layout.ts`; `direction` down or right, node shapes box, round, diamond and circle, `group` boxes
   nodes together), `grid` (rows × cols of slots, an arrow with `via` on it, the result with counts:
   a Minecraft recipe, cooking or smelting; several in `grids` for a chain; `pattern` and `key` as
-  Minecraft writes them), `tree`, `timeline`, `chart` (bar, line or pie), `cards`, `list` (below),
+  Minecraft writes them), `tree`, `timeline`, `chart` (bar, line or pie), `progress` (values against a limit or goal, below), `cards`, `list` (below),
   `table` and `scene` (a free drawing, below). A list of specs in one block draws them one under the other. The whole schema is the
   `VisualSpec` type in [`spec.ts`](src/data/visual/spec.ts).
 - **Forgiving.** Small models write it, so comments, trailing commas, single quotes, unquoted keys
@@ -673,6 +673,17 @@ model or a note can show a diagram instead of describing one ([`src/data/visual/
   `"checked": false` adds a checkbox; ticking it only changes what is shown (the answer itself is
   not edited, so a reload shows it as written). The old `"type": "list"` that meant cards still
   reads, as a list.
+- **Progress.** `{"type": "progress", "title": "December budgets", "unit": "€", "items": [{"label": "Entertainment", "value": 81.99, "max": 125, "icon": "🎬"}]}`
+  draws one bar per row filled `value`/`max`, with the numbers beside it
+  (`€81.99 / €125 · €43.01 left`, or `€12 over`, where the bar is scaled past the max and a line
+  marks the limit). The fill is green under 75%, yellow from 75% to 100% and red over 100%. A
+  unit that starts with a letter (`GB`, `h`) or is `%` goes after the number, currency symbols
+  (`€`, `$`) before it. A total row appears under two or more rows unless `"total": false`
+  (`"total": true` forces it); a *Table* view shows the numbers as a table. The parser is
+  forgiving: aliases `meter`/`budget`/`gauge`/`goal`/`quota` for the type, `chart: "progress"`,
+  `data` for `items`, `spent`/`used`/`current`/`done` for `value`, `limit`/`budget`/`goal`/
+  `target`/`total` for `max`, and a row with only a value up to 100 (or `percent`) is read as a
+  percentage against 100%.
 - **Pictures.** Any item can be `"icon:<slug>"` (the account's icon library,
   `/api/agents/icons/<slug>`), `"image:<id>"` (a real photo `find_image` kept, below), an emoji
   (`"🍞 Bread"`) or `"app:<id>"` (an MvL OS app's icon), with `"4x Stick"` for a count; cards,
@@ -683,11 +694,14 @@ model or a note can show a diagram instead of describing one ([`src/data/visual/
   hues in a fixed order). A big flow fits the width (down to half size, then scrolls); Ctrl+wheel and
   pinch zoom it, a mouse drags it, and − ⤢ + buttons zoom and fit. On a phone a flow that runs
   sideways runs down instead. Charts have a hover (or tap) tooltip, a legend for two or more series
-  and a *Table* view. *Spec* and *Copy* show and copy the JSON.
+  and a *Table* view. Bar charts whose category labels would not fit under the bars (a week of
+  budgets, a phone screen) draw as horizontal bars with the labels on the left instead of hiding
+  every other label; line charts keep their vertical layout. *Spec* and *Copy* show and copy the JSON.
 - **Elsewhere.** The terminal's `agents` and shared answer links (`/s/<token>`) show a text
   version: `a → b` lines, grids as `[slots] ─ via ─▶ result`, trees with branches, charts as bars,
   a scene as its title, caption and `(drawing: its labels)`, a list as numbered lines with its
-  text, `Label: value` rows and `[ ]` for a checkbox.
+  text, `Label: value` rows and `[ ]` for a checkbox, progress rows as a bar of blocks with the
+  numbers and what is left over.
 - **Cost.** The renderer is its own chunk (about 30 KB), loaded the first time a visual block shows;
   it draws once, and zooming only sets two styles. `pnpm check:visual` checks good and bad specs,
   the loose JSON, the text version, the layout, the scene sanitizer against a list of XSS tricks

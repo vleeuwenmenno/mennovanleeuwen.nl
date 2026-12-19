@@ -1,6 +1,7 @@
 import { Fragment, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type PointerEvent, type ReactNode } from 'react'
 import { parseVisual, type Card, type Direction, type FlowEdge, type FlowNode, type Grid, type ListRow, type Series, type TimelineEvent, type TreeNode, type VItem, type Visual } from './spec.ts'
 import { edgeMid, edgePath, layered } from './layout.ts'
+import { ProgressView } from './progress.tsx'
 import { AppIcon, hasAppIcon } from '../../os/icons'
 import { useIsMobile } from '../../os/useIsMobile'
 import { useTheme } from '../../os/theme'
@@ -728,6 +729,8 @@ function XYChart({ v }: { v: Extract<Visual, { type: 'chart' }> }) {
   // Every k-th x label, so they never collide.
   const longest = Math.max(...v.labels.map((l) => textW(l, 11)))
   const every = Math.max(1, Math.ceil((longest + 10) / band))
+  // Bar labels that would be skipped every k-th get horizontal bars instead, with every label shown.
+  if (v.chart === 'bar' && width > 0 && every > 1) return <div className="vis-xy" ref={box}><HBarChart v={v} /></div>
   const k = v.series.length
   const barW = Math.max(2, Math.min(36, (band * 0.72 - (k - 1) * 2) / k))
   const groupW = barW * k + (k - 1) * 2
@@ -806,6 +809,42 @@ function XYChart({ v }: { v: Extract<Visual, { type: 'chart' }> }) {
           ))}
         </div>
       )}
+      {k > 1 && <Legend items={v.series.map((s: Series, i) => ({ name: s.name, color: HUES[i] }))} />}
+    </div>
+  )
+}
+
+function HBarChart({ v }: { v: Extract<Visual, { type: 'chart' }> }) {
+  const values = v.series.flatMap((s) => s.values.filter((x): x is number => x !== null))
+  const lo = Math.min(0, ...values)
+  const hi = Math.max(0, ...values)
+  const span = hi - lo || 1
+  const k = v.series.length
+  return (
+    <div className="vis-hbars" role="img" aria-label={v.title ?? 'Bar chart'}>
+      {v.labels.map((l, i) => (
+        <div key={i} className="vis-hbar-row">
+          <div className="vis-hbar-label" title={l}>
+            {l}
+          </div>
+          <div className="vis-hbar-tracks">
+            {v.series.map((s, si) => {
+              const val = s.values[i]
+              const start = val === null ? 0 : (Math.min(0, val) - lo) / span
+              const len = val === null ? 0 : Math.abs(val) / span
+              const txt = val === null ? '–' : full(val, v.unit)
+              return (
+                <div key={si} className="vis-hbar-line" title={`${k > 1 ? `${s.name}: ` : ''}${l}: ${txt}`}>
+                  <div className="vis-hbar-track">
+                    {val !== null && <span className="vis-hbar-fill" style={{ left: `${start * 100}%`, width: `${len * 100}%`, background: HUES[si] }} />}
+                  </div>
+                  <span className="vis-hbar-val">{txt}</span>
+                </div>
+              )
+            })}
+          </div>
+        </div>
+      ))}
       {k > 1 && <Legend items={v.series.map((s: Series, i) => ({ name: s.name, color: HUES[i] }))} />}
     </div>
   )
@@ -1021,6 +1060,9 @@ function One({ v }: { v: Visual }) {
       break
     case 'chart':
       body = <ChartView v={v} />
+      break
+    case 'progress':
+      body = <ProgressView v={v} />
       break
     case 'cards':
       body = <CardsView v={v} />
