@@ -675,7 +675,8 @@ model or a note can show a diagram instead of describing one ([`src/data/visual/
   value}` or `"Label: value"` strings, and `quantity`, `price`, `where` on the item become rows too.
   `"checked": false` adds a checkbox; ticking it only changes what is shown (the answer itself is
   not edited, so a reload shows it as written). The old `"type": "list"` that meant cards still
-  reads, as a list.
+  reads, as a list. A `"rating"` on a list item or card shows stars out of 5, or `"8/10"` with a
+  small bar for another max.
 - **Checklists.** A list with any checkbox shows a `4 of 9 done` header with a thin progress bar,
   mutes and strikes through done rows, and has a Hide/Show done button (`"hideDone": true` starts
   hidden). `"group": "Clothes"` on rows (or `"groups": [{"title": "Clothes", "items": [...]}]`) adds

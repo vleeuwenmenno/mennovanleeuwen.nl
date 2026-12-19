@@ -4,7 +4,7 @@
 // nodes apart, every example in the Agents prompt is itself a valid spec, and the scene kind's SVG
 // sanitizer (svg.ts) lets no script, handler, outside reference or loading CSS through.
 
-import { parseLoose, parseVisual, visualBlockText, validateVisual, compareChange, withUnit, sparkText, type Visual, type VisualResult } from '../src/data/visual/spec.ts'
+import { parseLoose, parseVisual, visualBlockText, validateVisual, compareChange, withUnit, sparkText, ratingText, type Visual, type VisualResult } from '../src/data/visual/spec.ts'
 import { layered } from '../src/data/visual/layout.ts'
 import { VISUAL_PROMPT } from '../src/data/visual/prompt.ts'
 import { parseMarkdown } from '../src/data/markdown/parse.ts'
@@ -242,6 +242,49 @@ const bad = (name: string, src: string, path: string | RegExp, message?: RegExp)
   check('spark: over the point limit warns and cuts', many.ok && many.visuals[0].type === 'table' && many.visuals[0].rows[0][0]?.spark?.length === 24 && many.warnings.some((w) => /spark/.test(w.path)), many.ok ? many.warnings : many)
   check('spark: text fallback uses block bars then the label', sparkText([1, 4, 2, 6]) === '▁▅▂█' && JSON.stringify(visualBlockText('{"type":"table","columns":["Month","Trend"],"rows":[["Jan","spark:1,4,2,6 €380"],["Feb","plain"]]}')) === JSON.stringify(['Month | Trend', 'Jan | ▁▅▂█ €380', 'Feb | plain']), visualBlockText('{"type":"table","columns":["Month","Trend"],"rows":[["Jan","spark:1,4,2,6 €380"],["Feb","plain"]]}'))
   check('prompt: mentions spark table cells', VISUAL_PROMPT.includes('"spark:1,4,2,6"'))
+}
+
+// --- ratings on list rows and cards ---------------------------------------------------------------
+{
+  const src = JSON.stringify({ type: 'list', items: [
+    { title: 'Phone', rating: 4.5 },
+    { title: 'Laptop', rating: { value: 8, max: 10 } },
+    { title: 'Mouse', rating: '4/5' },
+    { title: 'Keyboard', rating: '8/10' },
+    { title: 'Near miss', stars: '3', rating: undefined },
+  ] })
+  const [l] = good('list ratings', src)
+  if (l?.type === 'list') {
+    check('rating: number defaults to out of 5', l.items[0].rating?.value === 4.5 && l.items[0].rating?.max === 5, l.items[0].rating)
+    check('rating: object value and max', l.items[1].rating?.value === 8 && l.items[1].rating?.max === 10, l.items[1].rating)
+    check('rating: "4/5" string', l.items[2].rating?.value === 4 && l.items[2].rating?.max === 5, l.items[2].rating)
+    check('rating: "8/10" string', l.items[3].rating?.value === 8 && l.items[3].rating?.max === 10, l.items[3].rating)
+    check('rating: stars near-miss alias', l.items[4].rating?.value === 3 && l.items[4].rating?.max === 5, l.items[4].rating)
+  }
+  const cardRes = parseVisual(JSON.stringify({ type: 'cards', cards: [
+    { label: 'A', rating: 4.5 },
+    { label: 'B', rating: { score: '8', outOf: 10 } },
+    { label: 'C', rating: '7 out of 10' },
+    { label: 'D', rating: '4.5 stars' },
+  ] }))
+  check('rating: cards accept number, object aliases and loose strings', cardRes.ok && cardRes.visuals[0].type === 'cards' && cardRes.visuals[0].cards[0].rating?.value === 4.5 && cardRes.visuals[0].cards[1].rating?.value === 8 && cardRes.visuals[0].cards[1].rating?.max === 10 && cardRes.visuals[0].cards[2].rating?.value === 7 && cardRes.visuals[0].cards[2].rating?.max === 10 && cardRes.visuals[0].cards[3].rating?.value === 4.5 && cardRes.warnings.length === 0, cardRes.ok ? cardRes : cardRes.warnings)
+  const clamp = parseVisual(JSON.stringify({ type: 'list', items: [
+    { title: 'High', rating: 7 },
+    { title: 'Low', rating: -1 },
+    { title: 'Over', rating: { value: 12, max: 10 } },
+  ] }))
+  check('rating: out-of-range values clamp with a warning', clamp.ok && clamp.visuals[0].type === 'list' && clamp.visuals[0].items[0].rating?.value === 5 && clamp.visuals[0].items[1].rating?.value === 0 && clamp.visuals[0].items[2].rating?.value === 10 && clamp.warnings.filter((w) => /rating/.test(w.path)).length === 3, clamp.ok ? clamp.warnings : clamp)
+  const bad = parseVisual(JSON.stringify({ type: 'cards', cards: [
+    { label: 'Bad', rating: 'great' },
+    { label: 'Zero max', rating: { value: 4, max: 0 } },
+  ] }))
+  check('rating: unreadable and zero-max ratings warn and are left out', bad.ok && bad.visuals[0].type === 'cards' && !bad.visuals[0].cards[0].rating && !bad.visuals[0].cards[1].rating && bad.warnings.some((w) => w.path === 'cards[0].rating') && bad.warnings.some((w) => w.path === 'cards[1].rating'), bad.ok ? bad.warnings : bad)
+  check('rating: text fallback', ratingText({ value: 4.5, max: 5 }) === '★★★★½ 4.5/5' && ratingText({ value: 8, max: 10 }) === '8/10', [ratingText({ value: 4.5, max: 5 }), ratingText({ value: 8, max: 10 })])
+  const cardText = visualBlockText('{"type":"cards","cards":[{"label":"Iron","rating":4.5},{"label":"Gold","rating":{"value":8,"max":10}}]}')
+  check('rating: cards text version includes it', JSON.stringify(cardText) === JSON.stringify(['• Iron ★★★★½ 4.5/5', '• Gold 8/10']), cardText)
+  const listText = visualBlockText('{"type":"list","items":[{"title":"Phone","rating":"4/5"}]}')
+  check('rating: list text version includes it', listText?.join('\n') === '1. Phone ★★★★ 4/5', listText)
+  check('prompt: mentions item rating', VISUAL_PROMPT.includes('"rating":4.5'))
 }
 
 // --- list, and found pictures (image:<id>) --------------------------------------------------------

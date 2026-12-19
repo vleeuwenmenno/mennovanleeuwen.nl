@@ -256,9 +256,10 @@ export type FlowEdge = { from: string; to: string; label?: string; dashed?: bool
 export type Grid = { title?: string; rows: number; cols: number; slots: (VItem | null)[]; via?: string; result: VItem[] }
 export type TreeNode = VItem & { children: TreeNode[] }
 export type Series = { name: string; values: (number | null)[] }
-export type Card = VItem & { text?: string; value?: string; tags: string[] }
+export type Rating = { value: number; max: number }
+export type Card = VItem & { text?: string; value?: string; tags: string[]; rating?: Rating }
 export type TimelineEvent = VItem & { when?: string }
-export type ListRow = { title: string; picture?: VItem; text?: string; fields: [string, string][]; note?: string; checked?: boolean; value?: string; tags: string[]; group?: string }
+export type ListRow = { title: string; picture?: VItem; text?: string; fields: [string, string][]; note?: string; checked?: boolean; value?: string; tags: string[]; group?: string; rating?: Rating }
 export type ProgressRow = VItem & { value: number; max: number }
 export type Stat = { label: string; value: string; change?: string; dir?: 'up' | 'down'; good: 'up' | 'down' | 'none'; trend?: number[]; note?: string }
 
@@ -1666,6 +1667,70 @@ function readFields(v: unknown): [string, string][] {
   return out
 }
 
+/** A rating number without a trailing ".0": "4.5", "8". */
+export const fmtRating = (n: number) => String(Math.round(n * 100) / 100)
+/** A rating as text: "★★★★½ 4.5/5" for out of 5, "8/10" otherwise. */
+export function ratingText(r: Rating): string {
+  if (r.max === 5) {
+    const rounded = Math.round(r.value * 2) / 2
+    const full = Math.min(5, Math.floor(rounded))
+    const half = rounded - full === 0.5 && full < 5
+    return `${'★'.repeat(full)}${half ? '½' : ''} ${fmtRating(r.value)}/${fmtRating(r.max)}`
+  }
+  return `${fmtRating(r.value)}/${fmtRating(r.max)}`
+}
+
+/** A rating string ("4/5", "8/10", "4.5 out of 5", "4.5") as value and max, or null. */
+function parseRatingString(raw: string): { value: number; max: number } | null {
+  const s = raw.trim()
+  if (!s) return null
+  const m = /^([+-]?\d*\.?\d+)\s*(?:\/|out of|of)\s*([+-]?\d*\.?\d+)$/i.exec(s)
+  if (m) {
+    const value = Number(m[1])
+    const max = Number(m[2])
+    return Number.isFinite(value) && Number.isFinite(max) ? { value, max: max } : null
+  }
+  const n = num(s)
+  return n === null ? null : { value: n, max: 5 }
+}
+
+/** Reads an item's rating (number, "8/10", or {value, max}); clamps out-of-range with a warning. */
+function readRating(raw: unknown, c: Ctx, path: string): Rating | undefined {
+  if (raw === undefined || raw === null) return undefined
+  let value: number | null = null
+  let max: number | null = 5
+  if (typeof raw === 'number') value = Number.isFinite(raw) ? raw : null
+  else if (typeof raw === 'string') {
+    const parsed = parseRatingString(raw)
+    if (parsed) {
+      value = parsed.value
+      max = parsed.max
+    }
+  } else if (isObj(raw)) {
+    const rawValue = pick(raw, 'value', 'score', 'rating', 'stars', 'points', 'v')
+    const rawMax = pick(raw, 'max', 'outOf', 'out_of', 'total', 'of', 'scale')
+    if (typeof rawValue === 'string' && /[\/]|out of/i.test(rawValue)) {
+      const parsed = parseRatingString(rawValue)
+      if (parsed) {
+        value = parsed.value
+        max = parsed.max
+      }
+    } else if (rawValue !== undefined) value = num(rawValue)
+    if (rawMax !== undefined) max = num(rawMax)
+  }
+  if (value === null || !Number.isFinite(value)) {
+    warn(c, `${path}.rating`, 'A rating should be a number out of 5, "4/5", "8/10" or {"value": 8, "max": 10}; left out')
+    return undefined
+  }
+  if (max === null || !Number.isFinite(max) || max <= 0) {
+    warn(c, `${path}.rating`, "A rating's max should be a positive number; left out")
+    return undefined
+  }
+  const clamped = Math.max(0, Math.min(max, value))
+  if (clamped !== value) warn(c, `${path}.rating`, `Rating ${fmtRating(value)} is outside 0–${fmtRating(max)}; clamped to ${fmtRating(clamped)}`)
+  return { value: clamped, max }
+}
+
 function readList(o: Obj, c: Ctx, p: string, checklist = false): Visual | null {
   const raw = pick(o, 'items', 'products', 'entries', 'cards', 'rows', 'list')
   const rawGroups = pick(o, 'groups', 'sections')
@@ -1724,8 +1789,9 @@ function readList(o: Obj, c: Ctx, p: string, checklist = false): Visual | null {
       const group = text(pick(x, 'group', 'section', 'category')) ?? containerGroup
       const value = text(pick(x, 'value', 'badge'))
       const tags = (list(x.tags) ?? []).map((t) => text(t)).filter((t): t is string => !!t).slice(0, 8)
-      if (!title && !body && !picture && !fields.length) return (warn(c, path, 'Empty item left out'), null)
-      return { title, ...(picture ? { picture: { ...picture, label: title } } : {}), ...(body ? { text: body } : {}), fields, ...(note ? { note } : {}), ...(checked !== undefined ? { checked } : {}), ...(value ? { value: clip(value, 30) } : {}), ...(group ? { group: clip(group, 60) } : {}), tags }
+      const rating = readRating(pick(x, 'rating', 'stars', 'score'), c, path)
+      if (!title && !body && !picture && !fields.length && !rating) return (warn(c, path, 'Empty item left out'), null)
+      return { title, ...(picture ? { picture: { ...picture, label: title } } : {}), ...(body ? { text: body } : {}), fields, ...(note ? { note } : {}), ...(checked !== undefined ? { checked } : {}), ...(value ? { value: clip(value, 30) } : {}), ...(group ? { group: clip(group, 60) } : {}), ...(rating ? { rating } : {}), tags }
     })
     .filter((x): x is ListRow => !!x)
   if (!items.length) return (err(c, `${p}items`, 'The list has no items'), null)
@@ -2477,13 +2543,14 @@ function readOne(raw: unknown, c: Ctx, p: string): Visual | null {
       const raw = list(pick(o, 'cards', 'items', 'entries'))
       if (!raw) return (err(c, `${p}cards`, 'Cards need a list of "cards"'), null)
       const cards = capped(c, `${p}cards`, raw, LIMITS.cards)
-        .map((x): Card | null => {
+        .map((x, i): Card | null => {
           const it = readItem(x)
           if (!it) return null
           const r = isObj(x) ? x : {}
           const body = text(pick(r, 'text', 'body', 'content'))
           const value = text(pick(r, 'value', 'price', 'stat', 'badge'))
-          return { ...it, ...(r.label === undefined && r.name === undefined && r.title === undefined && body && it.label === body ? { label: '' } : {}), ...(body ? { text: body } : {}), ...(value ? { value: clip(value, 30) } : {}), tags: (list(r.tags) ?? []).map((t) => text(t)).filter((t): t is string => !!t).slice(0, 8) }
+          const rating = readRating(pick(r, 'rating', 'stars', 'score'), c, `${p}cards[${i}]`)
+          return { ...it, ...(r.label === undefined && r.name === undefined && r.title === undefined && body && it.label === body ? { label: '' } : {}), ...(body ? { text: body } : {}), ...(value ? { value: clip(value, 30) } : {}), ...(rating ? { rating } : {}), tags: (list(r.tags) ?? []).map((t) => text(t)).filter((t): t is string => !!t).slice(0, 8) }
         })
         .filter((x): x is Card => !!x)
       if (!cards.length) return (err(c, `${p}cards`, 'There are no cards'), null)
@@ -2668,7 +2735,7 @@ export function visualText(v: Visual): string[] {
       break
     }
     case 'cards':
-      for (const c of v.cards) out.push(`• ${[itemText(c), c.value && `[${c.value}]`].filter(Boolean).join(' ')}${c.text || c.note ? ` — ${c.text ?? c.note}` : ''}${c.tags.length ? ` (${c.tags.join(', ')})` : ''}`)
+      for (const c of v.cards) out.push(`• ${[itemText(c), c.rating ? ratingText(c.rating) : '', c.value && `[${c.value}]`].filter(Boolean).join(' ')}${c.text || c.note ? ` — ${c.text ?? c.note}` : ''}${c.tags.length ? ` (${c.tags.join(', ')})` : ''}`)
       break
     case 'heatmap': {
       out.push(['', ...v.columns].join(' | '))
@@ -2688,7 +2755,7 @@ export function visualText(v: Visual): string[] {
         lastGroup = it.group
         const box = it.checked === undefined ? '' : it.checked ? '[x] ' : '[ ] '
         const head = [it.picture?.emoji, it.title].filter(Boolean).join(' ')
-        out.push(`${v.numbered ? `${i + 1}. ` : '• '}${box}${head}${it.value ? ` [${it.value}]` : ''}`)
+        out.push(`${v.numbered ? `${i + 1}. ` : '• '}${box}${head}${it.rating ? ` ${ratingText(it.rating)}` : ''}${it.value ? ` [${it.value}]` : ''}`)
         const pad = v.numbered ? ' '.repeat(String(i + 1).length + 2) : '  '
         if (it.text) out.push(`${pad}${it.text}`)
         for (const [l, val] of it.fields) out.push(`${pad}${l}: ${val}`)

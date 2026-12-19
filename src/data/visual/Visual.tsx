@@ -3,6 +3,7 @@ import { parseVisual, sparkText, type Card, type Direction, type FlowEdge, type 
 import { ChecklistView, ListRowItem } from './checklist.tsx'
 import { edgeMid, edgePath, layered } from './layout.ts'
 import { Sparkline, StatsView } from './stats.tsx'
+import { RatingView } from './rating.tsx'
 import { StatusView } from './status.tsx'
 import { ProgressView } from './progress.tsx'
 import { CompareView } from './compare.tsx'
@@ -496,6 +497,11 @@ function CardsView({ v }: { v: Extract<Visual, { type: 'cards' }> }) {
             {c.label && <strong>{c.count !== undefined && c.count !== 1 ? `${c.count}× ` : ''}{c.label}</strong>}
             {c.value && <span className="vis-badge">{c.value}</span>}
           </div>
+          {c.rating && (
+            <div className="vis-card-rating">
+              <RatingView rating={c.rating} />
+            </div>
+          )}
           {(c.text || c.note) && <p>{c.text ?? c.note}</p>}
           {c.text && c.note && <p className="vis-muted">{c.note}</p>}
           {c.tags.length > 0 && (
