@@ -12,6 +12,7 @@ import { empiresMapSort, empiresMix, empiresMusic, empiresMuted, empiresVolume, 
 import { performanceOverlayPref } from '../../../os/PerformanceOverlay'
 import { REINFORCE, SURCHARGE_MAX, cleanReinforce, newWorld, type Owner, type Reinforce, type World } from './sim'
 import { MAP_SCALE } from './scale'
+import { useLeave } from './motion'
 import { Codex } from './Codex'
 import { score } from './Scoreboard'
 import type { Bus, EmpiresSound, MusicScene } from './sound'
@@ -219,10 +220,12 @@ export function OreDefenseOptions({ value, onChange }: { value: boolean; onChang
 
 /** A centred panel over a dimmed background; clicking outside closes it. */
 export function Modal({ title, onClose, children, wide, className = '' }: { title: string; onClose: () => void; children: ReactNode; wide?: boolean; className?: string }) {
+  // Closed from its own ✕ or backdrop it fades out first (motion.ts); Esc and its parent just remove it.
+  const { ref, leave } = useLeave<HTMLDivElement>(onClose)
   return (
-    <div className="ew-modal-back" onClick={onClose}>
+    <div className="ew-modal-back" ref={ref} onClick={leave}>
       <div className={`ew-modal ${wide ? 'is-wide' : ''} ${className}`} onClick={(e) => e.stopPropagation()}>
-        <Frame title={title} aside={<button className="ew-close" onClick={onClose} aria-label="Close">✕</button>}>
+        <Frame title={title} aside={<button className="ew-close" onClick={leave} aria-label="Close">✕</button>}>
           {children}
         </Frame>
       </div>

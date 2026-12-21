@@ -14,6 +14,7 @@ import { modelFor, typeOfSprite } from './models/index.ts'
 import { moduleThumbnail, thumbnail } from './models/paint.ts'
 import { keyName, modName, useSettings, type Action } from './settings'
 import { freeGroup, type GroupInfo } from './groups'
+import { kick, useTick } from './motion'
 import { CANCEL_TIP, LongPress, isTouch, shiftOf, useCancelPress, useCoarse, useLongPressWheel } from './Touch'
 import { oreGuns, cantFortify, defenseCap, defensesOf, fortJobLock, fortLock, fortWork, FIELD_DAMAGE, cantReinforce, shipPrice, yardOffer, cantExpand, expUp, moduleLock, moduleRebuildCost, cantConstruct, cantRush, rushRules, rushShare, siteRefund, dpsVs, cantUpgradeSite, mineOutput, siteUpgradeNext, REFUND_DELAY, REPAIR_FIRE, REPAIR_TIME, RETREAT_REFUND, canRetreat, cantRepair, repairCost, repairSlowed, retreatRefund, RANKS, RANK_BONUS, SHIELD_REBOOT, STANCES, building, cantBuild, fromHangar, cantResearch, cantSite, escorts, escortsOf, mendTarget, wingState, researchCost, researchLock, shieldFull, shieldMax, techBonus, type EarnSource, type LedgerEntry, type OreNode, type Owner, type SpendKind, type ResearchItem, type Stance, type Unit, type World } from './sim'
 
@@ -596,12 +597,15 @@ export function TopBar({ hud, faction, sector, ui, onPause, onSpeed, onMenu, onS
   const q = hud.queue[0]
   const r = hud.research[0]
   const { keys } = useSettings()
+  // The credits tick on a purchase or a windfall (not on income trickling in), the fleet on a ship.
+  const creditsRef = useTick<HTMLElement>(Math.floor(hud.credits), 25)
+  const popRef = useTick<HTMLElement>(hud.pop)
   return (
     <div className="ew-top">
       <FactionButton hud={hud} faction={faction} sector={sector} onReserves={onReserves} />
       <button className="ew-top-cell ew-creditcell" onClick={onEconomy} data-tip="Credits and income per minute.\nClick for the economy: where it comes from, where it went, and recent purchases.">
         <span className="ew-gold"><Icon name="credits" size={20} /></span>
-        <b className="ew-big">{fmt(hud.credits)}</b>
+        <b className="ew-big" ref={creditsRef}>{fmt(hud.credits)}</b>
         <small className="ew-good">+{fmt(hud.income * 60)} / min</small>
       </button>
       {onGift && (
@@ -611,7 +615,7 @@ export function TopBar({ hud, faction, sector, ui, onPause, onSpeed, onMenu, onS
       )}
       <div className={`ew-top-cell ${hud.pop >= hud.popCap ? 'is-full' : ''}`} data-tip={`Fleet size / capacity: ${BASE_POP} to start with, +${POP_PER_LEVEL} per station level above 1${hud.level > 1 ? ` (+${(hud.level - 1) * POP_PER_LEVEL})` : ''}, and +${BEACON_POP} per beacon our team holds (${hud.beacons} held: +${hud.beacons * BEACON_POP}). Capture beacons and upgrade the station for more.`}>
         <Icon name="fleet" size={20} />
-        <b className="ew-big">{hud.pop}</b>
+        <b className="ew-big" ref={popRef}>{hud.pop}</b>
         <small>/ {hud.popCap}</small>
       </div>
       <div className="ew-top-cell ew-hide-narrow" data-tip={`Mining platforms, and beacons held. Each beacon our team holds: +${BEACON_POP} fleet capacity, +${fmt(BEACON_INCOME * 60)} credits a minute, and vision ${BEACON_SENSOR} round it.`}>
@@ -1392,7 +1396,11 @@ export function ShipCard({ t, who, why, whyReserve, level, queued, onBuild, onUn
     <button
       {...press}
       className={`ew-shipcard ${locked ? 'is-locked' : cardWhy ? 'is-off' : ''}`}
-      onClick={(e) => onBuild(t.id, shiftOf(e) ? 5 : 1, toInventory)}
+      onClick={(e) => {
+        // The card answers the click itself: a flash for an order taken, a shake for one refused.
+        kick(e.currentTarget, locked || cardWhy ? 'no' : 'ok')
+        onBuild(t.id, shiftOf(e) ? 5 : 1, toInventory)
+      }}
       onContextMenu={(e) => {
         e.preventDefault()
         onUnqueue(t.id)

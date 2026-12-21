@@ -8188,7 +8188,9 @@ and no rule writes its own pixel size: sizes come from one scale of CSS variable
 - **Figures** are tabular everywhere (`font-variant-numeric: tabular-nums` on `.ew-root`), so
   credits, timers and counts keep their column while they change. That is why sizes and faces are
   set with the longhand properties: the `font` shorthand resets it. Orbitron has no tabular
-  figures; its numbers sit in cells of a fixed width instead.
+  figures, so the big top-bar figures can still shift by a pixel or two as their digits change.
+- **Symbols** written as text (✕ ⇧ ▢, arrows) come from the OS's JetBrains Mono, second in both
+  stacks, not from whatever the machine has installed.
 - **Labels are never cut.** A name wraps onto a second line or gets a wider box; an ellipsis is
   only for free text a player typed (lobby and save names) and for one-line status lines whose full
   text is a tap or a hover away. A building's kind ("Bastion Outpost · Command Station") wraps under
@@ -8197,6 +8199,39 @@ and no rule writes its own pixel size: sizes come from one scale of CSS variable
 - The ghosts the fleet inventory draws on `<body>` while dragging sit outside `.ew-root`, so the
   type variables are declared for them too.
 - Text drawn on the battle canvas (`render.ts`) is not part of this scale.
+
+**Motion.** One vocabulary, declared at the end of `empires.css` ("Motion") and used by every rule
+that moves; no rule writes its own milliseconds.
+
+| Variable | Value | For |
+| --- | --- | --- |
+| `--ew-t-press` | 60 ms | a button going down |
+| `--ew-t-hover` | 110 ms | hover in and out, a press letting go |
+| `--ew-t-in` | 140 ms | panels, dialogs and menus arriving |
+| `--ew-t-out` | 90 ms | and leaving |
+| `--ew-t-tick` | 280 ms | a figure ticking, a card flashing |
+| `--ew-ease-out`, `--ew-ease-in`, `--ew-ease` | | arriving, leaving, changing in place |
+
+- **Buttons** ease between their states, go down under a press (the `scale` property, so a button
+  placed with `transform` keeps its place) and show a ring to the keyboard (`:focus-visible`).
+  Menu buttons grow an accent bar; cards light their rim and their picture leans in.
+- **Dialogs** (`Modal`) fade their backdrop in and scale up out of it, and leave faster than they
+  came: closed from their own ✕ or backdrop they get `is-leaving` for 90 ms first. Menus and the
+  lobby rise into place.
+- **Measured things only fade.** Tooltips, popovers and the HUD's floating panels are measured to
+  keep them on the screen (`fit.ts`); a scale would be measured half-grown, so they never get one.
+- **A build card answers its click:** a wash of light and the queue badge popping when the order
+  is taken, a short shake when it is refused. **Credits and fleet size tick** when they change (the
+  credits only by 25 or more, so income trickling in doesn't keep them moving). **A tab's contents
+  settle in** rather than swapping in one frame.
+- **No React state drives any of it.** [`motion.ts`](src/apps/games/empires/motion.ts) writes a
+  class or a `data-` attribute straight onto the element (`kick`, `useTick`, `useLeave`), so the
+  HUD renders no more often than before. An animation restarts by alternating between two names
+  for the same keyframes, which needs no forced layout.
+- **What is animated:** transform, `scale`, opacity, and paint (colours, shadows) on hover. Never
+  a property that lays the page out again.
+- **Reduced motion:** under the OS's `prefers-reduced-motion` the same rules run with every
+  duration at 0 ms, so states still change and nothing travels.
 
 ## Empires At War multiplayer
 

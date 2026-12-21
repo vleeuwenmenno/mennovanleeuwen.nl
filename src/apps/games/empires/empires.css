@@ -9,8 +9,10 @@
 .ew-root,
 .ew-inv-ghost,
 .ew-inv-maphint {
-  --ew-body: 'Space Grotesk', system-ui, -apple-system, 'Segoe UI', sans-serif;
-  --ew-display: 'Orbitron', 'Eurostile', 'Segoe UI', system-ui, sans-serif;
+  /* JetBrains Mono second: the OS's copy carries the symbols the interface writes as text (✕ ⇧ ▢
+     arrows), so those don't depend on what the machine has installed either. */
+  --ew-body: 'Space Grotesk', 'JetBrains Mono', system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --ew-display: 'Orbitron', 'Space Grotesk', 'JetBrains Mono', system-ui, sans-serif;
   --ew-mono: 'JetBrains Mono', ui-monospace, monospace;
   --ew-fs-micro: 10px; /* key hints, badges, the smallest card lines */
   --ew-fs-xs: 11px; /* captions, small labels */
@@ -8285,4 +8287,319 @@ span.ew-teamtag {
 }
 .ew-dockguides.is-touch .ew-dockghost span {
   font-size: var(--ew-fs-md);
+}
+
+/* --- Motion -------------------------------------------------------------------------------------
+   One vocabulary for everything that moves in the interface: these durations and curves, and the
+   keyframes below. A rule that animates picks from them; it never writes its own milliseconds.
+   Only transform (and its own scale property), opacity and paint (colours, shadows) are animated,
+   never anything that lays the page out again. The HUD is used hundreds of times a match, so
+   nothing here waits before it answers: a press shows at once, an entrance is over in 140 ms, and
+   nothing blocks a click while it plays.
+
+   Floating things the game measures to keep on the screen (tooltips, popovers, the HUD's panels:
+   fit.ts) only fade: a scale would be measured half-grown. Dialogs and menus, which the layout
+   centres, scale as well. */
+.ew-root,
+.ew-inv-ghost,
+.ew-inv-maphint {
+  --ew-t-press: 60ms; /* a button going down */
+  --ew-t-hover: 110ms; /* hover in and out, a press letting go */
+  --ew-t-in: 140ms; /* panels, dialogs and menus arriving */
+  --ew-t-out: 90ms; /* and leaving (motion.ts waits this long: LEAVE_MS) */
+  --ew-t-tick: 280ms; /* a figure ticking, a card flashing */
+  --ew-ease-out: cubic-bezier(0.16, 0.84, 0.3, 1); /* arriving: fast, then settling */
+  --ew-ease-in: cubic-bezier(0.55, 0, 0.9, 0.45); /* leaving: gathering speed */
+  --ew-ease: cubic-bezier(0.3, 0, 0.2, 1); /* changing state in place */
+}
+/* The OS's reduced-motion preference: the same rules with no time in them, so states still change
+   and nothing travels. */
+@media (prefers-reduced-motion: reduce) {
+  .ew-root,
+  .ew-inv-ghost,
+  .ew-inv-maphint {
+    --ew-t-press: 0ms;
+    --ew-t-hover: 0ms;
+    --ew-t-in: 0ms;
+    --ew-t-out: 0ms;
+    --ew-t-tick: 0ms;
+  }
+}
+
+@keyframes ew-fade-in {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes ew-fade-out {
+  to {
+    opacity: 0;
+  }
+}
+@keyframes ew-pop-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.965);
+  }
+}
+@keyframes ew-pop-out {
+  to {
+    opacity: 0;
+    transform: scale(0.98);
+  }
+}
+@keyframes ew-rise-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+}
+@keyframes ew-settle-in {
+  from {
+    opacity: 0;
+    transform: translateY(3px);
+  }
+}
+
+/* Buttons: every one eases between its states, goes down under a press and shows a ring to the
+   keyboard. The press uses the scale property, so a button placed with transform keeps its place. */
+.ew-root button {
+  transition:
+    background-color var(--ew-t-hover) var(--ew-ease),
+    border-color var(--ew-t-hover) var(--ew-ease),
+    color var(--ew-t-hover) var(--ew-ease),
+    box-shadow var(--ew-t-hover) var(--ew-ease),
+    opacity var(--ew-t-hover) var(--ew-ease),
+    filter var(--ew-t-hover) var(--ew-ease),
+    scale var(--ew-t-hover) var(--ew-ease-out);
+}
+.ew-root button:active:not(:disabled):not(.is-soon) {
+  scale: 0.97;
+  transition-duration: var(--ew-t-press);
+}
+.ew-root button:active:not(:disabled):not(.is-off):not(.is-locked):not(.is-soon) {
+  filter: brightness(0.86);
+}
+/* Rows as wide as a panel go down by a hair, not by a centimetre. */
+.ew-root button.ew-maprow:active,
+.ew-root button.ew-toast:active,
+.ew-root .ew-save-row button:active,
+.ew-root button.ew-go:active:not(:disabled),
+.ew-root button.ew-menu-btn:active:not(:disabled):not(.is-soon) {
+  scale: 0.985;
+}
+.ew-root button:focus-visible,
+.ew-root [role='button']:focus-visible,
+.ew-root select:focus-visible,
+.ew-root input:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--ew-accent) 75%, #fff);
+  outline-offset: 2px;
+}
+.ew-deck button:hover:not(:disabled):not(.is-on):not(.is-off):not(.is-locked) {
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--ew-accent) 22%, transparent), 0 2px 10px rgba(0, 0, 0, 0.35);
+}
+
+/* The call to action: it brightens and glows under the pointer. */
+.ew-root .ew-go:hover:not(:disabled) {
+  filter: brightness(1.1);
+  box-shadow: 0 0 0 1px rgba(160, 200, 255, 0.5), 0 0 22px rgba(80, 140, 255, 0.45);
+}
+
+/* Menu buttons: an accent bar grows down the left edge, and the label lights up. */
+.ew-deck .ew-menu-btn {
+  position: relative;
+}
+.ew-deck .ew-menu-btn::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 3px;
+  border-radius: 4px 0 0 4px;
+  background: var(--ew-accent);
+  transform: scaleY(0);
+  transition: transform var(--ew-t-hover) var(--ew-ease-out);
+}
+.ew-deck .ew-menu-btn:hover:not(:disabled):not(.is-soon),
+.ew-deck .ew-menu-btn:focus-visible {
+  color: #fff;
+  border-color: color-mix(in srgb, var(--ew-accent) 65%, transparent);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--ew-accent) 30%, transparent), 0 0 18px color-mix(in srgb, var(--ew-accent) 22%, transparent);
+}
+.ew-deck .ew-menu-btn:hover:not(:disabled):not(.is-soon)::before,
+.ew-deck .ew-menu-btn:focus-visible::before {
+  transform: none;
+}
+
+/* Cards (ships, yards, expansions, sites): the rim lights, the picture leans in. */
+.ew-deck .ew-shipcard:hover:not(:disabled):not(.is-off):not(.is-locked) {
+  border-color: color-mix(in srgb, var(--ew-accent) 70%, transparent);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--ew-accent) 28%, transparent), 0 4px 14px rgba(0, 0, 0, 0.45);
+}
+.ew-shipcard .ew-art,
+.ew-shipcard > img {
+  transition: scale var(--ew-t-hover) var(--ew-ease-out);
+}
+.ew-shipcard:hover:not(:disabled):not(.is-off):not(.is-locked) .ew-art,
+.ew-shipcard:hover:not(:disabled):not(.is-off):not(.is-locked) > img {
+  scale: 1.08;
+}
+
+/* A card answering its click (motion.ts, kick): a wash of light when the order is taken, the
+   queue badge popping with it, and a short shake when it is refused. */
+.ew-shipcard::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: radial-gradient(120% 90% at 50% 100%, color-mix(in srgb, var(--ew-good) 55%, transparent), color-mix(in srgb, var(--ew-good) 12%, transparent));
+  opacity: 0;
+  pointer-events: none;
+}
+.ew-shipcard[data-kick='ok1']::after {
+  animation: ew-flash-a var(--ew-t-tick) var(--ew-ease-out);
+}
+.ew-shipcard[data-kick='ok2']::after {
+  animation: ew-flash-b var(--ew-t-tick) var(--ew-ease-out);
+}
+.ew-shipcard[data-kick='ok1'] .ew-qbadge {
+  animation: ew-badge-a var(--ew-t-tick) var(--ew-ease-out);
+}
+.ew-shipcard[data-kick='ok2'] .ew-qbadge {
+  animation: ew-badge-b var(--ew-t-tick) var(--ew-ease-out);
+}
+.ew-shipcard[data-kick='no1'] {
+  animation: ew-deny-a var(--ew-t-tick) var(--ew-ease);
+}
+.ew-shipcard[data-kick='no2'] {
+  animation: ew-deny-b var(--ew-t-tick) var(--ew-ease);
+}
+@keyframes ew-flash-a {
+  from {
+    opacity: 0.9;
+  }
+}
+@keyframes ew-flash-b {
+  from {
+    opacity: 0.9;
+  }
+}
+@keyframes ew-badge-a {
+  from {
+    transform: scale(1.6);
+  }
+}
+@keyframes ew-badge-b {
+  from {
+    transform: scale(1.6);
+  }
+}
+@keyframes ew-deny-a {
+  25% {
+    transform: translateX(-3px);
+  }
+  60% {
+    transform: translateX(2px);
+  }
+}
+@keyframes ew-deny-b {
+  25% {
+    transform: translateX(-3px);
+  }
+  60% {
+    transform: translateX(2px);
+  }
+}
+
+/* A figure that changed (motion.ts, useTick): it drops in from above when it grew, comes up from
+   below when it shrank. */
+[data-tick='up1'] {
+  animation: ew-tick-up-a var(--ew-t-tick) var(--ew-ease-out);
+}
+[data-tick='up2'] {
+  animation: ew-tick-up-b var(--ew-t-tick) var(--ew-ease-out);
+}
+[data-tick='down1'] {
+  animation: ew-tick-down-a var(--ew-t-tick) var(--ew-ease-out);
+}
+[data-tick='down2'] {
+  animation: ew-tick-down-b var(--ew-t-tick) var(--ew-ease-out);
+}
+@keyframes ew-tick-up-a {
+  from {
+    opacity: 0.35;
+    transform: translateY(-5px);
+  }
+}
+@keyframes ew-tick-up-b {
+  from {
+    opacity: 0.35;
+    transform: translateY(-5px);
+  }
+}
+@keyframes ew-tick-down-a {
+  from {
+    opacity: 0.35;
+    transform: translateY(5px);
+  }
+}
+@keyframes ew-tick-down-b {
+  from {
+    opacity: 0.35;
+    transform: translateY(5px);
+  }
+}
+
+/* Dialogs: the backdrop fades, the panel scales up out of it, and both leave faster than they came
+   (is-leaving: motion.ts, useLeave). */
+.ew-modal-back {
+  animation: ew-fade-in var(--ew-t-in) var(--ew-ease-out);
+}
+.ew-modal-back > .ew-modal,
+.ew-modal-back > .ew-frame {
+  animation: ew-pop-in var(--ew-t-in) var(--ew-ease-out) backwards;
+}
+.ew-modal-back.is-leaving {
+  animation: ew-fade-out var(--ew-t-out) var(--ew-ease-in) forwards;
+  pointer-events: none;
+}
+.ew-modal-back.is-leaving > .ew-modal {
+  animation: ew-pop-out var(--ew-t-out) var(--ew-ease-in) forwards;
+}
+
+/* Menus and the lobby: the column and the panels rise into place, the buttons a beat apart. */
+.ew-menu-col,
+.ew-lobby-body {
+  animation: ew-rise-in var(--ew-t-in) var(--ew-ease-out) backwards;
+}
+.ew-menu-list > .ew-menu-btn {
+  animation: ew-settle-in var(--ew-t-in) var(--ew-ease-out) backwards;
+}
+.ew-menu-list > .ew-menu-btn:nth-child(2) {
+  animation-delay: 20ms;
+}
+.ew-menu-list > .ew-menu-btn:nth-child(3) {
+  animation-delay: 40ms;
+}
+.ew-menu-list > .ew-menu-btn:nth-child(4) {
+  animation-delay: 60ms;
+}
+.ew-menu-list > .ew-menu-btn:nth-child(n + 5) {
+  animation-delay: 80ms;
+}
+
+/* Things the game measures: a fade, nothing more. */
+.ew-tip,
+.ew-giftpop,
+.ew-modehint {
+  animation: ew-fade-in var(--ew-t-out) var(--ew-ease-out);
+}
+
+/* Tabs and lists: what a tab shows settles in rather than swapping in one frame, and a card that
+   joins a list arrives the same way. Opacity and a few pixels of transform only, so the panel
+   round it keeps its size. */
+.ew-set-page > *,
+.ew-yard > * {
+  animation: ew-settle-in var(--ew-t-in) var(--ew-ease-out) backwards;
 }
