@@ -15,7 +15,7 @@ import { outdatedSnapshot, restoreBrain, restoreWorld, snapBrain, snapshotWorld,
 import { listSaves, loadSave, type Galaxy } from './empires/galaxy'
 import { loadSkirmish, mpActive, resumeGalaxy, saveSkirmish } from './empires/keep'
 import { actionFor, getSettings, groupKeyOf, keyName, modOf, reducedMotion, setSettings, useAskedPanel, useSettings } from './empires/settings'
-import { BAND, GLIDE_MOUSE, GLIDE_TOUCH, flingOf, halt, newMotion, settled, soft, stepPan, unsoft, type Limits, type Motion } from './empires/camera'
+import { BAND, GLIDE_MOUSE, GLIDE_TOUCH, INTRO_S, flingOf, halt, introAt, newMotion, settled, soft, stepPan, unsoft, type Limits, type Motion } from './empires/camera'
 import { DoublePress, addToGroup, groupInfo, members, setGroup as putGroup, type Groups } from './empires/groups'
 import { HP_NAME, hpName } from './empires/icons'
 import { Renderer, drawRank, relColor, type Camera, type View } from './empires/render'
@@ -483,6 +483,8 @@ function Battle({ win, setup, conquest, online, resume, onSnap, sound, onExit, o
   const cam = useRef<Camera>(resumed.current && resume ? { ...resume.cam } : { x: st0.x, y: st0.y, zoom: 0.4 })
   /** How the camera is moving under the player's hand (camera.ts): never part of the simulation. */
   const motion = useRef<Motion>(newMotion())
+  /** The battle's opening move, while it plays: from close on our station out to the playing view. */
+  const intro = useRef<{ from: Camera; to: Camera; t: number } | null>(null)
   // Dev builds expose the battle for poking at from the console.
   if (import.meta.env.DEV) (window as unknown as { __ew: unknown }).__ew = { world: world.current, brains: brains.current, cam: cam.current }
   const selected = useRef(new Set<number>(resumed.current && resume ? resume.sel : []))
@@ -973,9 +975,56 @@ function Battle({ win, setup, conquest, online, resume, onSnap, sound, onExit, o
     if (!online) select([world.current.nodes[node].site])
   }
 
+  /** What it takes to win, in a line, for the start of the battle. */
+  const objective = () => {
+    const w = world.current
+    if (w.fleet) return "Wipe out the enemy's ships and structures here to win."
+    return w.players.filter((p) => p.alive && p.team !== myTeam).length > 1 ? 'Destroy every enemy station to win.' : 'Destroy the enemy station to win.'
+  }
+  /**
+   * A new battle opens close on our station (or where our fleet jumps in) and pulls back to the
+   * playing view at `x`, `y` over a second and a half, with the objective in a message. It is the
+   * camera only: the battle itself runs from the first moment, the same for everyone. With reduced
+   * motion the view starts where the move would have ended.
+   */
+  const openBattle = (x: number, y: number) => {
+    const w = world.current
+    const { vw, vh } = view()
+    const st = w.byId.get(w.players[me].station)
+    // The playing view: the station a readable size on any screen (a phone's start area, framed
+    // whole, left it a few pixels across); without one, the zoom a fleet battle always opened at.
+    const to: Camera = { x, y, zoom: st ? Math.max(40, Math.min(64, Math.min(vw, vh) * 0.07)) / st.t.size : 0.4 }
+    to.zoom = Math.max(minZoom(), Math.min(MAX_ZOOM, to.zoom))
+    const l = limits(to)
+    to.x = Math.max(l.x0, Math.min(l.x1, to.x))
+    to.y = Math.max(l.y0, Math.min(l.y1, to.y))
+    halt(motion.current)
+    zoomGoal.current = null
+    // Said whatever the Messages setting: it is the one line that says what the battle is for.
+    toasts.push({ id: toastId.current++, text: `Battle stations! ${objective()}`, tone: 'good', t: performance.now() })
+    const from: Camera = { x: st?.x ?? x, y: st?.y ?? y, zoom: Math.min(MAX_ZOOM, to.zoom * (st ? 2.6 : 1.6)) }
+    intro.current = reducedMotion() ? null : { from, to, t: 0 }
+    Object.assign(cam.current, intro.current ? from : to)
+    clampCam()
+    camMine()
+  }
+  /** The player touched the battlefield during the opening: it stops where it is, and the view is theirs. */
+  const stopIntro = () => {
+    intro.current = null
+  }
+  /** Any other input during the opening (a key, a button, a jump on the map): it is over at once,
+   * and the zoom finishes the way a turn of the wheel does, in a tenth of a second or so. */
+  const skipIntro = () => {
+    const it = intro.current
+    if (!it) return
+    intro.current = null
+    const { vw, vh } = view()
+    zoomGoal.current = { z: it.to.zoom, sx: vw / 2, sy: vh / 2 }
+  }
   /** The game's own jumps (the tactical map, look-at keys, groups, alerts) are immediate and exact:
    * whatever the camera was doing under the player's hand stops. */
   const centerOn = (x: number, y: number) => {
+    skipIntro()
     halt(motion.current)
     cam.current.x = x
     cam.current.y = y
@@ -1487,6 +1536,10 @@ function Battle({ win, setup, conquest, online, resume, onSnap, sound, onExit, o
       const a = seats[me].area
       Object.assign(cam.current, { x: a.x + a.w / 2, y: a.y + a.h / 2, zoom: Math.min(c.clientWidth / a.w, (c.clientHeight - 240) / a.h) * 0.85 })
       clampCam()
+    } else if (!resumed.current && world.current.time < 1 && !(online && (online.net.sync || online.net.turns.length > 30))) {
+      // A battle with nothing to place (multiplayer, a conquest fleet battle) opens the same way,
+      // where its camera already starts. Not one carried on, or rejoined while it's under way.
+      openBattle(cam.current.x, cam.current.y)
     }
     const ro = new ResizeObserver(fit)
     ro.observe(c)
@@ -1515,6 +1568,7 @@ function Battle({ win, setup, conquest, online, resume, onSnap, sound, onExit, o
           world.current = back
           brains.current = sync.brains.map(restoreBrain)
           acc = 0
+          skipIntro()
           toast(sync.why === 'drift' ? "Your battle had drifted from everyone else's: it's been put right from the server." : 'Back in the battle.', 'info')
         }
       }
@@ -1561,7 +1615,10 @@ function Battle({ win, setup, conquest, online, resume, onSnap, sound, onExit, o
       const set = settingsRef.current
       const mo = motion.current
       // Set from outside since the last frame: it stays exactly where it was put.
-      if (cm.x !== camWas.current.x || cm.y !== camWas.current.y || cm.zoom !== camWas.current.zoom) halt(mo)
+      if (cm.x !== camWas.current.x || cm.y !== camWas.current.y || cm.zoom !== camWas.current.zoom) {
+        halt(mo)
+        intro.current = null
+      }
       const k = keys.current
       // What the keys and edges ask for, each way: -1, 0 or 1 (2 when a key and an edge agree, as before).
       let ix = 0
@@ -1577,6 +1634,14 @@ function Battle({ win, setup, conquest, online, resume, onSnap, sound, onExit, o
         if (mouse.current.x > vw - e) ix++
         if (mouse.current.y < e) iy--
         if (mouse.current.y > vh - e) iy++
+      }
+      // The opening: a pan key held (or the pointer at an edge) ends it like any other input.
+      if (intro.current && (ix || iy)) skipIntro()
+      const it = intro.current
+      if (it) {
+        it.t += dt
+        Object.assign(cm, it.t >= INTRO_S ? it.to : introAt(it.from, it.to, it.t))
+        if (it.t >= INTRO_S) intro.current = null
       }
       const top = 900 * set.cameraSpeed
       if (smoothCam()) {
@@ -1804,6 +1869,8 @@ function Battle({ win, setup, conquest, online, resume, onSnap, sound, onExit, o
       const k = e.key.length === 1 ? e.key.toLowerCase() : e.key.toLowerCase()
       const keymap = settingsRef.current.keys
       if ((uiRef.current.menu || uiRef.current.panel) && k !== 'escape') return
+      // Any key ends the opening (a modifier on its own, or the OS's Alt combinations, aside).
+      if (!e.repeat && !e.altKey && k !== 'shift' && k !== 'control' && k !== 'meta') skipIntro()
       if (deploying.current && k === 'enter') {
         beginBattle()
         return
@@ -2284,6 +2351,7 @@ function Battle({ win, setup, conquest, online, resume, onSnap, sound, onExit, o
   }
 
   const onWheel = (e: React.WheelEvent) => {
+    stopIntro()
     dropIntel()
     const p = local(e)
     // Lines or pages (some mice) rather than pixels: scale to about one notch's worth.
@@ -2463,8 +2531,7 @@ function Battle({ win, setup, conquest, online, resume, onSnap, sound, onExit, o
     setUi((u) => ({ ...u, deploy: false }))
     sound.menu(false)
     const st = world.current.byId.get(world.current.players[me].station)
-    if (st) centerOn(st.x + 250, st.y + 120)
-    toast('Battle stations!', 'good')
+    openBattle(st ? st.x + 250 : cam.current.x, st ? st.y + 120 : cam.current.y)
   }
 
   const togglePause = () => {
@@ -2512,7 +2579,7 @@ function Battle({ win, setup, conquest, online, resume, onSnap, sound, onExit, o
   /** The battle as it stands, for picking up after a reload: only once it's under way, and not
    * once it's over or left. */
   /** The camera for a snapshot: where it comes to rest, not somewhere in the middle of a glide. */
-  const restCam = () => settled(cam.current, motion.current, limits)
+  const restCam = () => (intro.current ? { ...intro.current.to } : settled(cam.current, motion.current, limits))
   const keep = () => {
     const w = world.current
     if (!onSnap || left.current || deploying.current || w.winner !== -1) return
@@ -2629,6 +2696,9 @@ function Battle({ win, setup, conquest, online, resume, onSnap, sound, onExit, o
   return (
     <div className={`ew-root ew-deck ew-battle ew-${myFaction}${mapOpen ? ' is-mapopen' : ''}`} ref={root} style={{ ['--ew-accent' as string]: fac.color }} onContextMenu={noMenu}
       onPointerDownCapture={(e) => {
+        // The opening is the player's to end: on the battlefield it stops where it is.
+        if (e.target === canvas.current) stopIntro()
+        else skipIntro()
         touchLast.current = isTouch(e)
         setTouchUi(isTouch(e))
       }}>

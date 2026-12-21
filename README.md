@@ -8181,6 +8181,34 @@ not a spot in the middle of a glide.
 Apps → Games switches all of this off: the view then starts and stops dead and the edges are hard,
 as they used to be. The system's reduced-motion preference does the same.
 
+### The start of a battle
+
+A new battle opens close on your Command Station and pulls back to the playing view over a second
+and a half (`INTRO_S`, `openBattle` in `EmpiresAtWar.tsx`), with one message saying what it takes to
+win: *Battle stations! Destroy the enemy station to win.* (every enemy station, with more than one
+enemy; in a conquest fleet battle, the enemy's ships and structures). That message shows whatever
+the *Messages* setting says.
+
+- **Where it ends:** the station is drawn 40 to 64 px across, by the size of the screen (7% of its
+  shorter side), a little down and right of the station as before. It used to keep the zoom that
+  framed the whole start area for placing the station, which left the station about 30 px across on
+  a desktop and under 10 px on a phone. It starts 2.6 times closer, centred on the station.
+- **It is the camera only.** The battle runs from the first moment and nothing about the simulation
+  waits for it or knows of it, so in multiplayer everyone's battle is the same whatever their camera
+  does.
+- **Any input ends it at once.** A press, a finger or the wheel on the battlefield stops it exactly
+  where it is, so nothing moves under the pointer. Any other input (a key, a HUD button, a jump on
+  the tactical map, a pan key or the pointer at a scrolling edge) ends it and lets the zoom finish
+  the way a turn of the wheel does, in about a tenth of a second, so the view isn't left close up.
+  A modifier key on its own doesn't count.
+- **Which battles:** a skirmish when *Start battle* is pressed; a multiplayer battle and a conquest
+  fleet battle (which have no station to place) when they appear, from where their camera already
+  started. A fleet battle without a station of yours opens over the point your fleet jumps in at,
+  1.6 times closer, ending at the zoom it always had. A battle carried on from a snapshot, or
+  rejoined while it's under way, doesn't play it. A snapshot taken during it stores where it ends.
+- With the system's reduced-motion preference the view simply starts where the move would have
+  ended. *Camera glide* being off doesn't skip it.
+
 ## Empires At War on touch screens
 
 Phones and tablets play the whole game by touch ([`src/apps/games/empires/Touch.tsx`](src/apps/games/empires/Touch.tsx)),

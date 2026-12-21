@@ -148,3 +148,11 @@ export function settled(c: Cam, m: Motion, lim: (c: Cam) => Limits): Cam {
   to.y = Math.max(l.y0, Math.min(l.y1, to.y))
   return to
 }
+/** The battle's opening move: from close on the station out to the playing view. */
+export const INTRO_S = 1.5
+const easeInOut = (t: number) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2)
+/** The camera `t` seconds into the opening (the zoom in log space, so it reads as one steady pull back). */
+export function introAt(from: Cam, to: Cam, t: number): Cam {
+  const p = easeInOut(Math.max(0, Math.min(1, t / INTRO_S)))
+  return { x: from.x + (to.x - from.x) * p, y: from.y + (to.y - from.y) * p, zoom: from.zoom * Math.pow(to.zoom / from.zoom, p) }
+}
