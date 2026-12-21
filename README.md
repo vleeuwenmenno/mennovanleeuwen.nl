@@ -8008,7 +8008,12 @@ untouched. The style is picked from the ship's faction (`WARP_STYLE` in
 and its branch in `WarpFx` and in `JUMPS` in [`sound.ts`](src/apps/games/empires/sound.ts).
 
 - **Republic: hyperspace.** Light gathers where the ship will be, with turning rings and streaks
-  reaching back; it streaks in, stretched long, and snaps to a stop. A retreating ship gathers
+  reaching back; then it comes in the way it leaves, mirrored: from far back along its heading,
+  stretched long, braking hard into place. One curve runs through it (`arriveK` in render.ts): the
+  first 0.55 s (`ARRIVE`) are a streak of light before the battle has the ship, and when it drops
+  out (a flash, one thin ripple, sparks thrown forward) the ship itself is still a little
+  stretched and short of its mark, and eases onto it over the next 0.42 s (`SETTLE`). The battle
+  has the ship at its mark from the moment it arrives; only the drawing eases. A retreating ship gathers
   light and tightening rings, then streaks away ahead. Drawn in
   [`render.ts`](src/apps/games/empires/render.ts) (`drawWarps`, `drawCharge`, `drawDeparts`).
 - **Swarm: wormholes.** While the jump charges, a wormhole tears open behind the drop point: a

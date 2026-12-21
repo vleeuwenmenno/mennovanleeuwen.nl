@@ -108,7 +108,8 @@ type Particle = {
   kind: 'spark' | 'fire' | 'smoke' | 'ring' | 'flash' | 'debris' | 'muzzle' | 'glob'
   x: number; y: number; vx: number; vy: number; life: number; max: number; size: number; grow: number; color: string; rot: number; vr: number
   /** Which of its kind's looks: a smoke puff's bitmap, a shard's outline, and for a ring 1 when it
-   * is a living ship's (soft and warbling, where the others are a clean shock wave). */
+   * is a living ship's (soft and warbling, where the others are a clean shock wave) or 2 for a thin
+   * ripple. */
   var: number
   /** A glowing one's glow (see glowSprite) or a puff's bitmap, looked up the first time it's drawn. */
   glow?: HTMLCanvasElement
@@ -383,6 +384,22 @@ const METAL = RUBBLE
 /** A ship jumping in, on the renderer's clock: charging from `start`, dropping out at `at`. Its
  * side picks how it looks (WARP_STYLE, see warpfx.ts); `rift`: a Confederacy crack's shape. */
 type Warp = { x: number; y: number; a: number; size: number; unit: string; faction: FactionId; glow: string; start: number; at: number; rift?: Rift }
+/**
+ * A Republic ship dropping out of hyperspace mirrors its jump out: it comes in from far back along
+ * its heading, stretched long, and brakes into place. One curve runs through all of it (`arriveK`):
+ * the first `ARRIVE` seconds are a streak of light before the battle has the ship (see drawWarps),
+ * the last `SETTLE` are the ship itself, still a little stretched and short of its mark, easing
+ * onto it (see drawUnit). The battle has it at its mark all along; only the drawing eases.
+ */
+const ARRIVE = 0.55
+const SETTLE = 0.42
+/** How far from rest an arriving ship is, 1 (far back, fully stretched) to 0 (in place), `t`
+ * seconds after its streak began: cubic, so nearly all of the braking is at the end. */
+const arriveK = (t: number) => (t >= ARRIVE + SETTLE ? 0 : (1 - Math.max(0, t) / (ARRIVE + SETTLE)) ** 3)
+/** How far back along its heading an arriving ship is drawn (in its sizes) and how stretched (along
+ * it, and thinned across it) at `k` from rest. */
+const ARRIVE_BACK = 11
+const arriveStretch = (k: number): [number, number] => [1 - 0.35 * Math.min(1, k * 4), 1 + 8 * k]
 /** A ship that has jumped out, on the renderer's clock from `start`. Same shape the depart list keeps. */
 type Depart = Omit<Warp, 'at'>
 
@@ -580,6 +597,9 @@ export class Renderer {
    * negative), and a count of frames, to tell this frame's from stale ones (reused). */
   private squads = new Map<number, Squad>()
   private frame = 0
+  /** Ships that just dropped out of hyperspace and are still braking into place: when each
+   * arrived, on the renderer's clock, by unit id (see SETTLE). */
+  private settling = new Map<number, number>()
   /** Hot spots on hulls that were just hit (see Hot). */
   private hots: Hot[] = []
   /** Shots fired in the last moments, by the unit that fired them, for its turrets' recoil (reused). */
@@ -891,6 +911,11 @@ export class Renderer {
       } else if (e.k === 'arrived') {
         if (e.owner !== me && !seen(e.x, e.y)) continue
         this.arrival(e.x, e.y, e.a, UNIT[e.unit].size, UNIT[e.unit].faction, e.field)
+        // The ship itself, to brake into place (the Republic's way in; the others have their own).
+        if (WARP_STYLE[UNIT[e.unit].faction] === 'hyperspace')
+          near(w, e.x, e.y, 4, (u) => {
+            if (u.t.id === e.unit && u.owner === e.owner && !this.settling.has(u.id)) this.settling.set(u.id, this.clock)
+          })
       } else if (e.k === 'rankUp') {
         this.add({ kind: 'ring', x: e.x, y: e.y, life: 0.8, size: 20, grow: 90, color: '#f2c14a' })
       } else if (e.k === 'hpdown') {
@@ -921,6 +946,8 @@ export class Renderer {
       for (const h of this.hots) if ((h.life -= dt) > 0 && !h.u.dead) this.hots[n++] = h
       this.hots.length = n
     }
+    // (One that arrived off screen was never drawn braking: forgotten once it would be done.)
+    if (this.settling.size) for (const [id, at] of this.settling) if (this.clock - at > SETTLE) this.settling.delete(id)
     if (this.trauma > 0) this.trauma = Math.max(0, this.trauma - SHAKE.decay * dt)
     if (this.flash.a > 0 && (this.flash.t += dt) >= SHAKE.flashTime) this.flash.a = 0
     this.fx.step(dt)
@@ -1788,10 +1815,10 @@ export class Renderer {
         // A shock wave thins out and fades as it spreads, rather than a hoop growing.
         const fade = k * Math.sqrt(k)
         ctx.strokeStyle = q.color
-        ctx.globalAlpha = fade * (q.var ? 0.7 : 1)
-        ctx.lineWidth = Math.max(1 / z, (q.size * 0.12 + q.grow * 0.012) * fade * (q.var ? 1.7 : 1))
+        ctx.globalAlpha = fade * (q.var === 1 ? 0.7 : 1)
+        ctx.lineWidth = Math.max(1 / z, (q.size * 0.12 + q.grow * 0.012) * fade * (q.var === 1 ? 1.7 : q.var === 2 ? 0.4 : 1))
         ctx.beginPath()
-        if (q.var) {
+        if (q.var === 1) {
           const wob = 0.07 * Math.sin(this.clock * 9 + q.rot)
           ctx.ellipse(q.x, q.y, size * (1 + wob), size * (1 - wob), q.rot, 0, TAU)
         } else ctx.arc(q.x, q.y, size, 0, TAU)
@@ -2489,9 +2516,9 @@ export class Renderer {
   }
 
   private hyperspaceArrival(x: number, y: number, a: number, size: number, glow: string) {
-    this.add({ kind: 'flash', x, y, life: 0.35, size: size * 0.9, grow: size * 0.6, color: glow })
-    this.add({ kind: 'ring', x, y, life: 0.7, size: size * 0.35, grow: size * 2.4, color: '#e8f6ff' })
-    this.add({ kind: 'ring', x, y, life: 1.1, size: size * 0.2, grow: size * 1.4, color: glow })
+    // A flash where it drops out (the ship is still braking through it) and one thin ripple.
+    this.add({ kind: 'flash', x: x - Math.cos(a) * size * 0.4, y: y - Math.sin(a) * size * 0.4, life: 0.32, size: size * 0.9, grow: size * 0.5, color: glow })
+    this.add({ kind: 'ring', x, y, life: 0.6, size: size * 0.3, grow: size * 2, color: '#e8f6ff', var: 2 })
     const n = Math.round(14 + size / 12)
     for (let i = 0; i < n; i++) {
       // Most of the energy carries on the way the ship was going.
@@ -2565,7 +2592,7 @@ export class Renderer {
       }
       const dx = Math.cos(v.a)
       const dy = Math.sin(v.a)
-      const charge = Math.min(1, Math.max(0, (now - v.start) / Math.max(0.01, v.at - STREAK - v.start)))
+      const charge = Math.min(1, Math.max(0, (now - v.start) / Math.max(0.01, v.at - ARRIVE - v.start)))
       ctx.globalCompositeOperation = 'lighter'
       if (now < v.at) {
         // The gathering glow, pulsing faster as it builds.
@@ -2614,14 +2641,15 @@ export class Renderer {
           ctx.lineTo(v.x + ox - dx * l, v.y + oy - dy * l)
           ctx.stroke()
         }
-        // The streak in: the ship rushing in from far back, stretched long, slowing to a stop.
-        const p = (now - (v.at - STREAK)) / STREAK
-        if (p > 0) {
-          const k = (1 - p) ** 2
-          const cx = v.x - dx * v.size * 9 * k
-          const cy = v.y - dy * v.size * 9 * k
-          const stretch = 1 + 7 * k
-          this.drawShip(ctx, v.unit, cx, cy, v.a + Math.PI / 2, v.size, z, 0.9, [1 - 0.35 * k, stretch])
+        // The streak in: the ship rushing in from far back, stretched long, braking hard. It is
+        // still short of its mark and stretched when the battle has it (see arriveK): the ship
+        // itself brakes the rest of the way.
+        const t = now - (v.at - ARRIVE)
+        if (t > 0) {
+          const k = arriveK(t)
+          const cx = v.x - dx * v.size * ARRIVE_BACK * k
+          const cy = v.y - dy * v.size * ARRIVE_BACK * k
+          this.drawShip(ctx, v.unit, cx, cy, v.a + Math.PI / 2, v.size, z, 0.9 * Math.min(1, (t / ARRIVE) * 4), arriveStretch(k))
           // The bright wake it pulls behind it.
           const wl = ctx.createLinearGradient(cx, cy, cx - dx * v.size * 12, cy - dy * v.size * 12)
           wl.addColorStop(0, 'rgba(255,255,255,0.95)')
@@ -3642,8 +3670,14 @@ export class Renderer {
     const st: HullState | null = m ? (tr && tr.u === u && tr.m === m ? tr.st : hullState(m, u, t.tier)) : null
     const lit = m && st ? liveEngines(m, st) : null
 
+    // Just out of hyperspace and still braking into place (see SETTLE): drawn short of its mark and
+    // stretched along its heading, easing out of both.
+    const arrived = this.settling.size ? this.settling.get(u.id) : undefined
+    const braking = arrived === undefined ? 0 : arriveK(ARRIVE + this.clock - arrived)
+    if (arrived !== undefined && !braking) this.settling.delete(u.id)
+
     // Engine glow, stronger at speed.
-    if (t.engines.length && isShip(t)) {
+    if (t.engines.length && isShip(t) && !braking) {
       ctx.globalCompositeOperation = 'lighter'
       // A new ship spooling up in its berth: the engines light up as it gets ready to go.
       const spool = u.launch ? Math.min(1, Math.max(0, u.launch.t / Math.max(0.01, u.launch.spool))) : 0
@@ -3723,9 +3757,20 @@ export class Renderer {
     if (u.site) this.drawSite(ctx, u, w, m, size, z)
     else if (m && st) {
       const zdpr = z * canvasDpr()
-      drawHull(ctx, m, u.x, u.y, u.a + Math.PI / 2, size, zdpr, st, { alpha, shadow })
+      if (braking) {
+        const [across, along] = arriveStretch(braking)
+        const back = size * ARRIVE_BACK * braking
+        ctx.save()
+        ctx.translate(u.x - Math.cos(u.a) * back, u.y - Math.sin(u.a) * back)
+        ctx.rotate(u.a)
+        ctx.scale(along, across)
+        ctx.rotate(-u.a)
+        ctx.translate(-u.x, -u.y)
+      }
+      drawHull(ctx, m, u.x, u.y, u.a + Math.PI / 2, size, zdpr, st, { alpha, shadow: braking ? null : shadow })
       if (t.tier === 'yard') this.drawBerth(ctx, u, m, z, alpha)
       if (m.mounts.length) drawMounts(ctx, m, u.x, u.y, u.a + Math.PI / 2, size, zdpr, u.hps, (i) => this.aim(u, i, w), alpha, u.rush?.parts, this.kick)
+      if (braking) ctx.restore()
       if (u.rush) this.drawScaffolds(ctx, u, m, size, z)
     }
     if (t.regrow && !u.site) this.drawRegrow(ctx, u, w, size)
