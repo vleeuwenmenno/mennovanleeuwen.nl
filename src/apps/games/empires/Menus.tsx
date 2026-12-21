@@ -16,7 +16,7 @@ import { useLeave } from './motion'
 import { Codex } from './Codex'
 import { score } from './Scoreboard'
 import type { Bus, EmpiresSound, MusicScene } from './sound'
-import { TAP_SLOP, isTouch, useCoarse } from './Touch'
+import { TAP_SLOP, isTouch, keyHint, useCoarse } from './Touch'
 import './touch-menus.css'
 
 // Everything outside a battle: the main menu, the skirmish lobby (map, players, teams), and the
@@ -293,7 +293,7 @@ export function BattleMenu({ w, me, sound, speed, onSpeed, onResume, onPanel, on
                 </button>
               ))}
             </div>}
-            <button className={`ew-bm-toggle ${s.fogGrid ? 'is-on' : ''}`} onClick={() => setSettings({ fogGrid: !s.fogGrid })} data-tip={`Fog of war grid (${keyName(s.keys.fogGrid)})`}>
+            <button className={`ew-bm-toggle ${s.fogGrid ? 'is-on' : ''}`} onClick={() => setSettings({ fogGrid: !s.fogGrid })} data-tip={`Fog of war grid${keyHint(keyName(s.keys.fogGrid))}`}>
               <Icon name="grid" size={16} /> Fog grid
             </button>
           </div>

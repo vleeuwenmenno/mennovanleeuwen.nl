@@ -8164,6 +8164,27 @@ On phone-sized screens the game opens in fullscreen:
 - the menus and lobby scroll and fit, with the lobby's launch bar always in view;
 - portrait shows a hint to turn the phone sideways.
 
+**The phone's unit card is compact:** the name, class, what it is doing, the hull and shield bars
+and what it can do (hardpoints, an engineer's yards, upgrades). Its description, role and traits
+are behind the ⓘ beside the name, which a tap opens and a second tap (or one anywhere else) closes;
+a mouse still reads it on hover. A ship with hardpoints keeps its schematic, whose guns are tapped
+to aim them. Build cards in the sheet lie on their side, so the whole name and the price fit its
+one row.
+
+**Choosing where to start** is one slim bar, not a dialog: the step (1/2, 2/2), what to do, and
+Start battle. With a mouse it sits under the top bar; on a touch screen or a phone it docks along
+the bottom, so the whole start area stays free to tap.
+
+**No key is named on a touch screen.** A phone has no keyboard and no right button, so nothing
+shown on one mentions them:
+- every `<kbd>` in the game is hidden under `(pointer: coarse)`;
+- text that names a key or a mouse button is written with `keyHint(key)` (" (H)", or nothing on
+  touch) or `byPointer(mouse, finger)` from [`Touch.tsx`](src/apps/games/empires/Touch.tsx), which
+  ask the same `(pointer: coarse)` question as `useCoarse` where no hook can run (a tooltip's
+  string, a message). New text that names a key must use them.
+- Still to do: some tooltips of the galaxy map and the planet view say "right-click"; they go
+  with those screens' redesign.
+
 ## Empires At War interface: type, motion and the result screen
 
 The interface is styled in [`empires.css`](src/apps/games/empires/empires.css) (and the `touch-*.css`,

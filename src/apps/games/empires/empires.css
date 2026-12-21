@@ -1299,8 +1299,78 @@
     height: 100%;
   }
 }
+/* Choosing where to start: one slim bar (step, what to do, the button), docked under the top bar
+   where it is clear of the start area it asks you to click in. Phones dock it along the bottom
+   instead (touch-battle.css). It rises in with the translate property, since transform would
+   fight the centring. */
 .ew-deploybox {
-  width: min(400px, calc(100% - 32px));
+  position: absolute;
+  top: 58px;
+  left: 50%;
+  translate: -50% 0;
+  z-index: 4;
+  width: max-content;
+  max-width: min(620px, calc(100% - 24px));
+  animation: ew-fade-in var(--ew-t-in) var(--ew-ease-out);
+}
+.ew-deploybox .ew-frame-in {
+  flex-direction: row;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 10px 8px 14px;
+}
+.ew-deploy-step {
+  flex: none;
+  font-family: var(--ew-display);
+  font-size: var(--ew-fs-2xl);
+  font-weight: 700;
+  line-height: 1;
+  color: var(--ew-gold);
+}
+.ew-deploy-step small {
+  font-size: var(--ew-fs-xs);
+  font-weight: 500;
+  color: var(--ew-muted);
+}
+.ew-deploy-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.ew-deploy-text strong {
+  font-family: var(--ew-display);
+  font-size: var(--ew-fs-sm);
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--ew-head);
+}
+.ew-deploy-text span {
+  font-size: var(--ew-fs-sm);
+  color: #c4d0e4;
+}
+.ew-root .ew-deploybox .ew-go {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  white-space: nowrap;
+}
+.ew-deploybox .ew-go kbd {
+  font-family: var(--ew-body);
+  font-size: var(--ew-fs-micro);
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  padding: 1px 5px;
+  border: 1px solid rgba(255, 255, 255, 0.45);
+  border-radius: 4px;
+  text-transform: none;
+  color: inherit;
+}
+/* The station is down: the button, now live, draws the eye once. */
+.ew-deploybox.is-placed .ew-go {
+  animation: ew-pop-in var(--ew-t-in) var(--ew-ease-out);
 }
 strong.ew-slotwho {
   font-family: var(--ew-display);
