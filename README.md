@@ -9099,7 +9099,8 @@ font folder.
 **The scenes.** A skirmish with 200 and with 300 ships fighting (spawned through the sim in the
 middle of the map, the camera panning across); the 300-ship fight again seen close up, at zoom 0.9
 and five seconds in, when weapon fire is drawn as bitmaps, big hulls are painted live and ships are
-breaking up and burning (`skirmish-close`); six admirals on a huge map (Velkar Core), 40 craft
+breaking up and burning (`skirmish-close`, counts only: its burning hulls are not drawn pixel for
+pixel alike from run to run, so it has no snapshot); six admirals on a huge map (Velkar Core), 40 craft
 each sent at the middle, seen zoomed all the way out and then panning across the fight; a skirmish reloaded from the tab's resume snapshot
 with engineers selected, looked at in five window sizes with the unit card's contents scrolled into
 view (the battle screen must never scroll, and the panels laid out round each other must settle:

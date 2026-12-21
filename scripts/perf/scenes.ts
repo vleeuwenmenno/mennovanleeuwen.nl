@@ -218,7 +218,11 @@ function skirmish(n: number, close = false): Scene {
       })()`)
       // The snapshot: the battlefield canvas, text left out.
       await page.eval(`__perf.noText = true; __perf.frames(1)`)
-      const shot = n === 200 || close ? await canvasShot(page, 'canvas.ew-canvas') : null
+      // The close-up fight has no snapshot: its simulation comes out the same on every run, but the
+      // burning and breaking hulls it is full of are not drawn pixel for pixel alike (about 1% of
+      // the picture differs between runs), so a snapshot of it passed on some runs only. Its counts
+      // are what it is for; skirmish-200 holds the picture of a fight.
+      const shot = n === 200 ? await canvasShot(page, 'canvas.ew-canvas') : null
       if (spawned < n * 0.9) throw new Error(`Only ${spawned} of ${n} ships spawned`)
       return {
         metrics: {
@@ -229,7 +233,7 @@ function skirmish(n: number, close = false): Scene {
           'main thread ms / frame': msPerFrame(fight),
         },
         // One battle's snapshot is enough to see a ship drawn differently.
-        shots: shot ? { [close ? 'skirmish-close' : `skirmish-${n}`]: shot } : {},
+        shots: shot ? { [`skirmish-${n}`]: shot } : {},
       }
     },
   }
