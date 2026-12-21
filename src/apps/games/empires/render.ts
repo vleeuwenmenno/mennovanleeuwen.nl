@@ -912,10 +912,20 @@ export class Renderer {
         if (e.owner !== me && !seen(e.x, e.y)) continue
         this.arrival(e.x, e.y, e.a, UNIT[e.unit].size, UNIT[e.unit].faction, e.field)
         // The ship itself, to brake into place (the Republic's way in; the others have their own).
-        if (WARP_STYLE[UNIT[e.unit].faction] === 'hyperspace')
-          near(w, e.x, e.y, 4, (u) => {
-            if (u.t.id === e.unit && u.owner === e.owner && !this.settling.has(u.id)) this.settling.set(u.id, this.clock)
-          })
+        // The battle's event names the type, not the units, and its grid doesn't hold them until
+        // its next tick: they are the newest of that type and side round the spot, a squadron's
+        // worth of them.
+        const at = UNIT[e.unit]
+        if (WARP_STYLE[at.faction] === 'hyperspace') {
+          let left = Math.max(1, at.squad)
+          const reach = (120 + 60 * left) ** 2
+          for (let i = w.units.length - 1; i >= 0 && left > 0; i--) {
+            const u = w.units[i]
+            if (u.t.id !== e.unit || u.owner !== e.owner || u.dead || this.settling.has(u.id) || (u.x - e.x) ** 2 + (u.y - e.y) ** 2 > reach) continue
+            this.settling.set(u.id, this.clock)
+            left--
+          }
+        }
       } else if (e.k === 'rankUp') {
         this.add({ kind: 'ring', x: e.x, y: e.y, life: 0.8, size: 20, grow: 90, color: '#f2c14a' })
       } else if (e.k === 'hpdown') {
