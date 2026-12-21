@@ -156,6 +156,9 @@ type Pending = { at: number; x: number; y: number; size: number; final: boolean;
  * fades into the wreck the battle left (`wreck`, its id once known), which fades in under it.
  */
 type Dying = { u: Unit; m: Model; st: HullState; x: number; y: number; rot: number; size: number; born: number; end: number; wreck: number; shed: number[]; jolt: number; fireT: number }
+/** The most the renderer keeps queued at once, however much battle one frame brings (see
+ * consume): staged blasts, hulls breaking up in view, and kills remembered for a second. */
+const QUEUE = { blasts: 160, dying: 12, kills: 300 }
 /** Seconds a dying hull takes to fade into its wreck after its last blast (the flash covers it). */
 const XFADE = 0.5
 /** Burning ships stop trailing new smoke once this many puffs are about: fewer the nearer it gets,
@@ -579,6 +582,8 @@ export class Renderer {
   private patterns: (CanvasPattern | null)[] = []
   private clock = 0
   private smokeT = 0
+  /** The battle the effects running now belong to (see reset). */
+  private world: World | null = null
   /** The view in the last draw: the camera's middle and how far out the screen's corners are from it
    * (world units), for how hard an explosion knocks the screen. */
   private eye = { x: 0, y: 0, reach: 1 }
@@ -856,7 +861,34 @@ export class Renderer {
   }
 
   /** Turns the sim's events into effects. Only what the viewer can see makes sparks. */
+  /**
+   * Starts afresh for another battle: every effect running, and everything remembered about the
+   * old battle's units and wrecks, is dropped. Called when the world handed in is not the one before
+   * (a new battle on the same screen, or an online battle put right from the server's copy, whose
+   * units are new objects that may reuse ids): nothing of the old one may go on playing over it.
+   * Wrecks lying in the new battle are laid out again on the next draw, as when a battle is loaded.
+   */
+  private reset(w: World) {
+    this.world = w
+    this.parts.length = this.pending.length = this.dying.length = this.hots.length = this.shielded.length = 0
+    this.warps = []
+    this.departs = []
+    this.deaths = []
+    this.kills = []
+    this.tracked.clear()
+    this.settling.clear()
+    this.fresh.clear()
+    this.squads.clear()
+    this.aims.clear()
+    this.launchingFrom.clear()
+    this.fx.clear()
+    this.trauma = 0
+    this.flash.a = 0
+    this.smokeN = 0
+  }
+
   consume(events: SimEvent[], w: World, me: Owner) {
+    if (w !== this.world) this.reset(w)
     const seen = (x: number, y: number) => canSee(w, w.players[me].team, x, y)
     for (const e of events) {
       // (Nothing for 'fire': a gun's muzzle flash is drawn off its shot while that is young, see
@@ -876,7 +908,9 @@ export class Renderer {
           this.scorch(w, e.x, e.y, e.owner, heavy)
         }
       } else if (e.k === 'boom') {
-        this.kills.push({ x: e.x, y: e.y, at: this.clock })
+        // (Never more than a battle can lose in a second: a tab that was hidden plays hundreds of
+        // ticks into one frame when it comes back.)
+        if (this.kills.length < QUEUE.kills) this.kills.push({ x: e.x, y: e.y, at: this.clock })
         if (!seen(e.x, e.y)) continue
         const wk = e.owner === undefined ? RUBBLE : wreckageOf(w.players[e.owner].faction)
         // The battle's event doesn't say which unit it was: it is the one we were following that
@@ -891,7 +925,13 @@ export class Renderer {
           // Small craft go in one blast, a puff and a few shards.
           this.blast(e.x, e.y, e.size * 1.2, wk)
           this.shards(e.x, e.y, e.size, tr ? 3 : 6, wk)
-        } else this.breakUp(e, tr, wk, w)
+        } else if (this.pending.length < QUEUE.blasts && this.dying.length < QUEUE.dying) this.breakUp(e, tr, wk, w)
+        else {
+          // Too many break-ups queued at once (a frame that caught up on a long stretch of battle):
+          // this one goes in a single blast.
+          this.blast(e.x, e.y, Math.min(e.size, 220), wk)
+          this.shards(e.x, e.y, e.size, 8, wk)
+        }
       } else if (e.k === 'warp') {
         if (e.owner !== me && !seen(e.x, e.y)) continue
         const t = UNIT[e.unit]
@@ -1065,6 +1105,7 @@ export class Renderer {
   }
 
   draw(ctx: CanvasRenderingContext2D, w: World, cam: Camera, vw: number, vh: number, view: View, dt: number) {
+    if (w !== this.world) this.reset(w)
     this.seen = { l: cam.x - vw / 2 / cam.zoom, t: cam.y - vh / 2 / cam.zoom, r: cam.x + vw / 2 / cam.zoom, b: cam.y + vh / 2 / cam.zoom }
     this.eye.x = cam.x
     this.eye.y = cam.y
