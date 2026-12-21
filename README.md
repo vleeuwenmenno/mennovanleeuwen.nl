@@ -7864,7 +7864,9 @@ restored mid-fight simply starts with no effects running.
   and growing, under the fire: it blooms as its fire dies, swells fast and then slowly, drifts off
   and thins out. Each side's smoke is its palette's; the Swarm's is a violet mist. Burning ships and
   parts flying off trail it too, less the more smoke is already about (`TRAIL_SMOKE` in render.ts,
-  `TRAIL_PUFFS` in fx.ts), so a fleet battle's smoke costs about the same to draw as a duel's.
+  `TRAIL_PUFFS` in fx.ts), and explosions throw less of theirs as the count nears `SMOKE_MAX` (never
+  under a quarter), so a fleet battle's smoke costs about the same to draw as a duel's. A puff under
+  2.5 pixels isn't drawn.
 - **Shock waves** thin out and fade as they spread (the stroke's width and alpha both fall), and
   only a ship's last blast throws one.
 - **Debris** is shards of plating (`SHARDS`) in the dead ship's own hull colours (`wreckageOf`),
@@ -7892,15 +7894,19 @@ restored mid-fight simply starts with no effects running.
   can't be seen, so bolts are tapered slivers gathered by colour: one path and one fill per colour
   and one for all the white cores, never shorter than 10 pixels or thinner than 1.3, so a fleet
   fight seen from far off is still streaks in each side's colour. A fight with 200 ships draws its
-  shots in a handful of calls rather than two strokes each.
+  shots in a handful of calls rather than two strokes each. A frame draws at most 90 bolts as
+  bitmaps (`FIRE.maxSprites`): over that, the thickness asked for rises frame by frame until it
+  fits, so the thinnest bolts turn to slivers first, and it eases back as the fight thins out.
 - **Muzzle flashes** for every gun: while a shot is young (`FIRE.muzzle`), a burst at the point it
   left from, thrown the way it went (`muzzleSprite`), sized by the weapon. They are drawn off the
-  battle's own shots, so nothing is kept for them.
+  battle's own shots, so nothing is kept for them; at most 48 a frame (`FIRE.maxFlashes`), the
+  smallest guns' going first, the same way.
 - **Recoil**: a turret that turns is thrown back along its aim for a moment by its own shot
   (`drawMounts`' `kick`). The battle doesn't say which gun fired, so it is the gun a young shot of
   that ship left from.
 - **Hull hits** leave a hot spot that cools in half a second, stuck to the hull it hit (`scorch`),
-  with the sparks they always threw; a light gun's only once it is more than a speck.
+  with the sparks they always threw (all sparks of one colour are one path and one stroke); a
+  light gun's only once it is more than a speck, and at most 64 at once.
 - **Shield hits** light the shield's cells: a patch of hexagons just inside its edge where it was
   struck, spreading a ring further as it fades, with that stretch of the edge and a ripple out from
   the impact (`drawShields`). All of one side's struck shields at one stage of fading are a single
@@ -8382,7 +8388,9 @@ with that reason instead. Install fonts, or set `FONTCONFIG_FILE` to a fontconfi
 font folder.
 
 **The scenes.** A skirmish with 200 and with 300 ships fighting (spawned through the sim in the
-middle of the map, the camera panning across); six admirals on a huge map (Velkar Core), 40 craft
+middle of the map, the camera panning across); the 300-ship fight again seen close up, at zoom 0.9
+and five seconds in, when weapon fire is drawn as bitmaps, big hulls are painted live and ships are
+breaking up and burning (`skirmish-close`); six admirals on a huge map (Velkar Core), 40 craft
 each sent at the middle, seen zoomed all the way out and then panning across the fight; a skirmish reloaded from the tab's resume snapshot
 with engineers selected, looked at in five window sizes with the unit card's contents scrolled into
 view (the battle screen must never scroll, and the panels laid out round each other must settle:

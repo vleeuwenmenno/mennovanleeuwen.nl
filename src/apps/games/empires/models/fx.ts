@@ -61,7 +61,7 @@ type Strand = { a: number; b: number; q: readonly [number, number]; snap: number
 /** Seconds a living hull's strands hold, at most (each snaps at its own moment before that). */
 const STRAND_LIFE = 4.5
 /** Things flying off stop trailing smoke and fire once this many puffs are about. */
-const TRAIL_PUFFS = 150
+const TRAIL_PUFFS = 100
 /** What burns off a side's wreckage: fire, or a living ship's ichor in its own colours. */
 const fireOf = (f: Model['faction']): readonly [string, string] => (ORGANIC[f] ? [PALETTES[f].ember[2], PALETTES[f].accent[2]] : ['#ffb347', '#ff6a2a'])
 
@@ -398,18 +398,22 @@ export class ModelFx {
 
   /** Fliers and smoke, over the ships. `onScreen` culls in world units. */
   draw(ctx: CanvasRenderingContext2D, zdpr: number, onScreen: (x: number, y: number, r: number) => boolean = () => true) {
+    // (Each puff placed with one setTransform from the caller's own, which is put back after.)
+    const base = ctx.getTransform()
+    let turned = false
     for (const p of this.puffs) {
       if (p.kind !== 'smoke' || !onScreen(p.x, p.y, p.size + p.grow)) continue
       const t = 1 - p.life / p.max
       const size = (p.size + p.grow * t) * 1.5
-      if (size * zdpr < 1) continue
+      if (size * zdpr < 3) continue
       ctx.globalAlpha = 0.55 * Math.min(1, t / 0.12) * (1 - t)
-      ctx.translate(p.x, p.y)
-      ctx.rotate(p.rot)
+      const c = Math.cos(p.rot)
+      const s = Math.sin(p.rot)
+      ctx.setTransform(base.a * c + base.c * s, base.b * c + base.d * s, base.c * c - base.a * s, base.d * c - base.b * s, base.a * p.x + base.c * p.y + base.e, base.b * p.x + base.d * p.y + base.f)
       ctx.drawImage(smokePuff(p.color, Math.floor(p.rot * 7)), -size, -size, size * 2, size * 2)
-      ctx.rotate(-p.rot)
-      ctx.translate(-p.x, -p.y)
+      turned = true
     }
+    if (turned) ctx.setTransform(base)
     ctx.globalAlpha = 1
     for (const f of this.fliers) {
       if (!onScreen(f.x, f.y, f.r * 2)) continue
@@ -427,8 +431,9 @@ export class ModelFx {
         ctx.fill()
         continue
       }
-      // Fire and flashes: soft glows, a little wider than the flat discs they were.
+      // Fire and flashes: soft glows, a little wider than the flat discs they were (none for a speck).
       const r = (p.size + p.grow * t) * 1.5
+      if (r * zdpr < 2) continue
       ctx.drawImage(hotGlow(p.heart ?? (p.kind === 'flash' ? '#ffffff' : '#fff2c0'), 0.35, p.color), p.x - r, p.y - r, r * 2, r * 2)
     }
     ctx.globalCompositeOperation = 'source-over'

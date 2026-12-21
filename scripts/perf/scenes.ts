@@ -150,11 +150,13 @@ async function startSkirmish(page: Page, url: string, seed: number, setup?: obje
 }
 
 /** Two fleets of `n` craft in all, spawned through the sim in the middle of the map, attack-moving
- * at each other; the camera pans across the fight. */
-function skirmish(n: number): Scene {
+ * at each other; the camera pans across the fight. `close`: the same fight seen close up (zoom
+ * 0.9, where weapon fire is drawn as bitmaps and big hulls are painted live) and later on, five
+ * seconds in, when ships are breaking up and burning: what the fleet-wide view doesn't measure. */
+function skirmish(n: number, close = false): Scene {
   return {
-    name: `skirmish-${n}`,
-    about: `Skirmish, ${n} ships fighting, camera panning`,
+    name: close ? 'skirmish-close' : `skirmish-${n}`,
+    about: close ? `Skirmish, ${n} ships fighting, seen close up, five seconds in` : `Skirmish, ${n} ships fighting, camera panning`,
     async run(page, url) {
       await startSkirmish(page, url, n)
       const spawned = await page.eval<number>(`(async () => {
@@ -188,20 +190,20 @@ function skirmish(n: number): Scene {
           const ids = w.units.filter((u) => !u.dead && u.owner === o && u.t.speed > 0 && !['station', 'mine', 'yard', 'defense'].includes(u.t.tier)).map((u) => u.id)
           sim.cmdMove(w, o, ids, cx, cy, true, false)
         }
-        Object.assign(__ew.cam, { x: cx - 300, y: cy, zoom: Math.max(0.08, Math.min(1, document.querySelector('canvas.ew-canvas').clientWidth / 3000)) })
+        Object.assign(__ew.cam, { x: cx - 300, y: cy, zoom: ${close ? '0.9' : `Math.max(0.08, Math.min(1, document.querySelector('canvas.ew-canvas').clientWidth / 3000))`} })
         return made
       })()`)
       // The fleets close in (and the bitmap caches fill), then a second of the fight is measured
       // while the camera pans across it.
-      await page.eval(`__perf.frames(150)`)
-      const fight = await measure(page, 60, `__ew.cam.x += 10`)
+      await page.eval(`__perf.frames(${close ? 300 : 150})`)
+      const fight = await measure(page, 60, close ? `__ew.cam.x += 4` : `__ew.cam.x += 10`)
       const after = await page.eval<{ mb: number; nodes: number; alive: number }>(`(async () => {
         const p = await import('/src/apps/games/empires/models/paint.ts')
         return { mb: p.cacheStats().mb, nodes: document.getElementsByTagName('*').length, alive: __ew.world.units.filter((u) => !u.dead).length }
       })()`)
       // The snapshot: the battlefield canvas, text left out.
       await page.eval(`__perf.noText = true; __perf.frames(1)`)
-      const shot = n === 200 ? await canvasShot(page, 'canvas.ew-canvas') : null
+      const shot = n === 200 || close ? await canvasShot(page, 'canvas.ew-canvas') : null
       if (spawned < n * 0.9) throw new Error(`Only ${spawned} of ${n} ships spawned`)
       return {
         metrics: {
@@ -212,7 +214,7 @@ function skirmish(n: number): Scene {
           'main thread ms / frame': msPerFrame(fight),
         },
         // One battle's snapshot is enough to see a ship drawn differently.
-        shots: shot ? { [`skirmish-${n}`]: shot } : {},
+        shots: shot ? { [close ? 'skirmish-close' : `skirmish-${n}`]: shot } : {},
       }
     },
   }
@@ -596,7 +598,7 @@ const desktop: Scene = {
   },
 }
 
-export const SCENES: Scene[] = [skirmish(200), skirmish(300), skirmishHuge, skirmishResume, galaxy('start'), galaxy('late'), galaxyOrbit, desktop].map((s) => ({
+export const SCENES: Scene[] = [skirmish(200), skirmish(300), skirmish(300, true), skirmishHuge, skirmishResume, galaxy('start'), galaxy('late'), galaxyOrbit, desktop].map((s) => ({
   ...s,
   run: (page: Page, url: string) => ((current = s.name), s.run(page, url)),
 }))

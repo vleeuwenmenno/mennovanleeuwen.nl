@@ -166,7 +166,11 @@ const FOG_PAD = 16
 const XFADE = 0.5
 /** Burning ships stop trailing new smoke once this many puffs are about: fewer the nearer it gets,
  * so a big battle's smoke stays about this much to draw (explosions always get theirs). */
-const TRAIL_SMOKE = 110
+const TRAIL_SMOKE = 70
+/** Explosions throw less smoke the nearer the count is to this, down to a quarter of theirs, so
+ * smoke of every kind stays bounded. Puffs under `SMOKE_MIN_PX` on screen aren't drawn. */
+const SMOKE_MAX = 150
+const SMOKE_MIN_PX = 2.5
 /** How strongly smoke shows at its thickest. */
 const SMOKE_ALPHA = 0.62
 /** The line round a shard of debris. */
@@ -189,13 +193,18 @@ const BOLTS = { turbo: [72, 3], flak: [15, 1.5], laser: [30, 1.7] } as const
  * A gun flashes at its muzzle for
  * `muzzle` seconds after a shot (`flash`: how big by kind, world units; left out under `minFlash`
  * pixels) and its turret is thrown back for `recoil` seconds. A hit on a hull leaves a hot spot for
- * `hot` seconds (`spot`: its radius, heavy and light; left out under `minSpot` pixels).
+ * `hot` seconds (`spot`: its radius, heavy and light; left out under `minSpot` pixels; at most
+ * `maxHot` at once). `maxSprites` and `maxFlashes` cap what one frame draws as bitmaps: over
+ * that, the threshold rises until the frame fits, so the thinnest bolts turn to slivers and the
+ * smallest flashes go first, and it eases back when the fight thins out.
  */
 const FIRE = {
   spritePx: 8, minLen: 10, minWide: 1.3,
+  // What a frame may spend on fire (see Renderer.boltPx): bolts drawn as bitmaps, and muzzle flashes.
+  maxSprites: 90, maxFlashes: 48,
   muzzle: 0.09, flash: { turbo: 26, laser: 13, flak: 11, missile: 15, ion: 24 } as Record<WeaponKind, number>, minFlash: 2.2,
   recoil: 0.16,
-  hot: 0.55, spot: [16, 7], minSpot: 2.5, maxHot: 160,
+  hot: 0.55, spot: [16, 7], minSpot: 3, maxHot: 64,
 }
 /** The keys small shots are gathered under that aren't a side's colour (see Renderer.drawShots),
  * and what each is filled in. */
@@ -601,6 +610,13 @@ export class Renderer {
   private flash = { a: 0, color: '#fff2dc', t: 0 }
   /** How many puffs of smoke there are now (see TRAIL_SMOKE). */
   private smokeN = 0
+  /** Puffs added since that count. */
+  private smokeNew = 0
+  /** The thickness a bolt's glow must have on screen to be drawn as its bitmap, and the size a
+   * muzzle flash must have to be drawn at all, this frame: FIRE's, raised while a frame would draw
+   * more of them than FIRE allows (see drawShots, drawMuzzles). */
+  private boltPx = FIRE.spritePx
+  private flashPx = FIRE.minFlash
   /** This frame's brackets, by colour and whether selected ('1') or only hovered ('0'): each a box
    * as its middle and half its width and height (reused). */
   private brackets = new Map<string, number[]>()
@@ -627,6 +643,8 @@ export class Renderer {
   private slivers = new Map<string, number[]>()
   /** Warships breaking up in view (see Dying). */
   private dying: Dying[] = []
+  /** Sparks on screen this frame, by colour and brightness: each a line as x0, y0, x1, y1 (reused). */
+  private sparkLines = new Map<string, number[]>()
   /** Debris on screen this frame, by colour, so each colour is one path and one fill (reused). */
   private shardGroups = new Map<string, Particle[]>()
   private terrain: TerrainArt | null = null
@@ -713,6 +731,7 @@ export class Renderer {
     if (this.parts.length > 2500) return
     const life = p.life ?? 0.5
     // Every field set here, in one order, so every particle has the same shape.
+    if (p.kind === 'smoke') this.smokeNew++
     this.parts.push({ kind: p.kind ?? 'spark', x: p.x, y: p.y, vx: p.vx ?? 0, vy: p.vy ?? 0, life, max: life, size: p.size ?? 3, grow: p.grow ?? 0, color: p.color ?? '#fff', rot: p.rot ?? Math.random() * 6.28, vr: p.vr ?? 0, var: p.var ?? 0, glow: undefined })
   }
 
@@ -732,13 +751,19 @@ export class Renderer {
       this.add({ kind: 'fire', x: x + Math.cos(a) * size * 0.1, y: y + Math.sin(a) * size * 0.1, vx: Math.cos(a) * v * 0.35, vy: Math.sin(a) * v * 0.35, life: 0.5 + Math.random() * 0.6, size: size * (0.18 + Math.random() * 0.22), grow: size * 0.5, color: wk.fire[i & 1], var: own })
       this.add({ kind: 'spark', x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, life: 0.4 + Math.random() * 0.5, size: 1.5 + Math.random() * 1.5, color: wk.spark })
     }
-    const puffs = Math.min(5, 2 + Math.round(size / 50))
+    const puffs = Math.ceil(Math.min(5, 2 + Math.round(size / 50)) * this.smokeRoom())
     for (let i = 0; i < puffs; i++) {
       const a = Math.random() * 6.28
       const d = Math.random() * size * 0.3
       const v = (0.3 + Math.random()) * (8 + size * 0.22)
       this.add({ kind: 'smoke', x: x + Math.cos(a) * d, y: y + Math.sin(a) * d, vx: Math.cos(a) * v, vy: Math.sin(a) * v, life: 1.5 + Math.random() * 1.5 + size * 0.004, size: size * (0.24 + Math.random() * 0.14), grow: size * (0.45 + Math.random() * 0.4), color: wk.smoke, var: i, vr: (Math.random() - 0.5) * 0.7 })
     }
+  }
+
+  /** How much of its smoke an explosion throws just now: all of it, less as SMOKE_MAX nears, never
+   * under a quarter. (`smokeN` is a frame old, so what was added since is counted too.) */
+  private smokeRoom() {
+    return Math.max(0.25, 1 - (this.smokeN + this.smokeNew) / SMOKE_MAX)
   }
 
   /**
@@ -774,7 +799,7 @@ export class Renderer {
       const v = 20 + Math.random() * (60 + size * 0.5)
       this.add({ kind: 'spark', x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, life: 0.9 + Math.random() * 1.5, size: 1.2 + Math.random() * 1.2, color: wk.fire[i & 1] })
     }
-    const puffs = Math.min(7, 3 + Math.round(size / 90))
+    const puffs = Math.ceil(Math.min(7, 3 + Math.round(size / 90)) * this.smokeRoom())
     for (let i = 0; i < puffs; i++) {
       const a = Math.random() * 6.28
       const d = (0.15 + Math.random() * 0.3) * size
@@ -1117,6 +1142,7 @@ export class Renderer {
     }
     ps.length = n
     this.smokeN = smoke
+    this.smokeNew = 0
   }
 
   draw(ctx: CanvasRenderingContext2D, w: World, cam: Camera, vw: number, vh: number, view: View, dt: number) {
@@ -1854,19 +1880,24 @@ export class Renderer {
 
     // Smoke first, under the fire: soft puffs (battlefx smokePuff) turning slowly, each blooming as
     // its fire dies, swelling fast and then slowly, and thinning out.
+    // (Each placed with one setTransform from the world's own, which is put back after the last.)
+    const world = ctx.getTransform()
+    let turned = false
     for (const q of this.parts) {
       if (q.kind !== 'smoke') continue
       const t = 1 - q.life / q.max
       const size = q.size + q.grow * (1 - (1 - t) * (1 - t))
-      if (size * z < 1.5 || !onScreen(q.x, q.y, size)) continue
+      if (size * z < SMOKE_MIN_PX || !onScreen(q.x, q.y, size)) continue
       ctx.globalAlpha = SMOKE_ALPHA * Math.min(1, t / 0.14) * (1 - t) ** 1.4
       const img = (q.glow ??= smokePuff(q.color, q.var))
-      ctx.translate(q.x, q.y)
-      ctx.rotate(q.rot)
+      const c = Math.cos(q.rot)
+      const s = Math.sin(q.rot)
+      const { a, b, c: wc, d, e, f } = world
+      ctx.setTransform(a * c + wc * s, b * c + d * s, wc * c - a * s, d * c - b * s, a * q.x + wc * q.y + e, b * q.x + d * q.y + f)
       ctx.drawImage(img, -size, -size, size * 2, size * 2)
-      ctx.rotate(-q.rot)
-      ctx.translate(-q.x, -q.y)
+      turned = true
     }
+    if (turned) ctx.setTransform(world)
     ctx.globalAlpha = 1
     this.drawShards(ctx, z, onScreen)
 
@@ -1888,6 +1919,7 @@ export class Renderer {
     ctx.globalAlpha = 1
 
     // Effects that are light: fire, flashes, sparks and shock waves, over the smoke.
+    const sparks = this.sparkLines
     for (const q of this.parts) {
       if (q.kind === 'smoke' || q.kind === 'debris' || q.kind === 'glob') continue
       if (!onScreen(q.x, q.y, q.size + q.grow)) continue
@@ -1908,15 +1940,32 @@ export class Renderer {
         ctx.stroke()
         continue
       }
-      ctx.globalAlpha = k * (q.kind === 'fire' ? 0.62 : 1)
       if (q.kind === 'spark') {
-        ctx.strokeStyle = q.color
-        ctx.lineWidth = Math.max(1 / z, q.size)
-        ctx.beginPath()
-        ctx.moveTo(q.x, q.y)
-        ctx.lineTo(q.x - q.vx * 0.04, q.y - q.vy * 0.04)
-        ctx.stroke()
-      } else if (size > 0) ctx.drawImage(particleGlow(q), q.x - size, q.y - size, size * 2, size * 2)
+        // Gathered by colour and brightness, stroked together below.
+        const key = k > 0.5 ? q.color : q.color + '|'
+        let at = sparks.get(key)
+        if (!at) sparks.set(key, (at = []))
+        at.push(q.x, q.y, q.x - q.vx * 0.04, q.y - q.vy * 0.04)
+        continue
+      }
+      ctx.globalAlpha = k * (q.kind === 'fire' ? 0.62 : 1)
+      if (size > 0) ctx.drawImage(particleGlow(q), q.x - size, q.y - size, size * 2, size * 2)
+    }
+    // Sparks: short streaks the way each flies, all of one colour in one path and one stroke, the
+    // fresh ones bright and the dying ones dim.
+    ctx.lineWidth = Math.max(1 / z, 1.7)
+    for (const [key, at] of sparks) {
+      if (!at.length) continue
+      const dim = key.endsWith('|')
+      ctx.strokeStyle = dim ? key.slice(0, -1) : key
+      ctx.globalAlpha = dim ? 0.3 : 0.85
+      ctx.beginPath()
+      for (let i = 0; i < at.length; i += 4) {
+        ctx.moveTo(at[i], at[i + 1])
+        ctx.lineTo(at[i + 2], at[i + 3])
+      }
+      ctx.stroke()
+      at.length = 0
     }
     ctx.globalCompositeOperation = 'source-over'
     ctx.globalAlpha = 1
@@ -2293,6 +2342,7 @@ export class Renderer {
     }
     const minLen = FIRE.minLen / z
     const minWide = FIRE.minWide / z
+    let sprites = 0
     for (const s of w.shots) {
       if (!onScreen(s.x, s.y, 80)) continue
       const col = FACTIONS[w.players[s.owner].faction].bolt
@@ -2340,7 +2390,8 @@ export class Renderer {
       const tint = kind === 'flak' ? FLAK : col
       // Its glow's thickness on screen says which way it is drawn.
       const thick = width * 6
-      if (thick * z >= FIRE.spritePx) {
+      if (thick * z >= this.boltPx && sprites < FIRE.maxSprites) {
+        sprites++
         const L = Math.max(len * 1.3, thick * 2.2)
         const { a, b, c, d, e, f } = base
         ctx.setTransform(a * dx + c * dy, b * dx + d * dy, c * dx - a * dy, d * dx - b * dy, a * s.x + c * s.y + e, b * s.x + d * s.y + f)
@@ -2354,6 +2405,9 @@ export class Renderer {
       sliver(CORE, s.x, s.y, dx, dy, l * 0.75, wide * 0.4)
     }
     if (moved) ctx.setTransform(base)
+    // Full: the next frame asks for a thicker glow before it spends a bitmap on a bolt, so the
+    // thinnest go to slivers first; with room to spare it comes back down.
+    this.boltPx = sprites >= FIRE.maxSprites ? Math.min(60, this.boltPx * 1.2) : Math.max(FIRE.spritePx, this.boltPx * 0.97)
     // The slivers: each a kite from a point at its tail to a blunt nose, a colour at a time, the
     // white cores last so they lie on top.
     for (const [key, at] of slivers) {
@@ -2396,10 +2450,12 @@ export class Renderer {
   private drawMuzzles(ctx: CanvasRenderingContext2D, w: World, z: number, onScreen: (x: number, y: number, r?: number) => boolean) {
     const base = ctx.getTransform()
     let moved = false
+    let flashes = 0
     for (const s of w.shots) {
       if (s.age >= FIRE.muzzle || !onScreen(s.sx, s.sy, 40)) continue
       const size = Math.max(FIRE.flash[s.kind], 5 / z)
-      if (FIRE.flash[s.kind] * z < FIRE.minFlash) continue
+      if (FIRE.flash[s.kind] * z < this.flashPx || flashes >= FIRE.maxFlashes) continue
+      flashes++
       const k = 1 - s.age / FIRE.muzzle
       const sp = Math.hypot(s.vx, s.vy) || 1
       const dx = s.vx / sp
@@ -2414,6 +2470,8 @@ export class Renderer {
     }
     if (moved) ctx.setTransform(base)
     ctx.globalAlpha = 1
+    // (As for the bolts: full, the smallest guns' flashes go first.)
+    this.flashPx = flashes >= FIRE.maxFlashes ? Math.min(30, this.flashPx * 1.2) : Math.max(FIRE.minFlash, this.flashPx * 0.97)
   }
 
   /**
