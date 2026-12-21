@@ -6,7 +6,7 @@ import { ENTRY_R, cleanTurn, planetMap, type LayoutPlace, type PlanetLayout, typ
 import { drawTerrainOverview } from './render'
 import { LAYOUT_IDS, STATION_ENTRY_GAP, homeZone, layoutProblem, layoutTop, layoutWorld, nearestClear, standBase, stationProblem, type LayoutItem, type Stood, type World } from './sim'
 import type { EmpiresSound } from './sound'
-import { TAP_SLOP } from './Touch'
+import { TAP_SLOP, byPointer } from './Touch'
 import './planetmap.css'
 
 // The orbit view's battle map: zoomed all the way in on a planet, the screen is laid out round it
@@ -584,7 +584,7 @@ export function PlanetMapPanel({ g, p, kn, lay, view, kIn, frame, sel, coarse, s
           const turnable = canTurn(x.id)
           const why = d?.why ?? tr?.why ?? null
           const busy = work?.id === x.id
-          const tip = `${x.name}${x.state === 'building' ? `: under construction, ${workProgress(p).left}s left` : busy ? `: upgrading, ${workProgress(p).left}s left` : x.state === 'ruin' ? ': a ruin, rebuilt for half' : ''}${fog ? ' (as last seen)' : ''}.${ours ? ` Drag it to where it stands in battles here; click for its orders${turnable ? `, then turn it by its handle${coarse ? '' : ', the wheel or R'}` : ''}.${x.id === 'station' ? ' The station moves anywhere in our third of the map, clear of the entry zones, and takes the rest along.' : ''}` : ' Click for what it is.'}`
+          const tip = `${x.name}${x.state === 'building' ? `: under construction, ${workProgress(p).left}s left` : busy ? `: upgrading, ${workProgress(p).left}s left` : x.state === 'ruin' ? ': a ruin, rebuilt for half' : ''}${fog ? ' (as last seen)' : ''}.${ours ? ` Drag it to where it stands in battles here; ${byPointer('click', 'tap')} for its orders${turnable ? `, then turn it by its handle${coarse ? '' : ', the wheel or R'}` : ''}.${x.id === 'station' ? ' The station moves anywhere in our third of the map, clear of the entry zones, and takes the rest along.' : ''}` : ` ${byPointer('Click', 'Tap')} for what it is.`}`
           // The handle it is turned by, at its nose, a little way out past its hit area.
           const reach = hit / 2 + (coarse ? 22 : 14)
           const handle = turnable && sel === x.id && !d
@@ -610,7 +610,7 @@ export function PlanetMapPanel({ g, p, kn, lay, view, kIn, frame, sel, coarse, s
                     type="button"
                     className={`ew-pturn ${coarse ? 'is-coarse' : ''} ${tr ? 'is-on' : ''}`}
                     style={{ left: `calc(${px(cx)} + ${(Math.cos(a) * reach).toFixed(1)}px)`, top: `calc(${px(cy)} + ${(Math.sin(a) * reach).toFixed(1)}px)` }}
-                    data-tip={`Turn the ${x.name}: drag this round it${coarse ? '' : ', or use the wheel over it, R and Shift+R'}. Battles here stand it turned so.${turnOf(x.id) !== undefined ? ' Double-click to turn it back the way it faces by default.' : ''}`}
+                    data-tip={`Turn the ${x.name}: drag this round it${coarse ? '' : ', or use the wheel over it, R and Shift+R'}. Battles here stand it turned so.${turnOf(x.id) !== undefined ? ` ${byPointer('Double-click', 'Double-tap')} to turn it back the way it faces by default.` : ''}`}
                     aria-label={`Turn the ${x.name}`}
                     data-turn={x.id}
                     onPointerDown={(e) => turnDown(x.id, e)}

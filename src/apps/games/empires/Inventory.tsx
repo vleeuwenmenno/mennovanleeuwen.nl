@@ -597,7 +597,7 @@ export function FleetInventory({ g, planet, flight, selected, sound, toast, onSe
             <span className="ew-inv-art"><ShipArt t={t} /></span>
             {it.rush && <b className="ew-inv-rush" data-tip={`Rushed: launched ${Math.floor(it.rush.done * 100)}% built, scaffolding on its last turrets. It fights as that share of a ship until it is finished: ${Math.ceil(it.rush.left)} s of building left, done while its fleet is parked at one of our planets with a Capital Yard or a Drydock.`}><i aria-hidden /> Rushed · {Math.floor(it.rush.done * 100)}%</b>}
             {stack && <em>{c && carry!.n < it.n ? `${it.n - carry!.n}` : it.n}</em>}
-            <i className={`ew-inv-hold ${it.held ? 'is-held' : ''}`} data-inv-toggle="" data-longpress="" data-tip={it.held ? 'Held back. Click to deploy' : 'Click to hold back'}>
+            <i className={`ew-inv-hold ${it.held ? 'is-held' : ''}`} data-inv-toggle="" data-longpress="" data-tip={it.held ? `Held back. ${coarse ? 'Tap' : 'Click'} to deploy` : `${coarse ? 'Tap' : 'Click'} to hold back`}>
               <Icon name={it.held ? 'hold' : 'attack'} size={11} />
             </i>
           </div>

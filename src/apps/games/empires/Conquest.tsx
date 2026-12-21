@@ -25,7 +25,7 @@ import { LayoutSection, Modal, SettingsPanel } from './Menus'
 import { actionFor, getSettings, keyName, useSettings, type Action } from './settings'
 import type { FleetSide, World } from './sim'
 import type { EmpiresSound } from './sound'
-import { LongPress, SELPOP_KEEP, TAP_SLOP, TouchBar, WheelHost, coarseNow, getTouchMods, keyHint, isTouch, setTouchMod, shiftOf, useCoarse, useLongPressWheel, useTapAway, useWheel, type WheelItem, type WheelRequest } from './Touch'
+import { LongPress, SELPOP_KEEP, TAP_SLOP, TouchBar, WheelHost, byPointer, coarseNow, getTouchMods, keyHint, isTouch, setTouchMod, shiftOf, useCoarse, useLongPressWheel, useTapAway, useWheel, type WheelItem, type WheelRequest } from './Touch'
 import { OrbitView, PlanetDefense, orbitThings, structArt, structWork, withWork, workProgress, type OrbitThing } from './Orbit'
 import './touch-conquest.css'
 
@@ -94,6 +94,10 @@ function grouped(ships: string[]): [string, number][] {
   for (const id of ships) m.set(id, (m.get(id) ?? 0) + 1)
   return [...m.entries()].sort((a, b) => UNIT[b[0]].cost - UNIT[a[0]].cost)
 }
+
+/** "Click" for a mouse, "Tap" for a finger, to start a tip's sentence with (and in the middle of one). */
+const Tap = () => byPointer('Click', 'Tap')
+const tap = () => byPointer('click', 'tap')
 
 /** The campaign: `g` is held by the caller, so it outlasts the battle view. Without one, the
  * Galactic conquest menu: continue the latest save, load one, or start a new campaign. */
@@ -1131,7 +1135,7 @@ function GalaxyView({ g, view, sel, mini = false, orbit = -1, on }: {
               data-sid={s.id}
               data-longpress=""
               onClick={() => on?.system(s.id)}
-              data-tip={mini || has(B_NEAR) ? undefined : `${s.name}: ${s.planets.map((p) => g.planets[p].name).join(', ')}.${fog ? ` Hidden: we have no planet or fleet there; what shows is what we last saw (${lastLook <= 0 ? 'the pre-war charts' : `day ${dayOf(lastLook)}`}).` : ''}${blockadeTip(g, s.id)} Click to zoom in; right-click to send the selected fleet (Shift to add a stop), or drag a fleet or ships here from the fleets panel.`}
+              data-tip={mini || has(B_NEAR) ? undefined : `${s.name}: ${s.planets.map((p) => g.planets[p].name).join(', ')}.${fog ? ` Hidden: we have no planet or fleet there; what shows is what we last saw (${lastLook <= 0 ? 'the pre-war charts' : `day ${dayOf(lastLook)}`}).` : ''}${blockadeTip(g, s.id)} ${byPointer('Click to zoom in; right-click to send the selected fleet (Shift to add a stop)', 'Tap to zoom in; long-press to send the selected fleet (with Shift on, as a stop)')}, or drag a fleet or ships here from the fleets panel.`}
             >
               <circle cx={s.x} cy={s.y} fill="transparent" style={css({ r: spx(has(B_NEAR) ? 30 : 22) })} data-ik-lo={has(B_NEAR) ? undefined : n4(4 / 22)} />
               {(!view || has(B_DOTS)) && <circle cx={s.x} cy={s.y} fill={`url(#star-${s.star})`} style={css({ r: spx(13) })} data-ik-lo={n4(7 / 13)} />}
@@ -1170,8 +1174,8 @@ function GalaxyView({ g, view, sel, mini = false, orbit = -1, on }: {
                     'data-longpress': '',
                     onClick: (e: React.MouseEvent) => (e.stopPropagation(), on?.planet(p, e.detail > 1)),
                     'data-tip': k.live
-                      ? `${p.name}: ${PLANET_KINDS[p.kind].name}, ${planetIncome(g, p)} credits a day. ${p.owner < 0 ? 'Unclaimed.' : `Held by the ${factionName(g, p.owner)}.`} Double-click to zoom in; right-click to send the selected fleet (Shift to add a stop), or drag a fleet or ships here from the fleets panel.`
-                      : `${p.name}: ${PLANET_KINDS[p.kind].name}, about ${knownIncome(p, k.station)} credits a day. ${lastSeen(g, p)} Double-click to zoom in; right-click to send the selected fleet (Shift to add a stop), or drag a fleet or ships here from the fleets panel.`,
+                      ? `${p.name}: ${PLANET_KINDS[p.kind].name}, ${planetIncome(g, p)} credits a day. ${p.owner < 0 ? 'Unclaimed.' : `Held by the ${factionName(g, p.owner)}.`} ${byPointer('Double-click to zoom in; right-click to send the selected fleet (Shift to add a stop)', 'Double-tap to zoom in; long-press to send the selected fleet (with Shift on, as a stop)')}, or drag a fleet or ships here from the fleets panel.`
+                      : `${p.name}: ${PLANET_KINDS[p.kind].name}, about ${knownIncome(p, k.station)} credits a day. ${lastSeen(g, p)} ${byPointer('Double-click to zoom in; right-click to send the selected fleet (Shift to add a stop)', 'Double-tap to zoom in; long-press to send the selected fleet (with Shift on, as a stop)')}, or drag a fleet or ships here from the fleets panel.`,
                   }
                   // (They fade in with the planets, as the group round these did.)
                   const fade = { opacity: 'var(--d)' }
@@ -2876,7 +2880,7 @@ function GalaxyMap({ g, session, sound, onExit, onAbandon, onEnd, onLoad, onBatt
             on the right the shipyards, the time and the menu. */}
         <div className="ew-top ew-gtop">
           <button className={`ew-top-cell ew-top-faction ${fleetsOpen ? 'is-on' : ''}`} onClick={() => (sound.click(), setFleetsOpen(!fleetsOpen), setMapOpen(false))}
-            data-tip={`Our fleets: ${myFleets.length}. Click to show or hide the list.`} aria-label="Our fleets">
+            data-tip={`Our fleets: ${myFleets.length}. ${Tap()} to show or hide the list.`} aria-label="Our fleets">
             <span className="ew-emblem">
               <img src={FACTIONS[myFaction].emblem} alt="" />
               {myFleets.length > 0 && <em>{myFleets.length}</em>}
@@ -2887,7 +2891,7 @@ function GalaxyMap({ g, session, sound, onExit, onAbandon, onEnd, onLoad, onBatt
             </div>
           </button>
           <button className={`ew-top-cell ew-creditcell ${economy ? 'is-on' : ''}`} onClick={() => (sound.click(), setEconomy(!economy))}
-            data-tip={`Credits and income per day: our ${g.planets.filter((p) => p.owner === ME).length} planets pay ${fmt(myIncome)} at the end of every day.\nClick for the economy: where it comes from, the best and worst planets, and recent purchases.`}>
+            data-tip={`Credits and income per day: our ${g.planets.filter((p) => p.owner === ME).length} planets pay ${fmt(myIncome)} at the end of every day.\n${Tap()} for the economy: where it comes from, the best and worst planets, and recent purchases.`}>
             <span className="ew-gold"><Icon name="credits" size={20} /></span>
             <b className="ew-big">{fmt(mine.credits)}</b>
             <small className="ew-good">+{fmt(myIncome)} / day</small>
@@ -2909,7 +2913,7 @@ function GalaxyMap({ g, session, sound, onExit, onAbandon, onEnd, onLoad, onBatt
             {/* The shipyards: a bar filling as the next ship comes off a slip, a badge counting
                 what's queued across every planet; a click looks at the busiest yard. */}
             <button className={`ew-top-cell ew-jobbtn ${nextJob ? 'is-busy' : ''}`} onClick={showYard} aria-label="Shipyards"
-              data-tip={nextJob ? `Shipyards: ${queueName(g, ME, nextJob.p, nextJob.q)} at ${nextJob.p.name}, ${Math.ceil(nextJob.q.left)} s left${queued > 1 ? `, ${queued - 1} more queued` : ''}.\nClick to look at the next yard.` : 'Shipyards idle.\nClick to look at a planet with a station.'}>
+              data-tip={nextJob ? `Shipyards: ${queueName(g, ME, nextJob.p, nextJob.q)} at ${nextJob.p.name}, ${Math.ceil(nextJob.q.left)} s left${queued > 1 ? `, ${queued - 1} more queued` : ''}.\n${Tap()} to look at the next yard.` : `Shipyards idle.\n${Tap()} to look at a planet with a station.`}>
               <Icon name="yard" size={18} />
               {queued > 0 && <em>{queued}</em>}
               {nextJob && <i style={{ transform: `scaleX(${1 - nextJob.q.left / nextJob.q.total})` }} />}
@@ -3804,7 +3808,7 @@ function OrbitCard({ g, p, id, sound, toast, onClose, onPick, onShipyard }: { g:
                         const busy = p.queue.some((q) => q.unit === (s.id === 'def0' ? 'orb0' : s.id === 'def1' ? 'orb1' : s.id))
                         return (
                           <button key={s.id} className={`ew-gp-up ${busy ? 'is-busy' : ''}`} onClick={() => onPick(s.id)} data-site={s.id}
-                            data-tip={`${s.name}: nothing built here yet.${busy ? ' Being built (see the queue).' : ''} Click to order it.`}>
+                            data-tip={`${s.name}: nothing built here yet.${busy ? ' Being built (see the queue).' : ''} ${Tap()} to order it.`}>
                             <Icon name="yard" size={13} /> {s.name}{busy ? ' · building' : ''}
                           </button>
                         )
@@ -3873,7 +3877,7 @@ function DefenseSites({ g, p, sound, onOpen }: { g: Galaxy; p: Planet; sound: Em
         const label = `Defense site ${i + 1}`
         return (
           <button key={id} className={`ew-gsite ${cls} ${bar ? 'is-busy' : ''}`} onClick={() => (sound.click(), onOpen(id))} aria-label={`${label}: ${name}. ${line}`}
-            data-tip={`${label}: click for its card, with its levels, module slots and orders.`}>
+            data-tip={`${label}: ${tap()} for its card, with its levels, module slots and orders.`}>
             <ShipArt t={t} className={cls === 'is-ruin' ? 'is-ruin' : cls === 'is-empty' ? 'is-ghost' : ''} />
             <span className="ew-gsite-txt">
               <small>{label}</small>
@@ -3955,7 +3959,7 @@ function PlanetBuildings({ g, p, sound, toast, grid, show, only }: { g: Galaxy; 
   )
   const what = (s: WorkState) =>
     s.status === 'built' ? 'It stands.' : s.status === 'busy' || s.status === 'queued' ? 'Click to call it off (refunded).' : s.status === 'ruin' ? `A ruin: click to rebuild it for ${Math.round(REBUILD * 100)}% of the price.${s.why ? `
-${s.why}` : ''}` : s.status === 'ready' ? 'Click to build it here.' : s.why ?? ''
+${s.why}` : ''}` : s.status === 'ready' ? `${Tap()} to build it here.` : s.why ?? ''
   const modCards = (on: Works) =>
     modulesFor(on, g.sides[ME].faction).map((m) => {
       const s = workState(g, p, m.id)
@@ -4388,7 +4392,7 @@ function GalaxySelection({ g, fleets, planets, take, setTake, mode, onCommand, o
             return (
               <div key={gr.name + owner} className="ew-gselgroup">
                 <HoldButton className="ew-gselwhere" onClick={(e) => onFleets(gr.fleets, shiftOf(e))} style={{ ['--own' as string]: color(g, owner) }}
-                  data-tip={groups.size > 1 ? 'Click to keep only these fleets, Shift-click to let go of them' : undefined}
+                  data-tip={groups.size > 1 ? byPointer('Click to keep only these fleets, Shift-click to let go of them', 'Tap to keep only these fleets; with Shift on, to let go of them') : undefined}
                   wheel={groups.size > 1 ? () => [
                     { id: 'only', label: 'Only these', icon: <Icon name="fleet" size={18} />, run: () => onFleets(gr.fleets, false) },
                     { id: 'drop', label: 'Drop these', icon: <Icon name="back" size={18} />, run: () => onFleets(gr.fleets, true) },
@@ -4430,7 +4434,7 @@ function GalaxySelection({ g, fleets, planets, take, setTake, mode, onCommand, o
             const whole = ps.length === g.systems[sid].planets.length
             return (
               <div key={sid} className="ew-gselgroup">
-                <HoldButton className="ew-gselwhere" onClick={(e) => onPlanets(ps, shiftOf(e))} data-tip={systems.size > 1 ? 'Click to keep only these planets, Shift-click to let go of them' : undefined}
+                <HoldButton className="ew-gselwhere" onClick={(e) => onPlanets(ps, shiftOf(e))} data-tip={systems.size > 1 ? byPointer('Click to keep only these planets, Shift-click to let go of them', 'Tap to keep only these planets; with Shift on, to let go of them') : undefined}
                   wheel={systems.size > 1 ? () => [
                     { id: 'only', label: 'Only these', icon: <Icon name="target" size={18} />, run: () => onPlanets(ps, false) },
                     { id: 'drop', label: 'Drop these', icon: <Icon name="back" size={18} />, run: () => onPlanets(ps, true) },
