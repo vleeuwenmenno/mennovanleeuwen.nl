@@ -8398,8 +8398,9 @@ shown on one mentions them:
   touch) or `byPointer(mouse, finger)` from [`Touch.tsx`](src/apps/games/empires/Touch.tsx), which
   ask the same `(pointer: coarse)` question as `useCoarse` where no hook can run (a tooltip's
   string, a message). New text that names a key must use them.
-- Still to do: some tooltips of the galaxy map and the planet view say "right-click"; they go
-  with those screens' redesign.
+- The galaxy map's and the orbit view's tips do too: a system's and a planet's say *tap*,
+  *double-tap* and *long-press to send the selected fleet* on a touch screen, and the cards'
+  *Click to …* lines say *Tap to …*.
 
 ## Empires At War interface: type, motion and the result screen
 
