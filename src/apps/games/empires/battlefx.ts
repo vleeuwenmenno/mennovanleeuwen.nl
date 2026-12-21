@@ -164,3 +164,84 @@ export function wreckageOf(f: FactionId): Wreckage {
 }
 /** Wreckage that is nobody's (a rock shattered by a ship jumping in). */
 export const RUBBLE: Wreckage = { fills: ['#8a7a68', '#6f6152', '#574b40'], outline: '#2a231d', fire: ['#ffb347', '#ff6a2a'], flash: '#fff3d0', spark: '#ffe9b0', ring: '#ffd9a0', smoke: SMOKE, organic: false }
+
+/**
+ * A bolt of weapon fire as a bitmap, painted once per colour, four times as long as it is thick: a
+ * soft glow in `color` swelling from a thin tail (the left edge) to a bright head, with a white-hot
+ * core along it. Drawn turned to the way the bolt flies and stretched to its length and thickness,
+ * with the head at `BOLT_HEAD` of its length.
+ */
+export function boltSprite(color: string) {
+  const key = `bolt|${color}`
+  let cv = sprites.get(key)
+  if (cv) return cv
+  cv = document.createElement('canvas')
+  const W = (cv.width = 192)
+  const H = (cv.height = 48)
+  const g = cv.getContext('2d')!
+  g.translate(0, H / 2)
+  const c = rgbOf(color)
+  const blob = (x: number, rad: number, col0: string, col1: string) => {
+    const grd = g.createRadialGradient(x, 0, 0, x, 0, rad)
+    grd.addColorStop(0, col0)
+    grd.addColorStop(1, col1)
+    g.fillStyle = grd
+    g.fillRect(x - rad, -rad, rad * 2, rad * 2)
+  }
+  g.globalCompositeOperation = 'lighter'
+  const R = H / 2
+  const x0 = 6
+  const x1 = W * BOLT_HEAD
+  for (let i = 0; i <= 60; i++) {
+    const t = i / 60
+    blob(x0 + (x1 - x0) * t, R * (0.22 + 0.66 * t * t), tone(c, 1, 0, 0.05 + 0.16 * t * t), tone(c, 1, 0, 0))
+  }
+  for (let i = 0; i <= 60; i++) {
+    const t = i / 60
+    blob(x0 + (x1 - x0) * (0.2 + 0.8 * t), R * (0.1 + 0.26 * t), `rgba(255,255,255,${0.08 + 0.3 * t})`, 'rgba(255,255,255,0)')
+  }
+  // The head: a bright point with a little bloom.
+  blob(x1, R * 0.98, tone(c, 1, 30, 0.55), tone(c, 1, 0, 0))
+  blob(x1, R * 0.5, 'rgba(255,255,255,0.95)', 'rgba(255,255,255,0)')
+  sprites.set(key, cv)
+  return cv
+}
+/** Where along a bolt's bitmap its head sits (0 its tail's tip, 1 the other edge). */
+export const BOLT_HEAD = 0.87
+
+/**
+ * A gun's muzzle flash as a bitmap, by colour: a white-hot burst at the muzzle (a quarter of the way
+ * along, `MUZZLE_AT`) with a tongue of `color` thrown forward and two short ones out to the sides.
+ * Drawn turned to the way the shot went.
+ */
+export function muzzleSprite(color: string) {
+  return sprite(`muzzle|${color}`, 96, (g, R) => {
+    const c = rgbOf(color)
+    const mx = R * (MUZZLE_AT * 2 - 1)
+    g.globalCompositeOperation = 'lighter'
+    const tongue = (len: number, wide: number, rot: number, a: number) => {
+      g.save()
+      g.translate(mx, 0)
+      g.rotate(rot)
+      g.scale(len, wide)
+      const grd = g.createRadialGradient(0.45, 0, 0, 0.45, 0, 0.55)
+      grd.addColorStop(0, tone(c, 1, 40, a))
+      grd.addColorStop(0.5, tone(c, 1, 0, a * 0.5))
+      grd.addColorStop(1, tone(c, 1, 0, 0))
+      g.fillStyle = grd
+      g.fillRect(-0.2, -1, 1.3, 2)
+      g.restore()
+    }
+    tongue(R * 1.45, R * 0.3, 0, 0.9)
+    tongue(R * 0.5, R * 0.16, Math.PI / 2, 0.7)
+    tongue(R * 0.5, R * 0.16, -Math.PI / 2, 0.7)
+    const grd = g.createRadialGradient(mx, 0, 0, mx, 0, R * 0.42)
+    grd.addColorStop(0, 'rgba(255,255,255,1)')
+    grd.addColorStop(0.35, tone(c, 1, 60, 0.8))
+    grd.addColorStop(1, tone(c, 1, 0, 0))
+    g.fillStyle = grd
+    g.fillRect(-R, -R, R * 2, R * 2)
+  })
+}
+/** Where along a muzzle flash's bitmap the muzzle sits. */
+export const MUZZLE_AT = 0.27

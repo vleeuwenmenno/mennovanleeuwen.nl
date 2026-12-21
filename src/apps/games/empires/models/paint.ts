@@ -899,9 +899,11 @@ export function drawPiece(ctx: CanvasRenderingContext2D, m: Model, piece: Piece,
  * A modelled unit's mounts, each on its hardpoint: whole ones turned to `aim(i)` (a world angle, as
  * drawn), wrecked ones left where they last pointed, blown-off ones a burnt socket on the hull; the
  * hardpoints in `skip` left bare. Specks under MOUNT_MIN pixels are left off. Each one is placed
- * with one setTransform from the unit's own (no save and restore per turret).
+ * with one setTransform from the unit's own (no save and restore per turret). `kick(i)`: how far a
+ * turret that turns is thrown back along its aim just now by its own shot (0 to 1, of half its
+ * radius), asked right after `aim(i)`: recoil.
  */
-export function drawMounts(ctx: CanvasRenderingContext2D, m: Model, x: number, y: number, rot: number, size: number, zdpr: number, hps: readonly { hp: number }[], aim: (i: number) => number, alpha = 1, skip?: readonly number[]) {
+export function drawMounts(ctx: CanvasRenderingContext2D, m: Model, x: number, y: number, rot: number, size: number, zdpr: number, hps: readonly { hp: number }[], aim: (i: number) => number, alpha = 1, skip?: readonly number[], kick?: (i: number) => number) {
   const k = size / m.long
   const c = Math.cos(rot)
   const s = Math.sin(rot)
@@ -913,11 +915,16 @@ export function drawMounts(ctx: CanvasRenderingContext2D, m: Model, x: number, y
     const r = mt.r * k
     const px = r * 2 * zdpr
     if (px < MOUNT_MIN) continue
-    const wx = x + (mt.x * c - mt.y * s) * k
-    const wy = y + (mt.x * s + mt.y * c) * k
+    let wx = x + (mt.x * c - mt.y * s) * k
+    let wy = y + (mt.x * s + mt.y * c) * k
     const dead = (hps[mt.hp]?.hp ?? 1) <= 0
     const look: AnyLook = dead && mt.detach ? 'crater' : mt.design
     const a = dead && mt.detach ? rot : mt.turns ? aim(mt.hp) : rot
+    const back = kick && mt.turns && !dead ? kick(mt.hp) * r * 0.5 : 0
+    if (back) {
+      wx -= Math.sin(a) * back
+      wy += Math.cos(a) * back
+    }
     if (memTuning.legacy || px > memTuning.mountLive) {
       // Painted live, from the unit's own transform and alpha.
       if (base) {

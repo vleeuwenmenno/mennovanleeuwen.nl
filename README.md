@@ -7788,7 +7788,7 @@ restart.)
   barbette. The gunships keep their shape with a calmer surface (`calm`). Cruisers break into three
   chunks, the flagships into four, the Gyre's ring into segments round its core.
 - **Bolts**: slim and long (`BOLTS` in render.ts), so they read as streaks of light next to the
-  big hulls.
+  big hulls (how they are drawn: "Empires At War battle effects").
 
 A move order never ends on top of a station or platform: the spot is moved out to the first place
 clear of its hull (`offRocks` in sim.ts), so a big hull arrives instead of being pushed back for
@@ -7882,6 +7882,29 @@ restored mid-fight simply starts with no effects running.
   fire), throws wet drops instead of plating, leaves mist instead of smoke and a soft, warbling
   ring instead of a shock wave; and the pieces of its wreck stay joined for a few seconds by
   strands that stretch, thin and snap (`drawStrands` in fx.ts).
+
+**Weapon fire** (`FIRE` in render.ts holds the sizes and thresholds).
+
+- **Bolts** keep their side's colour (`FactionInfo.bolt`; flak its amber, missiles their warm
+  exhaust, ion its pale blue). A bolt whose glow is at least 8 pixels thick on screen is a glow
+  bitmap (`boltSprite`: a soft glow swelling from a thin tail to a bright head, a white core along
+  it), painted once per colour and placed with one `setTransform`. Smaller than that the softness
+  can't be seen, so bolts are tapered slivers gathered by colour: one path and one fill per colour
+  and one for all the white cores, never shorter than 10 pixels or thinner than 1.3, so a fleet
+  fight seen from far off is still streaks in each side's colour. A fight with 200 ships draws its
+  shots in a handful of calls rather than two strokes each.
+- **Muzzle flashes** for every gun: while a shot is young (`FIRE.muzzle`), a burst at the point it
+  left from, thrown the way it went (`muzzleSprite`), sized by the weapon. They are drawn off the
+  battle's own shots, so nothing is kept for them.
+- **Recoil**: a turret that turns is thrown back along its aim for a moment by its own shot
+  (`drawMounts`' `kick`). The battle doesn't say which gun fired, so it is the gun a young shot of
+  that ship left from.
+- **Hull hits** leave a hot spot that cools in half a second, stuck to the hull it hit (`scorch`),
+  with the sparks they always threw; a light gun's only once it is more than a speck.
+- **Shield hits** light the shield's cells: a patch of hexagons just inside its edge where it was
+  struck, spreading a ring further as it fades, with that stretch of the edge and a ripple out from
+  the impact (`drawShields`). All of one side's struck shields at one stage of fading are a single
+  path and stroke. (The flat arc and the tinted disc over the whole ship are gone.)
 
 **The screen answers big explosions.** A ship's last blast knocks the view (`knock` in render.ts):
 trauma from 0 to 1, by the ship's size (a frigate a nudge, a flagship or a station the full jolt)
