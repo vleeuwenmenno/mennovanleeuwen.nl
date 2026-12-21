@@ -405,9 +405,13 @@ function SoundTest({ sound }: { sound: EmpiresSound }) {
   // Each faction's own set (sound.ts SET): its guns, hits and deaths, and its crews.
   const side = (f: FactionId): [string, [string, () => void][]][] => [
     [`${FACTIONS[f].name}: weapons and damage`, [
-      ['Fighter guns', () => sound.fire('laser', at, f, true)],
+      ['Fighter laser', () => sound.fire('laser', at, f, true)],
+      ['Light battery', () => sound.fire('turbo', at, f, true)],
+      ['Light point defence', () => sound.fire('flak', at, f, true)],
+      ['Light missiles', () => sound.fire('missile', at, f, true)],
+      ['Light ion', () => sound.fire('ion', at, f, true)],
       ['Laser cannon', () => sound.fire('laser', at, f)],
-      ['Heavy guns', () => sound.fire('turbo', at, f)],
+      ['Heavy battery', () => sound.fire('turbo', at, f)],
       ['Point defence', () => sound.fire('flak', at, f)],
       ['Torpedoes', () => sound.fire('missile', at, f)],
       ['Ion weapon', () => sound.fire('ion', at, f)],
@@ -418,9 +422,16 @@ function SoundTest({ sound }: { sound: EmpiresSound }) {
       ['Frigate explodes', () => sound.boom(130, at, f)],
       ['Capital explodes', () => sound.boom(380, at, f)],
       ['Fighters launch', () => sound.launch(at, f)],
+      ['Jump charge', () => sound.warp(at, 1.6, f)],
+      ['Ship arrives', () => sound.arrive(at, 130, f)],
+      ['Flagship arrives', () => sound.arrive(at, 380, f)],
+      ['Full broadside', () => sound.ability('broadside', at, f)],
+      ['Flak barrage', () => sound.ability('flakBarrage', at, f)],
     ]],
     [`${FACTIONS[f].name}: crew`, [
       ['Select fighter', () => sound.select(f, 'fighter')],
+      ['Select gunship', () => sound.select(f, 'gunship')],
+      ['Select frigate', () => sound.select(f, 'frigate')],
       ['Select cruiser', () => sound.select(f, 'cruiser')],
       ['Select flagship', () => sound.select(f, 'capital')],
       ['Select station', () => sound.select(f, 'station')],
@@ -434,6 +445,7 @@ function SoundTest({ sound }: { sound: EmpiresSound }) {
       ['Target hardpoint', () => sound.order('target', f)],
       ['Ship ready', () => sound.shipReady(f, 'frigate')],
       ['Flagship ready', () => sound.shipReady(f, 'capital')],
+      ['Field repair', () => sound.ability('fieldRepair', undefined, f)],
       ['Repair ability', () => sound.ability('repairSwarm', undefined, f)],
       ['Launch ability', () => sound.ability('launchSwarm', undefined, f)],
     ]],
@@ -450,9 +462,12 @@ function SoundTest({ sound }: { sound: EmpiresSound }) {
       ['Research started', () => sound.researchStarted()],
       ['Research done', () => sound.researchDone()],
       ['Station level up', () => sound.levelUp()],
+      ['Ship promoted', () => sound.promoted()],
+      ['Wreck salvaged', () => sound.salvaged()],
       ['Construction', () => sound.constructing()],
       ['Mine online', () => sound.structureDone('mine')],
       ['Defense online', () => sound.structureDone('defense')],
+      ['Yard online', () => sound.structureDone('yard')],
       ['Ore surveyed', () => sound.surveyed()],
       ['Day ends (conquest)', () => sound.payday()],
       ['Beacon taken', () => sound.capture(true)],
@@ -469,6 +484,7 @@ function SoundTest({ sound }: { sound: EmpiresSound }) {
     ['Alerts and interface', [
       ['Under attack', () => sound.alarm(false)],
       ['Station under attack', () => sound.alarm(true)],
+      ['Warship lost', () => sound.shipLost()],
       ['Ally eliminated', () => sound.eliminated(true)],
       ['Enemy eliminated', () => sound.eliminated(false)],
       ['Command armed', () => sound.arm()],
@@ -491,13 +507,13 @@ function SoundTest({ sound }: { sound: EmpiresSound }) {
     <div className="ew-soundtest">
       <section>
         <h5>Music</h5>
-        <p className="ew-muted ew-small">Six separate pieces — no shared bed. Skirmish flips to combat when the fight heats up; the galaxy map flips to alarm on a threat.</p>
+        <p className="ew-muted ew-small">Each location has its own theme. Combat and alarm layers join the current phrase.</p>
         <div className="ew-soundgrid">
           {([
             ['Menu', 'menu'],
             ['Lobby', 'lobby'],
             ['Skirmish (calm)', 'skirmish'],
-            ['Skirmish (combat)', 'skirmishCombat'],
+            ['Skirmish (combat + rumble)', 'skirmishCombat'],
             ['Galaxy map', 'galaxy'],
             ['Galaxy (alarm)', 'galaxyAlarm'],
             ['Stop', 'none'],
