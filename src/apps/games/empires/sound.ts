@@ -1199,6 +1199,11 @@ export class EmpiresSound {
           this.sends[b] = send
         }
       }
+      // Feed the existing stereo hall after the music fader. Muting the
+      // score closes the send too, without a second mobile convolver.
+      const hall = ctx.createGain()
+      hall.gain.value = .67
+      this.buses.music!.connect(hall).connect(wet)
       this.musicDir = new MusicDirector(ctx, this.buses.music!)
       this.applyVolume()
     }

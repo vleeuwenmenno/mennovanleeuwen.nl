@@ -6915,7 +6915,9 @@ faction's set, including light weapons, jumps and abilities.
 
 **Music** ([`music.ts`](src/apps/games/empires/music.ts)): six synthesised arrangements — menu
 fanfare, lobby arpeggios, calm skirmish underscore, skirmish combat (war drums), galactic map
-and galaxy alarm. Each develops over 32 bars with a contrasting bridge and reprise. Locations
+and galaxy alarm. Each location has a theme played by staggered string and horn sections with
+bow noise, breath and delayed vibrato. The score shares the stereo hall with battle sounds.
+Each theme develops over 32 bars with a contrasting bridge and reprise. Locations
 crossfade. Combat heat and galaxy threats bring in drums and horn parts without restarting the
 phrase. Alarms and endgame cues briefly lower the score. Sound test auditions every arrangement,
 including the battle rumble with combat music.

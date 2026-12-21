@@ -506,7 +506,7 @@ function SoundTest({ sound }: { sound: EmpiresSound }) {
     <div className="ew-soundtest">
       <section>
         <h5>Music</h5>
-        <p className="ew-muted ew-small">Combat and alarm layers join the current phrase as the battle heats up or the galaxy comes under threat.</p>
+        <p className="ew-muted ew-small">Each location has its own theme. Combat and alarm layers join the current phrase.</p>
         <div className="ew-soundgrid">
           {([
             ['Menu', 'menu'],

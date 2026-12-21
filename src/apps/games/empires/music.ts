@@ -38,6 +38,31 @@ const title: [number, number, number][][] = [
   [[0,57,3],[4,64,3],[8,67,7]], [[0,64,5],[6,61,7]],
 ]
 
+// The other three themes use different phrase lengths and registers.
+// The second statement changes hands. In the bridge the inner parts
+// answer instead, leaving the theme's full return for the final section.
+type Phrase = [start: number, midi: number, duration: number][][]
+const themes: Record<'lobby' | 'galaxy' | 'skirmish', Phrase> = {
+  lobby: [
+    [[1, 71, 4], [6, 69, 2], [9, 67, 6]], [[0, 66, 6], [8, 62, 4]],
+    [[2, 64, 3], [6, 67, 3], [10, 71, 5]], [[0, 69, 11]],
+    [[1, 71, 4], [6, 74, 3], [10, 76, 5]], [[0, 71, 5], [7, 67, 7]],
+    [[3, 64, 4], [8, 60, 3], [12, 64, 3]], [[0, 66, 9]],
+  ],
+  skirmish: [
+    [[4, 65, 9]], [[0, 64, 3], [4, 62, 8]],
+    [[6, 57, 4], [11, 62, 4]], [[1, 58, 8]],
+    [[4, 67, 9]], [[0, 64, 3], [4, 62, 5], [10, 60, 4]],
+    [[2, 57, 5], [8, 55, 6]], [[2, 61, 8]],
+  ],
+  galaxy: [
+    [[1, 59, 5], [7, 66, 8]], [[1, 64, 9], [11, 59, 4]],
+    [[3, 62, 5], [10, 57, 5]], [[0, 60, 10]],
+    [[1, 59, 5], [7, 67, 6]], [[0, 66, 6], [8, 62, 7]],
+    [[2, 64, 5], [8, 67, 3], [12, 71, 3]], [[1, 63, 10]],
+  ],
+}
+
 type Piece = {
   stop: (fade: number) => void
   /** Sixteenth-note step on the audio clock. */
@@ -91,7 +116,7 @@ export class MusicDirector {
       felt: wave(1, .44, .12, .18, .035, .08),
       bass: wave(1, .49, .19, .12, .04),
     }
-    const n = Math.ceil(ctx.sampleRate * 0.38)
+    const n = Math.ceil(ctx.sampleRate * 0.41)
     this.noise = ctx.createBuffer(1, n, ctx.sampleRate)
     const d = this.noise.getChannelData(0)
     for (let i = 0; i < n; i++) d[i] = Math.random() * 2 - 1
@@ -286,18 +311,32 @@ export class MusicDirector {
    * Pitch settles before the filter opens, then the upper partials die first. */
   private note(bus: AudioNode, at: number, midi: number, len: number, voice: Instrument, level: number, detune = 0) {
     const ctx = this.ctx
+    // Individual entrances lag the conductor by slightly different
+    // amounts. Groove stays anchored because this never advances the clock.
+    at += Math.random() * (voice === 'bow' ? .029 : .012)
+    level *= .88 + Math.random() * .23
     const osc = ctx.createOscillator()
     osc.setPeriodicWave(this.waves[voice])
     const hz = 440 * semi(midi - 69)
     osc.frequency.value = hz
     const pluck = voice === 'felt'
     const attack = Math.min(len * .3, { felt: .005, horn: .068, bow: .42, bass: .046 }[voice])
-    osc.detune.setValueAtTime(detune - (pluck ? -6 : 13), at)
-    osc.detune.linearRampToValueAtTime(detune, at + attack)
-    osc.detune.linearRampToValueAtTime(detune * .45, at + len)
+    // Delayed vibrato and slow pitch wander without a live LFO per desk.
+    const curve = new Float32Array(Math.ceil(len * 48) + 1)
+    const rate = 4.3 + Math.random() * 1.2
+    const depth = voice === 'bow' ? 8 : voice === 'horn' ? 5 : 1
+    let drift = 0
+    for (let i = 0; i < curve.length; i++) {
+      const t = i * len / (curve.length - 1)
+      drift = drift * .93 + (Math.random() - .5) * 1.7
+      const onset = Math.max(0, 1 - t / attack)
+      const vibrato = Math.min(1, Math.max(0, (t - attack) * 3)) * Math.sin(2 * Math.PI * rate * t)
+      curve[i] = detune + drift + (pluck ? 6 : -13) * onset + vibrato * depth
+    }
+    osc.detune.setValueCurveAtTime(curve, at, len)
     const filter = ctx.createBiquadFilter()
     filter.Q.value = -3
-    const bright = hz * (voice === 'bow' ? 4 : 7)
+    const bright = hz * (voice === 'bow' ? 5 : 7) * (.82 + Math.random() * .37)
     filter.frequency.setValueAtTime(hz * 1.6, at)
     filter.frequency.exponentialRampToValueAtTime(bright, at + attack)
     filter.frequency.exponentialRampToValueAtTime(hz * 1.25, at + len)
@@ -311,11 +350,44 @@ export class MusicDirector {
     osc.connect(filter).connect(amp).connect(bus)
     osc.start(at)
     osc.stop(end + .01)
+    // The second player shares a filter and amplitude envelope. The main
+    // string desks already have partners seated on opposite sides.
+    if (voice === 'horn' || (voice === 'bow' && level > .037)) {
+      const partner = ctx.createOscillator()
+      partner.setPeriodicWave(this.waves[voice])
+      partner.frequency.value = hz * semi((detune > 0 ? -.079 : .083) + Math.random() * .021)
+      const blend = ctx.createGain()
+      blend.gain.value = .46
+      partner.connect(blend).connect(filter)
+      partner.start(at + .012 + Math.random() * .015)
+      partner.stop(end)
+    }
+    if (voice !== 'bass') {
+      // Bow contact, valve breath or hammer felt. A fresh section of
+      // noise per note goes through its own moving body resonance.
+      const breath = ctx.createBufferSource()
+      breath.buffer = this.noise
+      breath.playbackRate.value = .85 + Math.random() * .24
+      const body = ctx.createBiquadFilter()
+      body.type = 'bandpass'
+      body.frequency.setValueAtTime(Math.min(3900, 1370 + hz * 2), at)
+      body.frequency.exponentialRampToValueAtTime(640 + hz, at + .21)
+      const levelNode = ctx.createGain()
+      levelNode.gain.setValueAtTime(0, at)
+      levelNode.gain.linearRampToValueAtTime(level * (pluck ? .52 : .29), at + (pluck ? .003 : .036))
+      levelNode.gain.exponentialRampToValueAtTime(.00001, at + (pluck ? .09 : .25))
+      breath.connect(body).connect(levelNode).connect(bus)
+      breath.start(at, Math.random() * .09)
+      breath.stop(at + .26)
+    }
   }
 
   /** Two membrane modes and the filtered sound of the stick or snare wires. */
   private drum(bus: AudioNode, at: number, hz: number, level: number) {
     const ctx = this.ctx
+    at += Math.random() * .008
+    level *= .91 + Math.random() * .17
+    hz *= .975 + Math.random() * .05
     const snare = hz > 140
     const len = snare ? .26 : .73
     for (const ratio of [1, 1.59]) {
@@ -352,8 +424,8 @@ export class MusicDirector {
     out.connect(this.duck)
     const t = this.ctx.currentTime
     out.gain.setValueAtTime(0, t)
-    out.gain.linearRampToValueAtTime(1.15, t + .75)
-    const seats = [-.63, -.26, 0, .31, .68].map((pan) => {
+    out.gain.linearRampToValueAtTime(1.04, t + .75)
+    const seats = [-.81, -.39, 0, .42, .84].map((pan) => {
       const seat = this.ctx.createStereoPanner()
       seat.pan.value = pan
       seat.connect(out)
@@ -397,6 +469,17 @@ export class MusicDirector {
             play(3, pitch - 12, len, 'horn', .058, 5)
           }
         }
+        if (name !== 'menu' && section !== 2) {
+          for (const [start, pitch, len] of themes[name][i]) {
+            if (s !== start) continue
+            const brass = combat || alarm || section === 1
+            const seat = section === 1 ? 3 : 1
+            play(seat, pitch, len, brass ? 'horn' : 'bow', brass ? .058 : .075, -4)
+            if (section === 3 || (combat && len > 6)) {
+              play(4 - seat, pitch - 12, len, 'bow', .041, 6)
+            }
+          }
+        }
         if ((section === 2 || section === 3) && (s === 3 || s === 10)) {
           play(4, (s === 3 ? mid : top) + 12, 6, 'bow', .04, 4)
         }
@@ -427,7 +510,6 @@ export class MusicDirector {
           if (s === 12 || (combat && s === 4) || (i % 4 === 3 && s >= 14)) {
             this.drum(seats[3], at, 178 + s, s >= 14 ? .045 : .077)
           }
-          if (combat && s === 8 && i % 2 === 0) play(3, top, 7, 'horn', .065)
         }
       },
     }
