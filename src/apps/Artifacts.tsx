@@ -1,14 +1,14 @@
-import { useEffect, useRef, useState, type MouseEvent } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { ARTIFACT_LIMITS, ARTIFACT_SANDBOX, type ArtifactDetail, type ArtifactListResponse } from '../data/artifacts'
-import { createArtifact, createShare, deleteArtifact, getArtifact, listArtifacts, renderUrl, updateArtifact } from '../data/artifactsClient'
-import { downloadArtifact, exportToFolder, importArtifact } from '../data/artifactExport'
-import { addLauncher, useLaunchers } from '../data/launchers'
+import { createArtifact, getArtifact, listArtifacts, renderUrl } from '../data/artifactsClient'
+import { importArtifact } from '../data/artifactExport'
+import { useLaunchers } from '../data/launchers'
 import { timeAgo } from '../data/recents'
-import { artifactFolder, loadArtifactList, noteArtifactList, noteArtifactVersion, onArtifactChange } from '../data/artifactfs'
-import { openContextMenu, type MenuItem } from '../os/ContextMenu'
-import { uiScale } from '../os/uiScale'
+import { noteArtifactList, noteArtifactVersion, onArtifactChange } from '../data/artifactfs'
+import { type MenuItem } from '../os/ContextMenu'
+import { artifactMenuItems, MenuIcon, openMenuButton } from './artifactMenu'
 import { useAccount } from '../os/account'
-import { ask, askText, choose, tell } from '../os/Dialogs'
+import { askText, tell } from '../os/Dialogs'
 import { ArtifactsEditor } from './ArtifactsEditor'
 import { useIsMobile } from '../os/useIsMobile'
 import { useWM, type WinState } from '../os/wm'
@@ -79,7 +79,7 @@ export function Artifacts({ win, onBack }: { win: WinState; /** When shown insid
     listArtifacts().then(
       (data) => {
         if (alive) setList({ data, loading: false, error: '' })
-        // The /mnt/artifacts mount (Xed, the terminal) hears of new versions and titles.
+        // The ~/Artifacts mount (Xed, the terminal) hears of new versions and titles.
         noteArtifactList(data.artifacts)
       },
       (e) => {
@@ -166,40 +166,6 @@ export function Artifacts({ win, onBack }: { win: WinState; /** When shown insid
     else setUrlTick((n) => n + 1)
   }
 
-  const rename = async (d: ArtifactDetail) => {
-    const title = await askText({
-      title: 'Rename artifact',
-      label: 'Title',
-      value: d.title,
-      confirm: 'Rename',
-      validate: (text) =>
-        !text ? 'Type a title.' : text.length > ARTIFACT_LIMITS.titleChars ? `Use at most ${ARTIFACT_LIMITS.titleChars} characters.` : null,
-    })
-    if (title === null) return
-    try {
-      const next = await updateArtifact(d.id, { title })
-      setDetail((s) => (s.detail?.id === next.id ? { ...s, detail: next } : s))
-    } catch (e) {
-      await tell({ title: 'Could not rename', body: message(e) })
-    }
-  }
-
-  const remove = async (d: ArtifactDetail) => {
-    const ok = await ask({
-      title: 'Delete artifact?',
-      body: `“${d.title}” and all its versions will be deleted. This cannot be undone.`,
-      confirm: 'Delete',
-      danger: true,
-    })
-    if (!ok) return
-    try {
-      await deleteArtifact(d.id)
-      back()
-    } catch (e) {
-      await tell({ title: 'Could not delete', body: message(e) })
-    }
-  }
-
   const make = async () => {
     const title = await askText({ title: 'New artifact', label: 'Title', confirm: 'Create', validate: (t) => (!t.trim() ? 'Type a title.' : t.length > ARTIFACT_LIMITS.titleChars ? `Use at most ${ARTIFACT_LIMITS.titleChars} characters.` : null) })
     if (title === null) return
@@ -222,89 +188,22 @@ export function Artifacts({ win, onBack }: { win: WinState; /** When shown insid
     }
   }
 
-  const share = async (d: ArtifactDetail, v: number) => {
-    const pick = await choose({
-      title: `Share v${v} publicly?`,
-      body: 'Anyone with the link can open this version, in a sandbox, until the link expires or you remove it.',
-      buttons: [
-        { id: '86400', label: 'For a day' },
-        { id: '604800', label: 'For a week', primary: true },
-        { id: 'none', label: 'Until removed' },
-      ],
-    })
-    if (pick === null) return
-    try {
-      const made = await createShare(d.id, { version: v, expiresIn: pick === 'none' ? null : Number(pick) })
-      const link = `${location.origin}${made.url}`
-      await navigator.clipboard?.writeText(link).catch(() => {})
-      await tell({ title: 'Share link', body: <p className="art-link">{link}<br /><span className="muted">Copied to the clipboard, where the browser allows it.</span></p> })
-    } catch (e) {
-      await tell({ title: 'Could not share', body: message(e) })
-    }
-  }
-
-  const installed = (d: ArtifactDetail) => launchers.some((l) => l.app === 'artifacts' && l.props?.installed === d.id)
-
-  /** A menu action: its own errors in a dialog. */
-  const act = (fn: () => unknown) => () =>
-    void (async () => {
-      try {
-        await fn()
-      } catch (e) {
-        await tell({ title: 'Something went wrong', body: message(e) })
-      }
-    })()
-
-  const install = async (d: ArtifactDetail) => {
-    addLauncher({ label: d.title, url: '', app: 'artifacts', props: { installed: d.id, title: d.title }, desktop: false, ...(d.icon ? { glyph: d.icon } : {}) })
-    await tell({ title: 'Installed', body: `“${d.title}” is in All apps and Spotlight. You can put it in the dock, and remove it in Settings → Launchers.` })
-  }
-
-  const toggleNetwork = async (d: ArtifactDetail) => {
-    const on = !d.network
-    if (on && !(await ask({ title: 'Allow network?', body: 'The artifact may then load and send data to any https address. It still cannot reach your account.', confirm: 'Allow' }))) return
-    const next = await updateArtifact(d.id, { network: on })
-    setDetail((s) => ({ ...s, detail: next }))
-    setUrlTick((n) => n + 1)
-  }
-
-  /** Xed with the artifact as its project (/mnt/artifacts/<title>), at the version shown: an older one opens as <title>@v<N>. */
-  const openInXed = async (d: ArtifactDetail, v: number) => {
-    await loadArtifactList(true)
-    const folder = artifactFolder(d.id, v)
-    if (!folder) throw new Error('This artifact is not there any more.')
-    wm.openNew('zed', { root: folder, path: `${folder}/index.html`, t: String(Date.now()) })
-  }
-
-  /** The viewer's menu: everything but Back, the version and the title. */
+  /** The viewer's ≡ menu: its own Reload and Edit, then what the Agents card offers too (artifactMenu.tsx). */
   const menuItems = (d: ArtifactDetail, v: number): MenuItem[] => [
     { label: 'Reload', onSelect: reload },
-    ...(render.url ? [{ label: 'Open in new tab', hint: 'Just the artifact, in its sandbox', onSelect: () => void window.open(render.url, '_blank', 'noopener,noreferrer') }] : []),
     { label: editing ? 'Preview' : 'Edit', hint: editing ? 'Back to the running artifact' : 'Files, uploads and a new version on save', onSelect: () => setEditing((e) => !e) },
-    { label: 'Open in Xed', hint: v === d.currentVersion ? 'Every save is a new version' : `v${v}: saving makes a new version on top of it`, onSelect: act(() => openInXed(d, v)) },
-    { separator: true },
-    ...(admin ? [{ label: `Share v${v}…`, onSelect: act(() => share(d, v)) }] : []),
-    installed(d) ? { label: 'Installed ✓ — open launchers', onSelect: () => wm.open('settings', { section: 'launchers', t: String(Date.now()) }) } : { label: 'Install as app…', onSelect: act(() => install(d)) },
-    { label: 'Download .zip', onSelect: act(() => downloadArtifact(d, v)) },
-    {
-      label: 'Save to Files…',
-      onSelect: act(async () => {
-        const where = await exportToFolder(d, v)
-        if (where) await tell({ title: 'Saved to Files', body: where })
-      }),
-    },
-    { label: d.network ? 'Turn network off' : 'Allow network…', onSelect: act(() => toggleNetwork(d)) },
-    { separator: true },
-    { label: 'Rename…', onSelect: act(() => rename(d)) },
-    { label: 'Delete…', danger: true, onSelect: act(() => remove(d)) },
+    ...artifactMenuItems({
+      d,
+      v,
+      admin,
+      wm,
+      launchers,
+      frameUrl: render.url || null,
+      onDetail: (next) => setDetail((s) => (s.detail?.id === next.id ? { ...s, detail: next } : s)),
+      onNetwork: () => setUrlTick((n) => n + 1),
+      onDeleted: back,
+    }),
   ]
-
-  /** Opens the menu under its button, right-aligned; from the keyboard, the first item takes focus. */
-  const openMenu = (e: MouseEvent<HTMLButtonElement>, d: ArtifactDetail, v: number) => {
-    const r = e.currentTarget.getBoundingClientRect()
-    openContextMenu({ clientX: Math.max(8, r.right - 220 * uiScale()), clientY: r.bottom + 4, preventDefault() {}, stopPropagation() {} }, menuItems(d, v))
-    if (e.detail === 0) requestAnimationFrame(() => document.querySelector<HTMLButtonElement>('.ctx-menu .ctx-item:not(:disabled)')?.focus())
-  }
 
   const rootClass = `artifacts${mobile ? ' is-mobile' : ''}`
 
@@ -433,10 +332,8 @@ export function Artifacts({ win, onBack }: { win: WinState; /** When shown insid
           <h2 className="art-title" title={d.title}>
             {d.title}
           </h2>
-          <button type="button" className="art-btn art-bar-btn" aria-label="Menu" aria-haspopup="menu" title="Menu" onClick={(e) => openMenu(e, d, version ?? d.currentVersion)}>
-            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden>
-              <path d="M4 7h16M4 12h16M4 17h16" />
-            </svg>
+          <button type="button" className="art-btn art-bar-btn" aria-label="Menu" aria-haspopup="menu" title="Menu" onClick={(e) => openMenuButton(e, menuItems(d, version ?? d.currentVersion))}>
+            <MenuIcon />
           </button>
         </div>
         <div className="art-frame">

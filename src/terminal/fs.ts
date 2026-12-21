@@ -3,7 +3,7 @@ import { downloadJson, downloadText } from './download'
 import { boundedJson } from './jq-safe'
 import { browserFilesReady, browserText, listBrowser, mkdirBrowser, readBrowserBlob, readBrowserText, removeBrowser, setBrowserMode, statBrowser, transferBrowser, writeBrowserFile } from '../data/browserfs'
 import { browserMountPoint, getFstab, isSeafileType, libraryNames, mounts, setFstab, whereIs, type Where } from '../data/mounts'
-import { addEmptyFolder, ARTIFACTS_MOUNT, artifactById, artifactFilesFailed, artifactPath, blobBase64, cachedArtifactText, cachedFiles, childrenOf, commitArtifact, dropEmptyFolders, emptyFoldersUnder, folderNames, hasArtifactText, loadArtifactList, loadArtifactText, loadFiles, readArtifactBlob, shownVersion, statArtifact } from '../data/artifactfs'
+import { addEmptyFolder, ARTIFACTS_MOUNT, artifactById, artifactList, artifactFilesFailed, artifactPath, blobBase64, cachedArtifactText, cachedFiles, childrenOf, commitArtifact, dropEmptyFolders, emptyFoldersUnder, folderNames, hasArtifactText, loadArtifactList, loadArtifactText, loadFiles, readArtifactBlob, shownVersion, statArtifact } from '../data/artifactfs'
 import type { ArtifactFileInput } from '../data/artifacts'
 import { cachedDir, createFile, deleteItems, errorStatus, getLibraries, historyDays, listDir, loadLibraries, mkdir as sfMkdir, parseSf, readBlob, readText, renameItem, SF, sfPath, transferItems, uploadBlob, writeText, type Entry, type IoGuard } from '../data/seafile'
 import { getAccount } from '../os/account'
@@ -135,7 +135,7 @@ function browserNode(abs: string, path: string): Node | null {
 type ArtifactWhere = Extract<Where, { kind: 'artifact' }>
 
 /**
- * A path on /mnt/artifacts (data/artifactfs.ts): the folder of every artifact, or a file or folder
+ * A path on ~/Artifacts (data/artifactfs.ts): the folder of every artifact, or a file or folder
  * of the version one shows. Contents come from the caches, which fill on first look.
  */
 function artifactNode(abs: string, w: ArtifactWhere): Node | null {
@@ -148,6 +148,8 @@ function artifactNode(abs: string, w: ArtifactWhere): Node | null {
       ro: true,
       get children() {
         const out = new Map<string, Node>()
+        // Listing ~/Artifacts (Files, Xed's panel) is what asks for the list.
+        artifactList()
         for (const [id, folder] of folderNames()) {
           const n = artifactNode(join(abs, folder), { ...w, id, version: null, path: '', ro: w.mount.options.includes('ro') })
           if (n) out.set(folder, n)
@@ -401,7 +403,10 @@ async function ensureArtifact(abs: string, read: boolean, tree: boolean) {
   if (read) await Promise.all(texts.slice(0, MAX_FILES).map((f) => loadArtifactText(w.id!, version, f).catch(() => '')))
 }
 
-/** What a command will look at under /mnt/artifacts, fetched before it runs (as for Seafile). */
+/** A path in ~/Artifacts made ready for lookup(): the list and its version's files (and with `read`, their texts). For Files, Preview and the like. */
+export const prepareArtifactPath = (abs: string, read = false) => ensureArtifact(abs, read, true)
+
+/** What a command will look at under ~/Artifacts, fetched before it runs (as for Seafile). */
 async function prepareArtifacts(cwd: string, cmd: string, args: string[]) {
   if (SELF_SERVED.has(cmd) || !mounts().some((m) => m.target === ARTIFACTS_MOUNT)) return
   const read = READERS.has(cmd)
@@ -413,7 +418,7 @@ async function prepareArtifacts(cwd: string, cmd: string, args: string[]) {
   await ensureArtifact(cwd, false, recursive && !operands.length)
   for (const p of operands) await ensureArtifact(p, read, recursive)
   if (!recursive) return
-  // A whole tree from /mnt/artifacts itself: every artifact's files (their texts for grep only).
+  // A whole tree from ~/Artifacts itself: every artifact's files (their texts for grep only).
   for (const p of paths)
     if (p === ARTIFACTS_MOUNT) for (const name of folderNames().values()) await ensureArtifact(`${ARTIFACTS_MOUNT}/${name}`, read && (cmd === 'grep' || cmd === 'egrep'), true)
 }
@@ -679,7 +684,7 @@ function writable(abs: string, arg: string, what: string): string {
 }
 
 /**
- * For a write on /mnt/artifacts: the artifact and the path in it, or the error to give. Only an
+ * For a write on ~/Artifacts: the artifact and the path in it, or the error to give. Only an
  * artifact's current version takes writes (each one a new version); older versions and the mount
  * itself are read-only, and agents use their own artifact tools.
  */

@@ -369,6 +369,29 @@ export function Zed({ win }: { win: WinState }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [win.props.root, win.props.t])
 
+  // Asked to open an artifact (Open in Xed from Artifacts or an Agents card, or /?open=zed&artifact=…):
+  // its folder in ~/Artifacts, at the version asked for (an older one is <title>@v<N>), with index.html open.
+  useEffect(() => {
+    const id = win.props.artifact
+    if (!id) return
+    let live = true
+    loadArtifactList(true)
+      .then(() => {
+        if (!live) return
+        const folder = artifactFolder(id, win.props.version ? Number(win.props.version) : null)
+        if (!folder) return setStatus('That artifact is not there any more')
+        setRoot(folder)
+        setExpanded(new Set([folder]))
+        setSel(null)
+        openFile(`${folder}/index.html`)
+      })
+      .catch((e: Error) => live && setStatus(`Could not open the artifact: ${e.message}`))
+    return () => {
+      live = false
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [win.props.artifact, win.props.version, win.props.t])
+
   // A tab closed from outside (its file deleted): the one before it takes over.
   useEffect(() => {
     if (active && !tabs.includes(active)) setActive(tabs[tabs.length - 1] ?? null)
@@ -1737,7 +1760,7 @@ function ProjectPicker({ root, onPick, onClose }: { root: string; onPick: (dir: 
   const items = useMemo<PickItem[]>(() => {
     const q = query.trim().toLowerCase()
     const pick = (p: string, section: string): PickItem => ({ id: `${section}:${p}`, label: base(p), detail: prettyPath(p), section, checked: p === root, run: () => onPick(p) })
-    // The account's artifacts, by title (each one's folder under /mnt/artifacts).
+    // The account's artifacts, by title (each one's folder under ~/Artifacts).
     const artifacts = (artifactList() ?? []).map((a) => ({ a, dir: artifactFolder(a.id) })).filter((x): x is { a: typeof x.a; dir: string } => !!x.dir)
     const artifactPick = ({ a, dir }: (typeof artifacts)[number]): PickItem => ({ id: `artifact:${a.id}`, label: `${a.icon ? `${a.icon} ` : ''}${a.title}`, detail: `v${a.currentVersion} · ${prettyPath(dir)}`, section: 'Artifacts', checked: dir === root, run: () => onPick(dir) })
     if (q || all) {

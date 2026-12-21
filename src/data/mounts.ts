@@ -195,8 +195,14 @@ const browserMount = (target: string): Mount => entry('browser', target, 'browse
 
 export const isArtifactsType = (m: FstabEntry) => m.type === 'artifacts'
 
-/** The account's artifacts (data/artifactfs.ts), one folder each, for anyone signed in. Not in fstab either. */
-const artifactsMount: Mount = entry('artifacts', ARTIFACTS_MOUNT, 'artifacts', 'rw,nosuid,nodev')
+/**
+ * The account's artifacts (data/artifactfs.ts) on ~/Artifacts, one folder each, for anyone signed
+ * in. Not in fstab either. It is the most specific mount there, so it lies over home wherever home
+ * is (this browser, Seafile, a bind line), and over a folder of that name in it, as a mount does on
+ * Linux: `sudo umount ~/Artifacts` shows that folder again for the session, `sudo mount ~/Artifacts`
+ * puts the artifacts back.
+ */
+const artifactsMount = (): Mount => entry('artifacts', ARTIFACTS_MOUNT, 'artifacts', 'rw,nosuid,nodev')
 
 /** What is mounted now, in mount order (later mounts cover earlier ones). */
 export function mounts(): Mount[] {
@@ -210,7 +216,7 @@ export function mounts(): Mount[] {
   const system = SYSTEM_MOUNTS.filter((s) => !fromFstab.some((e) => e.target === s.target))
   const listed = [...fromFstab, ...manual].filter((m) => linked || !isSeafileType(m))
   const homeTaken = listed.some((m) => m.target === HOME && (isSeafileType(m) || isBind(m)))
-  const browser = account.status === 'user' ? [browserMount(homeTaken ? '/mnt/browser' : HOME), artifactsMount] : []
+  const browser = account.status === 'user' ? [browserMount(homeTaken ? '/mnt/browser' : HOME), ...(unmounted.has(ARTIFACTS_MOUNT) ? [] : [artifactsMount()])] : []
   return [...system, ...browser, ...listed]
 }
 
@@ -235,6 +241,12 @@ export function mountAll(): { target: string; error: string | null; already: boo
 
 /** Mounts a line of fstab (by mount point or source), as `mount <dir>` does; an error message, or null. */
 export function mountFromFstab(what: string): string | null {
+  // ~/Artifacts comes with the account, not fstab: mounting it again undoes its umount.
+  if (trimSlash(what) === ARTIFACTS_MOUNT && unmounted.has(ARTIFACTS_MOUNT)) {
+    unmounted.delete(ARTIFACTS_MOUNT)
+    emit()
+    return null
+  }
   const lines = parseFstab(getFstab()).flatMap((l) => (l.entry ? [l.entry] : []))
   const e = lines.find((x) => x.target === trimSlash(what)) ?? lines.find((x) => x.source === what)
   if (!e) return `mount: ${what}: can't find in /etc/fstab.`
@@ -302,7 +314,7 @@ export type Where =
   | { kind: 'browser'; path: string; abs: string; mount: Mount }
   | { kind: 'local'; path: string }
   | { kind: 'missing'; mount: Mount; loading: boolean }
-  /** An artifact's files (data/artifactfs.ts): `id` null is /mnt/artifacts itself (with a `path`: a name no artifact has); `version` null the current one, else a pinned (read-only) one; `path` inside it, '' for its folder. */
+  /** An artifact's files (data/artifactfs.ts): `id` null is ~/Artifacts itself (with a `path`: a name no artifact has); `version` null the current one, else a pinned (read-only) one; `path` inside it, '' for its folder. */
   | { kind: 'artifact'; id: string | null; version: number | null; path: string; ro: boolean; mount: Mount }
 
 export function whereIs(abs: string, depth = 0): Where {

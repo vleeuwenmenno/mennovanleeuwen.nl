@@ -1,10 +1,12 @@
 import { getAccount, subscribeAccount } from '../os/account'
+import { HOME } from '../terminal/vfs'
 import type { ArtifactDetail, ArtifactFile, ArtifactFileInput, ArtifactSummary } from './artifacts'
 import { checkArtifactPath } from './artifactPaths'
 import { listArtifacts, listFiles, newVersion, readFile } from './artifactsClient'
 
-// The account's artifacts as a filesystem, mounted on /mnt/artifacts (data/mounts.ts) for the
-// terminal, Xed and Files. Each artifact is a folder named after its title, showing its current
+// The account's artifacts as a filesystem, mounted on ~/Artifacts (data/mounts.ts) for the
+// terminal, Xed and Files, whether home is this browser's store or Seafile: the mount lies over
+// whatever folder of that name home has (as a mount does on Linux), until `sudo umount ~/Artifacts`. Each artifact is a folder named after its title, showing its current
 // version; `<title>@v<N>` (not listed, but there when asked for) shows version N, read-only.
 //
 // Artifacts are versioned, so a write never changes a version: every save, new file, rename or
@@ -15,7 +17,7 @@ import { listArtifacts, listFiles, newVersion, readFile } from './artifactsClien
 //
 // Nothing here is trusted: the server only ever answers with the signed-in account's artifacts.
 
-export const ARTIFACTS_MOUNT = '/mnt/artifacts'
+export const ARTIFACTS_MOUNT = `${HOME}/Artifacts`
 
 const emptyFolders = new Map<string, Set<string>>()
 let list: ArtifactSummary[] | null = null
@@ -153,7 +155,7 @@ const folderBase = (a: ArtifactSummary) => {
   return !name || name === '.' || name === '..' ? `artifact-${a.id.slice(0, 6)}` : name
 }
 
-/** Each artifact's folder under /mnt/artifacts: its title, numbered when two share one (oldest first). */
+/** Each artifact's folder under ~/Artifacts: its title, numbered when two share one (oldest first). */
 export function folderNames(of: ArtifactSummary[] | null = list): Map<string, string> {
   const out = new Map<string, string>()
   const taken = new Map<string, number>()
@@ -283,7 +285,18 @@ export function loadArtifactText(id: string, version: number, file: ArtifactFile
   return load
 }
 
-export const readArtifactBlob = (id: string, version: number, path: string) => readFile(id, version, path)
+const TYPES: Record<string, string> = {
+  svg: 'image/svg+xml', png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', avif: 'image/avif', ico: 'image/x-icon', bmp: 'image/bmp',
+  pdf: 'application/pdf', mp3: 'audio/mpeg', wav: 'audio/wav', ogg: 'audio/ogg', m4a: 'audio/mp4', mp4: 'video/mp4', webm: 'video/webm',
+  html: 'text/html', htm: 'text/html', css: 'text/css', js: 'text/javascript', mjs: 'text/javascript', json: 'application/json', txt: 'text/plain', md: 'text/markdown', zip: 'application/zip',
+}
+
+/**
+ * A file's bytes, typed by its name: the API sends every file as application/octet-stream, which
+ * a picture or a player can't show (an SVG least of all).
+ */
+export const readArtifactBlob = (id: string, version: number, path: string) =>
+  readFile(id, version, path).then((b) => new Blob([b], { type: TYPES[path.split('.').pop()!.toLowerCase()] ?? 'application/octet-stream' }))
 
 // --- writing ---------------------------------------------------------------------------------------
 
