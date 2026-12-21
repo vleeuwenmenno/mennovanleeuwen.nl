@@ -56,7 +56,7 @@ class Svf {
   }
 }
 
-/** An oscillator with a running phase, so its pitch can glide. Saw and square are band-limited. */
+/** An oscillator with a running phase, so its pitch can glide. The saw is band-limited. */
 class Osc {
   p = 0
   constructor(phase = 0) {
@@ -86,17 +86,6 @@ class Osc {
   saw(f: number, sr: number) {
     const dt = this.step(f, sr)
     return 2 * this.p - 1 - this.blep(this.p, dt)
-  }
-  sqr(f: number, sr: number) {
-    const dt = this.step(f, sr)
-    let v = this.p < 0.5 ? 1 : -1
-    v += this.blep(this.p, dt)
-    v -= this.blep((this.p + 0.5) % 1, dt)
-    return v
-  }
-  tri(f: number, sr: number) {
-    this.step(f, sr)
-    return 1 - 4 * Math.abs(this.p - 0.5)
   }
 }
 
@@ -185,7 +174,7 @@ const impact = (heavy: boolean): Recipe => (sr, r) => {
   const lp = new Svf()
   const bp = new Svf()
   const hp = new Svf()
-  const o = new Osc()
+  const thud = new Svf()
   const plate = new Svf()
   const mode = (heavy ? 256 : 474) * (.84 + r() * .32)
   const snaps = Array.from({ length: heavy ? 14 : 7 }, () => [r() ** 1.5 * (heavy ? 0.08 : 0.04), 0.4 + r() * 0.6] as const)
@@ -197,7 +186,7 @@ const impact = (heavy: boolean): Recipe => (sr, r) => {
     }
     const crunch = lp.run(noise(), heavy ? 900 : 1300, 0.6, sr).low * ad(t, 0.0005, heavy ? 0.045 : 0.016)
     const sparks = bp.run(crackle, 1700, 1.2, sr).band * ad(t, 0, heavy ? 0.05 : 0.025)
-    const thump = o.sin(glide(heavy ? 100 : 160, heavy ? 42 : 90, t, 0.05), sr) * ad(t, 0.002, heavy ? 0.07 : 0.015)
+    const thump = thud.run(noise(), heavy ? 111 : 215, .26, sr).band * 2.4 * ad(t, 0.002, heavy ? 0.07 : 0.015)
     const dent = plate.run(crunch + sparks, mode, .17, sr).band
     const v = crunch * 1.5 + sparks * .9 + thump * (heavy ? .74 : .29) + dent * .66
     return soft(v - hp.run(v, heavy ? 60 : 140, 0.8, sr).low)
@@ -209,8 +198,8 @@ const impact = (heavy: boolean): Recipe => (sr, r) => {
 const shieldHit: Recipe = (sr, r) => {
   const bp = new Svf()
   const hp = new Svf()
-  const o1 = new Osc(r())
-  const o2 = new Osc(r())
+  const o1 = new Svf()
+  const o2 = new Svf()
   const f = (520 + r() * 80) | 0
   // Sparks: a few dozen tiny snaps, thinning out.
   const snaps = Array.from({ length: 28 }, () => [r() ** 1.8 * 0.22, 0.4 + r() * 0.6] as const)
@@ -222,7 +211,7 @@ const shieldHit: Recipe = (sr, r) => {
     }
     const sizzle = bp.run(noise() * 0.5 + crackle, glide(2200, 900, t, 0.2), 1.4, sr).band
     const vib = 1 + .21 * Math.exp(-t * 58) + .022 * Math.sin(TAU * 23 * t)
-    const hum = (o1.sin(f * vib, sr) + o2.sin(f * 1.505 * vib, sr) * 0.5) * ad(t, 0.012, 0.09)
+    const hum = (o1.run(noise(), f * vib, .115, sr).band + o2.run(sizzle, f * 1.63 * vib, .14, sr).band) * ad(t, 0.012, 0.09)
     const ripple = ad(t - .046, .01, .06) * (.5 + .5 * Math.sin(TAU * t * 38))
     const v = sizzle * (ad(t, .001, .07) * 1.38 + ripple * .65) + hum * (.45 + ripple)
     // Off the bottom: below 350 Hz a hit starts to knock.
@@ -230,19 +219,11 @@ const shieldHit: Recipe = (sr, r) => {
   })
 }
 
-/** Metal struck: inharmonic partials ringing out, lower and longer for heavy hits. */
-const metal = (heavy: boolean): Recipe => (sr, r) => {
-  const base = heavy ? [210, 395, 660, 1090, 1610] : [520, 890, 1460, 2280, 3150]
-  const os = base.map(() => new Osc(r()))
-  const fr = base.map((f) => f * (0.94 + r() * 0.12))
-  const lp = new Svf()
-  const len = heavy ? 0.6 : 0.18
-  return render(sr, len, (t) => {
-    const ring = os.reduce((s, o, k) => s + o.sin(fr[k], sr) * Math.exp(-t / ((heavy ? 0.2 : 0.06) / (1 + k * 0.4))) / (k + 1), 0)
-    const hit = lp.run(noise(), heavy ? 2500 : 6000, 0.7, sr).low * ad(t, 0.0005, heavy ? 0.03 : 0.008)
-    return soft(ring * 1.4 + hit * 1.2)
-  })
-}
+/** Buckling metal. The heavy panel keeps ringing under the loose fastener. */
+const metal = (heavy: boolean): Recipe => (sr, r) => layers(sr, [
+  { data: plate(sr, r, heavy ? 185 : 432, heavy ? .58 : .17, .32) },
+  { data: plate(sr, r, heavy ? 471 : 703, heavy ? .21 : .072, .67), at: .018, gain: .54 },
+])
 
 /** An explosion in the film's manner: a deep "thoom" whose pitch drops away under a dark roar
  * (no fizz on top), crackling debris, and for bigger ships the hull's plates shearing (a slow, low
@@ -306,14 +287,15 @@ const explosion = (size: 0 | 1 | 2, organic = false): Recipe => (sr, r) => {
 
 /** A hardpoint wrecked: a heavy clang, a burst, and electrical sputtering. */
 const hardpointDown: Recipe = (sr, r) => {
-  const zap = new Osc()
   const f = new Svf()
-  const buzz = render(sr, 0.7, (t) => {
-    const sputter = Math.sin(TAU * (12 + r() * 0.01) * t) > 0.2 ? 1 : 0.15
-    return f.run(zap.saw(110 + 30 * Math.sin(TAU * 7 * t), sr), 1800, 0.4, sr).band * sputter * ad(t, 0.01, 0.25)
+  const fuse = bore(sr, 345 + 80 * r(), -.68)
+  const buzz = render(sr, .7, (t) => {
+    const sputter = .5 + .5 * soft(3 * Math.sin(TAU * t * (21 - 13 * t)))
+    const arc = f.run(noise(), 510 + sputter * 1480, .34, sr).band
+    return (arc + fuse(arc)) * sputter * ad(t, .01, .25)
   })
   return layers(sr, [
-    { data: metal(true)(sr, r), gain: .7 },
+    { data: plate(sr, r, 224, .52, .31), gain: .7 },
     { data: explosion(0)(sr, r), gain: .8, at: .027 },
     { data: buzz, gain: .43, at: .05 },
     { data: clank(sr, r, 152, .32), gain: .44, at: .26 + r() * .09 },
@@ -322,15 +304,17 @@ const hardpointDown: Recipe = (sr, r) => {
 
 /** Shields failing: a power-down glide with a stutter and a last fizz. */
 const shieldsDown: Recipe = (sr) => {
-  const o = new Osc()
-  const o2 = new Osc()
   const bp = new Svf()
-  return render(sr, 0.9, (t) => {
-    const fr = glide(700, 60, t, 0.7)
+  const collapse = new Svf()
+  const field = bore(sr, 361, -.79)
+  const release = new Svf()
+  return render(sr, .9, (t) => {
+    const fr = glide(1760, 130, t, .7)
     const stutter = .59 + .41 * soft(3 * Math.sin(TAU * (30 * t - 13 * t * t)))
-    const tone = (o.sin(fr, sr) + o2.saw(fr * 0.5, sr) * 0.3) * stutter * ad(t, 0.01, 0.4)
-    const fizz = bp.run(noise(), 2600, 0.5, sr).band * ad(t - 0.5, 0.02, 0.15)
-    return tone + fizz * .5 + Math.sin(TAU * 155 * t) * ad(t - .55, .013, .085) * .46
+    const current = collapse.run(noise(), fr, .16, sr).band * stutter * ad(t, .01, .4)
+    const fizz = bp.run(noise(), 2600, .5, sr).band * ad(t - .5, .02, .15)
+    const snap = release.run(noise(), 225, .19, sr).band * ad(t - .55, .013, .085)
+    return current + field(current) * .68 + fizz * .5 + snap
   })
 }
 
@@ -356,23 +340,29 @@ const launch: Recipe = (sr, r) => {
  * stopping dead (a sound cut off mid-wave clicks).
  */
 const warpCharge = (len: number): Recipe => (sr, r) => {
-  const a = new Osc()
-  const b = new Osc()
-  const lp = new Svf()
-  const bp = new Svf()
-  const lock = new Osc()
-  const endPitch = 154 + r() * 11
-  const tail = 0.12
+  const core = new Svf()
+  const corona = new Svf()
+  const throat = bore(sr, 211 + r() * 68, .59)
+  const tail = .12
   return render(sr, len + tail, (t) => {
     const rise = Math.min(1, t / len)
-    const env = rise * rise * (3 - 2 * rise) * (t > len ? Math.cos(((t - len) / tail) * Math.PI * 0.5) ** 2 : 1)
-    const hum = lp.run(a.saw(glide(55, endPitch, t, len), sr) + b.saw(glide(56.5, 152, t, len), sr), glide(300, 1400, t, len), 0.7, sr).low
-    // A narrow band (low damping): Svf's q is damping, and a high one blows the filter up once the
-    // sweep climbs past a few kHz.
-    const shimmer = bp.run(noise(), glide(900, 6000, t, len), 0.25, sr).band * 0.3
-    const sync = lock.sin(310 - 150 * rise, sr) * (.5 + .5 * Math.cos(TAU * (8 * t - 4 * t * rise)))
-    return (hum * .45 + shimmer * .35 + sync * .27) * env
+    const env = rise * rise * (3 - 2 * rise) * Math.min(1, (len + tail - t) / tail)
+    const force = core.run(noise(), 93 + 164 * rise, .27, sr).band
+    const shimmer = corona.run(noise(), 414 + 1390 * rise * rise, .24, sr).band
+    const lock = .54 + .46 * Math.cos(TAU * (8 * t - 4 * t * rise))
+    return (force * .76 + throat(force + shimmer * .62) * .58 + shimmer * (.51 + .49 * lock)) * env
   })
+}
+
+/** A turbulent pressure envelope around the low hull mode. Keep a
+ * fundamental for scale, but give phone speakers the upper resonances. */
+function displacement(sr: number) {
+  const sub = new Osc()
+  const mass = new Svf()
+  const shell = new Svf()
+  return (hz: number) => sub.sin(hz, sr) * .41 +
+    mass.run(noise(), hz * 1.68, .21, sr).band * 1.68 +
+    shell.run(noise(), hz * 3.87, .31, sr).band * .92
 }
 
 /** A ship dropping out of hyperspace: a tearing whoosh falling from high to low, a crack, and a
@@ -383,7 +373,7 @@ const warpArrive = (big: boolean): Recipe => (sr, r) => {
   const bp = new Svf()
   const len = big ? 2.2 : 1.4
   const low = big ? 38 : 60
-  const mass = new Osc()
+  const mass = displacement(sr)
   const start = 1900 + r() * 200
   // Every part fades in over a few milliseconds and the end tapers to silence: a sound that starts or
   // stops at full level pops.
@@ -396,7 +386,7 @@ const warpArrive = (big: boolean): Recipe => (sr, r) => {
     const whoosh = bp.run(noise(), glide(6500, 260, t, 0.32), 0.9, sr).band * Math.exp(-t * 6) * fadeIn(t, 0.04)
     const tone = lp.run(o.saw(glide(start, low, t, 0.28), sr), glide(3000, 180, t, 0.4), 0.6, sr).low * Math.exp(-t * (big ? 2.6 : 3.6)) * fadeIn(t, 0.02)
     const crack = noise() * Math.exp(-t * 45) * fadeIn(t, 0.006)
-    const thump = mass.sin(glide(low * 2.9, low, t, .38), sr) * Math.exp(-t * (big ? 2.2 : 4)) * fadeIn(t, 0.012)
+    const thump = mass(glide(low * 2.9, low, t, .38)) * Math.exp(-t * (big ? 2.2 : 4)) * fadeIn(t, 0.012)
     return soft((whoosh * 0.9 + tone * 0.55 + crack * 0.3 + thump * 0.9) * 1.1) * end
   })
 }
@@ -433,7 +423,7 @@ const wormCharge = (len: number): Recipe => (sr) => {
 /** A ship out of (or into) a Swarm wormhole: a deep wet whomp with a wobble, a bubble's gloop, and a
  * rush of air falling away. Bigger ships whomp lower and longer. */
 const wormArrive = (big: boolean): Recipe => (sr) => {
-  const o = new Osc()
+  const mass = displacement(sr)
   const o2 = new Osc()
   const lp = new Svf()
   const len = big ? 2 : 1.3
@@ -441,7 +431,7 @@ const wormArrive = (big: boolean): Recipe => (sr) => {
     const end = Math.min(1, (len - t) / 0.3)
     const fade = Math.min(1, t / 0.01)
     const vib = 1 + 0.12 * Math.sin(TAU * 9 * t) * Math.exp(-t * 3)
-    const whomp = o.sin(glide(big ? 110 : 150, big ? 28 : 40, t, 0.5) * vib, sr) * Math.exp(-t * (big ? 2 : 3))
+    const whomp = mass(glide(big ? 110 : 150, big ? 28 : 40, t, .5) * vib) * Math.exp(-t * (big ? 2 : 3))
     const gloop = o2.sin(glide(180, 900, t, 0.09), sr) * ad(t, 0.004, 0.06)
     const rush = lp.run(noise(), glide(2400, 120, t, 0.6), 0.6, sr).low * Math.exp(-t * 4)
     const throat = bubble(t, .13, 144, .078) + bubble(t, .28, 245, .036)
@@ -454,8 +444,7 @@ const wormArrive = (big: boolean): Recipe => (sr) => {
  * a harsh buzz rising in pitch and stuttering, like something forced. Lasts as long as the jump.
  */
 const riftCharge = (len: number): Recipe => (sr, r) => {
-  const o = new Osc()
-  const o2 = new Osc()
+  const transformer = bore(sr, 146 + 38 * r(), -.82)
   const buzzF = new Svf()
   const crackF = new Svf()
   const tail = 0.12
@@ -471,9 +460,8 @@ const riftCharge = (len: number): Recipe => (sr, r) => {
     }
     crack *= decay
     const crackle = crackF.run(noise(), 1300 + 1300 * rise, .7, sr).band * crack * amp
-    const f = glide(46, 115, t, len)
     const stutter = .63 + .37 * soft(4 * Math.sin(TAU * t * (9 + 11 * rise)))
-    const buzz = buzzF.run(o.saw(f, sr) + o2.sqr(f * 2.01, sr) * 0.4, 600 + 1400 * rise, 0.6, sr).band
+    const buzz = buzzF.run(transformer(noise()), 270 + 690 * rise, .24, sr).band
     return (crackle * .79 + soft(buzz * 3) * .45 * stutter) * env
   })
 }
@@ -485,15 +473,15 @@ const riftArrive = (big: boolean): Recipe => (sr) => {
   const fz = new Svf()
   const len = big ? 1.9 : 1.3
   const low = big ? 40 : 58
-  const mass = new Osc()
+  const mass = displacement(sr)
   return render(sr, len, (t) => {
     const end = Math.min(1, (len - t) / 0.3)
     const fade = Math.min(1, t / 0.006)
-    const jag = Math.sin(TAU * 62 * t) > 0 ? 1 : 0.35
+    const jag = .68 + .32 * soft(2 * Math.sin(TAU * 62 * t))
     const rip = bp.run(noise(), glide(700, 4200, t, 0.22), 0.5, sr).band * jag * ad(t, 0.01, 0.16)
     const crack = noise() * Math.exp(-t * 50)
-    const thump = soft(mass.sin(glide(low * 3.2, low, t, .36), sr) * 2.2) * Math.exp(-t * (big ? 2.4 : 3.6))
-    const sizzle = fz.run(noise(), 5200, 0.4, sr).band * (Math.sin(TAU * 23 * t) > 0.4 ? 1 : 0.2) * ad(t - 0.15, 0.05, 0.35)
+    const thump = soft(mass(glide(low * 3.2, low, t, .36)) * 1.54) * Math.exp(-t * (big ? 2.4 : 3.6))
+    const sizzle = fz.run(noise(), 5200, 0.4, sr).band * (.6 + .4 * soft(2 * Math.sin(TAU * 23 * t))) * ad(t - 0.15, 0.05, 0.35)
     return soft((rip * 0.9 + crack * 0.35 + thump * 0.9 + sizzle * 0.35) * fade * 1.1) * end
   })
 }
@@ -508,16 +496,9 @@ const JUMPS: Record<WarpStyle, { charge: (len: number) => Recipe; arrive: (big: 
 // The Confederacy: industrial and military ------------------------------------------------------------
 // Heavy machinery rather than droids: cannon breeches, orange plasma, relays and servos. No chatter.
 
-/** Short metal partials, struck once: a breech, a latch, a slide coming home. */
+/** A latch or slide hitting its stop. */
 function clank(sr: number, r: Rnd, f0: number, len: number) {
-  const fs = [1, 1.83, 2.71, 4.1].map((k) => f0 * k * (0.96 + r() * 0.08))
-  const os = fs.map(() => new Osc(r()))
-  const lp = new Svf()
-  return render(sr, len, (t) => {
-    const ring = os.reduce((s, o, k) => s + o.sin(fs[k], sr) * Math.exp(-t / (len * 0.25 / (1 + k * 0.6))) / (k + 1), 0)
-    const knock = lp.run(noise(), 2200, 0.8, sr).low * ad(t, 0.0004, 0.006)
-    return ring + knock * 1.4
-  })
+  return plate(sr, r, f0, len, .53)
 }
 
 // The Swarm: living ships ---------------------------------------------------------------------------
@@ -537,13 +518,14 @@ function bubble(t: number, at: number, f0: number, len: number) {
 /** A living hull's groan: a slow, wavering low tone sinking through a closing filter, `len` long. */
 function groan(sr: number, r: Rnd, len: number, f0 = 58) {
   const o = new Osc(r())
-  const o2 = new Osc(r())
+  const breath = new Svf()
   const f = new Svf()
   const rate = 1.2 + r() * 1.2
   return render(sr, len, (t) => {
     const fr = glide(f0, f0 * 0.62, t, len) * (1 + 0.04 * Math.sin(TAU * rate * t))
-    const v = o.saw(fr, sr) + o2.saw(fr * 1.007, sr) * 0.6
-    return f.run(v, glide(520, 150, t, len), 1.1, sr).low * Math.sin(Math.PI * Math.min(1, t / len)) ** 1.5
+    const throat = f.run(o.saw(fr, sr) * .29 + noise(), fr * 4.7, .33, sr).band
+    const air = breath.run(noise(), glide(716, 283, t, len), .38, sr).band
+    return (throat + air * .54) * Math.sin(Math.PI * Math.min(1, t / len)) ** 1.5
   })
 }
 
@@ -552,11 +534,11 @@ const wetHit = (heavy: boolean): Recipe => (sr, r) => {
   const len = heavy ? 0.22 : 0.1
   const pop = 300 + r() * 200
   const lp = new Svf()
-  const o = new Osc()
+  const sac = new Svf()
   const hp = new Svf()
   return render(sr, len, (t) => {
     const splat = lp.run(noise(), heavy ? 700 : 1000, 0.7, sr).low * ad(t, 0.0008, heavy ? 0.04 : 0.016)
-    const thud = o.sin(glide(heavy ? 120 : 190, heavy ? 55 : 110, t, 0.05), sr) * ad(t, 0.002, heavy ? 0.06 : 0.02)
+    const thud = sac.run(noise(), glide(heavy ? 267 : 400, heavy ? 105 : 177, t, .05), .32, sr).band * ad(t, 0.002, heavy ? 0.06 : 0.02)
     const v = splat * 1.5 + thud * (heavy ? 1.2 : 0.6) + bubble(t, heavy ? 0.03 : 0.015, pop, 0.015) * 0.3
     return soft(v - hp.run(v, heavy ? 50 : 120, 0.8, sr).low)
   })
@@ -936,8 +918,7 @@ const abilitySound = (id: AbilityId, set: SoundSet = 'republic'): Recipe => (sr,
     ])
   }
   if (id === 'flakBarrage') {
-    const o = new Osc()
-    const charge = render(sr, 0.35, (t) => o.saw(glide(220, 900, t, 0.35), sr) * Math.min(1, t / 0.3) * 0.5)
+    const charge = servo(sr, r, .35)
     return layers(sr, [{ data: charge }, ...Array.from({ length: 8 }, (_, k) => ({ data: gun(set, 'flak', false)(sr, r), at: .32 + k * .07 + r() * .017, gain: .53 + r() * .25 }))])
   }
   if ((id === 'repairSwarm' || id === 'fieldRepair') && set === 'forge') {
@@ -949,15 +930,19 @@ const abilitySound = (id: AbilityId, set: SoundSet = 'republic'): Recipe => (sr,
   }
   if ((id === 'repairSwarm' || id === 'fieldRepair') && set === 'hive') {
     // A slow, warm pulse of tissue knitting, with a few wet clicks.
-    const o = new Osc()
-    const swell = render(sr, 1.2, (t) => o.sin(110 + 8 * Math.sin(TAU * 0.8 * t), sr) * (0.5 + 0.5 * Math.sin(TAU * 3 * t)) * Math.sin(Math.PI * Math.min(1, t / 1.15)))
+    const lung = new Svf()
+    const throat = new Svf()
+    const swell = render(sr, 1.2, (t) => {
+      const flow = .52 + .48 * Math.sin(TAU * (2.5 * t + .31 * t * t))
+      const valve = lung.run(noise(), 158 + flow * 130, .23, sr).band
+      const breath = throat.run(noise(), 372 + 590 * flow, .42, sr).band
+      return (valve + breath * .45) * flow * Math.sin(Math.PI * t / 1.2)
+    })
     return layers(sr, [{ data: swell }, ...[0.2, 0.5, 0.8].map((at) => ({ data: wetHit(false)(sr, r), gain: 0.35, at }))])
   }
   if (id === 'launchSwarm' && set === 'hive') return layers(sr, Array.from({ length: 3 }, (_, k) => ({ data: hatch(sr, r), at: k * 0.16, gain: 0.8 })))
   if (id === 'launchSwarm' && set === 'forge') {
-    const o = new Osc()
-    const f = new Svf()
-    const blip = render(sr, 0.3, (t) => f.run(o.sqr(t < 0.15 ? 440 : 330, sr), 1400, 0.6, sr).low * (t % 0.15 < 0.13 ? 1 : 0))
+    const blip = commandNet(sr, r, 'rally', .88)
     return layers(sr, [{ data: blip, gain: 0.5 }, ...Array.from({ length: 4 }, (_, k) => ({ data: launch(sr, r), at: 0.25 + k * 0.12, gain: 0.8 }))])
   }
   if (id === 'repairSwarm' || id === 'fieldRepair') {
@@ -965,20 +950,19 @@ const abilitySound = (id: AbilityId, set: SoundSet = 'republic'): Recipe => (sr,
     return layers(sr, [...chirps, { data: metal(false)(sr, r), at: 0.2, gain: 0.4 }, { data: metal(false)(sr, r), at: 0.55, gain: 0.4 }])
   }
   if (id === 'tractor') {
-    const c = new Osc()
+    const conduit = bore(sr, 179 + r() * 48, .82)
     const m = new Osc()
     const field = new Svf()
-    const fundamental = new Osc()
+    const fundamental = new Svf()
     return render(sr, 1.4, (t) => {
       const pulse = m.sin(glide(7, 2, t, 1), sr)
       const hz = 119 + 35 * pulse
-      const grip = field.run(c.saw(hz, sr) + noise() * .28, 520 + 280 * pulse, .35, sr).band
-      return (grip + .48 * fundamental.tri(hz, sr)) * Math.min(1, t / .14) * Math.exp(-Math.max(0, t - 1) / .16)
+      const grip = field.run(conduit(noise()), 520 + 280 * pulse, .27, sr).band
+      return (grip + 1.27 * fundamental.run(noise(), hz, .19, sr).band) * Math.min(1, t / .14) * Math.exp(-Math.max(0, t - 1) / .16)
     })
   }
   if (id === 'broadside') {
-    const o = new Osc()
-    const charge = render(sr, 0.6, (t) => o.saw(glide(80, 400, t, 0.6), sr) * Math.min(1, t / 0.5) * 0.6)
+    const charge = servo(sr, r, .61)
     return layers(sr, [
       { data: charge, gain: .45 },
       { data: gun(set, 'turbo', false)(sr, r), at: .58 },
@@ -1251,7 +1235,8 @@ export class EmpiresSound {
   private take(name: string, recipe: Recipe) {
     const ctx = this.ctx!
     // Long jump charges and shock waves are band limited by design.
-    const sr = Math.min(name.startsWith('warp') ? 12000 : name.startsWith('boom') ? 16000 : 24000, ctx.sampleRate)
+    const charge = name.startsWith('warp')
+    const sr = Math.min(charge ? 12000 : name.startsWith('boom') ? 16000 : 24000, ctx.sampleRate)
     const data = recipe(sr, Math.random)
     // Asymmetric saturated sweeps can bias a whole volley. Block DC and
     // trim dense takes without turning quiet tails up to match transients.
@@ -1280,7 +1265,7 @@ export class EmpiresSound {
     for (let i = 0; i < data.length; i++) data[i] *= trim
     // Opposed, diffuse early reflections leave the direct transient
     // centred and cancel on mono downmix. Long charges stay mono.
-    const wide = !name.startsWith('warp')
+    const wide = !charge
     const buffer = ctx.createBuffer(wide ? 2 : 1, data.length, sr)
     if (!wide) buffer.getChannelData(0).set(data)
     else {

@@ -6908,7 +6908,8 @@ Each weapon excites a pair of resonant chambers. Republic guns ring like struck 
 breeches slide shut and Swarm membranes flex. Light mounts vent quickly. Heavy mounts carry more
 pressure and wider stereo reflections. The direct sound stays centred in the stereo image before panning.
 Consecutive shots alternate takes. FactionInfo `sound.turbo` still tunes the heavy guns' pitch.
-Shield hits ripple, hulls resonate and larger explosions break into secondary blasts. Each side
+Shield hits ripple through resonant noise, hulls flex and large explosions break into secondary
+blasts. Jump arrivals combine a low hull tone with higher pressure resonances. Each side
 has its own jump charge and arrival. Battle heat brings up distant stereo rumble. The mixer
 reserves space for jumps and ship losses in heavy fire. Settings → Sound test plays every
 faction's set, including light weapons, jumps and abilities.

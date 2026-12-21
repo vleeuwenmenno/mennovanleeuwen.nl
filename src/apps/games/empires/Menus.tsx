@@ -467,6 +467,7 @@ function SoundTest({ sound }: { sound: EmpiresSound }) {
       ['Construction', () => sound.constructing()],
       ['Mine online', () => sound.structureDone('mine')],
       ['Defense online', () => sound.structureDone('defense')],
+      ['Yard online', () => sound.structureDone('yard')],
       ['Ore surveyed', () => sound.surveyed()],
       ['Day ends (conquest)', () => sound.payday()],
       ['Beacon taken', () => sound.capture(true)],
