@@ -7912,15 +7912,18 @@ restored mid-fight simply starts with no effects running.
   as it is turned, the hovered one a fainter, thinner set. All brackets of one colour are one path
   and one stroke, drawn over the ships. (A circle of a flagship's radius ran off the screen.)
 - **Hardpoint markers** (the icon discs with each part's health round them) show on the one ship
-  that is selected, on the ship under the pointer, and on every selected ship once the camera is at
-  zoom 0.9 or closer, and as before only on hulls big enough on screen to read them. So a fleet
-  selected from afar is hulls and brackets, and the ship being inspected still shows every part
-  and which are down. On a touch screen (no pointer), that is: tap the one ship, or zoom in.
+  that is selected, on the ship under the pointer, and on a selected ship among others once the
+  camera is at zoom 0.9 or closer or the ship itself is at least 45% of the view's longer side long
+  on screen (`MARK.hpFill`), and as before only on hulls big enough on screen to read them. So a
+  fleet selected from afar is hulls and brackets, and a ship being inspected still shows every part
+  and which are down. On a touch screen (no pointer) that means a flagship that fills much of the
+  phone shows its parts with the rest of the fleet selected; for a smaller ship, tap it or zoom in.
 - **Squadrons share their marks.** Below zoom 0.9, strike craft that fly together (a squadron, or
   a station's defense wing) and are within 110 pixels of each other get one bracket round them
   and one bar: the squadron's hull and shields added up. Spread further apart (a wing round its
   station, a dogfight), each keeps its own. On a touch screen, where the selection shows its weapon
-  ranges, a squadron shows one set of rings, not one per craft.
+  ranges, a squadron shows one set of rings, not one per craft, wherever its craft come in the
+  selection.
 - Health and shield bars are otherwise as they were (`View.bars`): the selected and hovered units,
   and those hit lately or all, by the setting.
 

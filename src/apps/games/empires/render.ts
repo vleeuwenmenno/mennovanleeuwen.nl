@@ -212,11 +212,13 @@ const SHIELD = { time: 0.42, alpha: [0.8, 0.5, 0.22] }
  * What marks the selection (and the unit under the pointer). Corner brackets round each hull, not a
  * circle of its radius. Hardpoint markers on one selected ship, on the hovered one, and on every
  * selected ship once the camera is at least `hpZoom` close (and the hull is big enough to read
- * them, as before): a fleet selected from afar isn't buried in icons. Below `squadZoom`, strike
+ * them, as before), or the ship itself is at least `hpFill` of the view's longer side long on
+ * screen (a flagship filling a phone, where there is no pointer to hover with): a fleet selected
+ * from afar isn't buried in icons. Below `squadZoom`, strike
  * craft that fly together (a squadron, or a station's defense wing) share one bracket and one bar,
  * while they are within `squadPx` pixels of each other on screen.
  */
-const MARK = { hpZoom: 0.9, squadZoom: 0.9, squadPx: 110, pad: 5, arm: 0.32, minArm: 5, maxArm: 22 }
+const MARK = { hpZoom: 0.9, hpFill: 0.45, squadZoom: 0.9, squadPx: 110, pad: 5, arm: 0.32, minArm: 5, maxArm: 22 }
 /** Strike craft flying together, as drawn this frame: the box round them (world units), their hull
  * and shields added up, and whether any of them is selected, hovered or showing its bars. */
 type Squad = {
@@ -609,6 +611,10 @@ export class Renderer {
   /** Ships that just dropped out of hyperspace and are still braking into place: when each
    * arrived, on the renderer's clock, by unit id (see SETTLE). */
   private settling = new Map<number, number>()
+  /** The squadrons whose weapon ranges are ringed already this frame (reused). */
+  private ringed = new Set<number>()
+  /** The longer side of the view in the last draw, in pixels. */
+  private viewMax = 1
   /** Hot spots on hulls that were just hit (see Hot). */
   private hots: Hot[] = []
   /** Shots fired in the last moments, by the unit that fired them, for its turrets' recoil (reused). */
@@ -1120,6 +1126,7 @@ export class Renderer {
     this.eye.y = cam.y
     this.eye.reach = Math.hypot(vw, vh) / 2 / cam.zoom
     this.zoom = cam.zoom
+    this.viewMax = Math.max(vw, vh)
     this.simTime = w.time
     this.step(dt, w)
     const z = cam.zoom
@@ -1751,13 +1758,16 @@ export class Renderer {
       // A big selection would bury the field in rings: the first few only.
       // (And strike craft that fly together share their rings: one of a squadron or wing stands for it.)
       let n = 0
-      let last = 0
+      const ringed = this.ringed
+      ringed.clear()
       for (const id of view.selected) {
         if (n >= 6) break
         const u = w.byId.get(id)
         const group = u && u.t.tier === 'fighter' ? u.squad || (u.t.kind === 'wing' && u.parent ? -u.parent : 0) : 0
-        if (group && group === last) continue
-        last = group
+        if (group) {
+          if (ringed.has(group)) continue
+          ringed.add(group)
+        }
         n++
         this.drawRanges(ctx, w, view, z, id, view.selected.size === 1, view.turretPick?.unit === id ? view.turretPick.hp : -1)
       }
@@ -3894,7 +3904,7 @@ export class Renderer {
     // Hardpoint markers on selected or hovered warships, once they're big enough to read: a dark
     // disc with the part's icon, ringed in its colour as far round as its health goes, centred on
     // the part.
-    if ((hov || (sel && (view.selected.size === 1 || z >= MARK.hpZoom))) && u.hps.length && t.size * z > 90) {
+    if ((hov || (sel && (view.selected.size === 1 || z >= MARK.hpZoom || t.size * z >= this.viewMax * MARK.hpFill))) && u.hps.length && t.size * z > 90) {
       t.hardpoints.forEach((h, i) => {
         const p = hpPos(u, i)
         const st = u.hps[i]
