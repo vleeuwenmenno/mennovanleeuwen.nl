@@ -1082,9 +1082,36 @@ const arm: Recipe = (sr, r) => layers(sr, [
   { data: click(sr, r) }, { data: bells(sr, 494, [0, 5], .16, .035), gain: .56, at: .008 },
 ])
 
+// A noise-driven plate. Each mode has a different decay, so the first
+// few ms sound like a sharp strike and the after-ring like the housing.
+// Precompute the poles once per strike, outside the audio loop.
+function plate(sr: number, r: Rnd, root: number, length: number, damping: number) {
+  const ratios = [1, 1.47, 2.13, 2.72, 3.84, 5.19, 6.37, 8.82]
+  const modes = ratios.map((ratio) => {
+    const f = root * ratio * (.963 + r() * .074)
+    const radius = Math.exp(-(1 + ratio * damping) / (.22 * sr * length))
+    return { a: 2 * radius * Math.cos(TAU * f / sr), b: radius * radius,
+      gain: Math.sin(TAU * f / sr) / Math.sqrt(ratio), x: 0, y: 0 }
+  })
+  const air = new Svf()
+  return render(sr, length, (t) => {
+    const hit = noise() * (ad(t, .0006, .004) + .11 * ad(t, .006, length * .14))
+    let body = 0
+    for (const mode of modes) {
+      const x = hit * mode.gain + mode.a * mode.x - mode.b * mode.y
+      mode.y = mode.x
+      mode.x = x
+      body += x
+    }
+    return body + 3 * air.run(hit, 2100, .86, sr).band
+  })
+}
+
+/** A catch hitting a mechanical stop, followed by its spring snapping back. */
 const denied: Recipe = (sr, r) => layers(sr, [
-  { data: click(sr, r) }, { data: melody(sr, 207, [[0, .078], [-3, .14]], 'tri', .033), gain: .64 },
-  { data: clank(sr, r, 216, .15), gain: .4, at: .11 },
+  { data: plate(sr, r, 295, .126, 1.1) },
+  { data: plate(sr, r, 158, .235, .62), at: .069, gain: .89 },
+  { data: swoosh(false)(sr, r), gain: .35 },
 ])
 
 /** A build order on a starship console: a soft key "thock", then two warm notes stepping up (or
@@ -1197,20 +1224,37 @@ const scan: Recipe = (sr) => {
   })
 }
 
-/** Two reeds beating against each other, with a shorter warning for ships. */
-const klaxon = (station: boolean): Recipe => (sr) => {
-  const a = new Osc()
-  const b = new Osc()
-  const f = new Svf()
-  return render(sr, station ? 1.42 : .73, (t) => {
-    const phase = t % .35
-    const dt = phase % .175
-    const hz = (station ? 330 : 440) * (phase < .175 ? 1.333 : 1) * (1 - .045 * Math.exp(-dt * 70))
-    const reeds = a.tri(hz, sr) + .52 * b.saw(hz * 1.51, sr)
-    return f.run(reeds, 880 + 820 * ad(dt, .024, .053), .85, sr).low * ad(dt, .012, .082) *
-      Math.min(1, (.175 - dt) / .032)
+// Alerts use rhythm and material. A double knock calls attention to
+// fire. The station repeats the call over a sustained pressure release.
+// Losing a ship is a single falling cascade, with no repeating alarm.
+const klaxon = (station: boolean): Recipe => (sr, r) => {
+  const stress = new Svf()
+  const vent = new Svf()
+  const length = station ? 1.36 : .8
+  const strikes = station ? [0, .115, .425, .54, .82] : [0, .176]
+  const air = render(sr, length, (t) => {
+    const u = t / length
+    const force = ad(t, .11, length * .4) + (station ? ad(t - .41, .105, .29) : 0)
+    const hiss = vent.run(noise(), 620 + force * 1250, .48, sr).band
+    const rasp = stress.run(noise(), (station ? 320 : 520) + 115 * Math.sin(u * 5), .077, sr).band
+    return soft((rasp * .81 + hiss * .38) * force)
   })
+  return layers(sr, [
+    { data: air, at: .018, gain: .56 },
+    ...strikes.map((at, i) => ({
+      data: plate(sr, r, station ? 233 : 386, i % 2 ? .27 : .5, .15),
+      gain: i % 2 ? .79 : 1, at,
+    })),
+    { data: plate(sr, r, 112, length, .22), gain: station ? .81 : .43 },
+  ])
 }
+
+const loss: Recipe = (sr, r) => layers(sr, [
+  { data: plate(sr, r, 418, .35, .39) },
+  { data: plate(sr, r, 267, .52, .31), at: .062, gain: .82 },
+  { data: plate(sr, r, 141, .75, .19), at: .206, gain: .76 },
+  { data: swoosh(false)(sr, r), at: .046, gain: .48 },
+])
 
 /** Pause and resume share a motor winding in opposite directions. */
 const tape = (down: boolean): Recipe => (sr, r) => {
@@ -1791,7 +1835,10 @@ export class EmpiresSound {
     this.ui('scan', scan, 0.5, 1)
   }
   capture(ours: boolean) {
-    this.ui(ours ? 'beacon-won' : 'beacon-lost', (sr) => (ours ? bells(sr, 440, [0, 7, 12, 16], 1.1, 0.07) : bells(sr, 311, [7, 3, 0, -5], 1.1, 0.09)), 0.55, 1)
+    if (ours) this.ui('beacon-won', (sr) => bells(sr, 440, [0, 7, 12, 16], 1.1, .07), .55, 1)
+    else this.ui('beacon-lost', (sr, r) => layers(sr, [
+      { data: swoosh(false)(sr, r) }, { data: plate(sr, r, 269, .62, .27), at: .18 },
+    ]), .62, 1)
   }
   /** A wreck stripped bare: a last clang and the tally chime. */
   salvaged() {
@@ -1808,13 +1855,16 @@ export class EmpiresSound {
   levelUp() {
     this.ui('levelup', (sr) => brass(sr, 196, [[[0, 4, 7], 0.22], [[2, 5, 9], 0.22], [[4, 7, 12], 0.7]], 0.6), 0.55, 1)
   }
+  shipLost() {
+    if (this.ready() && this.allow('ship-lost', 1, 2.4)) this.ui('ship-lost', loss, .66)
+  }
   alarm(station: boolean) {
     // Under attack: snap the score into combat music, don't wait for heat to crawl up.
     this.heat = Math.max(this.heat, station ? 3.5 : 2.5)
     if (!this.audition) this.musicDir?.setHeat(this.heat)
-    if (this.ready() && this.allow('alarm', 1, 2)) {
+    if (this.ready() && this.allow(station ? 'station-alarm' : 'alarm', 1, 2)) {
       this.musicDir?.duckFor(1.6)
-      this.ui(station ? 'klaxon-st' : 'klaxon', klaxon(station), 0.68, 1)
+      this.ui(station ? 'klaxon-st' : 'klaxon', klaxon(station), .87, 1)
     }
   }
   eliminated(friendly: boolean) {

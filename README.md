@@ -6900,7 +6900,9 @@ also thud wetly when hit and tear rather than shear when they die). Each faction
 their own voice (`VOICE`): the Republic's filtered radio tones over breathy formants, the
 Confederacy's command net (a relay clack, then bit-crushed data bursts, with a servo under its big
 ships), and the Swarm's chitter. Order rhythms and ship registers distinguish replies. Sprung
-switches, overlapping chimes and paired warning tones mark actions, progress and attacks.
+switches and overlapping chimes mark actions and progress. Two metal knocks warn of incoming fire.
+Stations repeat the call over a pressure release. Losing a frigate, cruiser or capital ship triggers
+a falling cascade, limited to once every 2.4 seconds. A blocked command snaps back like a latch.
 
 Each weapon has light and heavy mounts with different recoil, venting and faction-specific tails.
 Consecutive shots alternate takes. FactionInfo `sound.turbo` still tunes the heavy guns' pitch.

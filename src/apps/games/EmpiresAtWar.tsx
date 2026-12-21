@@ -1564,8 +1564,10 @@ function Battle({ win, setup, conquest, online, resume, onSnap, sound, onExit, o
       for (const e of events) {
         if (e.k === 'fire') sound.fire(e.kind, where(e.x, e.y), w.players[e.owner].faction, e.light)
         else if (e.k === 'hit') sound.hit(e.shield, e.kind === 'turbo' || e.kind === 'missile', where(e.x, e.y), w.players[e.owner]?.faction)
-        else if (e.k === 'boom') sound.boom(e.size, where(e.x, e.y), w.players[e.owner]?.faction)
-        else if (e.k === 'shieldsDown') sound.shieldsDown(where(e.x, e.y))
+        else if (e.k === 'boom') {
+          sound.boom(e.size, where(e.x, e.y), w.players[e.owner]?.faction)
+          if (e.owner === me && (e.tier === 'frigate' || e.tier === 'cruiser' || e.tier === 'capital')) sound.shipLost()
+        } else if (e.k === 'shieldsDown') sound.shieldsDown(where(e.x, e.y))
         else if (e.k === 'launch') sound.launch(where(e.x, e.y), w.players[e.owner]?.faction)
         else if (e.k === 'ability' && e.owner !== me) sound.ability(e.id, where(e.x, e.y), w.players[e.owner]?.faction)
         else if (e.k === 'hpdown') {

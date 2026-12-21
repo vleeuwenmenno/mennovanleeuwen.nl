@@ -481,6 +481,7 @@ function SoundTest({ sound }: { sound: EmpiresSound }) {
     ['Alerts and interface', [
       ['Under attack', () => sound.alarm(false)],
       ['Station under attack', () => sound.alarm(true)],
+      ['Warship lost', () => sound.shipLost()],
       ['Ally eliminated', () => sound.eliminated(true)],
       ['Enemy eliminated', () => sound.eliminated(false)],
       ['Command armed', () => sound.arm()],
