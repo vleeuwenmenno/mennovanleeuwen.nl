@@ -6897,11 +6897,24 @@ clone crews and blasters; the Confederacy's machine-shop military (plasma guns, 
 clanking breeches, a command net of relays and pulse tones, no droid chatter); the Swarm's living
 ships (spit, wet pulses, spore thuds, acid hisses, chitters, and the groans of its big ships, which
 also thud wetly when hit and tear rather than shear when they die). Each faction's crews answer in
-their own voice (`VOICE`): the Republic's filtered radio tones over breathy formants, the Confederacy's command net (a relay
-clack, then bit-crushed data-burst tones, with a servo whine under its big ships), the Swarm's
-chitter. Order rhythms and ship registers distinguish replies. Sprung switches, overlapping chimes and paired warning tones mark interface actions, progress and attacks. Each weapon has light and heavy mounts with different recoil, venting and faction-specific tails. Consecutive shots alternate takes. FactionInfo `sound.turbo` still tunes the heavy guns' pitch. Settings → Sound test plays every faction's set.
+their own voice (`VOICE`): the Republic's filtered radio tones over breathy formants, the
+Confederacy's command net (a relay clack, then bit-crushed data bursts, with a servo under its big
+ships), and the Swarm's chitter. Order rhythms and ship registers distinguish replies. Sprung
+switches, overlapping chimes and paired warning tones mark actions, progress and attacks.
 
-**Music** ([`music.ts`](src/apps/games/empires/music.ts)): six synthesised arrangements — menu fanfare, lobby arpeggios, calm skirmish underscore, skirmish combat (war drums), galactic map, and galaxy alarm. Each develops over 32 bars with a contrasting bridge and reprise. Locations crossfade. Combat heat and galaxy threats bring in drums and horn parts without restarting the phrase. Original motifs, not film themes. Sound test auditions every piece.
+Each weapon has light and heavy mounts with different recoil, venting and faction-specific tails.
+Consecutive shots alternate takes. FactionInfo `sound.turbo` still tunes the heavy guns' pitch.
+Shield hits ripple, hulls resonate and larger explosions break into secondary blasts. Each side
+has its own jump charge and arrival. Battle heat brings up distant stereo rumble. The mixer
+reserves space for jumps and ship losses in heavy fire. Settings → Sound test plays every
+faction's set, including light weapons, jumps and abilities.
+
+**Music** ([`music.ts`](src/apps/games/empires/music.ts)): six synthesised arrangements — menu
+fanfare, lobby arpeggios, calm skirmish underscore, skirmish combat (war drums), galactic map
+and galaxy alarm. Each develops over 32 bars with a contrasting bridge and reprise. Locations
+crossfade. Combat heat and galaxy threats bring in drums and horn parts without restarting the
+phrase. Alarms and endgame cues briefly lower the score. Sound test auditions every arrangement,
+including the battle rumble with combat music.
 
 **AI doctrine** (ai.ts `DOCTRINE`, on top of the admiral's profile): the Confederacy concentrates
 its fire from further off and sends its fast warships round the flank of a goal where that is

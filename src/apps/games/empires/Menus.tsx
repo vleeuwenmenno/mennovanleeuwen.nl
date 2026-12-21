@@ -422,6 +422,11 @@ function SoundTest({ sound }: { sound: EmpiresSound }) {
       ['Frigate explodes', () => sound.boom(130, at, f)],
       ['Capital explodes', () => sound.boom(380, at, f)],
       ['Fighters launch', () => sound.launch(at, f)],
+      ['Jump charge', () => sound.warp(at, 1.6, f)],
+      ['Ship arrives', () => sound.arrive(at, 130, f)],
+      ['Flagship arrives', () => sound.arrive(at, 380, f)],
+      ['Full broadside', () => sound.ability('broadside', at, f)],
+      ['Flak barrage', () => sound.ability('flakBarrage', at, f)],
     ]],
     [`${FACTIONS[f].name}: crew`, [
       ['Select fighter', () => sound.select(f, 'fighter')],
@@ -438,6 +443,7 @@ function SoundTest({ sound }: { sound: EmpiresSound }) {
       ['Target hardpoint', () => sound.order('target', f)],
       ['Ship ready', () => sound.shipReady(f, 'frigate')],
       ['Flagship ready', () => sound.shipReady(f, 'capital')],
+      ['Field repair', () => sound.ability('fieldRepair', undefined, f)],
       ['Repair ability', () => sound.ability('repairSwarm', undefined, f)],
       ['Launch ability', () => sound.ability('launchSwarm', undefined, f)],
     ]],
@@ -497,13 +503,13 @@ function SoundTest({ sound }: { sound: EmpiresSound }) {
     <div className="ew-soundtest">
       <section>
         <h5>Music</h5>
-        <p className="ew-muted ew-small">Six separate pieces — no shared bed. Skirmish flips to combat when the fight heats up; the galaxy map flips to alarm on a threat.</p>
+        <p className="ew-muted ew-small">Combat and alarm layers join the current phrase as the battle heats up or the galaxy comes under threat.</p>
         <div className="ew-soundgrid">
           {([
             ['Menu', 'menu'],
             ['Lobby', 'lobby'],
             ['Skirmish (calm)', 'skirmish'],
-            ['Skirmish (combat)', 'skirmishCombat'],
+            ['Skirmish (combat + rumble)', 'skirmishCombat'],
             ['Galaxy map', 'galaxy'],
             ['Galaxy (alarm)', 'galaxyAlarm'],
             ['Stop', 'none'],
