@@ -1144,7 +1144,7 @@ export function MapPreview({ map, slots, areas, active = -1, onArea, onPick, fin
         g.globalAlpha = 1
         if (big) {
           g.fillStyle = '#050813'
-          g.font = '700 12px system-ui'
+          g.font = '700 12px "Space Grotesk", system-ui'
           g.textAlign = 'center'
           g.textBaseline = 'middle'
           g.fillText(String(i + 1), x, y + 0.5)

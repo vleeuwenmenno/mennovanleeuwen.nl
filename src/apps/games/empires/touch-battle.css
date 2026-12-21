@@ -286,7 +286,7 @@
   .ew-battle .ew-selpop-head button {
     min-height: 36px;
     padding: 4px 12px;
-    font-size: 12px;
+    font-size: var(--ew-fs-sm);
   }
 }
 
@@ -306,4 +306,94 @@
     min-height: 40px;
   }
 }
+}
+
+/* Build cards in the phone sheet. Its one row is 64px high, where the desktop card is an 84px
+   square: the square lost its price off the bottom and its name to an ellipsis. Here the card lies
+   on its side instead: the picture on the left, the whole name beside it on up to two lines, price
+   and time along the bottom, and the reinforcement price and the lock badge in the bottom right
+   corner, clear of the name. */
+@media (pointer: coarse), (max-width: 719px) {
+@container (max-width: 680px) {
+  .ew-battle .ew-detailfloat .ew-yard {
+    grid-auto-columns: 144px;
+  }
+  .ew-battle.ew-deck .ew-detailfloat .ew-yard .ew-shipcard:not(.ew-modcard):not(.ew-ghostcard) {
+    width: 144px;
+    height: 64px;
+    grid-template-columns: 30px 1fr;
+    grid-template-rows: 1fr auto;
+    justify-items: start;
+    gap: 2px 6px;
+    padding: 5px 6px 4px;
+  }
+  .ew-battle .ew-detailfloat .ew-yard .ew-shipcard:not(.ew-modcard) .ew-art,
+  .ew-battle .ew-detailfloat .ew-yard .ew-shipcard:not(.ew-modcard) img {
+    grid-area: 1 / 1;
+    align-self: end;
+    height: 26px;
+  }
+  .ew-battle .ew-detailfloat .ew-yard .ew-shipcard:not(.ew-modcard) strong {
+    grid-area: 1 / 2;
+    align-self: center;
+    text-align: left;
+  }
+  .ew-battle .ew-detailfloat .ew-yard .ew-shipcard:not(.ew-modcard) .ew-cost,
+  .ew-battle .ew-detailfloat .ew-yard .ew-shipcard:not(.ew-modcard) .ew-time {
+    grid-area: 2 / 1 / 3 / -1;
+    justify-self: start;
+  }
+  .ew-battle .ew-detailfloat .ew-yard .ew-shipcard:not(.ew-modcard) .ew-time {
+    margin-left: 50px;
+  }
+  .ew-battle.ew-deck .ew-detailfloat .ew-yard .ew-reservebtn.is-price,
+  .ew-battle .ew-detailfloat .ew-yard .ew-shipcard:not(.ew-modcard) .ew-lock {
+    top: auto;
+    left: auto;
+    right: 3px;
+    bottom: 3px;
+    transform: none;
+  }
+}
+}
+@media (pointer: coarse) and (max-height: 500px) {
+  .ew-battle .ew-detailfloat .ew-yard {
+    grid-auto-columns: 144px;
+  }
+  .ew-battle.ew-deck .ew-detailfloat .ew-yard .ew-shipcard:not(.ew-modcard):not(.ew-ghostcard) {
+    width: 144px;
+    height: 64px;
+    grid-template-columns: 30px 1fr;
+    grid-template-rows: 1fr auto;
+    justify-items: start;
+    gap: 2px 6px;
+    padding: 5px 6px 4px;
+  }
+  .ew-battle .ew-detailfloat .ew-yard .ew-shipcard:not(.ew-modcard) .ew-art,
+  .ew-battle .ew-detailfloat .ew-yard .ew-shipcard:not(.ew-modcard) img {
+    grid-area: 1 / 1;
+    align-self: end;
+    height: 26px;
+  }
+  .ew-battle .ew-detailfloat .ew-yard .ew-shipcard:not(.ew-modcard) strong {
+    grid-area: 1 / 2;
+    align-self: center;
+    text-align: left;
+  }
+  .ew-battle .ew-detailfloat .ew-yard .ew-shipcard:not(.ew-modcard) .ew-cost,
+  .ew-battle .ew-detailfloat .ew-yard .ew-shipcard:not(.ew-modcard) .ew-time {
+    grid-area: 2 / 1 / 3 / -1;
+    justify-self: start;
+  }
+  .ew-battle .ew-detailfloat .ew-yard .ew-shipcard:not(.ew-modcard) .ew-time {
+    margin-left: 50px;
+  }
+  .ew-battle.ew-deck .ew-detailfloat .ew-yard .ew-reservebtn.is-price,
+  .ew-battle .ew-detailfloat .ew-yard .ew-shipcard:not(.ew-modcard) .ew-lock {
+    top: auto;
+    left: auto;
+    right: 3px;
+    bottom: 3px;
+    transform: none;
+  }
 }

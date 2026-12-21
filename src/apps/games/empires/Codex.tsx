@@ -573,7 +573,7 @@ function Viewer({ t, model, workshop, show, dmg, boom, warp, hover, selected, re
         g.stroke()
         g.setLineDash([])
         g.fillStyle = `rgba(${RANGE_RGB[kind]},0.95)`
-        g.font = `${11 / z}px system-ui, sans-serif`
+        g.font = `${11 / z}px 'Space Grotesk', system-ui, sans-serif`
         g.textAlign = 'center'
         g.fillText(label, x, y - r - 4 / z)
         g.textAlign = 'start'
@@ -704,7 +704,7 @@ function Viewer({ t, model, workshop, show, dmg, boom, warp, hover, selected, re
           g.arc(x, y, r, -Math.PI / 2, -Math.PI / 2 + Math.max(0.05, d.hp / d.max) * TAU)
           g.stroke()
           g.fillStyle = '#e8eef8'
-          g.font = `600 ${10 / z}px system-ui, sans-serif`
+          g.font = `600 ${10 / z}px 'Space Grotesk', system-ui, sans-serif`
           g.fillText(String(i + 1), x + r + 2 / z, y - r)
         })
         // Engine glow spots.
@@ -735,7 +735,7 @@ function Viewer({ t, model, workshop, show, dmg, boom, warp, hover, selected, re
         g.lineTo(26 - LIGHT[0] * 30, 26 - LIGHT[1] * 30)
         g.stroke()
         const cs = cacheStats()
-        g.font = '11px system-ui, sans-serif'
+        g.font = '11px "Space Grotesk", system-ui, sans-serif'
         g.fillText(`light · ${cs.bitmaps} bitmaps, ${cs.mb.toFixed(1)} MB`, 44, 30)
       }
     }
@@ -904,16 +904,16 @@ function SizeStrip({ faction, onClose }: { faction: FactionId; onClose: () => vo
           drawMounts(g, it.m, 0, 0, 0, it.t.size, k * dpr, it.t.hardpoints.map((p) => ({ hp: p.hp })), () => 0)
           g.restore()
         }
-        g.font = '12px system-ui, sans-serif'
+        g.font = '12px "Space Grotesk", system-ui, sans-serif'
         g.fillStyle = '#f2c14a'
         g.fillText(`${Math.round(it.t.size)} long`, cx, base + 16)
         g.fillStyle = '#d6dded'
-        g.font = '13px system-ui, sans-serif'
+        g.font = '13px "Space Grotesk", system-ui, sans-serif'
         g.fillText(it.t.name, cx, base + 34)
         x += cw + gap
       })
       g.textAlign = 'start'
-      g.font = '13px system-ui, sans-serif'
+      g.font = '13px "Space Grotesk", system-ui, sans-serif'
       g.fillStyle = '#9aa6bd'
       g.fillText('Ship sizes, side by side at one scale (nose up).', 16, 22)
     }

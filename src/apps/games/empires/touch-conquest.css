@@ -198,7 +198,7 @@
   }
   .ew-root.ew-galaxy .ew-result h2 {
     margin: 2px 0 6px;
-    font-size: 20px;
+    font-size: var(--ew-fs-2xl);
   }
   .ew-root.ew-galaxy .ew-modal .ew-menu-btn {
     padding-top: 7px;
@@ -250,7 +250,7 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 13px;
+  font-size: var(--ew-fs-md);
 }
 .ew-root.ew-galaxy .ew-gselhead-what em {
   font-style: normal;
@@ -264,7 +264,7 @@
   flex: none;
   min-height: 36px;
   padding: 4px 12px;
-  font-size: 12px;
+  font-size: var(--ew-fs-sm);
 }
 /* (The fleets at the planet open below the head, not under it.) */
 .ew-root.ew-galaxy.has-sheet .ew-float.ew-inv {
@@ -295,11 +295,11 @@
     justify-content: center;
     margin: 0;
     padding: 10px 11px;
-    font-size: 13px;
+    font-size: var(--ew-fs-md);
   }
   /* The badge on a fleet card says "Rushed" and the share, small enough for a one-cell card. */
   .ew-root.ew-galaxy .ew-inv-rush {
-    font-size: 8px;
+    font-size: var(--ew-fs-micro);
     white-space: normal;
     text-align: center;
     line-height: 1.05;

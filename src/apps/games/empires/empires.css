@@ -1,6 +1,29 @@
 /* Empires At War: a dark command-deck HUD over the battle canvas. Scoped under .ew-root so it
    never leaks into the rest of the OS. --ew-accent follows the player's faction. */
 
+/* Type. Two faces, both served by the OS itself (src/styles.css and src/fonts/orbitron.css), so
+   the game reads the same on every machine and at /play/empires: Space Grotesk for everything
+   that is read, Orbitron for headings and the big figures. Sizes come from this scale and nowhere
+   else: a rule that needs a size picks a step, it never writes its own pixels. The ghosts the
+   inventory draws on <body> while dragging sit outside .ew-root, so they get the scale too. */
+.ew-root,
+.ew-inv-ghost,
+.ew-inv-maphint {
+  --ew-body: 'Space Grotesk', system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --ew-display: 'Orbitron', 'Eurostile', 'Segoe UI', system-ui, sans-serif;
+  --ew-mono: 'JetBrains Mono', ui-monospace, monospace;
+  --ew-fs-micro: 10px; /* key hints, badges, the smallest card lines */
+  --ew-fs-xs: 11px; /* captions, small labels */
+  --ew-fs-sm: 12px; /* secondary text */
+  --ew-fs-md: 13px; /* body */
+  --ew-fs-lg: 15px; /* emphasised values, list titles */
+  --ew-fs-xl: 18px; /* panel and dialog titles */
+  --ew-fs-2xl: 22px; /* screen titles */
+  --ew-fs-3xl: 30px; /* the one headline on a screen */
+  font-family: var(--ew-body);
+  /* Figures keep their column while they change: credits, timers, counts. */
+  font-variant-numeric: tabular-nums;
+}
 .ew-root {
   --ew-bg: rgba(7, 11, 24, 0.84);
   --ew-bg-2: rgba(20, 30, 56, 0.9);
@@ -11,7 +34,6 @@
   --ew-good: #7dffa0;
   --ew-bad: #ff6a5e;
   --ew-gold: #f2c14a;
-  --ew-display: 'Orbitron', 'Eurostile', 'Segoe UI', system-ui, sans-serif;
   position: relative;
   flex: 1;
   min-height: 0;
@@ -22,7 +44,10 @@
   overflow: clip;
   background: #04060d;
   color: var(--ew-text);
-  font: 13px/1.35 system-ui, -apple-system, 'Segoe UI', sans-serif;
+  font-weight: 400;
+  font-size: var(--ew-fs-md);
+  line-height: 1.35;
+  font-family: var(--ew-body);
   container-type: inline-size;
 }
 .ew-root button {
@@ -49,10 +74,12 @@
   color: var(--ew-muted);
 }
 .ew-small {
-  font-size: 11.5px;
+  font-size: var(--ew-fs-sm);
 }
 .ew-root kbd {
-  font: 11px ui-monospace, monospace;
+  font-weight: 400;
+  font-size: var(--ew-fs-xs);
+  font-family: var(--ew-mono);
   padding: 0 4px;
   border: 1px solid var(--ew-line);
   border-radius: 3px;
@@ -143,7 +170,7 @@
   gap: 12px;
   padding: 11px 16px;
   font-family: var(--ew-display);
-  font-size: 13px;
+  font-size: var(--ew-fs-md);
   font-weight: 700;
   letter-spacing: 0.1em;
   text-transform: uppercase;
@@ -171,7 +198,10 @@
   border-radius: 4px;
   border: 1px solid rgba(242, 193, 74, 0.45);
   color: var(--ew-gold);
-  font: 600 9.5px/1.3 system-ui, sans-serif;
+  font-weight: 600;
+  font-size: var(--ew-fs-micro);
+  line-height: 1.3;
+  font-family: var(--ew-body);
   font-style: normal;
   letter-spacing: 0.08em;
   text-transform: uppercase;
@@ -243,7 +273,7 @@
   margin-bottom: -1px;
   padding: 6px 12px 7px;
   font-family: var(--ew-display);
-  font-size: 10.5px;
+  font-size: var(--ew-fs-xs);
   font-weight: 700;
   letter-spacing: 0.08em;
   text-transform: uppercase;
@@ -315,7 +345,7 @@
 .ew-lobby h5 {
   margin: 6px 0 0;
   font-family: var(--ew-display);
-  font-size: 10.5px;
+  font-size: var(--ew-fs-xs);
   letter-spacing: 0.12em;
   text-transform: uppercase;
   color: var(--ew-head);
@@ -343,7 +373,7 @@
 }
 .ew-deck .ew-seg button {
   padding: 4px 10px;
-  font-size: 12px;
+  font-size: var(--ew-fs-sm);
 }
 .ew-soundtest {
   display: flex;
@@ -359,7 +389,7 @@
 .ew-deck .ew-soundgrid button,
 .ew-deck .ew-soundtest-open {
   padding: 4px 8px;
-  font-size: 11.5px;
+  font-size: var(--ew-fs-sm);
   text-align: left;
 }
 .ew-keys {
@@ -371,7 +401,7 @@
   min-width: 64px;
   padding: 4px 10px;
   font-family: var(--ew-display);
-  font-size: 12px;
+  font-size: var(--ew-fs-sm);
   text-align: center;
 }
 .ew-form-foot {
@@ -389,7 +419,7 @@
 .ew-howto kbd,
 .ew-pausebox kbd {
   font-family: var(--ew-display);
-  font-size: 10.5px;
+  font-size: var(--ew-fs-xs);
   padding: 1px 5px;
   margin: 0 1px;
   border: 1px solid var(--ew-cell-line);
@@ -412,7 +442,7 @@
   padding: 12px 16px 4px;
 }
 .ew-lobby-head h2 {
-  font-size: 20px;
+  font-size: var(--ew-fs-2xl);
   color: var(--ew-head);
   text-transform: uppercase;
   letter-spacing: 0.12em;
@@ -724,11 +754,11 @@
   min-width: 0;
 }
 .ew-launch-text {
-  font-size: 13px;
+  font-size: var(--ew-fs-md);
   color: var(--ew-head);
 }
 .ew-launch-note small {
-  font-size: 11.5px;
+  font-size: var(--ew-fs-sm);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -762,7 +792,7 @@
     display: none;
   }
   .ew-launch-text {
-    font-size: 12px;
+    font-size: var(--ew-fs-sm);
   }
   .ew-deck .ew-launch-acts > button {
     min-width: 0;
@@ -791,7 +821,7 @@
   margin: 0;
   padding: 0;
   list-style: none;
-  font-size: 11px;
+  font-size: var(--ew-fs-xs);
   color: var(--ew-muted);
 }
 .ew-legend li {
@@ -859,7 +889,7 @@
   padding: 0 8px;
   background: none;
   border: none;
-  font-size: 10.5px;
+  font-size: var(--ew-fs-xs);
   text-transform: uppercase;
   letter-spacing: 0.1em;
   color: var(--ew-muted);
@@ -883,7 +913,9 @@
   border: none;
   display: grid;
   place-items: center;
-  font: 700 12px system-ui;
+  font-weight: 700;
+  font-size: var(--ew-fs-sm);
+  font-family: var(--ew-body);
   color: #050813;
   flex: none;
 }
@@ -938,7 +970,7 @@
 /* Small text buttons, as in frame headers. */
 .ew-deck .ew-chip {
   padding: 3px 10px;
-  font-size: 11.5px;
+  font-size: var(--ew-fs-sm);
   border-radius: 10px;
   white-space: nowrap;
 }
@@ -1001,7 +1033,7 @@
   min-width: 0;
   padding: 6px 0;
   font: inherit;
-  font-size: 13px;
+  font-size: var(--ew-fs-md);
   color: var(--ew-text);
   background: none;
   border: 0;
@@ -1053,7 +1085,7 @@
 .ew-maprow.is-head {
   flex: none;
   padding: 0 15px 0 7px;
-  font-size: 10.5px;
+  font-size: var(--ew-fs-xs);
   letter-spacing: 0.1em;
   text-transform: uppercase;
   color: var(--ew-muted);
@@ -1093,7 +1125,7 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   font-family: var(--ew-display);
-  font-size: 12.5px;
+  font-size: var(--ew-fs-md);
   letter-spacing: 0.04em;
   color: var(--ew-head);
 }
@@ -1102,7 +1134,7 @@
   padding: 0 6px;
   border-radius: 8px;
   border: 1px solid var(--ew-cell-line);
-  font-size: 10px;
+  font-size: var(--ew-fs-micro);
   font-style: normal;
   letter-spacing: 0.08em;
   text-transform: uppercase;
@@ -1116,12 +1148,12 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 11.5px;
+  font-size: var(--ew-fs-sm);
   color: var(--ew-muted);
 }
 .ew-maprow-short {
   display: none;
-  font-size: 11.5px;
+  font-size: var(--ew-fs-sm);
   color: var(--ew-muted);
 }
 .ew-maprow-size {
@@ -1131,24 +1163,24 @@
 }
 .ew-maprow-size b {
   font-weight: 600;
-  font-size: 12px;
+  font-size: var(--ew-fs-sm);
 }
 .ew-maprow-size small,
 .ew-maprow-n {
   font-variant-numeric: tabular-nums;
 }
 .ew-maprow-size small {
-  font-size: 11px;
+  font-size: var(--ew-fs-xs);
   color: var(--ew-muted);
 }
 .ew-maprow-n {
-  font-size: 13px;
+  font-size: var(--ew-fs-md);
 }
 .ew-maplist-sep {
   flex: none;
   margin: 6px 0 0;
   font-family: var(--ew-display);
-  font-size: 10px;
+  font-size: var(--ew-fs-micro);
   letter-spacing: 0.12em;
   text-transform: uppercase;
   color: var(--ew-muted);
@@ -1235,12 +1267,12 @@
 }
 strong.ew-slotwho {
   font-family: var(--ew-display);
-  font-size: 12.5px;
+  font-size: var(--ew-fs-md);
   color: var(--ew-head);
 }
 .ew-deck select {
   font: inherit;
-  font-size: 12px;
+  font-size: var(--ew-fs-sm);
   color: var(--ew-text);
   background: var(--ew-cell);
   border: 1px solid var(--ew-cell-line);
@@ -1259,12 +1291,12 @@ strong.ew-slotwho {
 }
 .ew-deck .ew-teamtag {
   padding: 3px 10px;
-  font-size: 11.5px;
+  font-size: var(--ew-fs-sm);
   border-radius: 10px;
 }
 span.ew-teamtag {
   padding: 3px 10px;
-  font-size: 11.5px;
+  font-size: var(--ew-fs-sm);
   border-radius: 10px;
 }
 .ew-teamtag.is-own {
@@ -1293,7 +1325,7 @@ span.ew-teamtag {
   display: flex;
   flex-direction: column;
   gap: 4px;
-  font-size: 10.5px;
+  font-size: var(--ew-fs-xs);
   text-transform: uppercase;
   letter-spacing: 0.1em;
   color: var(--ew-muted);
@@ -1307,7 +1339,7 @@ span.ew-teamtag {
   flex: 1;
   min-width: 0;
   font: inherit;
-  font-size: 14px;
+  font-size: var(--ew-fs-lg);
   text-transform: none;
   letter-spacing: normal;
   color: var(--ew-text);
@@ -1317,7 +1349,7 @@ span.ew-teamtag {
   padding: 7px 9px;
 }
 .ew-deck .ew-mp-say input {
-  font-size: 12.5px;
+  font-size: var(--ew-fs-md);
   padding: 5px 8px;
 }
 .ew-deck .ew-mp-name input:focus,
@@ -1339,7 +1371,7 @@ span.ew-teamtag {
   background: rgba(242, 193, 74, 0.12);
   border: 1px solid rgba(242, 193, 74, 0.4);
   color: #f6dc9c;
-  font-size: 12px;
+  font-size: var(--ew-fs-sm);
 }
 .ew-menu-frame .ew-mp-status {
   margin: 0;
@@ -1367,12 +1399,12 @@ span.ew-teamtag {
 }
 .ew-mp-me strong {
   font-family: var(--ew-display);
-  font-size: 12.5px;
+  font-size: var(--ew-fs-md);
   color: var(--ew-head);
 }
 .ew-mp-as {
   min-width: 0;
-  font-size: 12px;
+  font-size: var(--ew-fs-sm);
   color: var(--ew-muted);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1449,7 +1481,7 @@ span.ew-teamtag {
   white-space: nowrap;
 }
 .ew-mp-state {
-  font-size: 11.5px;
+  font-size: var(--ew-fs-sm);
   text-align: center;
   color: var(--ew-muted);
 }
@@ -1464,7 +1496,7 @@ span.ew-teamtag {
   font-weight: 700;
 }
 .ew-deck .ew-mp-sit {
-  font-size: 11.5px;
+  font-size: var(--ew-fs-sm);
   padding: 3px 6px;
 }
 .ew-deck .ew-mp-ready {
@@ -1493,7 +1525,7 @@ span.ew-teamtag {
   color: var(--ew-head);
 }
 .ew-mp-notice {
-  font-size: 11.5px;
+  font-size: var(--ew-fs-sm);
   font-style: italic;
   color: var(--ew-muted);
 }
@@ -1556,7 +1588,7 @@ span.ew-teamtag {
   list-style: none;
   margin: 8px 0 4px;
   padding: 0;
-  font-size: 12px;
+  font-size: var(--ew-fs-sm);
   color: #c4d0e4;
 }
 
@@ -1567,7 +1599,7 @@ span.ew-teamtag {
 }
 
 .ew-result h2 {
-  font-size: 30px;
+  font-size: var(--ew-fs-3xl);
 }
 .ew-result.is-won h2 {
   color: var(--ew-gold);
@@ -1675,7 +1707,7 @@ span.ew-teamtag {
 }
 .ew-big {
   font-family: var(--ew-display);
-  font-size: 17px;
+  font-size: var(--ew-fs-xl);
   font-weight: 700;
   letter-spacing: 0.02em;
 }
@@ -1712,7 +1744,7 @@ span.ew-teamtag {
 .ew-frame-head h4 {
   margin: 0;
   font-family: var(--ew-display);
-  font-size: 11.5px;
+  font-size: var(--ew-fs-sm);
   font-weight: 700;
   letter-spacing: 0.12em;
   text-transform: uppercase;
@@ -1760,11 +1792,11 @@ span.ew-teamtag {
   background: linear-gradient(180deg, rgba(18, 28, 54, 0.98), rgba(8, 13, 28, 0.98));
   border: 1px solid rgba(183, 154, 98, 0.35);
   clip-path: polygon(8px 0, calc(100% - 8px) 0, 100% 50%, calc(100% - 8px) 100%, 8px 100%, 0 50%);
-  font-size: 12.5px;
+  font-size: var(--ew-fs-md);
 }
 .ew-top-cell small {
   color: var(--ew-muted);
-  font-size: 11.5px;
+  font-size: var(--ew-fs-sm);
 }
 .ew-top-cell.is-full .ew-big {
   color: var(--ew-bad);
@@ -1785,7 +1817,7 @@ span.ew-teamtag {
 }
 .ew-top-faction strong {
   font-family: var(--ew-display);
-  font-size: 13px;
+  font-size: var(--ew-fs-md);
   letter-spacing: 0.1em;
   text-transform: uppercase;
   color: var(--ew-head);
@@ -1832,7 +1864,7 @@ span.ew-teamtag {
 }
 .ew-clock b {
   font-family: var(--ew-display);
-  font-size: 15px;
+  font-size: var(--ew-fs-lg);
 }
 .ew-speed {
   gap: 3px;
@@ -1841,7 +1873,7 @@ span.ew-teamtag {
 .ew-deck .ew-speed button {
   padding: 3px 11px;
   font-family: var(--ew-display);
-  font-size: 12px;
+  font-size: var(--ew-fs-sm);
 }
 .ew-deck .ew-top-btn {
   border-radius: 0;
@@ -1881,7 +1913,7 @@ span.ew-teamtag {
   align-items: center;
   gap: 8px;
   padding: 6px 10px 6px 12px;
-  font-size: 12.5px;
+  font-size: var(--ew-fs-md);
   line-height: 1.35;
   color: var(--ew-text);
 }
@@ -1899,7 +1931,7 @@ span.ew-teamtag {
   border-radius: 4px;
   background: transparent;
   color: var(--ew-muted);
-  font-size: 15px;
+  font-size: var(--ew-fs-lg);
   line-height: 1;
   opacity: 0;
   transition: opacity 0.12s;
@@ -1927,7 +1959,7 @@ span.ew-teamtag {
 .ew-toast-go {
   flex: none;
   font-style: normal;
-  font-size: 14px;
+  font-size: var(--ew-fs-lg);
   line-height: 1;
   color: var(--ew-muted);
   transition: color 0.12s;
@@ -1957,7 +1989,7 @@ span.ew-teamtag {
   border-radius: 8px;
   background: rgba(14, 30, 64, 0.92);
   border: 1px solid var(--ew-active-hi);
-  font-size: 12px;
+  font-size: var(--ew-fs-sm);
   z-index: 3;
 }
 
@@ -2043,7 +2075,7 @@ span.ew-teamtag {
   justify-content: center;
   gap: 5px;
   padding: 3px 4px;
-  font-size: 11.5px;
+  font-size: var(--ew-fs-sm);
 }
 .ew-mapfilters i {
   width: 7px;
@@ -2112,7 +2144,7 @@ span.ew-teamtag {
 }
 .ew-side-info strong {
   font-family: var(--ew-display);
-  font-size: 13px;
+  font-size: var(--ew-fs-md);
   letter-spacing: 0.05em;
   color: var(--ew-head);
 }
@@ -2195,7 +2227,7 @@ span.ew-teamtag {
   gap: 4px;
   padding: 2px 8px 2px 5px;
   border-radius: 5px;
-  font-size: 11.5px;
+  font-size: var(--ew-fs-sm);
   color: var(--c);
   background: rgba(20, 32, 60, 0.8);
   border: 1px solid color-mix(in srgb, var(--c) 35%, transparent);
@@ -2225,7 +2257,7 @@ span.ew-teamtag {
 }
 .ew-unithead strong {
   font-family: var(--ew-display);
-  font-size: 14px;
+  font-size: var(--ew-fs-lg);
   letter-spacing: 0.04em;
   color: var(--ew-head);
 }
@@ -2233,7 +2265,7 @@ span.ew-teamtag {
   display: flex;
   flex-wrap: wrap;
   gap: 4px 10px;
-  font-size: 11.5px;
+  font-size: var(--ew-fs-sm);
 }
 .ew-counters b {
   font-weight: 600;
@@ -2247,7 +2279,7 @@ span.ew-teamtag {
 }
 .ew-rank {
   font-family: var(--ew-display);
-  font-size: 10.5px;
+  font-size: var(--ew-fs-xs);
   letter-spacing: 0.06em;
   color: var(--ew-gold);
 }
@@ -2260,11 +2292,11 @@ span.ew-teamtag {
   align-items: center;
   gap: 5px;
   align-self: flex-start;
-  font-size: 11px;
+  font-size: var(--ew-fs-xs);
   color: #5fe6d0;
 }
 .ew-deck .ew-tag {
-  font-size: 10px;
+  font-size: var(--ew-fs-micro);
   text-transform: uppercase;
   letter-spacing: 0.08em;
   padding: 1px 7px;
@@ -2293,7 +2325,7 @@ span.ew-teamtag {
   grid-template-columns: auto 1fr auto;
   gap: 4px 8px;
   align-items: center;
-  font-size: 11.5px;
+  font-size: var(--ew-fs-sm);
   color: #b9c8e0;
 }
 .ew-bars small {
@@ -2350,7 +2382,7 @@ span.ew-teamtag {
   object-fit: contain;
 }
 .ew-fleetrow strong {
-  font-size: 12px;
+  font-size: var(--ew-fs-sm);
 }
 .ew-fleetrow .ew-bar {
   grid-column: 2 / 4;
@@ -2366,7 +2398,7 @@ span.ew-teamtag {
 .ew-yardtitle {
   margin: 0;
   font-family: var(--ew-display);
-  font-size: 11.5px;
+  font-size: var(--ew-fs-sm);
   font-weight: 700;
   letter-spacing: 0.12em;
   text-transform: uppercase;
@@ -2394,13 +2426,13 @@ span.ew-teamtag {
 }
 .ew-treebtn strong {
   font-family: var(--ew-display);
-  font-size: 11px;
+  font-size: var(--ew-fs-xs);
   font-weight: 700;
   letter-spacing: 0.1em;
   text-transform: uppercase;
 }
 .ew-treebtn small {
-  font-size: 10.5px;
+  font-size: var(--ew-fs-xs);
   color: var(--ew-muted);
   white-space: nowrap;
   overflow: hidden;
@@ -2411,7 +2443,7 @@ span.ew-teamtag {
 }
 .ew-treebtn b {
   font-family: var(--ew-display);
-  font-size: 11px;
+  font-size: var(--ew-fs-xs);
   color: var(--ew-muted);
 }
 .ew-treebtn kbd {
@@ -2430,7 +2462,7 @@ span.ew-teamtag {
   gap: 3px;
 }
 .ew-slots-label {
-  font-size: 10.5px;
+  font-size: var(--ew-fs-xs);
   color: var(--ew-muted);
   margin-right: 4px;
 }
@@ -2456,7 +2488,7 @@ span.ew-teamtag {
   display: grid;
   place-items: center;
   color: rgba(140, 170, 220, 0.4);
-  font-size: 14px;
+  font-size: var(--ew-fs-lg);
 }
 .ew-slot img {
   width: 100%;
@@ -2477,7 +2509,9 @@ span.ew-teamtag {
   right: 2px;
   bottom: 0;
   z-index: 2;
-  font: 600 9.5px system-ui;
+  font-weight: 600;
+  font-size: var(--ew-fs-micro);
+  font-family: var(--ew-body);
   color: #fff;
   text-shadow: 0 1px 2px #000;
 }
@@ -2514,7 +2548,7 @@ span.ew-teamtag {
 }
 .ew-shipcard strong {
   grid-column: 1 / -1;
-  font-size: 10.5px;
+  font-size: var(--ew-fs-xs);
   font-weight: 600;
   line-height: 1.15;
   min-height: 2.3em;
@@ -2527,7 +2561,7 @@ span.ew-teamtag {
   display: inline-flex;
   align-items: center;
   gap: 3px;
-  font-size: 10.5px;
+  font-size: var(--ew-fs-xs);
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
 }
@@ -2571,7 +2605,7 @@ span.ew-teamtag {
   top: 18px;
   transform: translateX(-50%);
   white-space: nowrap;
-  font-size: 10px;
+  font-size: var(--ew-fs-micro);
   padding: 1px 6px;
   border-radius: 6px;
   background: rgba(0, 0, 0, 0.8);
@@ -2587,7 +2621,10 @@ span.ew-teamtag {
   border-radius: 9px;
   background: var(--ew-good);
   color: #062010;
-  font: 700 10px/17px system-ui;
+  font-weight: 700;
+  font-size: var(--ew-fs-micro);
+  line-height: 17px;
+  font-family: var(--ew-body);
   text-align: center;
 }
 .ew-siteopts {
@@ -2656,7 +2693,7 @@ span.ew-teamtag {
   grid-row: span 2;
 }
 .ew-tech strong {
-  font-size: 10.5px;
+  font-size: var(--ew-fs-xs);
   font-weight: 600;
   line-height: 1.25;
   white-space: nowrap;
@@ -2664,7 +2701,7 @@ span.ew-teamtag {
   text-overflow: ellipsis;
 }
 .ew-tech span:not(.ew-techicon) {
-  font-size: 10px;
+  font-size: var(--ew-fs-micro);
   color: var(--ew-gold);
 }
 .ew-deck .ew-tech.is-done {
@@ -2698,7 +2735,7 @@ span.ew-teamtag {
   align-items: center;
   gap: 5px;
   padding: 5px 9px;
-  font-size: 11px;
+  font-size: var(--ew-fs-xs);
   color: var(--ew-head);
   border-color: rgba(183, 154, 98, 0.45);
 }
@@ -2727,13 +2764,13 @@ span.ew-teamtag {
   flex-direction: column;
   margin-right: 4px;
   font-family: var(--ew-display);
-  font-size: 10px;
+  font-size: var(--ew-fs-micro);
   letter-spacing: 0.12em;
   text-transform: uppercase;
   color: var(--ew-head);
 }
 .ew-tt-qlabel b {
-  font-size: 15px;
+  font-size: var(--ew-fs-lg);
   color: var(--ew-text);
 }
 .ew-tt-slot {
@@ -2759,7 +2796,7 @@ span.ew-teamtag {
   border-style: dashed;
   background: rgba(20, 32, 60, 0.4);
   color: rgba(140, 170, 220, 0.5);
-  font-size: 11px;
+  font-size: var(--ew-fs-xs);
 }
 .ew-tt-slot > span:not(.ew-techicon) {
   display: flex;
@@ -2769,14 +2806,14 @@ span.ew-teamtag {
   line-height: 1.2;
 }
 .ew-tt-slot strong {
-  font-size: 11px;
+  font-size: var(--ew-fs-xs);
   font-weight: 600;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 .ew-tt-slot small {
-  font-size: 10.5px;
+  font-size: var(--ew-fs-xs);
   color: var(--ew-muted);
 }
 .ew-tt-slot.is-busy small {
@@ -2795,7 +2832,7 @@ span.ew-teamtag {
   align-items: center;
   gap: 6px;
   font-family: var(--ew-display);
-  font-size: 15px;
+  font-size: var(--ew-fs-lg);
   font-weight: 700;
   color: var(--ew-gold);
 }
@@ -2872,12 +2909,12 @@ span.ew-teamtag {
 }
 .ew-tt-head strong {
   font-family: var(--ew-display);
-  font-size: 10.5px;
+  font-size: var(--ew-fs-xs);
   letter-spacing: 0.06em;
   color: var(--ew-head);
 }
 .ew-tt-head small {
-  font-size: 10.5px;
+  font-size: var(--ew-fs-xs);
   color: var(--ew-muted);
 }
 .ew-tt-head.is-locked img {
@@ -2915,7 +2952,7 @@ span.ew-teamtag {
   gap: 2px;
 }
 .ew-tnode-text strong {
-  font-size: 12px;
+  font-size: var(--ew-fs-sm);
   font-weight: 600;
   color: #eef3fb;
   white-space: nowrap;
@@ -2924,7 +2961,7 @@ span.ew-teamtag {
   padding-right: 12px;
 }
 .ew-tnode-text small {
-  font-size: 10.5px;
+  font-size: var(--ew-fs-xs);
   line-height: 1.3;
   color: #9fb0ca;
   display: -webkit-box;
@@ -2938,7 +2975,7 @@ span.ew-teamtag {
   align-items: center;
   gap: 8px;
   min-width: 0;
-  font-size: 10.5px;
+  font-size: var(--ew-fs-xs);
 }
 .ew-tnode-foot em {
   margin-left: auto;
@@ -2968,7 +3005,7 @@ span.ew-teamtag {
   z-index: 1;
   padding: 0 5px;
   line-height: 16px;
-  font-size: 10px;
+  font-size: var(--ew-fs-micro);
   color: var(--ew-muted);
 }
 .ew-tnode.is-level .ew-tnode-main {
@@ -3026,7 +3063,7 @@ span.ew-teamtag {
   gap: 4px;
   min-height: 28px;
   padding: 0 11px 0 9px;
-  font-size: 11.5px;
+  font-size: var(--ew-fs-sm);
   background: linear-gradient(180deg, rgba(18, 28, 54, 0.98), rgba(8, 13, 28, 0.98));
   border: 1px solid rgba(183, 154, 98, 0.45);
   border-radius: 0;
@@ -3038,7 +3075,7 @@ span.ew-teamtag {
 }
 .ew-gchip b {
   font-family: var(--ew-display);
-  font-size: 12.5px;
+  font-size: var(--ew-fs-md);
   color: var(--ew-gold);
 }
 .ew-gchip img {
@@ -3069,7 +3106,10 @@ span.ew-teamtag {
   border-radius: 8px;
   background: #f2c14a;
   color: #1a1206;
-  font: 700 9.5px/15px system-ui;
+  font-weight: 700;
+  font-size: var(--ew-fs-micro);
+  line-height: 15px;
+  font-family: var(--ew-body);
   font-style: normal;
 }
 .ew-seltiles {
@@ -3098,7 +3138,9 @@ span.ew-teamtag {
   position: absolute;
   top: 1px;
   right: 3px;
-  font: 600 10px system-ui;
+  font-weight: 600;
+  font-size: var(--ew-fs-micro);
+  font-family: var(--ew-body);
   font-style: normal;
   color: #fff;
 }
@@ -3112,7 +3154,7 @@ span.ew-teamtag {
 }
 .ew-selmore {
   align-self: center;
-  font-size: 12px;
+  font-size: var(--ew-fs-sm);
   color: var(--ew-muted);
 }
 .ew-cmdgrid {
@@ -3128,7 +3170,7 @@ span.ew-teamtag {
   align-items: center;
   gap: 2px;
   padding: 5px 4px 4px;
-  font-size: 11.5px;
+  font-size: var(--ew-fs-sm);
   color: #d6e2f5;
 }
 .ew-cmdbtn kbd {
@@ -3137,7 +3179,7 @@ span.ew-teamtag {
   right: 4px;
   border: none;
   padding: 0;
-  font-size: 9.5px;
+  font-size: var(--ew-fs-micro);
   color: var(--ew-muted);
 }
 .ew-cmdbtn:disabled {
@@ -3185,7 +3227,7 @@ span.ew-teamtag {
   min-width: 52px;
   text-align: right;
   font-family: var(--ew-display);
-  font-size: 13px;
+  font-size: var(--ew-fs-md);
   color: var(--ew-gold);
 }
 
@@ -3203,7 +3245,7 @@ span.ew-teamtag {
   }
   .ew-hpchip {
     padding: 2px 5px 2px 3px;
-    font-size: 10.5px;
+    font-size: var(--ew-fs-xs);
   }
   .ew-selframe {
     width: 260px;
@@ -3215,7 +3257,7 @@ span.ew-teamtag {
     width: 160px;
   }
   .ew-cmdbtn span {
-    font-size: 10.5px;
+    font-size: var(--ew-fs-xs);
   }
 }
 @container (max-width: 940px) {
@@ -3271,7 +3313,7 @@ span.ew-teamtag {
 .ew-terrain-note {
   grid-column: 1 / -1;
   margin: 0;
-  font-size: 11px;
+  font-size: var(--ew-fs-xs);
   color: #d9b8ff;
 }
 
@@ -3306,7 +3348,7 @@ span.ew-teamtag {
 .ew-gen h6 {
   margin: 0;
   font-family: var(--ew-display);
-  font-size: 11px;
+  font-size: var(--ew-fs-xs);
   letter-spacing: 0.12em;
   text-transform: uppercase;
   color: var(--ew-gold);
@@ -3315,7 +3357,7 @@ span.ew-teamtag {
   display: flex;
   flex-direction: column;
   gap: 4px;
-  font-size: 11.5px;
+  font-size: var(--ew-fs-sm);
   color: #c4d0e4;
 }
 .ew-genfield .ew-seg {
@@ -3330,7 +3372,7 @@ span.ew-teamtag {
 .ew-deck .ew-genseed input {
   width: 110px;
   font: inherit;
-  font-size: 13px;
+  font-size: var(--ew-fs-md);
   color: var(--ew-text);
   background: var(--ew-cell);
   border: 1px solid var(--ew-cell-line);
@@ -3407,7 +3449,7 @@ span.ew-teamtag {
 }
 .ew-reinf-ro {
   font-family: var(--ew-display);
-  font-size: 13px;
+  font-size: var(--ew-fs-md);
   color: var(--ew-gold);
 }
 .ew-deck .ew-slot.is-jump {
@@ -3455,7 +3497,7 @@ span.ew-teamtag {
   pointer-events: none;
 }
 .ew-reserve-tile span {
-  font-size: 10.5px;
+  font-size: var(--ew-fs-xs);
   line-height: 1.15;
   text-align: center;
 }
@@ -3463,7 +3505,9 @@ span.ew-teamtag {
   position: absolute;
   top: 3px;
   right: 5px;
-  font: 700 11px system-ui;
+  font-weight: 700;
+  font-size: var(--ew-fs-xs);
+  font-family: var(--ew-body);
   color: var(--ew-good);
 }
 
@@ -3503,7 +3547,7 @@ span.ew-teamtag {
   gap: 4px;
   align-self: flex-start;
   padding: 3px 9px;
-  font-size: 11.5px;
+  font-size: var(--ew-fs-sm);
   border-radius: 6px;
   color: var(--ew-good);
   border: 1px solid color-mix(in srgb, var(--ew-good) 45%, transparent);
@@ -3557,7 +3601,7 @@ span.ew-teamtag {
   gap: 4px;
   padding: 2px 7px;
   border-radius: 6px;
-  font-size: 11px;
+  font-size: var(--ew-fs-xs);
   color: var(--ew-accent);
   border: 1px solid color-mix(in srgb, var(--ew-accent) 50%, transparent);
   background: rgba(8, 14, 30, 0.7);
@@ -3592,7 +3636,10 @@ span.ew-teamtag {
   background: rgba(6, 10, 22, 0.96);
   box-shadow: 0 6px 18px rgba(0, 0, 0, 0.55);
   color: var(--ew-text);
-  font: 12px/1.45 system-ui, sans-serif;
+  font-weight: 400;
+  font-size: var(--ew-fs-sm);
+  line-height: 1.45;
+  font-family: var(--ew-body);
   white-space: pre-line;
   pointer-events: none;
 }
@@ -3620,7 +3667,7 @@ span.ew-teamtag {
   min-width: 44px;
   text-align: center;
   font-family: var(--ew-display);
-  font-size: 15px;
+  font-size: var(--ew-fs-lg);
 }
 /* Multiplayer has no pause or speed: the clock is all there is, so it stays when space is short. */
 .ew-timectl.is-clockonly .ew-clockval {
@@ -3638,7 +3685,7 @@ span.ew-teamtag {
 }
 .ew-deck .ew-timectl .ew-speedbtn {
   font-family: var(--ew-display);
-  font-size: 12px;
+  font-size: var(--ew-fs-sm);
   color: var(--ew-accent);
   border: 1px solid color-mix(in srgb, var(--ew-accent) 40%, transparent);
 }
@@ -3671,12 +3718,12 @@ span.ew-teamtag {
 }
 .ew-bm-head strong {
   font-family: var(--ew-display);
-  font-size: 15px;
+  font-size: var(--ew-fs-lg);
   letter-spacing: 0.06em;
   color: var(--ew-head);
 }
 .ew-bm-head small {
-  font-size: 11.5px;
+  font-size: var(--ew-fs-sm);
 }
 .ew-bm-stats {
   display: grid;
@@ -3692,7 +3739,7 @@ span.ew-teamtag {
   border: 1px solid var(--ew-line);
 }
 .ew-bm-stats dt {
-  font-size: 10px;
+  font-size: var(--ew-fs-micro);
   text-transform: uppercase;
   letter-spacing: 0.08em;
   color: var(--ew-muted);
@@ -3700,12 +3747,12 @@ span.ew-teamtag {
 .ew-bm-stats dd {
   margin: 2px 0 0;
   font-family: var(--ew-display);
-  font-size: 15px;
+  font-size: var(--ew-fs-lg);
 }
 .ew-deck .ew-bm-resume {
   justify-content: center;
   padding: 13px 16px;
-  font-size: 14px;
+  font-size: var(--ew-fs-lg);
 }
 .ew-bm-quick {
   display: flex;
@@ -3718,7 +3765,7 @@ span.ew-teamtag {
   justify-content: center;
   gap: 6px;
   padding: 8px 6px;
-  font-size: 12px;
+  font-size: var(--ew-fs-sm);
   color: var(--ew-muted);
 }
 .ew-deck .ew-bm-toggle.is-on {
@@ -3743,7 +3790,7 @@ span.ew-teamtag {
   border: 0;
   background: transparent;
   font-family: var(--ew-display);
-  font-size: 12px;
+  font-size: var(--ew-fs-sm);
 }
 .ew-deck .ew-bm-speed button.is-on {
   color: #fff;
@@ -3767,7 +3814,7 @@ span.ew-teamtag {
   justify-content: center;
   gap: 7px;
   padding: 9px 8px;
-  font-size: 11.5px;
+  font-size: var(--ew-fs-sm);
   letter-spacing: 0.06em;
 }
 .ew-bm-confirm {
@@ -3778,7 +3825,7 @@ span.ew-teamtag {
   border-radius: 8px;
   border: 1px solid rgba(255, 106, 94, 0.45);
   background: rgba(60, 12, 12, 0.45);
-  font-size: 12.5px;
+  font-size: var(--ew-fs-md);
 }
 .ew-bm-confirm div {
   display: grid;
@@ -3818,7 +3865,10 @@ span.ew-teamtag {
   border-radius: 8px;
   background: var(--ew-good);
   color: #062010;
-  font: 700 10px/16px system-ui;
+  font-weight: 700;
+  font-size: var(--ew-fs-micro);
+  line-height: 16px;
+  font-family: var(--ew-body);
   font-style: normal;
   text-align: center;
   box-shadow: 0 0 0 2px #10182c;
@@ -3875,7 +3925,10 @@ span.ew-teamtag {
   border-radius: 7px;
   background: var(--ew-accent);
   color: #061020;
-  font: 700 9.5px/14px system-ui;
+  font-weight: 700;
+  font-size: var(--ew-fs-micro);
+  line-height: 14px;
+  font-family: var(--ew-body);
   font-style: normal;
   text-align: center;
 }
@@ -3944,7 +3997,7 @@ span.ew-teamtag {
 }
 .ew-score thead th {
   font-weight: 500;
-  font-size: 10.5px;
+  font-size: var(--ew-fs-xs);
   letter-spacing: 0.08em;
   text-transform: uppercase;
   color: var(--ew-muted);
@@ -3952,7 +4005,7 @@ span.ew-teamtag {
 .ew-score .ew-score-side th {
   padding-top: 9px;
   font-family: var(--ew-display);
-  font-size: 10.5px;
+  font-size: var(--ew-fs-xs);
   letter-spacing: 0.1em;
   text-transform: uppercase;
   color: var(--ew-head);
@@ -3990,7 +4043,7 @@ span.ew-teamtag {
 /* The ping stays even where narrow top bars drop their small print. */
 .ew-top-cell.ew-playersbtn small {
   display: inline;
-  font-size: 11px;
+  font-size: var(--ew-fs-xs);
   font-variant-numeric: tabular-nums;
 }
 
@@ -4017,7 +4070,7 @@ span.ew-teamtag {
 .ew-econ h5 {
   margin: 4px 0 0;
   font-family: var(--ew-display);
-  font-size: 10.5px;
+  font-size: var(--ew-fs-xs);
   letter-spacing: 0.1em;
   text-transform: uppercase;
   color: var(--ew-muted);
@@ -4037,10 +4090,10 @@ span.ew-teamtag {
 }
 .ew-econ-top b {
   font-family: var(--ew-display);
-  font-size: 16px;
+  font-size: var(--ew-fs-xl);
 }
 .ew-econ-top b small {
-  font-size: 10px;
+  font-size: var(--ew-fs-micro);
 }
 .ew-refund {
   color: #c890ff;
@@ -4065,7 +4118,7 @@ span.ew-teamtag {
   grid-template-columns: minmax(0, 1.4fr) 1fr auto;
   align-items: center;
   gap: 8px;
-  font-size: 11.5px;
+  font-size: var(--ew-fs-sm);
 }
 .ew-econ-row > span:first-child {
   white-space: nowrap;
@@ -4144,7 +4197,7 @@ span.ew-teamtag {
   flex-wrap: wrap;
   gap: 4px 12px;
   margin-top: 4px;
-  font-size: 10.5px;
+  font-size: var(--ew-fs-xs);
 }
 .ew-econ-legend i {
   display: inline-block;
@@ -4166,7 +4219,7 @@ span.ew-teamtag {
   display: flex;
   flex-direction: column;
   gap: 2px;
-  font-size: 11.5px;
+  font-size: var(--ew-fs-sm);
 }
 .ew-econ-log li {
   display: grid;
@@ -4227,7 +4280,7 @@ span.ew-teamtag {
   min-width: 150px;
   padding: 5px 9px;
   text-align: left;
-  font-size: 11.5px;
+  font-size: var(--ew-fs-sm);
 }
 .ew-siteupg-btn strong {
   font-weight: 600;
@@ -4347,7 +4400,7 @@ span.ew-teamtag {
   flex: 1;
   margin: 0;
   font-family: var(--ew-display);
-  font-size: 10.5px;
+  font-size: var(--ew-fs-xs);
   letter-spacing: 0.1em;
   text-transform: uppercase;
   color: var(--ew-muted);
@@ -4357,7 +4410,7 @@ span.ew-teamtag {
   align-items: center;
   gap: 4px;
   padding: 4px 9px;
-  font-size: 11.5px;
+  font-size: var(--ew-fs-sm);
   border-radius: 6px;
 }
 .ew-deck .ew-bm-mini.is-primary {
@@ -4382,7 +4435,7 @@ span.ew-teamtag {
   background: rgba(6, 10, 22, 0.8);
   color: var(--ew-text);
   font: inherit;
-  font-size: 12px;
+  font-size: var(--ew-fs-sm);
 }
 .ew-bm-layout ul {
   list-style: none;
@@ -4401,7 +4454,7 @@ span.ew-teamtag {
   padding: 3px 4px;
   border-radius: 6px;
   background: rgba(20, 32, 60, 0.45);
-  font-size: 12.5px;
+  font-size: var(--ew-fs-md);
 }
 .ew-bm-layout li > span {
   flex: 1;
@@ -4417,7 +4470,7 @@ span.ew-teamtag {
   border: 0;
   background: transparent;
   color: var(--ew-muted);
-  font-size: 15px;
+  font-size: var(--ew-fs-lg);
 }
 .ew-deck .ew-bm-star.is-on {
   color: var(--ew-gold);
@@ -4442,7 +4495,7 @@ span.ew-teamtag {
 }
 .ew-sitecard strong {
   grid-column: 1 / -1;
-  font-size: 11.5px;
+  font-size: var(--ew-fs-sm);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -4454,10 +4507,10 @@ span.ew-teamtag {
   align-items: center;
   gap: 3px;
   white-space: nowrap;
-  font-size: 10.5px;
+  font-size: var(--ew-fs-xs);
 }
 .ew-sitecard small {
-  font-size: 10px;
+  font-size: var(--ew-fs-micro);
   line-height: 1.25;
   display: -webkit-box;
   -webkit-line-clamp: 2;
@@ -4511,7 +4564,7 @@ span.ew-teamtag {
   justify-content: center;
   gap: 3px;
   padding: 5px 4px;
-  font-size: 10.5px;
+  font-size: var(--ew-fs-xs);
   color: var(--ew-muted);
 }
 .ew-deck .ew-yardtabs button.is-on {
@@ -4526,7 +4579,7 @@ span.ew-teamtag {
   justify-content: flex-start;
   gap: 5px;
   padding: 2px 6px;
-  font-size: 10px;
+  font-size: var(--ew-fs-micro);
 }
 .ew-yardtabs:has(> :nth-child(4)) em {
   top: 50%;
@@ -4537,7 +4590,7 @@ span.ew-teamtag {
   top: 3px;
   right: 4px;
   font-style: normal;
-  font-size: 9.5px;
+  font-size: var(--ew-fs-micro);
   opacity: 0.7;
 }
 .ew-yard {
@@ -4572,7 +4625,7 @@ span.ew-teamtag {
 }
 .ew-yard .ew-shipcard strong {
   grid-column: 1 / -1;
-  font-size: 10px;
+  font-size: var(--ew-fs-micro);
   line-height: 1.15;
   white-space: nowrap;
   overflow: hidden;
@@ -4583,7 +4636,7 @@ span.ew-teamtag {
   display: inline-flex;
   align-items: center;
   gap: 2px;
-  font-size: 9.5px;
+  font-size: var(--ew-fs-micro);
   white-space: nowrap;
 }
 .ew-yard .ew-shipcard .ew-cost {
@@ -4595,7 +4648,7 @@ span.ew-teamtag {
   right: 3px;
   transform: none;
   padding: 0 4px;
-  font-size: 9px;
+  font-size: var(--ew-fs-micro);
 }
 .ew-yard .ew-qbadge {
   top: auto;
@@ -4603,7 +4656,7 @@ span.ew-teamtag {
   right: 3px;
   min-width: 14px;
   height: 14px;
-  font-size: 9px;
+  font-size: var(--ew-fs-micro);
   line-height: 14px;
 }
 .ew-deck .ew-yard .ew-reservebtn {
@@ -4627,7 +4680,7 @@ span.ew-teamtag {
   border-radius: 5px;
   color: #fff;
   background: color-mix(in srgb, var(--ew-accent) 30%, rgba(6, 12, 28, 0.92));
-  font-size: 9.5px;
+  font-size: var(--ew-fs-micro);
   font-variant-numeric: tabular-nums;
   line-height: 1;
 }
@@ -4655,7 +4708,7 @@ span.ew-teamtag {
   min-height: 34px;
   padding: 2px 10px 2px 4px;
   font-family: var(--ew-display);
-  font-size: 10.5px;
+  font-size: var(--ew-fs-xs);
   font-weight: 700;
   letter-spacing: 0.08em;
   text-transform: uppercase;
@@ -4668,7 +4721,7 @@ span.ew-teamtag {
 }
 .ew-basetabs button em {
   font-style: normal;
-  font-size: 9.5px;
+  font-size: var(--ew-fs-micro);
   letter-spacing: 0;
   color: var(--ew-gold);
 }
@@ -4746,7 +4799,7 @@ span.ew-teamtag {
 }
 .ew-modline {
   grid-column: 1 / -1;
-  font-size: 10px;
+  font-size: var(--ew-fs-micro);
   color: #b9c8e0;
   white-space: nowrap;
 }
@@ -4789,7 +4842,7 @@ span.ew-teamtag {
   flex-direction: column;
   gap: 6px;
   max-width: 280px;
-  font-size: 12px;
+  font-size: var(--ew-fs-sm);
 }
 .ew-deck .ew-sitebox .ew-repair {
   align-self: flex-start;
@@ -4809,7 +4862,7 @@ span.ew-teamtag {
   flex-wrap: wrap;
 }
 .ew-engbuild > header strong {
-  font-size: 11px;
+  font-size: var(--ew-fs-xs);
   letter-spacing: 0.08em;
   text-transform: uppercase;
   color: var(--ew-gold);
@@ -4860,7 +4913,7 @@ span.ew-teamtag {
 }
 .ew-yardcard .ew-yc-crew {
   grid-column: 1 / -1;
-  font-size: 9.5px;
+  font-size: var(--ew-fs-micro);
   color: #b9c8e0;
   white-space: nowrap;
 }
@@ -4872,7 +4925,7 @@ span.ew-teamtag {
   justify-content: center;
   padding: 6px 10px;
   text-align: center;
-  font-size: 11px;
+  font-size: var(--ew-fs-xs);
   font-weight: 700;
   line-height: 1.25;
   color: var(--ew-gold);
@@ -4890,7 +4943,7 @@ span.ew-teamtag {
   min-height: 40px;
   margin: 0;
   padding: 6px 8px;
-  font-size: 12px;
+  font-size: var(--ew-fs-sm);
   white-space: nowrap;
 }
 .ew-top .ew-yardbtn {
@@ -4908,7 +4961,7 @@ span.ew-teamtag {
   display: flex;
   flex-direction: column;
   gap: 3px;
-  font-size: 11px;
+  font-size: var(--ew-fs-xs);
 }
 .ew-focus > span {
   display: inline-flex;
@@ -4919,7 +4972,7 @@ span.ew-teamtag {
 .ew-deck .ew-focus-x {
   padding: 0 6px;
   border-radius: 4px;
-  font-size: 12px;
+  font-size: var(--ew-fs-sm);
   line-height: 16px;
 }
 .ew-focus-pick {
@@ -4948,7 +5001,7 @@ span.ew-teamtag {
 .ew-yard .ew-shipcard strong {
   align-self: center;
   max-width: 100%;
-  font-size: 9.5px;
+  font-size: var(--ew-fs-micro);
   line-height: 1.15;
   text-align: center;
   white-space: normal;
@@ -4960,7 +5013,7 @@ span.ew-teamtag {
 .ew-yard .ew-shipcard .ew-cost,
 .ew-yard .ew-shipcard .ew-time {
   grid-row: 3;
-  font-size: 9px;
+  font-size: var(--ew-fs-micro);
 }
 .ew-yard .ew-shipcard .ew-cost {
   justify-self: start;
@@ -5083,7 +5136,9 @@ span.ew-teamtag {
   position: absolute;
   top: 0;
   right: -2px;
-  font: 600 9.5px system-ui;
+  font-weight: 600;
+  font-size: var(--ew-fs-micro);
+  font-family: var(--ew-body);
   font-style: normal;
   color: #bff6ff;
   text-shadow: 0 0 3px rgba(0, 0, 0, 0.9);
@@ -5096,7 +5151,7 @@ span.ew-teamtag {
 }
 .ew-holo-more {
   align-self: center;
-  font-size: 11px;
+  font-size: var(--ew-fs-xs);
   color: #bff6ff;
   pointer-events: auto;
 }
@@ -5135,18 +5190,18 @@ span.ew-teamtag {
   min-width: 0;
 }
 .ew-intel header strong {
-  font-size: 13.5px;
+  font-size: var(--ew-fs-md);
   font-weight: 650;
   color: #fff;
 }
 .ew-intel header small {
   color: var(--ew-muted);
-  font-size: 11px;
+  font-size: var(--ew-fs-xs);
   text-transform: capitalize;
 }
 .ew-intel header em {
   font-style: normal;
-  font-size: 11px;
+  font-size: var(--ew-fs-xs);
   font-weight: 600;
   color: #7dffa0;
 }
@@ -5158,14 +5213,14 @@ span.ew-teamtag {
 }
 .ew-intel p {
   margin: 0;
-  font-size: 11.5px;
+  font-size: var(--ew-fs-sm);
   line-height: 1.4;
   color: #c4d0e4;
 }
 .ew-intel-vs {
   display: grid;
   gap: 2px;
-  font-size: 11.5px;
+  font-size: var(--ew-fs-sm);
 }
 .ew-intel-vs b {
   font-weight: 650;
@@ -5189,7 +5244,7 @@ span.ew-teamtag {
   display: flex;
   justify-content: space-between;
   gap: 6px;
-  font-size: 11px;
+  font-size: var(--ew-fs-xs);
 }
 .ew-intel-stats dt {
   color: var(--ew-muted);
@@ -5209,7 +5264,7 @@ span.ew-teamtag {
   grid-template-columns: 66px 1fr 30px;
   gap: 6px;
   align-items: center;
-  font-size: 10.5px;
+  font-size: var(--ew-fs-xs);
   color: var(--ew-muted);
 }
 .ew-intel-fire i {
@@ -5237,26 +5292,26 @@ span.ew-teamtag {
   display: flex;
   align-items: center;
   gap: 12px;
-  font-size: 12px;
+  font-size: var(--ew-fs-sm);
 }
 .ew-intel footer .ew-time {
   justify-self: auto;
 }
 .ew-intel-lv {
   margin-left: auto;
-  font-size: 10.5px;
+  font-size: var(--ew-fs-xs);
   color: var(--ew-muted);
 }
 .ew-intel-note {
   white-space: pre-line;
   padding-top: 5px;
   border-top: 1px solid rgba(255, 255, 255, 0.08);
-  font-size: 11px !important;
+  font-size: var(--ew-fs-xs) !important;
   color: var(--ew-muted) !important;
 }
 .ew-intel-h {
   margin-bottom: -3px;
-  font-size: 10px;
+  font-size: var(--ew-fs-micro);
   text-transform: uppercase;
   letter-spacing: 0.08em;
   color: var(--ew-muted);
@@ -5360,7 +5415,9 @@ span.ew-teamtag {
 }
 .ew-gname {
   fill: #c9d6ee;
-  font: 600 10.5px system-ui, sans-serif;
+  font-weight: 600;
+  font-size: var(--ew-fs-xs);
+  font-family: var(--ew-body);
   text-anchor: middle;
   paint-order: stroke;
   stroke: rgba(0, 0, 0, 0.8);
@@ -5394,7 +5451,9 @@ span.ew-teamtag {
 .ew-gfleet text,
 .ew-sfleet text {
   fill: #fff;
-  font: 700 9px system-ui, sans-serif;
+  font-weight: 700;
+  font-size: var(--ew-fs-micro);
+  font-family: var(--ew-body);
   text-anchor: middle;
   pointer-events: none;
 }
@@ -5412,7 +5471,7 @@ span.ew-teamtag {
   cursor: pointer;
 }
 .ew-sfleet text {
-  font-size: 11px;
+  font-size: var(--ew-fs-xs);
 }
 .ew-sfleet.is-sel rect {
   stroke: #fff;
@@ -5535,7 +5594,9 @@ span.ew-teamtag {
 }
 .ew-spname {
   fill: #dbe6f8;
-  font: 600 13px system-ui, sans-serif;
+  font-weight: 600;
+  font-size: var(--ew-fs-md);
+  font-family: var(--ew-body);
   text-anchor: middle;
   paint-order: stroke;
   stroke: rgba(0, 0, 0, 0.85);
@@ -5544,7 +5605,9 @@ span.ew-teamtag {
 }
 .ew-slv {
   fill: #fff;
-  font: 700 11px system-ui, sans-serif;
+  font-weight: 700;
+  font-size: var(--ew-fs-xs);
+  font-family: var(--ew-body);
   text-anchor: middle;
 }
 /* The fog of war: a system we don't see shows what we last saw there, faded and greyed, the star
@@ -5561,7 +5624,10 @@ span.ew-teamtag {
 }
 .ew-spseen {
   fill: #9fb0cc;
-  font: italic 500 11px system-ui, sans-serif;
+  font-style: italic;
+  font-weight: 500;
+  font-size: var(--ew-fs-xs);
+  font-family: var(--ew-body);
   text-anchor: middle;
   paint-order: stroke;
   stroke: rgba(0, 0, 0, 0.85);
@@ -5599,7 +5665,7 @@ span.ew-teamtag {
   gap: 6px;
   padding: 3px 7px;
   text-align: left;
-  font-size: 12px;
+  font-size: var(--ew-fs-sm);
 }
 .ew-gfleets li span {
   overflow: hidden;
@@ -5628,7 +5694,7 @@ span.ew-teamtag {
   height: 26px;
 }
 .ew-gship span {
-  font-size: 12px;
+  font-size: var(--ew-fs-sm);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -5637,7 +5703,7 @@ span.ew-teamtag {
   font-variant-numeric: tabular-nums;
 }
 .ew-ghint {
-  font-size: 11.5px;
+  font-size: var(--ew-fs-sm);
   color: #b9c9e2;
   padding: 5px 8px;
   border-left: 2px solid var(--ew-accent);
@@ -5649,7 +5715,7 @@ span.ew-teamtag {
   gap: 4px;
 }
 .ew-deck .ew-gp-fleets button {
-  font-size: 11.5px;
+  font-size: var(--ew-fs-sm);
 }
 
 /* The battle prompt. */
@@ -5686,7 +5752,7 @@ span.ew-teamtag {
   background: transparent;
   color: inherit;
   font: inherit;
-  font-size: 12px;
+  font-size: var(--ew-fs-sm);
   cursor: pointer;
 }
 .ew-gb-tool:hover {
@@ -5713,7 +5779,7 @@ span.ew-teamtag {
 }
 .ew-gb-bar strong {
   font-family: var(--ew-display);
-  font-size: 12px;
+  font-size: var(--ew-fs-sm);
   letter-spacing: 0.06em;
   text-transform: uppercase;
   white-space: nowrap;
@@ -5722,7 +5788,7 @@ span.ew-teamtag {
 }
 .ew-gb-bar em {
   font-style: normal;
-  font-size: 12px;
+  font-size: var(--ew-fs-sm);
   color: var(--ew-muted);
 }
 .ew-gb-bar-gap {
@@ -5753,7 +5819,7 @@ span.ew-teamtag {
 .ew-gb-side h5 {
   margin: 0;
   font-family: var(--ew-display);
-  font-size: 12px;
+  font-size: var(--ew-fs-sm);
   letter-spacing: 0.08em;
   text-transform: uppercase;
 }
@@ -5774,7 +5840,7 @@ span.ew-teamtag {
   align-items: center;
   gap: 10px;
   margin: 12px 0 10px;
-  font-size: 12px;
+  font-size: var(--ew-fs-sm);
 }
 .ew-gb-odds i {
   height: 6px;
@@ -5807,7 +5873,7 @@ span.ew-teamtag {
   padding: 0;
   display: grid;
   place-items: center;
-  font-size: 18px;
+  font-size: var(--ew-fs-xl);
   line-height: 1;
 }
 .ew-gview {
@@ -5821,13 +5887,13 @@ span.ew-teamtag {
   pointer-events: none;
 }
 .ew-gname.is-big {
-  font-size: 13px;
+  font-size: var(--ew-fs-md);
   letter-spacing: 0.08em;
   text-transform: uppercase;
   fill: #e4edff;
 }
 .ew-gfleet.is-orbit text {
-  font-size: 11px;
+  font-size: var(--ew-fs-xs);
 }
 .ew-gfleet.is-sel rect {
   stroke: #fff;
@@ -5927,12 +5993,12 @@ span.ew-teamtag {
 }
 .ew-gecon-sum small {
   color: var(--ew-muted);
-  font-size: 10.5px;
+  font-size: var(--ew-fs-xs);
   text-transform: uppercase;
   letter-spacing: 0.06em;
 }
 .ew-gecon-sum b {
-  font-size: 17px;
+  font-size: var(--ew-fs-xl);
   font-variant-numeric: tabular-nums;
 }
 .ew-gecon .is-good {
@@ -5970,7 +6036,7 @@ span.ew-teamtag {
   flex-wrap: wrap;
   gap: 4px 14px;
   margin-top: 4px;
-  font-size: 11px;
+  font-size: var(--ew-fs-xs);
 }
 .ew-gchart-legend i {
   display: inline-block;
@@ -5995,7 +6061,7 @@ span.ew-teamtag {
 }
 .ew-deck .ew-gecon-sort button {
   padding: 2px 8px;
-  font-size: 11.5px;
+  font-size: var(--ew-fs-sm);
 }
 .ew-gecon-list {
   display: grid;
@@ -6043,7 +6109,7 @@ span.ew-teamtag {
 .ew-gecon-tag {
   padding: 1px 6px;
   border-radius: 4px;
-  font-size: 10px;
+  font-size: var(--ew-fs-micro);
   font-style: normal;
   text-transform: uppercase;
   letter-spacing: 0.05em;
@@ -6113,7 +6179,7 @@ span.ew-teamtag {
   gap: 8px;
   padding: 3px 6px;
   border-bottom: 1px solid rgba(255, 255, 255, 0.05);
-  font-size: 12px;
+  font-size: var(--ew-fs-sm);
 }
 .ew-gecon-ledger b {
   font-variant-numeric: tabular-nums;
@@ -6124,7 +6190,7 @@ span.ew-teamtag {
   gap: 4px 14px;
   padding-top: 8px;
   border-top: 1px solid rgba(255, 255, 255, 0.07);
-  font-size: 11.5px;
+  font-size: var(--ew-fs-sm);
 }
 @container (max-width: 560px) {
   .ew-gecon-sum {
@@ -6205,7 +6271,7 @@ span.ew-teamtag {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  font-size: 12px;
+  font-size: var(--ew-fs-sm);
 }
 .ew-gp-line b {
   color: var(--ew-good);
@@ -6221,7 +6287,7 @@ span.ew-teamtag {
   align-items: center;
   gap: 5px;
   padding: 3px 9px;
-  font-size: 12px;
+  font-size: var(--ew-fs-sm);
   color: var(--ew-gold);
   border-color: rgba(242, 193, 74, 0.45);
 }
@@ -6232,7 +6298,7 @@ span.ew-teamtag {
 .ew-gp-note {
   margin: 0;
   max-width: 420px;
-  font-size: 12px;
+  font-size: var(--ew-fs-sm);
   line-height: 1.45;
   color: #b9c9e2;
 }
@@ -6317,7 +6383,7 @@ span.ew-teamtag {
   transform: rotate(180deg);
   text-align: center;
   font-family: var(--ew-display);
-  font-size: 9.5px;
+  font-size: var(--ew-fs-micro);
   letter-spacing: 0.1em;
   text-transform: uppercase;
   color: var(--ew-gold);
@@ -6341,7 +6407,7 @@ span.ew-teamtag {
   gap: 4px 6px;
   margin-top: 6px;
   max-width: 460px;
-  font-size: 11px;
+  font-size: var(--ew-fs-xs);
 }
 .ew-gp-base > small {
   width: 100%;
@@ -6390,7 +6456,10 @@ span.ew-teamtag {
   max-width: 55%;
   overflow: hidden;
   text-overflow: ellipsis;
-  font: 500 11px/1.3 system-ui, sans-serif;
+  font-weight: 500;
+  font-size: var(--ew-fs-xs);
+  line-height: 1.3;
+  font-family: var(--ew-body);
   font-style: normal;
   letter-spacing: 0;
   text-transform: none;
@@ -6430,7 +6499,7 @@ span.ew-teamtag {
   min-width: 0;
 }
 .ew-save-info b {
-  font-size: 13.5px;
+  font-size: var(--ew-fs-md);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -6514,12 +6583,16 @@ span.ew-teamtag {
 /* Taking a planet: a tag over it, a ring round the system when zoomed out, and bars in the panels. */
 .ew-gcaptag {
   fill: #e8f0ff;
-  font: 600 11px system-ui, sans-serif;
+  font-weight: 600;
+  font-size: var(--ew-fs-xs);
+  font-family: var(--ew-body);
   text-anchor: middle;
   dominant-baseline: middle;
 }
 .ew-gcaptext {
-  font: 700 10.5px system-ui, sans-serif;
+  font-weight: 700;
+  font-size: var(--ew-fs-xs);
+  font-family: var(--ew-body);
   text-anchor: middle;
   paint-order: stroke;
   stroke: rgba(0, 0, 0, 0.85);
@@ -6536,7 +6609,7 @@ span.ew-teamtag {
   display: grid;
   gap: 3px;
   width: 100%;
-  font-size: 11.5px;
+  font-size: var(--ew-fs-sm);
   font-weight: 600;
   color: var(--cap);
 }
@@ -6561,7 +6634,10 @@ span.ew-teamtag {
   border: 1px solid rgba(255, 170, 90, 0.6);
   background: rgba(255, 170, 90, 0.12);
   color: #ffbf7a;
-  font: 700 9.5px/1.4 system-ui, sans-serif;
+  font-weight: 700;
+  font-size: var(--ew-fs-micro);
+  line-height: 1.4;
+  font-family: var(--ew-body);
   font-style: normal;
   letter-spacing: 0.08em;
   text-transform: uppercase;
@@ -6569,7 +6645,7 @@ span.ew-teamtag {
 }
 .ew-top-faction .ew-beta {
   margin-left: 4px;
-  font-size: 8.5px;
+  font-size: var(--ew-fs-micro);
   padding: 0 4px;
 }
 
@@ -6598,7 +6674,7 @@ span.ew-teamtag {
   border: 0;
   background: rgba(255, 255, 255, 0.04);
   text-align: left;
-  font-size: 12px;
+  font-size: var(--ew-fs-sm);
 }
 .ew-gselwhere i {
   flex: none;
@@ -6665,7 +6741,9 @@ span.ew-teamtag {
 }
 .ew-gwaypt text {
   fill: var(--ew-good);
-  font: 700 10px system-ui;
+  font-weight: 700;
+  font-size: var(--ew-fs-micro);
+  font-family: var(--ew-body);
   text-anchor: middle;
 }
 /* Zoomed out: a ring round a system with picked planets, solid when it's all of them. */
@@ -6766,7 +6844,7 @@ span.ew-teamtag {
   padding: 0 4px;
   border-radius: 8px;
   font-style: normal;
-  font-size: 9px;
+  font-size: var(--ew-fs-micro);
   line-height: 15px;
   text-align: center;
   color: #10131c;
@@ -6798,7 +6876,7 @@ span.ew-teamtag {
   margin-bottom: -1px;
   padding: 3px 12px 4px;
   font-family: var(--ew-display);
-  font-size: 11px;
+  font-size: var(--ew-fs-xs);
   font-weight: 700;
   letter-spacing: 0.08em;
   text-transform: uppercase;
@@ -6823,7 +6901,7 @@ span.ew-teamtag {
 .ew-bp-tabs em {
   font-style: normal;
   font-family: inherit;
-  font-size: 10px;
+  font-size: var(--ew-fs-micro);
   letter-spacing: 0;
   padding: 0 5px;
   border-radius: 7px;
@@ -6860,7 +6938,7 @@ span.ew-teamtag {
   filter: grayscale(1) brightness(1.4);
 }
 .ew-ghost-text {
-  font-size: 11.5px;
+  font-size: var(--ew-fs-sm);
   text-align: center;
   color: var(--ew-muted);
 }
@@ -6897,8 +6975,8 @@ span.ew-teamtag {
   height: 16px;
   border-radius: 50%;
   border: 1px solid rgba(242, 193, 74, 0.6);
-  font-family: Georgia, serif;
-  font-size: 11px;
+  font-family: var(--ew-body);
+  font-size: var(--ew-fs-xs);
   font-style: italic;
   font-weight: 700;
   line-height: 1;
@@ -6920,7 +6998,15 @@ span.ew-teamtag {
   max-width: 100%;
   min-width: 0;
 }
-.ew-detail.is-station .ew-side-info small,
+/* What the building is ("Bastion Outpost · Command Station") wraps under its name rather than
+   losing its first letters off the side of a centred line. */
+.ew-detail.is-station .ew-side-info small {
+  white-space: normal;
+  text-wrap: balance;
+  overflow-wrap: anywhere;
+  line-height: 1.25;
+  text-align: center;
+}
 .ew-detail.is-station .ew-wing,
 .ew-detail.is-station .ew-focus > span {
   overflow: hidden;
@@ -6958,7 +7044,7 @@ span.ew-teamtag {
   .ew-infodot {
     width: 22px;
     height: 22px;
-    font-size: 13px;
+    font-size: var(--ew-fs-md);
   }
 }
 /* The rotate buttons and Cancel share one row that wraps on a small window instead of clipping. */
@@ -7022,7 +7108,9 @@ span.ew-teamtag {
   border-radius: 6px;
   background: linear-gradient(180deg, rgba(150, 82, 20, 0.92), rgba(92, 46, 12, 0.92));
   color: #ffe2b0;
-  font: 600 12px system-ui, sans-serif;
+  font-weight: 600;
+  font-size: var(--ew-fs-sm);
+  font-family: var(--ew-body);
   letter-spacing: 0.02em;
   white-space: nowrap;
   cursor: pointer;
@@ -7065,7 +7153,7 @@ span.ew-teamtag {
 .ew-intel-rush,
 .ew-deck .ew-rushnote {
   color: #ffc878;
-  font-size: 12px;
+  font-size: var(--ew-fs-sm);
 }
 
 /* --- Credits for allies (GiftPanel in Hud.tsx): the top bar's send button and its panel. --- */
@@ -7088,7 +7176,7 @@ span.ew-teamtag {
 .ew-deck .ew-giftx {
   padding: 0 7px;
   line-height: 18px;
-  font-size: 16px;
+  font-size: var(--ew-fs-xl);
 }
 .ew-giftallies {
   display: flex;
@@ -7132,7 +7220,7 @@ span.ew-teamtag {
 }
 .ew-deck .ew-giftamts button {
   padding: 5px 4px;
-  font-size: 12px;
+  font-size: var(--ew-fs-sm);
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
 }
@@ -7140,12 +7228,12 @@ span.ew-teamtag {
   display: flex;
   align-items: center;
   gap: 8px;
-  font-size: 12.5px;
+  font-size: var(--ew-fs-md);
 }
 .ew-deck .ew-giftcustom input {
   width: 120px;
   font: inherit;
-  font-size: 13px;
+  font-size: var(--ew-fs-md);
   color: var(--ew-text);
   background: var(--ew-cell);
   border: 1px solid var(--ew-cell-line);
@@ -7157,7 +7245,7 @@ span.ew-teamtag {
   align-self: stretch;
 }
 .ew-giftpop small[role='status'] {
-  font-size: 12px;
+  font-size: var(--ew-fs-sm);
 }
 
 /* --- The unit card fits its 240 px without scrolling (UnitDetail in Hud.tsx): a header row with the
@@ -7185,7 +7273,7 @@ span.ew-teamtag {
   display: flex;
   flex-wrap: wrap;
   gap: 3px 14px;
-  font-size: 10.5px;
+  font-size: var(--ew-fs-xs);
 }
 .ew-barcell {
   flex: 1 1 170px;
@@ -7200,14 +7288,14 @@ span.ew-teamtag {
   min-width: 30px;
 }
 .ew-bars.is-compact small {
-  font-size: 10.5px;
+  font-size: var(--ew-fs-xs);
 }
 .ew-bars.is-compact .ew-terrain-note {
   flex-basis: 100%;
-  font-size: 10.5px;
+  font-size: var(--ew-fs-xs);
 }
 .ew-deck .ew-detail.is-unit .ew-rushnote {
-  font-size: 11px;
+  font-size: var(--ew-fs-xs);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -7221,14 +7309,14 @@ span.ew-teamtag {
 .ew-deck .ew-unitrow .ew-repair {
   align-self: center;
   padding: 2px 8px;
-  font-size: 11px;
+  font-size: var(--ew-fs-xs);
 }
 .ew-detail.is-unit .ew-hpsum {
   gap: 3px;
 }
 .ew-detail.is-unit .ew-hpchip {
   padding: 1px 6px 1px 4px;
-  font-size: 10.5px;
+  font-size: var(--ew-fs-xs);
 }
 .ew-detail.is-unit .ew-unittech {
   flex-wrap: nowrap;
@@ -7251,7 +7339,7 @@ span.ew-teamtag {
   flex: 1 1 0;
   min-width: 0;
   padding: 3px 7px;
-  font-size: 11px;
+  font-size: var(--ew-fs-xs);
 }
 .ew-detail.is-unit .ew-siteupg-btn strong {
   white-space: nowrap;
@@ -7295,7 +7383,7 @@ span.ew-teamtag {
   height: 26px;
 }
 .ew-deck .ew-engbuild .ew-yard .ew-yardcard strong {
-  font-size: 10px;
+  font-size: var(--ew-fs-micro);
   overflow: hidden;
   text-overflow: ellipsis;
 }
@@ -7306,13 +7394,13 @@ span.ew-teamtag {
   gap: 5px;
   min-width: 0;
   overflow: hidden;
-  font-size: 9.5px;
+  font-size: var(--ew-fs-micro);
   white-space: nowrap;
 }
 .ew-yc-line .ew-cost,
 .ew-yc-line .ew-time {
   gap: 2px;
-  font-size: 9.5px;
+  font-size: var(--ew-fs-micro);
 }
 .ew-yardcard .ew-yc-line .ew-yc-crew {
   grid-column: auto;
@@ -7335,7 +7423,7 @@ span.ew-teamtag {
   right: 3px;
   padding: 0 5px;
   border-radius: 6px;
-  font-size: 9px;
+  font-size: var(--ew-fs-micro);
   font-weight: 700;
   line-height: 14px;
   color: var(--ew-gold);
@@ -7361,7 +7449,7 @@ span.ew-teamtag {
   .ew-detail.is-station .ew-hpchip {
     gap: 2px;
     padding: 1px 4px 1px 3px;
-    font-size: 10px;
+    font-size: var(--ew-fs-micro);
   }
   .ew-detail.is-station .ew-hpchip svg {
     width: 11px;
@@ -7384,7 +7472,7 @@ span.ew-teamtag {
     min-width: 0;
     gap: 4px;
     padding: 3px 5px 4px;
-    font-size: 10px;
+    font-size: var(--ew-fs-micro);
     letter-spacing: 0;
   }
   /* (The counts go: the cards under them show as much.) */
@@ -7426,7 +7514,7 @@ span.ew-teamtag {
   position: absolute;
   right: 2px;
   bottom: 1px;
-  font-size: 9px;
+  font-size: var(--ew-fs-micro);
   line-height: 1;
   text-shadow: 0 1px 2px #000;
 }
@@ -7469,7 +7557,7 @@ span.ew-teamtag {
   }
   .ew-battle .ew-detail.is-station .ew-bp .ew-yard .ew-shipcard.ew-modcard strong {
     min-height: 0;
-    font-size: 10px;
+    font-size: var(--ew-fs-micro);
     line-height: 1.15;
     white-space: normal;
     overflow: hidden;
@@ -7669,7 +7757,10 @@ span.ew-teamtag {
   left: 0;
   transform: translateX(-50%);
   white-space: nowrap;
-  font: 600 11px/1.2 var(--ew-display);
+  font-weight: 600;
+  font-size: var(--ew-fs-xs);
+  line-height: 1.2;
+  font-family: var(--ew-display);
   color: var(--ew-text);
   text-shadow: 0 1px 2px rgba(0, 0, 0, 0.9);
   pointer-events: none;
@@ -7770,11 +7861,11 @@ span.ew-teamtag {
   color: var(--ew-muted);
   letter-spacing: 0.06em;
   text-transform: uppercase;
-  font-size: 10px;
+  font-size: var(--ew-fs-micro);
 }
 .ew-gsite-txt .ew-modline {
   white-space: normal;
-  font-size: 12px;
+  font-size: var(--ew-fs-sm);
 }
 @media (pointer: coarse) {
   .ew-gsite {
@@ -7814,7 +7905,7 @@ span.ew-teamtag {
   color: var(--ew-muted);
   letter-spacing: 0.06em;
   text-transform: uppercase;
-  font-size: 10px;
+  font-size: var(--ew-fs-micro);
 }
 .ew-deck .ew-gdef .ew-yardcard {
   margin-left: 0 !important;
@@ -7870,12 +7961,12 @@ span.ew-teamtag {
   cursor: default;
 }
 .ew-gdef-slot small {
-  font-size: 10px;
+  font-size: var(--ew-fs-micro);
   line-height: 1.15;
   text-align: center;
 }
 .ew-gdef-slot em {
-  font-size: 9px;
+  font-size: var(--ew-fs-micro);
   font-style: normal;
   color: var(--ew-gold);
 }
@@ -7903,15 +7994,15 @@ span.ew-teamtag {
   gap: 4px 8px;
 }
 .ew-fort-head strong {
-  font-size: 13px;
+  font-size: var(--ew-fs-md);
 }
 .ew-fort-lv {
   font-style: normal;
-  font-size: 10px;
+  font-size: var(--ew-fs-micro);
   color: var(--ew-muted);
 }
 .ew-fort-hint {
-  font-size: 11px;
+  font-size: var(--ew-fs-xs);
   line-height: 1.35;
 }
 .ew-fort .ew-gdef-slots {
@@ -7983,7 +8074,7 @@ span.ew-teamtag {
   border-width: 1px;
 }
 .ew-fortmod strong {
-  font-size: 11px;
+  font-size: var(--ew-fs-xs);
   line-height: 1.2;
   white-space: nowrap;
   overflow: hidden;
@@ -7992,7 +8083,7 @@ span.ew-teamtag {
 .ew-fortmod-line {
   display: flex;
   gap: 8px;
-  font-size: 10px;
+  font-size: var(--ew-fs-micro);
   color: var(--ew-muted);
   white-space: nowrap;
 }
@@ -8014,7 +8105,7 @@ span.ew-teamtag {
     min-height: 56px;
   }
   .ew-ostruct-name {
-    font-size: 12px;
+    font-size: var(--ew-fs-sm);
   }
   .ew-gorbitcard {
     left: 6px !important;
@@ -8079,7 +8170,7 @@ span.ew-teamtag {
   border-radius: 8px;
   background: rgba(6, 10, 22, 0.86);
   color: var(--ew-text);
-  font-size: 12px;
+  font-size: var(--ew-fs-sm);
   pointer-events: auto;
 }
 .ew-orbithint span {
@@ -8121,7 +8212,7 @@ span.ew-teamtag {
   }
 }
 .ew-slv.is-small {
-  font-size: 9px;
+  font-size: var(--ew-fs-micro);
 }
 
 /* Dock points, shown while a window is dragged (Floating, dock.ts): a small anchor at each place it
@@ -8184,7 +8275,7 @@ span.ew-teamtag {
   border-radius: 4px;
   background: var(--ew-glass);
   color: var(--ew-head);
-  font-size: 11px;
+  font-size: var(--ew-fs-xs);
   letter-spacing: 0.04em;
 }
 .ew-dockguides.is-touch .ew-dockpin {
@@ -8193,5 +8284,5 @@ span.ew-teamtag {
   margin: -11px 0 0 -11px;
 }
 .ew-dockguides.is-touch .ew-dockghost span {
-  font-size: 13px;
+  font-size: var(--ew-fs-md);
 }

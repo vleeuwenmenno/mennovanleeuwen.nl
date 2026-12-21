@@ -8164,6 +8164,40 @@ On phone-sized screens the game opens in fullscreen:
 - the menus and lobby scroll and fit, with the lobby's launch bar always in view;
 - portrait shows a hint to turn the phone sideways.
 
+## Empires At War interface: type, motion and the result screen
+
+The interface is styled in [`empires.css`](src/apps/games/empires/empires.css) (and the `touch-*.css`,
+`codex.css`, `inventory.css` and `planetmap.css` files beside it), all under `.ew-root`.
+
+**Type.** Two faces, both served by the OS itself, so the game reads the same on every machine and
+at `/play/empires`: **Space Grotesk** (`--ew-body`) for everything that is read, **Orbitron**
+(`--ew-display`) for headings and the big figures. Nothing falls back to the system font on purpose,
+and no rule writes its own pixel size: sizes come from one scale of CSS variables on `.ew-root`.
+
+| Step | Size | For |
+| --- | --- | --- |
+| `--ew-fs-micro` | 10px | key hints, badges, the smallest card lines |
+| `--ew-fs-xs` | 11px | captions, small labels |
+| `--ew-fs-sm` | 12px | secondary text |
+| `--ew-fs-md` | 13px | body |
+| `--ew-fs-lg` | 15px | emphasised values, list titles |
+| `--ew-fs-xl` | 18px | panel and dialog titles |
+| `--ew-fs-2xl` | 22px | screen titles |
+| `--ew-fs-3xl` | 30px | the one headline on a screen |
+
+- **Figures** are tabular everywhere (`font-variant-numeric: tabular-nums` on `.ew-root`), so
+  credits, timers and counts keep their column while they change. That is why sizes and faces are
+  set with the longhand properties: the `font` shorthand resets it. Orbitron has no tabular
+  figures; its numbers sit in cells of a fixed width instead.
+- **Labels are never cut.** A name wraps onto a second line or gets a wider box; an ellipsis is
+  only for free text a player typed (lobby and save names) and for one-line status lines whose full
+  text is a tap or a hover away. A building's kind ("Bastion Outpost · Command Station") wraps under
+  its name, and on a phone a build card lies on its side (picture, then the whole name) because
+  the sheet's row is too low for the desktop's square card.
+- The ghosts the fleet inventory draws on `<body>` while dragging sit outside `.ew-root`, so the
+  type variables are declared for them too.
+- Text drawn on the battle canvas (`render.ts`) is not part of this scale.
+
 ## Empires At War multiplayer
 
 The arcade's space RTS has online skirmishes: Main menu → Multiplayer → Skirmish. Anyone can play,
