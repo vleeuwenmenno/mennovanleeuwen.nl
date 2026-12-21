@@ -8143,14 +8143,53 @@ pixels load as they were. Hold **Shift** while dragging to place a window freely
 tab) turns it off; it is on by default. Windows the phone layout pins in place (the tactical map on touch
 screens) don't take part.
 
+## Empires At War battle camera
+
+The battle camera is moved by the pan keys (WASD by default, and the arrow keys always), the screen
+edges (Settings → Controls), a middle-button drag, the wheel, and on a touch screen a one-finger
+drag and a pinch. How it moves under the hand is in
+[`camera.ts`](src/apps/games/empires/camera.ts), wired into the battle loop and pointer handlers in
+[`EmpiresAtWar.tsx`](src/apps/games/EmpiresAtWar.tsx):
+
+- **Keys and edges** build up to speed and run out again rather than switching on and off: the
+  speed closes 90% of the gap in about an eighth of a second when a key goes down (`PAN_ACCEL`) and
+  a sixth when it comes up (`PAN_BRAKE`). At the default scroll speed (900 px/s) a held key carries
+  on about 64 px after it is let go, and a quick tap still moves the view about 50 px, as it did.
+- **A drag let go while moving glides on** and settles: the speed of the pointer over its last 90 ms
+  carries the view on for speed ÷ 6 pixels after a finger (`GLIDE_TOUCH`) and speed ÷ 10 after the
+  middle mouse button (`GLIDE_MOUSE`), most of it in the first 0.4 s. A pointer that stopped before
+  it lifted leaves the view where it is. A press on the battlefield stops a glide dead, and the tap
+  that catches one is only that: it selects nothing and orders nothing.
+- **The map's edges give a little** instead of stopping hard: pulled past its limit, the view
+  follows less and less (never more than `BAND`, 64 px) and springs back in about a third of a
+  second when let go. The limits themselves are where they were.
+- **Zoom:** the wheel and the zoom keys ease towards their goal around the pointer (or the middle of
+  the screen), as before. A pinch is direct: the spot under the middle of the two fingers stays
+  under it, as they spread and as they move, so two fingers pan and zoom in one gesture.
+- **The game's own jumps** (the tactical map, look at selection, look at the last alert, select
+  station or yard, control group double taps, a clicked message) are immediate and land exactly:
+  they stop whatever the camera was doing.
+
+All of it runs on real frame time with exact exponentials, in screen pixels: it is the same at 60
+and at 240 frames a second, paused, and at any game speed. It never reaches the simulation. Only
+the player's input moves the camera this way: with no input and nothing gliding the camera isn't
+touched, and one set from outside (the dev console's `__ew.cam`, the performance scenes) stops any
+motion and stays exactly where it was put. A battle snapshot stores where the camera comes to rest,
+not a spot in the middle of a glide.
+
+*Camera glide* in the game's Settings (Gameplay tab, so a touch screen has it too) and in Settings →
+Apps → Games switches all of this off: the view then starts and stops dead and the edges are hard,
+as they used to be. The system's reduced-motion preference does the same.
+
 ## Empires At War on touch screens
 
 Phones and tablets play the whole game by touch ([`src/apps/games/empires/Touch.tsx`](src/apps/games/empires/Touch.tsx)),
 and mouse and keyboard play is unchanged: every touch path checks `pointerType === 'touch'` or the
 `(pointer: coarse)` media query. Settings hides Controls, Camera and Keybinds there: a finger drags
 the view and has no keys to bind.
-- **Gestures:** tap to select, drag to pan, pinch to zoom, and double-tap a ship for all of its
-  kind on screen.
+- **Gestures:** tap to select, drag to pan (let go while moving and the view glides on), pinch to
+  zoom and pan with two fingers, and double-tap a ship for all of its kind on screen (see *Empires
+  At War battle camera*).
 - **Action wheel:** a long press opens a radial wheel of context actions. In battle: move,
   attack-move, patrol, line, facing, attack, area attack, guard, rally, info. On the galaxy map:
   send fleet, add stop, shipyard, station, zoom.

@@ -507,6 +507,9 @@ function EmpiresSettings() {
             <output>{s.cameraSpeed.toFixed(1)}×</output>
           </span>
         </Row>
+        <Row title="Camera glide" hint="The view eases in and out, glides on after a drag and gives a little at the map's edges">
+          <Toggle on={s.cameraInertia} onChange={(cameraInertia) => setEmpires({ cameraInertia })} label="Camera glide" />
+        </Row>
         <Row title="Edge scrolling" hint="Moving the mouse to the edge of the screen" stack>
           <Seg
             label="Edge scrolling"

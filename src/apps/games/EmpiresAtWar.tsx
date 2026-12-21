@@ -14,7 +14,8 @@ import { HASH_EVERY } from './empires/protocol'
 import { outdatedSnapshot, restoreBrain, restoreWorld, snapBrain, snapshotWorld, type BattleSnap } from './empires/snapshot'
 import { listSaves, loadSave, type Galaxy } from './empires/galaxy'
 import { loadSkirmish, mpActive, resumeGalaxy, saveSkirmish } from './empires/keep'
-import { actionFor, getSettings, groupKeyOf, keyName, modOf, setSettings, useAskedPanel, useSettings } from './empires/settings'
+import { actionFor, getSettings, groupKeyOf, keyName, modOf, reducedMotion, setSettings, useAskedPanel, useSettings } from './empires/settings'
+import { BAND, GLIDE_MOUSE, GLIDE_TOUCH, flingOf, halt, newMotion, settled, soft, stepPan, unsoft, type Limits, type Motion } from './empires/camera'
 import { DoublePress, addToGroup, groupInfo, members, setGroup as putGroup, type Groups } from './empires/groups'
 import { HP_NAME, hpName } from './empires/icons'
 import { Renderer, drawRank, relColor, type Camera, type View } from './empires/render'
@@ -299,6 +300,11 @@ const TURN_BUFFER = 2
  * structure it's about, followed to where it is now and selected (if it's still there and ours). */
 type Toast = { id: number; text: string; tone: 'good' | 'bad' | 'info'; t: number; at?: { x: number; y: number; unit?: number } }
 
+/** A drag on the battlefield: a box, an order's line, or (`pan`) the view itself, from the camera
+ * position `cx`, `cy`; `trail` is where a view drag has just been, for the glide when it's let go,
+ * and `caught` a finger that came down on a gliding view: it stops the glide and is no tap. */
+type Drag = { x0: number; y0: number; box: boolean; pan: boolean; moved: boolean; cx: number; cy: number; button: number; attack?: boolean; face?: boolean; area?: boolean; armed?: boolean; caught?: boolean; trail?: { t: number; x: number; y: number }[] }
+
 /** How long a message stays up, in ms. */
 const TOAST_MS = 4500
 
@@ -475,6 +481,8 @@ function Battle({ win, setup, conquest, online, resume, onSnap, sound, onExit, o
   // The camera starts on our station, or in a fleet battle where our fleet comes in.
   const st0 = w0.byId.get(w0.players[me].station) ?? w0.fleet?.entry[me] ?? { x: w0.w / 2, y: w0.h / 2 }
   const cam = useRef<Camera>(resumed.current && resume ? { ...resume.cam } : { x: st0.x, y: st0.y, zoom: 0.4 })
+  /** How the camera is moving under the player's hand (camera.ts): never part of the simulation. */
+  const motion = useRef<Motion>(newMotion())
   // Dev builds expose the battle for poking at from the console.
   if (import.meta.env.DEV) (window as unknown as { __ew: unknown }).__ew = { world: world.current, brains: brains.current, cam: cam.current }
   const selected = useRef(new Set<number>(resumed.current && resume ? resume.sel : []))
@@ -523,9 +531,9 @@ function Battle({ win, setup, conquest, online, resume, onSnap, sound, onExit, o
   const speed = useRef(resumed.current && resume ? resume.speed : 1)
   const paused = useRef(false)
   const lastAlarm = useRef<{ x: number; y: number; t: number } | null>(null)
-  const drag = useRef<{ x0: number; y0: number; box: boolean; pan: boolean; moved: boolean; cx: number; cy: number; button: number; attack?: boolean; face?: boolean; area?: boolean; armed?: boolean } | null>(null)
+  const drag = useRef<Drag | null>(null)
   const touches = useRef(new Map<number, { x: number; y: number }>())
-  const pinch = useRef<{ d: number; zoom: number } | null>(null)
+  const pinch = useRef<{ d: number; zoom: number; at: Pt } | null>(null)
   const lastClick = useRef({ t: 0, id: 0 })
   /** A line being drawn with the right button, in map units: ships spread along it on release. */
   const line = useRef<Pt[] | null>(null)
@@ -621,19 +629,42 @@ function Battle({ win, setup, conquest, online, resume, onSnap, sound, onExit, o
     const { vw, vh } = view()
     return Math.min(vw / world.current.w, vh / world.current.h) * 0.9
   }
-  const clampCam = () => {
-    const c = cam.current
+  /** How far the camera's centre may go at its zoom. It may run well past the map's edge, so ships
+   * in a corner can be brought clear of the HUD (more room at the bottom, where the panels are),
+   * zoomed out as well as in. A map smaller than the view sits in the middle. */
+  const limits = (c: Camera = cam.current): Limits => {
     const { vw, vh } = view()
     const w = world.current
-    c.zoom = Math.max(minZoom(), Math.min(MAX_ZOOM, c.zoom))
     const hw = vw / 2 / c.zoom
     const hh = vh / 2 / c.zoom
-    // The camera may run well past the map's edge, so ships in a corner can be brought clear of
-    // the HUD (more room at the bottom, where the panels are), zoomed out as well as in.
-    const fit = (v: number, lo: number, hi: number, mid: number) => (lo > hi ? mid : Math.max(lo, Math.min(hi, v)))
-    c.x = fit(c.x, hw - (vw * 0.35) / c.zoom, w.w - hw + (vw * 0.35) / c.zoom, w.w / 2)
-    c.y = fit(c.y, hh - (vh * 0.3) / c.zoom, w.h - hh + (vh * 0.5) / c.zoom, w.h / 2)
+    const x0 = hw - (vw * 0.35) / c.zoom
+    const x1 = w.w - hw + (vw * 0.35) / c.zoom
+    const y0 = hh - (vh * 0.3) / c.zoom
+    const y1 = w.h - hh + (vh * 0.5) / c.zoom
+    return { x0: x0 > x1 ? w.w / 2 : x0, x1: x0 > x1 ? w.w / 2 : x1, y0: y0 > y1 ? w.h / 2 : y0, y1: y0 > y1 ? w.h / 2 : y1 }
   }
+  /** Keeps the camera inside its limits. While the player has it pulled past an edge (camera.ts's
+   * rubber band) it is left that much room; the frame loop brings it back. */
+  const clampCam = () => {
+    const c = cam.current
+    c.zoom = Math.max(minZoom(), Math.min(MAX_ZOOM, c.zoom))
+    const l = limits(c)
+    const slack = motion.current.loose ? BAND / c.zoom : 0
+    c.x = Math.max(l.x0 - slack, Math.min(l.x1 + slack, c.x))
+    c.y = Math.max(l.y0 - slack, Math.min(l.y1 + slack, c.y))
+  }
+  /** The camera as the game last left it. A camera that has since been set from outside (the dev
+   * console, the performance scenes) is none of the smoothing's business: it stops and stays put. */
+  const camWas = useRef<Camera>({ ...cam.current })
+  const camMine = () => {
+    const c = cam.current
+    camWas.current.x = c.x
+    camWas.current.y = c.y
+    camWas.current.zoom = c.zoom
+  }
+  /** Inertia, glide and the rubber band: on unless switched off in Settings or by the system's
+   * reduced-motion preference. */
+  const smoothCam = () => settingsRef.current.cameraInertia && !reducedMotion()
   const where = (x: number, y: number) => {
     const { vw, vh } = view()
     const c = cam.current
@@ -942,10 +973,14 @@ function Battle({ win, setup, conquest, online, resume, onSnap, sound, onExit, o
     if (!online) select([world.current.nodes[node].site])
   }
 
+  /** The game's own jumps (the tactical map, look-at keys, groups, alerts) are immediate and exact:
+   * whatever the camera was doing under the player's hand stops. */
   const centerOn = (x: number, y: number) => {
+    halt(motion.current)
     cam.current.x = x
     cam.current.y = y
     clampCam()
+    camMine()
   }
 
   // --- Hybrid bases --------------------------------------------------------------------------------
@@ -1524,19 +1559,34 @@ function Battle({ win, setup, conquest, online, resume, onSnap, sound, onExit, o
       const cm = cam.current
       const { vw, vh } = { vw: c.clientWidth, vh: c.clientHeight }
       const set = settingsRef.current
-      const pan = ((900 * set.cameraSpeed) / cm.zoom) * dt
+      const mo = motion.current
+      // Set from outside since the last frame: it stays exactly where it was put.
+      if (cm.x !== camWas.current.x || cm.y !== camWas.current.y || cm.zoom !== camWas.current.zoom) halt(mo)
       const k = keys.current
-      if (k.has('arrowleft') || k.has(set.keys.panLeft)) cm.x -= pan
-      if (k.has('arrowright') || k.has(set.keys.panRight)) cm.x += pan
-      if (k.has('arrowup') || k.has(set.keys.panUp)) cm.y -= pan
-      if (k.has('arrowdown') || k.has(set.keys.panDown)) cm.y += pan
+      // What the keys and edges ask for, each way: -1, 0 or 1 (2 when a key and an edge agree, as before).
+      let ix = 0
+      let iy = 0
+      if (k.has('arrowleft') || k.has(set.keys.panLeft)) ix--
+      if (k.has('arrowright') || k.has(set.keys.panRight)) ix++
+      if (k.has('arrowup') || k.has(set.keys.panUp)) iy--
+      if (k.has('arrowdown') || k.has(set.keys.panDown)) iy++
       const edge = set.edgeScroll === 'always' || (set.edgeScroll === 'fullscreen' && !!root.current?.closest('.is-page-full'))
       if (edge && mouse.current.inside && !touchLast.current) {
         const e = 8
-        if (mouse.current.x < e) cm.x -= pan
-        if (mouse.current.x > vw - e) cm.x += pan
-        if (mouse.current.y < e) cm.y -= pan
-        if (mouse.current.y > vh - e) cm.y += pan
+        if (mouse.current.x < e) ix--
+        if (mouse.current.x > vw - e) ix++
+        if (mouse.current.y < e) iy--
+        if (mouse.current.y > vh - e) iy++
+      }
+      const top = 900 * set.cameraSpeed
+      if (smoothCam()) {
+        // Speed builds and runs out, a drag let go glides on, and the map's edge gives a little
+        // (camera.ts). On real frame time: the same paused, sped up, and at any refresh rate.
+        stepPan(cm, mo, ix * top, iy * top, limits(cm), dt, !!drag.current?.pan || !!pinch.current)
+      } else {
+        halt(mo)
+        cm.x += (ix * top * dt) / cm.zoom
+        cm.y += (iy * top * dt) / cm.zoom
       }
       clampCam()
       const zg = zoomGoal.current
@@ -1551,6 +1601,7 @@ function Battle({ win, setup, conquest, online, resume, onSnap, sound, onExit, o
           zoomGoal.current = null
         }
       }
+      camMine()
 
       // Effects and sound.
       renderer.current.consume(events, w, me)
@@ -1865,6 +1916,39 @@ function Battle({ win, setup, conquest, online, resume, onSnap, sound, onExit, o
     // Kept inside the limits, so turning the wheel back answers at once.
     zoomGoal.current = { z: Math.max(minZoom(), Math.min(MAX_ZOOM, from * f)), sx: sx ?? vw / 2, sy: sy ?? vh / 2 }
   }
+  /** The player's hand moves the view to a spot (a drag, a pinch). Past the map's edge it follows
+   * less and less, as a rubber band would, rather than stopping dead. */
+  const panTo = (x: number, y: number) => {
+    const c = cam.current
+    const m = motion.current
+    if (smoothCam()) {
+      const l = limits(c)
+      c.x = soft(x, l.x0, l.x1, c.zoom)
+      c.y = soft(y, l.y0, l.y1, c.zoom)
+      m.loose = m.loose || c.x !== x || c.y !== y
+    } else {
+      c.x = x
+      c.y = y
+    }
+    clampCam()
+    camMine()
+  }
+  /** A drag takes hold of the view: a glide stops under it, and it starts from where the view is
+   * (as the band would have it, if it's past an edge). */
+  const grabView = (p: Pt, button: number, caught: boolean): Drag => {
+    const c = cam.current
+    const l = limits(c)
+    return { x0: p.x, y0: p.y, box: false, pan: true, moved: false, cx: unsoft(c.x, l.x0, l.x1, c.zoom), cy: unsoft(c.y, l.y0, l.y1, c.zoom), button, caught }
+  }
+  /** A view drag let go while still moving: the view glides on and settles (camera.ts). */
+  const letGo = (d: Drag, now: number, touch: boolean) => {
+    if (!d.pan || !d.moved || !d.trail || !smoothCam()) return
+    const v = flingOf(d.trail, now)
+    const m = motion.current
+    m.gx = -v.x
+    m.gy = -v.y
+    m.gk = touch ? GLIDE_TOUCH : GLIDE_MOUSE
+  }
   const zoomBy = (f: number, sx?: number, sy?: number) => {
     const { vw, vh } = view()
     const px = sx ?? vw / 2
@@ -1895,12 +1979,19 @@ function Battle({ win, setup, conquest, online, resume, onSnap, sound, onExit, o
     dropIntel()
     const p = local(e)
     mouse.current = { ...p, inside: true }
+    // Any press on the battlefield stops a glide dead.
+    const mo = motion.current
+    const caught = mo.gx !== 0 || mo.gy !== 0
+    mo.gx = mo.gy = 0
     ;(e.target as Element).setPointerCapture(e.pointerId)
     if (e.pointerType === 'touch') {
       touches.current.set(e.pointerId, p)
       if (touches.current.size === 2) {
         const [a, b] = [...touches.current.values()]
-        pinch.current = { d: Math.hypot(a.x - b.x, a.y - b.y), zoom: cam.current.zoom }
+        // The spot under the middle of the two fingers stays under it, as they spread and as they move.
+        pinch.current = { d: Math.hypot(a.x - b.x, a.y - b.y), zoom: cam.current.zoom, at: toWorld((a.x + b.x) / 2, (a.y + b.y) / 2) }
+        halt(motion.current)
+        clampCam()
         drag.current = null
         line.current = null
         press.current.cancel()
@@ -1919,10 +2010,10 @@ function Battle({ win, setup, conquest, online, resume, onSnap, sound, onExit, o
         drag.current = { x0: p.x, y0: p.y, box: true, pan: false, moved: false, cx: 0, cy: 0, button: 0 }
         return
       }
-      drag.current = { x0: p.x, y0: p.y, box: false, pan: true, moved: false, cx: cam.current.x, cy: cam.current.y, button: 0 }
+      drag.current = grabView(p, 0, caught)
       // Held still: the action wheel, and the finger stops panning.
       const { clientX, clientY } = e
-      if (fresh)
+      if (fresh && !drag.current.caught)
         press.current.start(e, () => {
           drag.current = null
           fieldWheel(p.x, p.y, clientX, clientY)
@@ -1930,7 +2021,7 @@ function Battle({ win, setup, conquest, online, resume, onSnap, sound, onExit, o
       return
     }
     if (e.button === 1) {
-      drag.current = { x0: p.x, y0: p.y, box: false, pan: true, moved: false, cx: cam.current.x, cy: cam.current.y, button: 1 }
+      drag.current = grabView(p, 1, caught)
       e.preventDefault()
       return
     }
@@ -1994,9 +2085,11 @@ function Battle({ win, setup, conquest, online, resume, onSnap, sound, onExit, o
       if (pinch.current && touches.current.size === 2) {
         const [a, b] = [...touches.current.values()]
         const d = Math.hypot(a.x - b.x, a.y - b.y)
-        const target = (pinch.current.zoom * d) / Math.max(10, pinch.current.d)
+        const c = cam.current
+        const { vw, vh } = view()
         zoomGoal.current = null
-        zoomBy(target / cam.current.zoom, (a.x + b.x) / 2, (a.y + b.y) / 2)
+        c.zoom = Math.max(minZoom(), Math.min(MAX_ZOOM, (pinch.current.zoom * d) / Math.max(10, pinch.current.d)))
+        panTo(pinch.current.at.x - ((a.x + b.x) / 2 - vw / 2) / c.zoom, pinch.current.at.y - ((a.y + b.y) / 2 - vh / 2) / c.zoom)
         return
       }
     }
@@ -2012,9 +2105,11 @@ function Battle({ win, setup, conquest, online, resume, onSnap, sound, onExit, o
         else if (Math.hypot(q.x - last.x, q.y - last.y) * cam.current.zoom > 6) ln.push(q)
       }
       if (d.pan && d.moved) {
-        cam.current.x = d.cx - (p.x - d.x0) / cam.current.zoom
-        cam.current.y = d.cy - (p.y - d.y0) / cam.current.zoom
-        clampCam()
+        panTo(d.cx - (p.x - d.x0) / cam.current.zoom, d.cy - (p.y - d.y0) / cam.current.zoom)
+        // Where the pointer has just been, for the speed it is let go at.
+        const tr = (d.trail ??= [])
+        tr.push({ t: e.timeStamp, x: p.x, y: p.y })
+        while (tr.length > 2 && e.timeStamp - tr[0].t > 120) tr.shift()
       }
     }
     const h = pick(p.x, p.y)
@@ -2038,6 +2133,7 @@ function Battle({ win, setup, conquest, online, resume, onSnap, sound, onExit, o
       if (touches.current.size < 2) pinch.current = null
       drag.current = null
       press.current.cancel()
+      if (d) letGo(d, e.timeStamp, true)
       // A long press: the wheel has it.
       if (press.current.fired) {
         press.current.fired = false
@@ -2055,7 +2151,7 @@ function Battle({ win, setup, conquest, online, resume, onSnap, sound, onExit, o
         setTouchMod('box', false)
         if (d.moved) return boxSelect(d, p, add)
       }
-      if (d.moved) return
+      if (d.moved || d.caught) return
       if (deploying.current) return placeStart(p.x, p.y)
       // A tap.
       const { unit, node, hp: part } = pick(p.x, p.y)
@@ -2096,6 +2192,7 @@ function Battle({ win, setup, conquest, online, resume, onSnap, sound, onExit, o
       return
     }
     drag.current = null
+    if (d?.pan) letGo(d, e.timeStamp, false)
     if (d?.armed) {
       const ln = line.current
       line.current = null
@@ -2414,13 +2511,15 @@ function Battle({ win, setup, conquest, online, resume, onSnap, sound, onExit, o
   }
   /** The battle as it stands, for picking up after a reload: only once it's under way, and not
    * once it's over or left. */
+  /** The camera for a snapshot: where it comes to rest, not somewhere in the middle of a glide. */
+  const restCam = () => settled(cam.current, motion.current, limits)
   const keep = () => {
     const w = world.current
     if (!onSnap || left.current || deploying.current || w.winner !== -1) return
     onSnap({
       world: snapshotWorld(w),
       brains: brains.current.map(snapBrain),
-      cam: { ...cam.current },
+      cam: restCam(),
       sel: [...selected.current],
       groups: [...groups.current.entries()],
       speed: speed.current,
@@ -2440,7 +2539,7 @@ function Battle({ win, setup, conquest, online, resume, onSnap, sound, onExit, o
     onOffline({
       world: snapshotWorld(world.current),
       brains: all.map(snapBrain),
-      cam: { ...cam.current },
+      cam: restCam(),
       sel: [...selected.current],
       groups: [...groups.current.entries()],
       speed: 1,
