@@ -7175,6 +7175,48 @@ pnpm check:empires-repair   # Field repair: a station's hangar rebuilt and its w
 pnpm check:empires-heal     # repair orders: a Mercy on ours and an ally's, back to escorting, refusals, mixed selections, engineers, determinism
 ```
 
+## Galactic conquest galaxy map
+
+The galaxy map ([`Conquest.tsx`](src/apps/games/empires/Conquest.tsx) `GalaxyView`,
+[`territory.ts`](src/apps/games/empires/territory.ts)) is drawn as a chart of space rather than a
+graph of dots and lines. Who holds what never rests on colour alone (the Republic's red and the
+Confederacy's orange are close): every sign of ownership has a second cue.
+
+- **Territories.** Every system has a cell: the part of the map nearer to it than to any other
+  system, no further out than a reach of a little over half the usual distance between neighbours
+  (`territoryCells`), so space nobody is near stays open. Cells of one side that touch run together
+  into one territory; small holes their rims leave between them are closed. **Ours** is a plain tint
+  with a **solid** border, **theirs** is **hatched** with a **dashed** border, and the **front**, where
+  the two meet, is a bright line over a red band. A system we only know from an earlier look is
+  tinted half as strongly. The setup's preview and the minimap draw the same cells and borders.
+- **Systems.** A held system carries its side's **crest**: its emblem on a plate at the upper right
+  of the star, **round for ours** and a **diamond for theirs**; its tip says who holds it and tells of
+  any blockade. A blockade's ring is **solid when it is ours** and **broken when it is theirs**.
+- **Hyperlanes** are routes: a soft band with a line down it. Through open space a faint dotted
+  line; inside our space a solid line in our colour; inside theirs a dashed one in theirs; across
+  the front a bright broken line over a red band, so the ways into enemy space stand out.
+- **Fleets.** Parked in a system, ours are a rounded plate to the left of the star and theirs a
+  plate pointed at both ends to the right, each with its ship count. In flight a fleet is an
+  arrowhead with a dotted wake, **filled for ours, hollow for theirs**.
+- **Threats.** One of our systems with an enemy fleet in it, or in a system a single jump away, that
+  we can see, shows a red warning triangle; its tip counts the ships and names where they are. (A
+  fleet out on a lane is in hyperspace and nobody sees it, so this is what the fog of war lets us
+  know: see below.)
+- **Backdrop.** Under the map lie two more layers, far stars and nearer dust, each moved a fraction
+  of the way the map moves (`SKY_PARALLAX`), a sector grid in the map's own units (one path, a hair's width at any zoom), and a vignette
+  over the view's edges: the map has depth, and scrolling it shows it.
+- **Zoomed right out on a small screen** (below `K_FAR`, a phone showing the whole galaxy) the
+  markers shrink with the map instead of keeping their size on screen, and the systems' names are
+  left out: thirty rings, crests and names at full size would lie on top of one another there.
+
+**What it costs.** Nothing while the camera moves. The territories' fills are one bitmap
+(`paintTerritory`), painted again only when a system changes hands or comes into or goes out of
+sight, and only scaled by a zoom; their borders are four paths; all the lanes of a kind are one
+path (eight paths in all, where there was a line a lane), set again only while the systems open up;
+the backdrop's layers are two transforms a camera move, both the compositor's. The late campaign in
+the performance check has fewer elements on the map than before (777 against 806), draws nothing
+into a canvas while zooming or panning, and renders as rarely (see Performance guardrails).
+
 ## Galactic conquest fleets
 
 In Empires At War's Galactic conquest every fleet carries its ships on a **grid of 6 by 4 cells**

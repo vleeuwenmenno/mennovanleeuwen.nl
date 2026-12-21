@@ -4,7 +4,7 @@ import { FACTION_IDS, FACTIONS, MODULE, ORBITAL_MAX, ORBITAL_TOP, REBUILD, UNIT,
 import {
   orbitalAt, orbitalCost, orbitalTime, orbitalsUp, parseOrbital, queueName, rebuildLevel, resetLayout,
   type StructId, type PlanetLayout,
-  BLOCKADES, CAPTURE_TIME, DAY, GALAXIES, GALAXY_AI, blockadeIn, canSee, contested, known, ownerFor, sees, type BlockadeRule, H, MAX_YARD, PLANET_KINDS, SIZES, STAR_COLOR, STATION_COST, STATION_INCOME, STATION_TIME, W, WEEK,
+  BLOCKADES, CAPTURE_TIME, DAY, GALAXIES, GALAXY_AI, blockadeIn, canSee, fleetSystem, contested, known, ownerFor, sees, type BlockadeRule, H, MAX_YARD, PLANET_KINDS, SIZES, STAR_COLOR, STATION_COST, STATION_INCOME, STATION_TIME, W, WEEK,
   autoResolve, clashBattle, buildAt, buildWork, cantRushAt, queueShare, rushLaunch, rushOffered, rushSlot, RUSH_GC, calendar, cancelBuild, cantBuildAt, cantUpgradeStation, cantWork, isWork, isYard, worksUp, workCost, workLock, workName, workTime, yardLock, YARD_KINDS, clashAt, deleteSave, dropWaypoint, eta, factionName, fleetsAt, incomeOf, listSaves, loadSave, moveFleet, plannedHops, renameSave, routeTo, newGalaxy, planetIncome, saveGalaxy,
   galaxyProfile, rivalOf, settlePending, stopFleet, systemOwner, tickGalaxy, upgradeStation, withdraw,
   type Clash, type Fleet, type Galaxy, type GalaxyChoice, type Known, type GalaxySize, type Planet, type PlanetBase, type PlanetKind, type Side, type StarSystem, type WorkId, type YardKind,
@@ -20,13 +20,17 @@ import type { BattleSnap } from './snapshot'
 import { loadCampaignBattle, saveCampaignBattle, setResume } from './keep'
 import { MAX_SEED, type MapDef } from './maps'
 import { autoLayoutOf, mapToPolar, planetMap } from './conquestMap'
+// (Imports of their own, clear of the lines other work adds to below.)
+import { structArt, structWork, withWork, workProgress } from './Orbit'
+import { byPointer } from './Touch'
+import { TERR_MARGIN, borderPaths, cellPath, paintTerritory, territoryCells, territoryKey, type Holder } from './territory'
 import { PlanetMapPanel, orbitFrame, placesOf, useShownLayout, type OrbitFrame, type Slot } from './PlanetMap'
 import { LayoutSection, Modal, SettingsPanel } from './Menus'
 import { actionFor, getSettings, keyName, useSettings, type Action } from './settings'
 import type { FleetSide, World } from './sim'
 import type { EmpiresSound } from './sound'
-import { LongPress, SELPOP_KEEP, TAP_SLOP, TouchBar, WheelHost, byPointer, coarseNow, getTouchMods, keyHint, isTouch, setTouchMod, shiftOf, useCoarse, useLongPressWheel, useTapAway, useWheel, type WheelItem, type WheelRequest } from './Touch'
-import { OrbitView, PlanetDefense, orbitThings, structArt, structWork, withWork, workProgress, type OrbitThing } from './Orbit'
+import { LongPress, SELPOP_KEEP, TAP_SLOP, TouchBar, WheelHost, coarseNow, getTouchMods, keyHint, isTouch, setTouchMod, shiftOf, useCoarse, useLongPressWheel, useTapAway, useWheel, type WheelItem, type WheelRequest } from './Touch'
+import { OrbitView, PlanetDefense, orbitThings, type OrbitThing } from './Orbit'
 import './touch-conquest.css'
 
 // Galactic conquest's screens: the setup, then the galaxy map (systems, lanes and fleets), the
@@ -575,13 +579,18 @@ function planetScreen(g: Galaxy, p: Planet, cam: Cam, size: { w: number; h: numb
   return { x: (q.x - cam.x) * cam.k + size.w / 2, y: (q.y - cam.y) * cam.k + size.h / 2 }
 }
 
+/** Where the badge of a side's fleets parked in a system sits from its star, zoomed out (screen
+ * pixels): ours to the left, theirs to the right and lower, clear of the system's crest. */
+const parkedAt = (owner: number): [number, number] => (owner === ME ? [-29, -8] : [31, 8])
+
 /** Where a fleet's badge is drawn on screen (as GalaxyView places it), for picking with a box. */
 function fleetScreen(g: Galaxy, f: Fleet, cam: Cam, size: { w: number; h: number }) {
   const k = cam.k
   const at = (x: number, y: number) => ({ x: (x - cam.x) * k + size.w / 2, y: (y - cam.y) * k + size.h / 2 })
   if (!f.leg && detail(k) < 0.5) {
     const s = at(g.systems[f.system].x, g.systems[f.system].y)
-    return { x: s.x + (f.owner === ME ? -24 : 24), y: s.y - 16 }
+    const [dx, dy] = parkedAt(f.owner)
+    return { x: s.x + dx, y: s.y + dy }
   }
   const p = fleetAt(g, f)
   const s = at(p.x, p.y)
@@ -644,6 +653,13 @@ class CamView {
 }
 const noSub = () => () => {}
 
+/** Zoomed further out than this (the whole galaxy on a phone), the map's markers shrink with it
+ * rather than keep their size on screen: thirty systems' rings, crests and badges at full size
+ * would lie on top of one another there. */
+const K_FAR = 0.6
+/** One over the zoom as the markers go by it (--ik): their size on screen is kept down to K_FAR. */
+const ikOf = (k: number) => 1 / Math.max(k, K_FAR)
+
 /** What changes only at a step of the zoom, as bits: what is drawn, rather than how big. */
 const B_OPEN = 1 // the systems open up into their planets (detail > 0)
 const B_DOTS = 2 // the planets still show as dots round the star (detail < 1)
@@ -654,9 +670,10 @@ const B_CAPRING = 32 // a planet being taken shows as a ring round the system (d
 const B_NAMES = 64 // the planets' names show (zoom > 7)
 const B_GLOW = 128 // the blockade's glow shows (zoom < 6; see glowRings)
 const B_BASE = 256 // what stands round each planet shows as small pictures round it (zoom > 9)
+const B_FAR = 512 // the whole galaxy on a small screen: the systems' names are left out (zoom < K_FAR)
 function zoomBand(k: number) {
   const d = detail(k)
-  return (d > 0 ? B_OPEN : 0) | (d < 1 ? B_DOTS : 0) | (d > 0.3 ? B_BIG : 0) | (d < 0.5 ? B_PARKED : 0) | (d > 0.5 ? B_NEAR : 0) | (d < 0.6 ? B_CAPRING : 0) | (k > 7 ? B_NAMES : 0) | (k < 6 ? B_GLOW : 0) | (k > 9 ? B_BASE : 0)
+  return (d > 0 ? B_OPEN : 0) | (d < 1 ? B_DOTS : 0) | (d > 0.3 ? B_BIG : 0) | (d < 0.5 ? B_PARKED : 0) | (d > 0.5 ? B_NEAR : 0) | (d < 0.6 ? B_CAPRING : 0) | (k > 7 ? B_NAMES : 0) | (k < 6 ? B_GLOW : 0) | (k > 9 ? B_BASE : 0) | (k < K_FAR ? B_FAR : 0)
 }
 /** The setup's preview: the whole galaxy, at no zoom (and no planet names). */
 const MINI_BAND = zoomBand(1) & ~B_NAMES
@@ -738,7 +755,7 @@ function placeRegion(pan: HTMLElement, r: Region, c: Cam, size: { w: number; h: 
  */
 type ScaleUser = { el: HTMLElement | SVGElement; root: Element | null; uses: boolean[]; set: string[]; lo: number }
 const VARS = ['--ik', '--d', '--nm'] as const
-const varsAt = (k: number) => [String(1 / k), String(detail(k)), String(clamp((k - 7) / 4, 0, 1))]
+const varsAt = (k: number) => [String(ikOf(k)), String(detail(k)), String(clamp((k - 7) / 4, 0, 1))]
 /** The elements that use the variables (their inline style does), which of them each uses (setting
  * one it doesn't use still restyles it, and an SVG text lays itself out again), and the culled
  * thing each is in. An element with `data-ik-lo` takes --ik no lower than that: a size of
@@ -756,7 +773,7 @@ function scaleVars(users: ScaleUser[], k: number) {
   for (const u of users) {
     if (u.root?.hasAttribute('data-off')) continue
     for (let i = 0; i < VARS.length; i++) {
-      const val = i === 0 && u.lo > 1 / k ? String(u.lo) : v[i]
+      const val = i === 0 && u.lo > ikOf(k) ? String(u.lo) : v[i]
       if (u.uses[i] && u.set[i] !== val) {
         u.el.style.setProperty(VARS[i], val)
         u.set[i] = val
@@ -777,6 +794,47 @@ function laneEnds(g: Galaxy, d: number) {
     return [A.x + (B.x - A.x) * ta, A.y + (B.y - A.y) * ta, B.x - (B.x - A.x) * tb, B.y - (B.y - A.y) * tb]
   })
 }
+
+/** The kinds of lane, by who holds the systems at its ends as far as we know: both ours (a route
+ * inside our space), both theirs, one of each (a way across the front), or anything else. */
+const LANE_KINDS = ['open', 'theirs', 'ours', 'front'] as const
+type LaneKind = (typeof LANE_KINDS)[number]
+function laneKinds(g: Galaxy): LaneKind[] {
+  return g.lanes.map(([a, b]) => {
+    const oa = systemOwner(g, a, ME)
+    const ob = systemOwner(g, b, ME)
+    if (oa < 0 || ob < 0) return 'open'
+    return oa !== ob ? 'front' : oa === ME ? 'ours' : 'theirs'
+  })
+}
+/** Every lane of each kind as one path's data (at the zoom's detail `d`, see laneEnds): a step of
+ * the zoom that opens the systems up changes four paths, not a line a lane. */
+function lanePaths(g: Galaxy, kinds: LaneKind[], d: number): Record<LaneKind, string> {
+  const out: Record<LaneKind, string> = { open: '', theirs: '', ours: '', front: '' }
+  const ends = laneEnds(g, d)
+  for (let i = 0; i < ends.length; i++) {
+    const [x1, y1, x2, y2] = ends[i]
+    out[kinds[i]] += `M${n4(x1)} ${n4(y1)}L${n4(x2)} ${n4(y2)}`
+  }
+  return out
+}
+
+/** The sector grid's lines, 100 map units apart, out to the territories' margin. */
+const GRID_PATH = (() => {
+  let d = ''
+  for (let x = -TERR_MARGIN + 90; x <= W + TERR_MARGIN; x += 100) d += `M${x} ${-TERR_MARGIN}V${H + TERR_MARGIN}`
+  for (let y = -TERR_MARGIN + 90; y <= H + TERR_MARGIN; y += 100) d += `M${-TERR_MARGIN} ${y}H${W + TERR_MARGIN}`
+  return d
+})()
+
+/** Pixels of the territories' bitmap for a map unit (see territory.ts paintTerritory): it is only
+ * ever scaled, and what it shows is soft, so it needs no more. */
+const TERR_SCALE = 1.5
+/** How far the backdrop's layers move for the map's own movement: the far stars hardly, the dust
+ * between them and the map more, which is what gives the map its depth. */
+const SKY_PARALLAX = [0.04, 0.12] as const
+/** The size of the backdrop layers' repeating tile (pixels; see .ew-gsky in empires.css). */
+const SKY_TILE = 512
 
 /** Something on the map that is left out (display: none) while it's well outside what the map's
  * layer has drawn (see Region), so a close view restyles, lays out and paints only round what it
@@ -831,7 +889,7 @@ const GLOW_COLOR = { ours: 'rgb(125, 255, 160)', theirs: 'rgb(255, 90, 80)' }
 type Block = { x: number; y: number; R: number; by: number }
 /** A blockade ring's radius in map units at the zoom `k`: round the star zoomed out (26 pixels on
  * screen), round the planets zoomed in (`ringR` in GalaxyView, as CSS). */
-const ringAt = (R: number, k: number) => Math.max(26 / k, detail(k) * (R + 2))
+const ringAt = (R: number, k: number) => Math.max(26 * ikOf(k), detail(k) * (R + 2))
 /** A circle as path data, from its right-hand point clockwise (where a <circle> starts its dashes). */
 const circlePath = (x: number, y: number, r: number) => {
   const R = n4(r)
@@ -935,11 +993,37 @@ function GalaxyView({ g, view, sel, mini = false, orbit = -1, on }: {
   // by the camera (only while it changes, between zooms of 2.4 and 5).
   const lanes = useRef<SVGGElement>(null)
   const laneD = view ? detail(view.cam.k) : 0
+  const kinds = laneKinds(g)
+  // The territories (territory.ts): the fills one bitmap, painted again only when a system changes
+  // hands (or comes into or goes out of sight), and the borders a few paths.
+  const cells = territoryCells(g.systems)
+  const holder = (sid: number): Holder | null => {
+    const o = systemOwner(g, sid, ME)
+    return o < 0 ? null : { color: color(g, o), ours: o === ME, fog: !sees(g, ME, sid) }
+  }
+  const terrKey = territoryKey(cells, holder)
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const borders = useMemo(() => borderPaths(cells, holder), [cells, terrKey])
+  const terr = useRef<HTMLCanvasElement>(null)
+  const terrWork = useRef<HTMLCanvasElement | null>(null)
+  useLayoutEffect(() => {
+    const ctx = terr.current?.getContext('2d')
+    if (!ctx) return
+    // (A second canvas to work in, kept: it is as big as the first.)
+    const work = (terrWork.current ??= document.createElement('canvas'))
+    work.width = ctx.canvas.width
+    work.height = ctx.canvas.height
+    const sc = work.getContext('2d')
+    if (sc) paintTerritory(ctx, sc, cells, holder, W, H, TERR_SCALE)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [cells, terrKey])
+  // The backdrop's far layers, moved a little with the camera (see SKY_PARALLAX).
+  const sky = useRef<HTMLDivElement>(null)
   // The blockades' rings and glows (see placeBlockades), drawn for the zoom by the camera too.
   const blocks = useRef<SVGGElement>(null)
   const blockList = useRef<Block[]>([])
   const blocksAt = useRef<BlocksAt>({ list: null, k: 0, reg: null })
-  const drawn = useRef({ g, d: laneD })
+  const drawn = useRef({ g, d: laneD, kinds })
   // What this render draws (see Area), and a redraw for when the camera leaves it.
   const area = view ? areaAt(view.cam, view.size, 3) : null
   const drawnArea = useRef<Area | null>(null)
@@ -952,7 +1036,7 @@ function GalaxyView({ g, view, sel, mini = false, orbit = -1, on }: {
   // clock by `fly` rather than at the map's redraws.
   const flying = useRef<{ f: Fleet; el: HTMLElement; route: SVGPolylineElement | null; rest: string }[]>([])
   useLayoutEffect(() => {
-    drawn.current = { g, d: laneD }
+    drawn.current = { g, d: laneD, kinds }
     drawnArea.current = area
     const b = box.current
     if (!view || !b) return
@@ -1028,18 +1112,25 @@ function GalaxyView({ g, view, sel, mini = false, orbit = -1, on }: {
         drawnArea.current = null
         redraw()
       }
+      // The backdrop: each far layer a fraction of the way the map has moved, wrapped to its tile
+      // (two transforms a move of the camera, both the compositor's).
+      const layers = sky.current?.children
+      if (layers)
+        for (let i = 0; i < layers.length && i < SKY_PARALLAX.length; i++) {
+          const f = SKY_PARALLAX[i] * Math.min(c.k, 6)
+          const wrap = (v: number) => Math.round(-(((v * f) % SKY_TILE) + SKY_TILE) % SKY_TILE)
+          const t = `translate(${wrap(c.x)}px, ${wrap(c.y)}px)`
+          const el = layers[i] as HTMLElement
+          if (el.style.transform !== t) el.style.transform = t
+        }
       const d = detail(view.cam.k)
       const at = drawn.current
       if (d === at.d || !lanes.current) return
       at.d = d
-      const ends = laneEnds(at.g, d)
-      const lines = lanes.current.children
-      for (let i = 0; i < lines.length && i < ends.length; i++) {
-        const [x1, y1, x2, y2] = ends[i]
-        lines[i].setAttribute('x1', String(x1))
-        lines[i].setAttribute('y1', String(y1))
-        lines[i].setAttribute('x2', String(x2))
-        lines[i].setAttribute('y2', String(y2))
+      const paths = lanePaths(at.g, at.kinds, d)
+      for (const el of lanes.current.children) {
+        const path = paths[el.getAttribute('data-kind') as LaneKind] ?? ''
+        if (el.getAttribute('d') !== path) el.setAttribute('d', path)
       }
     }
     aim()
@@ -1059,6 +1150,24 @@ function GalaxyView({ g, view, sel, mini = false, orbit = -1, on }: {
   const blockers = [...new Set(blocked.map((b) => b.by))]
   const selIds = selectedIds(sel ?? null)
   const selPs = selectedPlanets(sel ?? null)
+  // Our systems under threat, as far as we can tell: an enemy fleet we can see is in the system, or
+  // in one a single jump away (a fleet out on a lane is in hyperspace, and nobody sees it). By
+  // system: the enemy ships, and where they are.
+  const threat = new Map<number, { ships: number; here: boolean; from: Set<string> }>()
+  if (!mini)
+    for (const f of g.fleets) {
+      const at = fleetSystem(f)
+      if (f.owner === ME || at < 0 || !canSee(g, ME, f)) continue
+      const next = g.lanes.filter((l) => l.includes(at)).map((l) => (l[0] === at ? l[1] : l[0]))
+      for (const sid of [at, ...next]) {
+        if (systemOwner(g, sid, ME) !== ME) continue
+        const t = threat.get(sid) ?? { ships: 0, here: false, from: new Set<string>() }
+        t.ships += f.ships.length
+        if (sid === at) t.here = true
+        else t.from.add(g.systems[at].name)
+        threat.set(sid, t)
+      }
+    }
   // Only the fleets we can see: ours, and others in systems we see (see the fog of war in galaxy.ts).
   const visible = g.fleets.filter((f) => canSee(g, ME, f))
   // Zoomed out, the fleets parked in a system show as one badge per side.
@@ -1103,15 +1212,31 @@ function GalaxyView({ g, view, sel, mini = false, orbit = -1, on }: {
           </radialGradient>
         ))}
       </defs>
-      {!view && g.systems.map((s) => {
-        const o = systemOwner(g, s.id, ME)
-        return o >= 0 ? <circle key={`t${s.id}`} cx={s.x} cy={s.y} r={46} fill={color(g, o)} style={css({ opacity: `calc(${n4(0.12 * (sees(g, ME, s.id) ? 1 : 0.5))} * (1 - var(--d) * 0.5))` })} /> : null
+      {/* The setup's preview never zooms: its territories are plain shapes in the map itself. */}
+      {!view && cells.map((c) => {
+        const h = holder(c.id)
+        return h ? <path key={`t${c.id}`} d={cellPath(c)} fill={h.color} opacity={h.ours ? 0.2 : 0.13} /> : null
       })}
-      <g ref={lanes}>
-        {laneEnds(g, laneD).map(([x1, y1, x2, y2], i) => {
-          const [A, B] = g.lanes[i].map((s) => g.systems[s])
-          return <line key={i} x1={x1} y1={y1} x2={x2} y2={y2} className="ew-glane" vectorEffect="non-scaling-stroke" data-cull={cullAt((A.x + B.x) / 2, (A.y + B.y) / 2, Math.hypot(B.x - A.x, B.y - A.y) / 2)} />
-        })}
+      {/* A sector grid in the map's own units, a hair's width on screen at any zoom: one path. */}
+      {view && <path d={GRID_PATH} className="ew-ggrid" vectorEffect="non-scaling-stroke" />}
+      {/* The territories' edges: ours a solid line, theirs dashed, and the front where they meet a
+          bright one over a red band, so who holds what never rests on two hues alone. */}
+      <g className="ew-gborders">
+        {borders.theirs && <path d={borders.theirs} className="ew-gborder is-theirs" stroke={color(g, 1 - ME)} vectorEffect="non-scaling-stroke" />}
+        {borders.ours && <path d={borders.ours} className="ew-gborder is-ours" stroke={color(g, ME)} vectorEffect="non-scaling-stroke" />}
+        {borders.front && <path d={borders.front} className="ew-gborder is-frontband" vectorEffect="non-scaling-stroke" />}
+        {borders.front && <path d={borders.front} className="ew-gborder is-front" vectorEffect="non-scaling-stroke" />}
+      </g>
+      {/* The hyperlanes, as routes: a soft band with a line down it, by who holds their ends (all
+          of a kind one path, see lanePaths). */}
+      <g ref={lanes} className="ew-glanes">
+        {(() => {
+          const paths = lanePaths(g, kinds, laneD)
+          return LANE_KINDS.flatMap((k) => (kinds.includes(k) ? [
+            <path key={`${k}b`} data-kind={k} d={paths[k]} className={`ew-glane is-band is-${k}`} stroke={k === 'ours' ? color(g, ME) : k === 'theirs' ? color(g, 1 - ME) : undefined} vectorEffect="non-scaling-stroke" />,
+            <path key={k} data-kind={k} d={paths[k]} className={`ew-glane is-${k}`} stroke={k === 'ours' ? color(g, ME) : k === 'theirs' ? color(g, 1 - ME) : undefined} vectorEffect="non-scaling-stroke" />,
+          ] : []))
+        })()}
       </g>
       {routes.map((route, i) => (
         <polyline key={i} className="ew-groute" data-fid={headed[i].id} points={route.map((p) => `${p.x},${p.y}`).join(' ')} vectorEffect="non-scaling-stroke" />
@@ -1122,6 +1247,7 @@ function GalaxyView({ g, view, sel, mini = false, orbit = -1, on }: {
         if (!within(area, s.x, s.y, R + 4)) return null
         const battle = g.pending >= 0 && g.planets[g.pending].system === s.id
         const block = mini ? null : blockade(g, s.id)
+        const held = systemOwner(g, s.id, ME)
         // Hidden from us: what's drawn there is what we last saw, faded.
         const fog = !sees(g, ME, s.id)
         const lastLook = fog ? Math.max(...s.planets.map((pid) => known(g, ME, g.planets[pid]).t)) : 0
@@ -1234,17 +1360,25 @@ function GalaxyView({ g, view, sel, mini = false, orbit = -1, on }: {
                 {over(`ct${s.id}`, pin(s.x, s.y, 0, '', { opacity: 'calc(1 - var(--d) / 0.6)' }), sysAt, <text x={0} y={-26} className={`ew-gcaptext ${p.capture!.owner === ME ? 'is-ours' : 'is-theirs'}`}>{p.capture!.owner === ME ? 'Taking' : 'Losing'} {p.name} {Math.floor((p.capture!.t / CAPTURE_TIME) * 100)}%</text>)}
               </g>
             ))}
-            {/* A blockade: a barrier ring round the system in the blockading side's colour (with the
-                others, after the systems: see placeBlockades), and a shield on it; red-edged when
-                it's against us. */}
-            {block &&
-                over(`bk${s.id}`, css({ transform: `translate(calc(${n4(s.x)}px + 0.7071 * ${ringR}), calc(${n4(s.y)}px - 0.7071 * ${ringR})) scale(var(--ik))` }), sysAt, (
-                  <g data-tip={`${block.by === ME ? 'Our' : 'Enemy'} blockade.${blockadeTip(g, s.id)}`} data-longpress="">
-                    <path d="M0,-9 L8,-5 L8,1 C8,6 4,9 0,11 C-4,9 -8,6 -8,1 L-8,-5 Z" fill="#0b1226" stroke={color(g, block.by)} strokeWidth={1.6} />
-                    <path d="M-4,-1 L4,-1 M-4,3 L4,3" stroke={block.by === ME ? '#7dffa0' : '#ff6a5e'} strokeWidth={1.6} strokeLinecap="round" />
+            {/* Who holds the system: its side's crest on a plate at the ring's upper right, ours round
+                and theirs a diamond, so it reads by its shape and its emblem as well as its colour.
+                A blockade is a barrier ring round the system in the blockading side's colour (drawn
+                with the others, after the systems: see placeBlockades); the crest's tip says so. */}
+            {!mini && held >= 0 &&
+                over(`bk${s.id}`, css({ transform: `translate(calc(${n4(s.x)}px + 0.7071 * ${ringR}), calc(${n4(s.y)}px - 0.7071 * ${ringR})) scale(var(--ik))`, opacity: fog ? '0.7' : '1' }), sysAt, (
+                  <g data-tip={`${held === ME ? 'Ours' : `Held by the ${factionName(g, held)}`}${fog ? ' when we last looked' : ''}.${block ? ` ${block.by === ME ? 'Our' : 'Enemy'} blockade.${blockadeTip(g, s.id)}` : ''}`} data-longpress="">
+                    {held === ME ? <circle r={10} className="ew-gcrest-plate" stroke={color(g, held)} /> : <path d="M0,-12.5 L12.5,0 L0,12.5 L-12.5,0 Z" className="ew-gcrest-plate" stroke={color(g, held)} />}
+                    <image href={FACTIONS[g.sides[held].faction].emblem} x={-7.5} y={-7.5} width={15} height={15} />
                   </g>
-                ), { className: 'ew-gshield' })}
-            {!mini && over(`nm${s.id}s`, pin(s.x, s.y, has(B_BIG) ? R : 0), sysAt, <text y={has(B_BIG) ? -10 : 27} className={`ew-gname ${has(B_BIG) ? 'is-big' : ''}`}>{s.name}</text>)}
+                ), { className: block ? 'ew-gcrest ew-gshield' : 'ew-gcrest' })}
+            {/* One of ours with an enemy fleet in it or a jump away that we can see: a warning over it. */}
+            {!mini && threat.has(s.id) && over(`th${s.id}`, pin(s.x, s.y, 0, ' translate(-20px, -24px)'), sysAt, (
+              <g className="ew-gthreat" data-tip={`${s.name} is under threat: ${threat.get(s.id)!.ships} enemy ship${threat.get(s.id)!.ships === 1 ? '' : 's'} ${threat.get(s.id)!.here ? 'in the system' : ''}${threat.get(s.id)!.here && threat.get(s.id)!.from.size ? ' and ' : ''}${threat.get(s.id)!.from.size ? `one jump away, at ${[...threat.get(s.id)!.from].join(' and ')}` : ''}.`} data-longpress="">
+                <path d="M0,-9 L9,7 L-9,7 Z" />
+                <text y={5}>!</text>
+              </g>
+            ))}
+            {!mini && !has(B_FAR) && over(`nm${s.id}s`, pin(s.x, s.y, has(B_BIG) ? R : 0), sysAt, <text y={has(B_BIG) ? -10 : 27} className={`ew-gname ${has(B_BIG) ? 'is-big' : ''}`}>{s.name}</text>)}
           </g>
         )
       })}
@@ -1268,9 +1402,10 @@ function GalaxyView({ g, view, sel, mini = false, orbit = -1, on }: {
           const n = fs.reduce((v, f) => v + f.ships.length, 0)
           const lead = fs.slice().sort((a, b) => b.ships.length - a.ships.length)[0]
           const on2 = fs.some((f) => selIds.has(f.id))
-          return over(`pk${key}`, pin(s.x, s.y, 0, ` translate(${owner === ME ? -24 : 24}px, -16px)`), cullAt(s.x, s.y, 0), (
+          return over(`pk${key}`, pin(s.x, s.y, 0, ` translate(${parkedAt(owner)[0]}px, ${parkedAt(owner)[1]}px)`), cullAt(s.x, s.y, 0), (
             <>
-              <rect x={-11} y={-7} width={22} height={14} rx={3} fill={color(g, owner)} />
+              {/* Ours a rounded plate, theirs pointed at both ends. */}
+              {owner === ME ? <rect x={-12} y={-8} width={24} height={16} rx={4} fill={color(g, owner)} className="ew-gfleet-plate" /> : <path d="M-15,0 L-9,-8 L9,-8 L15,0 L9,8 L-9,8 Z" fill={color(g, owner)} className="ew-gfleet-plate" />}
               <text y={3.5}>{n}</text>
             </>
           ), {
@@ -1297,8 +1432,14 @@ function GalaxyView({ g, view, sel, mini = false, orbit = -1, on }: {
             <>
               {f.leg ? (
                 <>
-                  <path d="M-9,-7 L9,0 L-9,7 L-4,0 Z" transform={`rotate(${(p.angle * 180) / Math.PI})`} fill={color(g, f.owner)} stroke="#000" strokeWidth={0.8} />
-                  <text y={-10}>{f.ships.length}</text>
+                  {/* In flight: an arrowhead with its wake behind it, ours filled, theirs hollow. */}
+                  <g transform={`rotate(${(p.angle * 180) / Math.PI})`}>
+                    <path d="M-26,0 L-7,0" className="ew-gwake" stroke={color(g, f.owner)} />
+                    {f.owner === ME
+                      ? <path d="M-10,-8 L11,0 L-10,8 L-5,0 Z" fill={color(g, f.owner)} className="ew-gfleet-plate" />
+                      : <path d="M-10,-8 L11,0 L-10,8 L-5,0 Z" className="ew-gfleet-plate is-hollow" stroke={color(g, f.owner)} />}
+                  </g>
+                  <text y={-12}>{f.ships.length}</text>
                 </>
               ) : (
                 <>
@@ -1332,15 +1473,16 @@ function GalaxyView({ g, view, sel, mini = false, orbit = -1, on }: {
   // the lanes stop short of the systems) the stars' glows.
   return (
     <div ref={box} className="ew-gmap">
+      <div ref={sky} className="ew-gskies" aria-hidden="true">
+        <i className="ew-gsky is-far" />
+        <i className="ew-gsky is-near" />
+      </div>
       <div ref={pan} className="ew-gpan">
         <div className="ew-gunder" aria-hidden="true">
           <div ref={world} className="ew-gworld">
-            {g.systems.map((s) => {
-              const o = systemOwner(g, s.id, ME)
-              // (Its opacity in the colour, not as `opacity`: that would be a layer of its own.)
-              const tint = `rgb(${rgbOf(color(g, o))} / calc(${n4(0.12 * (sees(g, ME, s.id) ? 1 : 0.5))} * (1 - var(--d) * 0.5)))`
-              return o >= 0 && within(area, s.x, s.y, 46) ? <i key={`t${s.id}`} className="ew-gterr" data-cull={cullAt(s.x, s.y, 46)} style={css({ transform: `translate(${n4(s.x - 46)}px, ${n4(s.y - 46)}px)`, background: `radial-gradient(closest-side, ${tint} calc(100% - var(--ik) * 1px), transparent 100%)` })} /> : null
-            })}
+            {/* The territories' bitmap, fading by half as the systems open up. */}
+            <canvas ref={terr} className="ew-gterrmap" width={Math.round((W + 2 * TERR_MARGIN) * TERR_SCALE)} height={Math.round((H + 2 * TERR_MARGIN) * TERR_SCALE)}
+              style={css({ width: `${W + 2 * TERR_MARGIN}px`, height: `${H + 2 * TERR_MARGIN}px`, transform: `translate(${-TERR_MARGIN}px, ${-TERR_MARGIN}px)`, opacity: 'calc(1 - var(--d) * 0.45)' })} />
             {!has(B_DOTS) && g.systems.filter((s) => within(area, s.x, s.y, 7)).map((s) => (
               <i key={`s${s.id}`} className="ew-gstar" data-cull={cullAt(s.x, s.y, 7)} style={css({ transform: `translate(${n4(s.x - 7)}px, ${n4(s.y - 7)}px)`, background: starGlow(STAR_COLOR[s.star], sees(g, ME, s.id) ? 1 : 0.6) })} />
             ))}
@@ -3400,6 +3542,11 @@ function GalaxyMinimap({ g, view, onLook, onCapital, onIdle, idle, onEconomy, ec
   // Only what we can see, and what we last saw where we can't (faded).
   const showFleet = (f: Fleet) => canSee(g, ME, f) && (filter === 'all' || filter === 'fleets' || (filter === 'enemies' && f.owner !== ME))
   const showSystem = (s: StarSystem) => filter !== 'fleets' && (filter !== 'enemies' || s.planets.some((p) => ownerFor(g, ME, g.planets[p]) >= 0 && ownerFor(g, ME, g.planets[p]) !== ME))
+  // The territories' borders, for the systems the filter shows.
+  const miniBorders = borderPaths(territoryCells(g.systems), (sid) => {
+    const o = systemOwner(g, sid, ME)
+    return o >= 0 && showSystem(g.systems[sid]) ? { color: color(g, o), ours: o === ME, fog: false } : null
+  })
   const filters: [GMapFilter, string][] = [
     ['all', 'All'],
     ['fleets', 'Fleets'],
@@ -3421,10 +3568,15 @@ function GalaxyMinimap({ g, view, onLook, onCapital, onIdle, idle, onEconomy, ec
         </div>
         <div className="ew-gmini-box">
           <svg className="ew-mini ew-gmini" data-nodrag viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="xMidYMid meet" onPointerDown={look} onPointerMove={(e) => e.buttons === 1 && look(e)}>
-            {g.systems.map((s) => {
-              const o = systemOwner(g, s.id, ME)
-              return o >= 0 && showSystem(s) ? <circle key={`t${s.id}`} cx={s.x} cy={s.y} r={40} fill={color(g, o)} opacity={sees(g, ME, s.id) ? 0.18 : 0.08} /> : null
+            {/* The territories, as on the map: each system's cell in its holder's colour, ours with a
+                solid edge, theirs a dashed one, the front between them bright. */}
+            {territoryCells(g.systems).map((c) => {
+              const o = systemOwner(g, c.id, ME)
+              return o >= 0 && showSystem(g.systems[c.id]) ? <path key={`t${c.id}`} d={cellPath(c)} fill={color(g, o)} opacity={(o === ME ? 0.3 : 0.2) * (sees(g, ME, c.id) ? 1 : 0.5)} /> : null
             })}
+            {miniBorders.theirs && <path d={miniBorders.theirs} fill="none" stroke={color(g, 1 - ME)} strokeWidth={3} strokeDasharray="10 7" opacity={0.9} />}
+            {miniBorders.ours && <path d={miniBorders.ours} fill="none" stroke={color(g, ME)} strokeWidth={3} opacity={0.95} />}
+            {miniBorders.front && <path d={miniBorders.front} fill="none" stroke="#fff3d6" strokeWidth={4} />}
             {g.lanes.map(([a, b], i) => (
               <line key={i} x1={g.systems[a].x} y1={g.systems[a].y} x2={g.systems[b].x} y2={g.systems[b].y} stroke="rgba(140,180,240,0.3)" strokeWidth={2} />
             ))}
@@ -3439,7 +3591,7 @@ function GalaxyMinimap({ g, view, onLook, onCapital, onIdle, idle, onEconomy, ec
             })}
             {g.systems.map((s) => {
               const b = blockade(g, s.id)
-              return b ? <circle key={`b${s.id}`} cx={s.x} cy={s.y} r={17} fill="none" stroke={color(g, b.by)} strokeWidth={3.5} strokeDasharray="6 4" /> : null
+              return b ? <circle key={`b${s.id}`} cx={s.x} cy={s.y} r={17} fill="none" stroke={color(g, b.by)} strokeWidth={3.5} strokeDasharray={b.by === ME ? undefined : '6 4'} /> : null
             })}
             {g.pending >= 0 && <circle cx={g.systems[g.planets[g.pending].system].x} cy={g.systems[g.planets[g.pending].system].y} r={22} className="ew-gbattle" />}
           </svg>
