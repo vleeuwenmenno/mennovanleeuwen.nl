@@ -34,6 +34,7 @@ const CARRIED: Partial<Record<AppId, string[]>> = {
   contacts: ['contact'],
   settings: ['section'],
   artifacts: ['artifact'],
+  zed: ['artifact', 'version'],
 }
 
 /** Another app, asked for from the page: MvL OS at that app, in a new tab. */

@@ -10583,6 +10583,15 @@ kbd {
   color: var(--yellow);
   border: 1px solid color-mix(in srgb, var(--yellow) 50%, transparent);
 }
+/* Zed: the open file is in an artifact (every save is a new version) */
+.zed-status-artifact {
+  flex: none;
+  padding: 0 6px;
+  font-size: 11px;
+  white-space: nowrap;
+  color: var(--accent);
+  border: 1px solid color-mix(in srgb, var(--accent) 50%, transparent);
+}
 /* A red count on an app icon (Settings needs you, src/os/alerts.ts), macOS style */
 .app-badge {
   position: absolute;

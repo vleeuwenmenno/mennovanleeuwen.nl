@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { formatSize, KIND_LABEL, type FileKind, type Node } from '../terminal/vfs'
+import { formatSize, KIND_LABEL, type FileKind, type FileNode, type Node } from '../terminal/vfs'
 import { parseSf, readBlob } from '../data/seafile'
 import { readBrowserBlob } from '../data/browserfs'
+import { readArtifactBlob } from '../data/artifactfs'
 import { useMedia } from '../data/media'
 import { archiveFormat, FORMAT_LABEL } from '../data/archive'
 import { listFolder, readZip, type ZipIndex } from '../data/zip'
@@ -73,14 +74,18 @@ function modeOf(item: PreviewItem): Mode {
 }
 
 /** Where the bytes are: Seafile, this browser's store, or the site's own (in memory). */
-function sourceOf(item: PreviewItem): { sf: string } | { browser: string } | { site: () => string } | null {
+function sourceOf(item: PreviewItem): { sf: string } | { browser: string } | { artifact: NonNullable<FileNode['artifact']> } | { site: () => string } | null {
   if (item.sf) return { sf: item.path }
   const node = item.node
   if (node?.type !== 'file') return null
   if (node.browser) return { browser: node.browser }
+  if (node.artifact) return { artifact: node.artifact }
   if (node.sf) return { sf: node.sf }
   return { site: node.content }
 }
+
+/** A file kept in this browser or in an artifact, whole. */
+const storedBlob = (src: { browser: string } | { artifact: NonNullable<FileNode['artifact']> }) => ('browser' in src ? readBrowserBlob(src.browser) : readArtifactBlob(src.artifact.id, src.artifact.version, src.artifact.path))
 
 /** The first `cap` bytes of a Seafile file, through the site (Seafile's file server sends no CORS on 206). */
 async function sfHead(path: string, size: number, cap: number): Promise<Blob> {
@@ -103,7 +108,7 @@ async function readHead(item: PreviewItem): Promise<{ text: string; cut: boolean
     cut = all.length > TEXT_CAP
     text = all.slice(0, TEXT_CAP)
   } else {
-    const blob = 'sf' in src ? await sfHead(src.sf, item.size, TEXT_CAP) : (await readBrowserBlob(src.browser)).slice(0, TEXT_CAP)
+    const blob = 'sf' in src ? await sfHead(src.sf, item.size, TEXT_CAP) : (await storedBlob(src)).slice(0, TEXT_CAP)
     const bytes = new Uint8Array(await blob.arrayBuffer())
     // A NUL in the first few KB: not text.
     if (bytes.subarray(0, 8192).includes(0)) return { text: '', cut: false, binary: true }
@@ -123,8 +128,8 @@ async function readWhole(item: PreviewItem, cap: number): Promise<Blob> {
   const src = sourceOf(item)
   if (!src) throw new Error('Nothing to read.')
   if ('sf' in src) return readBlob(src.sf)
-  if ('browser' in src) return readBrowserBlob(src.browser)
-  throw new Error('Only real files, in Seafile or kept in this browser, preview here.')
+  if ('site' in src) throw new Error('Only real files, in Seafile, an artifact or kept in this browser, preview here.')
+  return storedBlob(src)
 }
 
 /** Runs `load` for the item on show, and forgets an answer that came back for an item no longer shown. */

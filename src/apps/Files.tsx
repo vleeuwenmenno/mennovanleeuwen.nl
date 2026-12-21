@@ -17,12 +17,13 @@ import { pickAndUpload } from '../data/uploads'
 import { addBookmark, useSidebar } from '../data/filesSidebar'
 import { FILES_SORTS, FILES_ZOOM_MAX, FILES_ZOOM_MIN, filesPrefs, type FilesPrefs, type FilesSort, type FilesView } from '../data/appPrefs'
 import { FilesSidebar, type SideSection } from './FilesSidebar'
-import { libraryNames, mounts, posixOf, useMounts, whereIs } from '../data/mounts'
-import { lookup as fsLookup, walk as fsWalk } from '../terminal/fs'
+import { isArtifactsType, libraryNames, mounts, posixOf, useMounts, whereIs } from '../data/mounts'
+import { lookup as fsLookup, prepareArtifactPath, walk as fsWalk } from '../terminal/fs'
+import { ARTIFACTS_MOUNT } from '../data/artifactfs'
 import { browserMountPoint } from '../data/mounts'
 import { cvMode } from '../os/cvMode'
 import { browserBytes, useBrowserFiles } from '../data/browserfs'
-import { browserPathOf, canChange, canWriteFolder, deleteNoteFor, importFileOf, inBrowser, downloadFile, makeFile, makeFolder, removePaths, renamePath, transferPaths } from '../data/fileOps'
+import { artifactPlace, artifactRefusal, browserPathOf, canChange, canWriteFolder, deleteNoteFor, importFileOf, inBrowser, downloadFile, makeFile, makeFolder, removePaths, renamePath, transferPaths } from '../data/fileOps'
 import { isArchive } from '../data/archive'
 import { besideArchive, extract } from '../data/extract'
 import { dropInTrash, dropIntoFolder, downloadUrl, folderOp, prepareDownload, trashOp, undoLastMove } from '../data/fileDrop'
@@ -157,7 +158,8 @@ export function FileIcon({ size, kind, name }: { size: number; kind: FileKind; n
 function Thumb({ item, size, gallery = false, emblem, launcher }: { item: Item; size: number; gallery?: boolean; emblem?: string; launcher?: Launcher | null }) {
   const [broken, setBroken] = useState(false)
   // Pictures kept in this browser show themselves (a blob: address).
-  const stored = useBrowserUrl(item.kind === 'image' && !item.sf && item.node?.type === 'file' && item.node.browser ? item.path : null)
+  // So do an artifact's (~/Artifacts).
+  const stored = useBrowserUrl(item.kind === 'image' && !item.sf && item.node?.type === 'file' && (item.node.browser || item.node.artifact) ? item.path : null)
   // Seafile's pictures come as its thumbnails (not for encrypted libraries: those fall back to the icon).
   const src = useMemo(
     () =>
@@ -168,7 +170,7 @@ function Thumb({ item, size, gallery = false, emblem, launcher }: { item: Item; 
             ? thumbOf(item.path, gallery ? 512 : 256)
             : null
           : item.node?.type === 'file'
-            ? item.node.browser
+            ? item.node.browser || item.node.artifact
               ? stored.url
               : `data:image/svg+xml;charset=utf-8,${encodeURIComponent(item.node.content())}`
             : null,
@@ -225,17 +227,18 @@ export function Files({ win }: { win: WinState }) {
   const home = sfHome ?? HOME
   // /etc/fstab leads: paths show and resolve the way the terminal has them (~/Documents,
   // /mnt/seafile/Photos), while seafile:// paths stay the way Files reaches Seafile.
-  useMounts()
-  /** Where a filesystem path is for Files: a seafile:// path, or the site's own. */
+  // (and ~/Artifacts, whose list and files come in on their own)
+  const mountsVersion = useMounts()
+  /** Where a filesystem path is for Files: a seafile:// path, or the site's own. Files kept in this browser and artifacts' files go by their path. */
   const toInternal = (posix: string): string | null => {
     const w = whereIs(posix)
-    return w.kind === 'sf' ? w.sf : w.kind === 'local' ? w.path : w.kind === 'browser' ? posix : null
+    return w.kind === 'sf' ? w.sf : w.kind === 'local' ? w.path : w.kind === 'browser' || w.kind === 'artifact' ? posix : null
   }
   /** A path as the terminal shows it; the site's own home is /srv/site while Seafile is on ~. */
   const toPosix = (p: string): string | null => {
     if (p === path && posixHere) {
       const w = whereIs(posixHere)
-      if ((w.kind === 'sf' && w.sf === p) || (w.kind === 'local' && w.path === p) || (w.kind === 'browser' && posixHere === p)) return posixHere
+      if ((w.kind === 'sf' && w.sf === p) || (w.kind === 'local' && w.path === p) || ((w.kind === 'browser' || w.kind === 'artifact') && posixHere === p)) return posixHere
     }
     if (isSf(p)) return p === SF ? (mounts().find((m) => m.source === 'seafile')?.target ?? null) : posixOf(p)
     if (p === RECENT || p === TRASH || p.includes('://')) return null
@@ -409,6 +412,15 @@ export function Files({ win }: { win: WinState }) {
         const p = `${at.p === '/' ? '' : at.p}/${e.name}`
         return { path: sfPath(at.repo, p), name: e.name, node: null, kind: kindOfName(e.name, e.dir), size: e.size, mtime: e.mtime, sf: { repo: at.repo, p }, posix: under(e.name) }
       })
+      // What is mounted right inside (~/Artifacts on a Seafile home): the mount, over a folder of that name.
+      if (base)
+        for (const m of mounts()) {
+          if (m.target === base || (m.target.replace(/\/[^/]*$/, '') || '/') !== base || !isArtifactsType(m)) continue
+          const node = fsLookup(m.target)
+          if (!node) continue
+          const name = m.target.split('/').pop()!
+          list = [...list.filter((i) => i.name !== name), { path: m.target, name, node, kind: 'folder' as FileKind, size: 0, mtime: Date.now() }]
+        }
       if (search) list = list.filter((i) => i.name.toLowerCase().includes(search.toLowerCase()))
     } else if (path === RECENT) list = recent.map((r) => (r.sf ? r : toItem(r.path))).filter((x): x is Item => !!x)
     else if (path === TRASH && sfTrash) list = []
@@ -453,7 +465,14 @@ export function Files({ win }: { win: WinState }) {
     // Folders stay on top, as in every file manager.
     return list.sort((a, b) => (a.kind === 'folder' ? 0 : 1) - (b.kind === 'folder' ? 0 : 1) || cmp[prefs.sort](a, b))
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [path, search, prefs.hidden, prefs.sort, tick, desk.trashed, desk.names, libraries, sfDir.listing, posixHere, browserVersion])
+  }, [path, search, prefs.hidden, prefs.sort, tick, desk.trashed, desk.names, libraries, sfDir.listing, posixHere, browserVersion, mountsVersion])
+
+  // In ~/Artifacts: the artifact's file list (and the list of artifacts) are fetched on the way in.
+  const artifactHere = artifactPlace(path)
+  useEffect(() => {
+    if (artifactHere) void prepareArtifactPath(path).catch((e: Error) => setToast(e.message))
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [path, !!artifactHere, mountsVersion])
 
   // .desktop files are launchers: shown by their name and icon (the raw file with hidden files
   // shown), and opened by opening what they point at.
@@ -468,7 +487,9 @@ export function Files({ win }: { win: WinState }) {
   /** Kept in this browser: writable, and only here (said in the strip above the files). */
   const inBrowserHere = browserPathOf(path) !== null
   /** Whether files can be made here: Seafile you may write to, or this browser. */
-  const sfWritable = (isSf(path) && path !== SF && sfDir.listing?.perm === 'rw') || (inBrowserHere && canWriteFolder(path))
+  const sfWritable = (isSf(path) && path !== SF && sfDir.listing?.perm === 'rw') || ((inBrowserHere || !!artifactHere) && canWriteFolder(path))
+  /** Why nothing can be made here, in ~/Artifacts (the list of artifacts, an older version), for disabled menu items. */
+  const artifactWhy = artifactHere ? artifactRefusal(path, true) : null
   /** ~/Documents, Seafile › Photos/2024 or /etc: how a path reads in the path bar and dialogs. */
   const pretty = (p: string) => {
     const posix = toPosix(p)
@@ -643,11 +664,15 @@ export function Files({ win }: { win: WinState }) {
   useDropTarget(main, filesTarget)
 
   const readOnly = () =>
-    setToast(isSf(path) ? `${libraryName(parseSf(path)!.repo)} is read-only for you` : inBrowserHere ? "That is one of the site's own files: read-only, but you can copy it" : `Read-only file system. ${browserMountPoint() ? `${prettyPath(browserMountPoint()!)} and /tmp are` : 'Only /tmp is'} writable here.`)
+    setToast(artifactWhy ?? (isSf(path) ? `${libraryName(parseSf(path)!.repo)} is read-only for you` : inBrowserHere ? "That is one of the site's own files: read-only, but you can copy it" : `Read-only file system. ${browserMountPoint() ? `${prettyPath(browserMountPoint()!)} and /tmp are` : 'Only /tmp is'} writable here.`))
 
   const trashItems = (list: Item[]) => {
     if (!list.length) return
     if (list.some((i) => i.sf || inBrowser(i.path))) return deleteSf(sfOnly(list))
+    if (list.some((i) => artifactPlace(i.path))) {
+      const why = list.map((i) => artifactRefusal(i.path)).find(Boolean)
+      return why ? setToast(why) : deleteSf(sfOnly(list))
+    }
     if (!list.every((i) => i.path.startsWith('/tmp/'))) return readOnly()
     const tmp = lookup('/tmp')
     if (tmp?.type === 'dir') for (const i of list) tmp.children.delete(i.name)
@@ -761,10 +786,21 @@ export function Files({ win }: { win: WinState }) {
     }
     // Kept in this browser (or the site's own files under it, which can be copied out of).
     const stored = canChange(item.path)
-    const onMount = browserPathOf(item.path) !== null
+    const onMount = browserPathOf(item.path) !== null || !!artifactPlace(item.path)
+    // In ~/Artifacts: why this one can't be renamed or deleted, said on the disabled items.
+    const artWhy = artifactPlace(item.path) ? artifactRefusal(item.path) : null
+    const artFolder = isDir && artifactPlace(item.path)?.id && !artifactPlace(item.path)!.path ? artifactPlace(item.path)!.id : null
+    /** Its bytes can be read here (kept in this browser, or an artifact's file). */
+    const readable = stored || !!artifactPlace(item.path)
     return [
       ...launcherItems,
       ...(l ? [] : [{ label: 'Open', shortcut: '↵', onSelect: () => openItem(item) }]),
+      ...(artFolder
+        ? [
+            { label: 'Open in Artifacts', onSelect: () => wm.open('artifacts', { artifact: artFolder, t: String(Date.now()) }) },
+            { label: 'Open in Xed', hint: 'As a project: every save is a new version', onSelect: () => wm.openNew('zed', { root: item.path, t: String(Date.now()) }) },
+          ]
+        : []),
       ...(isDir
         ? [{ label: 'Open in new window', onSelect: () => wm.openNew('files', { path: item.path }) }]
         : [
@@ -779,12 +815,12 @@ export function Files({ win }: { win: WinState }) {
                 ...(item.kind === 'image' ? [{ label: 'Preview', onSelect: () => openItem(item, 'preview') }] : []),
                 ...(item.kind === 'audio' ? [{ label: 'Omamp', onSelect: () => openItem(item, 'amp') }] : []),
                 ...(item.kind === 'video' || item.kind === 'audio' ? [{ label: 'Player', onSelect: () => openItem(item, 'player') }] : []),
-                ...(stored && item.kind === 'pdf' ? [{ label: 'PDF', onSelect: () => openItem(item, 'pdf') }] : []),
-                ...(stored && isArchive(item.name) ? [{ label: 'Archive', onSelect: () => openItem(item, 'archive') }] : []),
+                ...(readable && item.kind === 'pdf' ? [{ label: 'PDF', onSelect: () => openItem(item, 'pdf') }] : []),
+                ...(readable && isArchive(item.name) ? [{ label: 'Archive', onSelect: () => openItem(item, 'archive') }] : []),
                 { label: 'Terminal (cat)', onSelect: () => openItem(item, 'terminal') },
               ],
             },
-            ...(stored ? [{ label: 'Download', onSelect: () => download(item) }] : []),
+            ...(readable ? [{ label: 'Download', onSelect: () => download(item) }] : []),
           ]),
       { label: 'Open in terminal', onSelect: () => openItem(item, 'terminal') },
       ...(onMount
@@ -793,7 +829,7 @@ export function Files({ win }: { win: WinState }) {
             ...(stored ? [{ label: 'Cut', shortcut: 'Ctrl X', onSelect: () => cut([item.path]) }] : []),
             { label: 'Copy', shortcut: 'Ctrl C', onSelect: () => copy([item.path]) },
             ...(isDir && clip ? [{ label: `Paste into ${item.name}`, disabled: !canWrite(item.path), onSelect: () => paste(item.path) }] : []),
-            ...(stored ? [{ label: 'Rename', shortcut: 'F2', onSelect: () => setRenaming(item.path) }] : []),
+            ...(stored ? [{ label: 'Rename', shortcut: 'F2', onSelect: () => setRenaming(item.path) }] : artWhy ? [{ label: 'Rename', disabled: true, hint: artWhy }] : []),
           ]
         : []),
       { separator: true },
@@ -801,7 +837,11 @@ export function Files({ win }: { win: WinState }) {
       ...(isDir ? [{ label: 'Add to bookmarks', disabled: bookmarks.includes(item.path), onSelect: () => bookmark(item.path) }] : []),
       { label: 'Properties', shortcut: 'Alt ↵', onSelect: () => setProps(item) },
       { separator: true },
-      stored ? { label: 'Delete', shortcut: 'Del', danger: true, onSelect: () => void deleteSf([item.path]) } : { label: 'Move to Trash', shortcut: 'Del', danger: true, onSelect: () => trashItems([item]) },
+      stored
+        ? { label: 'Delete', shortcut: 'Del', danger: true, hint: artifactPlace(item.path) ? 'A new version without it' : undefined, onSelect: () => void deleteSf([item.path]) }
+        : artWhy
+          ? { label: 'Delete', disabled: true, hint: artWhy }
+          : { label: 'Move to Trash', shortcut: 'Del', danger: true, onSelect: () => trashItems([item]) },
     ]
   }
 
@@ -881,11 +921,12 @@ export function Files({ win }: { win: WinState }) {
         { label: 'Add to bookmarks', disabled: bookmarks.includes(path), onSelect: () => bookmark(path) },
         { label: 'Properties', shortcut: 'Alt ↵', onSelect: () => setProps(currentFolderItem()) },
       ]
-    if (inBrowserHere)
+    if (inBrowserHere || artifactHere)
       return [
         {
           label: 'New',
           disabled: !sfWritable,
+          ...(artifactWhy ? { hint: artifactWhy } : {}),
           submenu: [
             { label: 'Folder', onSelect: newFolder },
             { label: 'Text file', onSelect: newTextFile },
@@ -894,6 +935,7 @@ export function Files({ win }: { win: WinState }) {
         {
           label: 'Upload',
           disabled: !sfWritable,
+          ...(artifactWhy ? { hint: artifactWhy } : {}),
           submenu: [
             { label: 'Files…', onSelect: () => pickAndUpload(path) },
             { label: 'Folder…', onSelect: () => pickAndUpload(path, true) },
@@ -986,9 +1028,9 @@ export function Files({ win }: { win: WinState }) {
     if ((e.target as HTMLElement).closest('input, .fm-pv')) return
     const ctrl = e.ctrlKey || e.metaKey
     const sel = selectedItems()
-    const store = isSf(path) || inBrowserHere
+    const store = isSf(path) || inBrowserHere || !!artifactHere
     // Copying works for the site's own files under ~ too (into the browser or Seafile).
-    const copyable = inBrowserHere ? sel.map((i) => i.path) : sfOnly(sel)
+    const copyable = inBrowserHere || artifactHere ? sel.map((i) => i.path) : sfOnly(sel)
     if (ctrl && store && e.key.toLowerCase() === 'c' && copyable.length) copy(copyable)
     else if (ctrl && store && e.key.toLowerCase() === 'x' && sfOnly(sel).length) cut(sfOnly(sel))
     else if (ctrl && store && e.key.toLowerCase() === 'v') paste()
@@ -1175,6 +1217,8 @@ export function Files({ win }: { win: WinState }) {
         { id: 'music', label: 'Music', target: places?.music ?? `${HOME}/Music`, icon: '♪', menu: placeMenu('music') },
         { id: 'pictures', label: 'Pictures', target: places?.pictures ?? `${HOME}/Pictures`, icon: '▣', menu: placeMenu('pictures') },
         { id: 'videos', label: 'Videos', target: places?.videos ?? `${HOME}/Videos`, icon: '▶', menu: placeMenu('videos') },
+        // The account's artifacts (~/Artifacts): every change in there is a new version.
+        ...(mounts().some(isArtifactsType) ? [{ id: 'artifacts', label: 'Artifacts', target: ARTIFACTS_MOUNT, icon: '◈', title: `${prettyPath(ARTIFACTS_MOUNT)}: your artifacts, every change a new version` }] : []),
         ...(sfHome ? [{ id: 'site', label: 'Site home', target: '/srv/site', icon: '⌂', title: 'The site’s own home folder, at /srv/site while Seafile is on ~' }] : []),
         { id: 'filesystem', label: 'Filesystem', target: '/', icon: '▭' },
       ],

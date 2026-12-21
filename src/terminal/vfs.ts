@@ -30,12 +30,16 @@ export type FileNode = {
   exec?: boolean
   /** Where it really is, for files kept in this browser (data/browserfs.ts) */
   browser?: string
+  /** Where it really is, for an artifact's files (data/artifactfs.ts): the version shown and the path in it */
+  artifact?: ArtifactAt
   /** A device node in /dev (terminal/devices.ts): a stream or a disk, not a regular file */
   dev?: DevInfo
   /** Permission bits set with chmod (terminal/modes.ts); absent: the default for where it lives */
   mode?: number
 }
-export type DirNode = { type: 'dir'; name: string; children: Map<string, Node>; mtime?: number; sf?: string; ro?: boolean; browser?: string; mode?: number }
+export type DirNode = { type: 'dir'; name: string; children: Map<string, Node>; mtime?: number; sf?: string; ro?: boolean; browser?: string; artifact?: ArtifactAt; mode?: number }
+/** A place in an artifact: `path` '' is its folder. `hash` for a file: its content's sha256. */
+export type ArtifactAt = { id: string; version: number; path: string; hash?: string }
 export type Node = FileNode | DirNode
 
 export const HOME = `/home/${HANDLE}`

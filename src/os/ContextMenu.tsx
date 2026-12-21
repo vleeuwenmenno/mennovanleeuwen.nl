@@ -512,7 +512,8 @@ function MenuList({ items, x, y, altX, up, altY, onClose }: { items: MenuItem[];
               onPointerEnter={(e) => {
                 // A finger has no hover: touch opens a submenu on click only, else the submenu can land under the finger and take the tap meant for this row.
                 if (e.pointerType === 'touch') return
-                if (item.submenu) {
+                // A disabled item's submenu stays shut (its hint says why).
+                if (item.submenu && !item.disabled) {
                   const r = (e.currentTarget as HTMLElement).getBoundingClientRect()
                   setSubPos({ x: r.right + 2, y: r.top - 5, altX: r.left - 2 })
                   setOpenSub(i)
