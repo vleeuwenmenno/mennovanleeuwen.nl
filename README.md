@@ -7092,7 +7092,7 @@ dots, ion violet), plus a faint dashed ring for its sensors. Pointing at one of 
 rings that gun alone, centred on the gun where it sits. That is how the battle measures it: a gun
 on a hardpoint fires from the hardpoint, out to its range (times any range research), and a target
 is in reach once its centre is within that plus half its radius, an allowance for the target's size
-the rings leave out. A unit's average reach is measured from its centre: for a ship, which turns
+the rings leave out (a Command Station's allowance is bigger, see "Ship sizes"). A unit's average reach is measured from its centre: for a ship, which turns
 its nose to what it fights, as its stopping distance does (a gun's range less how far it sits out
 to the side or behind the centre); for a structure, which never turns, averaged over every
 direction. On a touch screen, which has no hover, the selected ships show theirs, and a structure's
@@ -7161,7 +7161,8 @@ hull, where it flies to, slows, stops and waits facing out (no circling). They t
 inside the reach of the station's turbolasers (measured from each turbolaser mount the way the
 guns measure it, research range bonuses included, so it grows with the station), chase it at
 most 250 further out, and fly back to their slots and park once it's dead or gone. They can be
-ordered anywhere and come home to guard once their orders are done, but more than 1,400 from their station, or
+ordered anywhere and come home to guard once their orders are done, but more than 1,400 from their station
+(as it was first written: what its size since put on the hull, 160 to 450 by level, comes on top), or
 once it's gone, their guns do 30% of their damage (they're drawn faded there, and the unit card
 says so). Lost craft come back from the station's hangar one at a time: the first 15 s after the
 last loss, then one every 25 s until the squadron is whole, even after it was wiped out. A
@@ -7782,12 +7783,47 @@ Classic sizes can't be carried on, and says so when it would be resumed, see `ou
 restart.)
 
 - **Size** (`SIZE_CLASSES`, `sizeClass`): strike craft ×1, gunships and corvettes ×1.15, frigates
-  ×1.4, cruisers ×1.7, flagships ×2.5, stations and platforms ×1. The yards grow with what they
-  build: the Frigate Yard ×1.4, the Capital Yard ×2.5. The hit radius, collisions, the keep apart
+  ×1.4, cruisers ×1.7, flagships ×2.5, platforms and defense stations ×1. The yards grow with what
+  they build: the Frigate Yard ×1.4, the Capital Yard ×2.5. The Command Station has a size of its
+  own (below). The hit radius, collisions, the keep apart
   spacing, spawning and jump-in spots, guard posts, Field repair orbits, building placement and
   turret and module sizes all follow the hull. A warship looks round itself for hulls to keep clear
   of as far as the biggest hull there can be, so a gunship makes way for a flagship as much as the
   other way. Scattered rocks keep clear of each start's build radius, so the yards have room.
+- **The Command Station** (`STATION_SIZE`, applied by `stationType` in data.ts): three times the
+  size its frame was first written for, so the thing a battle is fought over is the biggest
+  structure on the map at every level. In world units, longest side by level 1 to 4: Republic
+  480 / 805 / 1,304 / 1,380, Confederacy 721 / 1,034 / 1,346 / 1,394, Swarm 493 / 781 / 1,142 /
+  1,380 (it was 160 to 465, smaller than a frigate at level 1). For scale: a frigate is about 190
+  long, a cruiser 375 to 425, a flagship 950, the Capital Yard 1,075. The model is drawn from the
+  same frame, so modules, turrets, hangar doors and expansion sockets keep their places on it.
+  What goes with the size:
+  - *Its guns and sensors* reach as far past the hull as they did: each gun's range and the
+    station's sight grow by as much as the hull's radius grew (`stationReach`: 160 at level 1 to
+    about 450 at level 4), the rule the warships follow. So a level-4 turbolaser reaches 1,330 from
+    its mount and flak 870. On a hull three times as wide the guns sit further apart, so fewer of
+    them bear on a ship attacking from one side than did on the small hull (at level 4 about five
+    of the eight turbolasers on a frigate, where all eight did), and about as many on a flagship.
+  - *Ships attacking it* stand as far off its hull as they did: a gun reaches a target once its
+    centre is within range plus an allowance for the target's size (`hitPad` in sim.ts: half its
+    radius), and a Command Station's allowance counts what its size added in full. Without that,
+    short-ranged ships held off by the hull could not reach it at all.
+  - *What was measured from its middle* moved out with the hull: the repair docks' reach, how far
+    out its defense wing counts as at home, the rally point new ships gather at, the AI's
+    gathering spot in front of it, and where the holder's fleet forms up in a conquest battle.
+  - *Where it may start* (`startProblem`): with room for the hull it grows to (`STATION_ROOM`, half
+    the longest side of the biggest level-4 station, about 700): that far plus 120 from the map's
+    edge, clear of rocks, asteroid fields, ore, beacons and wrecks by it, and other stations twice
+    it plus 1,250 apart. Every spawn point of every map, and of generated maps, has that room.
+  - *Yards and defense stations* keep clear of the station at its biggest plus 60, as before, which
+    is now about 760 from its middle. Most maps put a start about 1,100 from the nearest edge, so
+    a yard no longer fits straight behind the station on that side: bases spread to the sides and
+    front, where the build radius (2,200) has room.
+  - *Saved battles* from before carry their stations' old types; they are swapped for today's as
+    the battle loads (snapshot version 3, `growStation` in snapshot.ts), keeping damage, reloads
+    and targets. A yard that was built close to the old hull may sit under the edge of the new one.
+    Conquest layouts are checked again whenever a planet's base is stood (`standBase`), so a yard
+    or defense station placed too near moves to the nearest clear spot.
 - **Hardpoints** (each faction's `layout`, merged as `BIG_LAYOUT` in data.ts): every warship with
   hardpoints has a layout on its 0-10 grid, one
   turret per gun, spread over the hull with room between them. Carrier fighters launch from the
@@ -8312,10 +8348,11 @@ win: *Battle stations! Destroy the enemy station to win.* (every enemy station, 
 enemy; in a conquest fleet battle, the enemy's ships and structures). That message shows whatever
 the *Messages* setting says.
 
-- **Where it ends:** the station is drawn 40 to 64 px across, by the size of the screen (7% of its
-  shorter side), a little down and right of the station as before. It used to keep the zoom that
-  framed the whole start area for placing the station, which left the station about 30 px across on
-  a desktop and under 10 px on a phone. It starts 2.6 times closer, centred on the station.
+- **Where it ends:** at the same zoom for every faction, by the size of the screen: 160 world units
+  (`OPEN_SPAN`) across 40 to 64 px (7% of the screen's shorter side), a little down and right of
+  the station as before. That shows a new Command Station 120 to 190 px wide (the Confederacy's,
+  which is taller, up to 285 px) with its first ships round it. It starts 2.6 times closer, centred
+  on the station.
 - **It is the camera only.** The battle runs from the first moment and nothing about the simulation
   waits for it or knows of it, so in multiplayer everyone's battle is the same whatever their camera
   does.

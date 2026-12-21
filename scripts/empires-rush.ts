@@ -198,7 +198,8 @@ const rushed = (share = 0.5, drydock = false) => {
   run(three.w, total * 3, () => !three.u.rush)
   const t3 = three.w.time - t3s
   check('engineers finish it', !one.u.rush && one.u.hull >= one.u.hullMax - 1 && one.u.hps.every((h) => h.hp > 0), `${one.u.hull.toFixed(0)} of ${one.u.hullMax.toFixed(0)}`)
-  check('in about its remaining build time, plus the flight over', t1 >= total && t1 <= total + 20, `${t1.toFixed(1)} s for ${total.toFixed(1)} s of build`)
+  // (To within a tick: the time is a difference of two sums of steps.)
+  check('in about its remaining build time, plus the flight over', t1 >= total - STEP && t1 <= total + 20, `${t1.toFixed(1)} s for ${total.toFixed(1)} s of build`)
   check('three squadrons are no faster than one', Math.abs(t3 - t1) < 8, `${t3.toFixed(1)} s vs ${t1.toFixed(1)} s`)
   check('its parts go on one by one as it is finished', firstPart > 0 && firstPart < t1 - 1, `first after ${firstPart.toFixed(1)} s`)
 }

@@ -18,7 +18,7 @@
 
 import { MAPS } from '../src/apps/games/empires/maps.ts'
 import { UNIT, type UnitType } from '../src/apps/games/empires/data.ts'
-import { STEP, cmdAttack, cmdMove, hpPos, radius, relevantGuns, spawn, stateHash, stopDistance, tick, type Unit, type World, newWorld } from '../src/apps/games/empires/sim.ts'
+import { STEP, cmdAttack, cmdMove, hitPad, hpPos, radius, relevantGuns, spawn, stateHash, stopDistance, tick, type Unit, type World, newWorld } from '../src/apps/games/empires/sim.ts'
 import { restoreWorld, snapshotWorld } from '../src/apps/games/empires/snapshot.ts'
 
 let failed = false
@@ -72,7 +72,7 @@ function line(w: World, id: string, n: number, x: number, y: number, gap: number
 function allReach(u: Unit, e: Unit) {
   return relevantGuns(u, e.t.tier).every((g) => {
     const from = g.hp >= 0 ? hpPos(u, g.hp) : u
-    return Math.hypot(e.x - from.x, e.y - from.y) <= g.w.range * u.mods.range + radius(e.t) * 0.5
+    return Math.hypot(e.x - from.x, e.y - from.y) <= g.w.range * u.mods.range + hitPad(e.t)
   })
 }
 
