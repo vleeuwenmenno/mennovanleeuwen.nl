@@ -65,9 +65,18 @@ services:
       STT_HOTWORDS: ${STT_HOTWORDS:-}
       STT_CONCURRENCY: ${STT_CONCURRENCY:-}
       STT_DEBUG_KEEP_AUDIO: ${STT_DEBUG_KEEP_AUDIO:-}
-    # Sign-in sessions, linked Gitea/Forgejo instances and synced notes.
+      # The Python runner for Agents (server/agentPython.ts; README "Python runner"). Set
+      # RUNNER_SOCKET=/run/runner/runner.sock and COMPOSE_PROFILES=runner to run the `runner` service
+      # below. Unset: the python_run tool doesn't exist. Even then nobody has it until an admin
+      # switches it on for their account in Settings → Users. RUNNER_RUNS_PER_HOUR (default 30) is
+      # each account's budget; RUNNER_MAX_TIMEOUT_S (default 120) the longest run an agent may ask for.
+      RUNNER_SOCKET: ${RUNNER_SOCKET:-}
+      RUNNER_RUNS_PER_HOUR: ${RUNNER_RUNS_PER_HOUR:-}
+      RUNNER_MAX_TIMEOUT_S: ${RUNNER_MAX_TIMEOUT_S:-}
+    # Sign-in sessions, linked Gitea/Forgejo instances and synced notes; and the runner's socket.
     volumes:
       - site_data:/app/data
+      - runner_socket:/run/runner
 
   # Speech-to-text (Speaches: faster-whisper behind an OpenAI-compatible API), only with
   # COMPOSE_PROFILES=stt. CPU, int8: Systran/faster-whisper-small writes down a few seconds of
@@ -92,6 +101,65 @@ services:
         limits:
           memory: 3g
 
+  # The Python runner (runner/; README "Python runner"), only with COMPOSE_PROFILES=runner: CPython
+  # with the libraries for PDFs, Office files and charts, and nsjail around every run. Its only way
+  # in is the Unix socket on the runner_socket volume; it has no network at all. Every run gets its
+  # own namespaces, an empty folder, rlimits and a seccomp filter (runner/server.py); this container
+  # is the outer wall. Runs take turns, so its limits below are also each run's.
+  runner:
+    image: ghcr.io/vleeuwenmenno/mennovanleeuwen.nl-runner:latest
+    build: ./runner
+    profiles: ["runner"]
+    restart: unless-stopped
+    network_mode: none
+    read_only: true
+    user: "10001:10001"
+    # No capabilities: nsjail makes its namespaces as an ordinary user (unprivileged user namespaces),
+    # so it needs none of the container's.
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+      # Docker's default seccomp profile plus clone/unshare/mount/umount2/pivot_root/sethostname/
+      # setdomainname, which nsjail needs to set up each run (README explains the trade-off). The run
+      # itself gets these refused again by nsjail's own filter.
+      - seccomp=./runner/seccomp.json
+      # On hosts whose AppArmor blocks user namespaces in containers (Ubuntu 23.10 and later), nsjail
+      # fails with "clone(...) failed: Operation not permitted": see README "Python runner" first.
+      # - apparmor=unconfined
+    # gVisor, if the host has it installed (https://gvisor.dev): a user-space kernel under the whole
+    # container. Strongly recommended where available.
+    # runtime: runsc
+    pids_limit: 64
+    mem_limit: 1g
+    memswap_limit: 1g
+    cpus: 1
+    tmpfs:
+      # Each run's folders (deleted after it): input, output and the run's /tmp, at most this much.
+      - /jobs:size=256m,mode=0700,uid=10001,gid=10001
+      - /tmp:size=16m,mode=1777
+    environment:
+      # Each run's limits (runner/server.py has the full list): seconds by default and at most,
+      # memory in MB, processes, MB per file, MB and number of output files.
+      RUNNER_TIMEOUT_S: ${RUNNER_TIMEOUT_S:-60}
+      RUNNER_MAX_TIMEOUT_S: ${RUNNER_MAX_TIMEOUT_S:-120}
+      RUNNER_MEMORY_MB: ${RUNNER_MEMORY_MB:-512}
+      RUNNER_PIDS: ${RUNNER_PIDS:-32}
+      RUNNER_FILE_MB: ${RUNNER_FILE_MB:-50}
+      RUNNER_OUTPUT_MB: ${RUNNER_OUTPUT_MB:-25}
+      RUNNER_OUTPUT_FILES: ${RUNNER_OUTPUT_FILES:-50}
+    volumes:
+      - runner_socket:/run/runner
+    healthcheck:
+      test: ["CMD", "python", "-I", "-c", "import socket; s = socket.socket(socket.AF_UNIX); s.connect('/run/runner/runner.sock')"]
+      interval: 30s
+      timeout: 3s
+
 volumes:
   site_data:
   stt_models:
+  # The runner's socket, shared by the site and the runner only: a small tmpfs the runner's user owns.
+  runner_socket:
+    driver_opts:
+      type: tmpfs
+      device: tmpfs
+      o: "size=1m,uid=10001,gid=10001,mode=0755"
