@@ -129,6 +129,8 @@ export const TASK_TOOLS: Record<string, TaskTool> = {
   update_task: { group: 'tasks', class: 'lasting', label: 'Change a task', default: 'block', unavailable: 'Tasks never change tasks' },
   cancel_task: { group: 'tasks', class: 'lasting', label: 'Cancel a task', default: 'block', unavailable: 'Tasks never cancel tasks' },
   run_task_now: { group: 'tasks', class: 'lasting', label: 'Run a task now', default: 'block', unavailable: 'Tasks never run tasks' },
+  // Read only, but a run keeps to its own job: the account's other tasks are none of its business.
+  list_tasks: { group: 'tasks', class: 'read', label: 'List your tasks', default: 'block', unavailable: 'Tasks never look at other tasks' },
   spawn_agent: { group: 'chat', class: 'internal', label: 'Start a subagent', default: 'block', unavailable: NO_SUBAGENTS },
   message_agent: { group: 'chat', class: 'internal', label: 'Message a subagent', default: 'block', unavailable: NO_SUBAGENTS },
   list_agents: { group: 'chat', class: 'internal', label: 'List subagents', default: 'block', unavailable: NO_SUBAGENTS },

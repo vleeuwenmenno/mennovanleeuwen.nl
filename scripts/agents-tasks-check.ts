@@ -462,6 +462,26 @@ try {
     check('list: an expired task is past, badged "expired"', taskIsPast(at(expired.id)) && taskState(at(expired.id)) === 'expired' && /end date/.test(taskEndNote(at(expired.id)) ?? ''))
     check('list: a recurring task is active, badged "scheduled" with its next run', !taskIsPast(at(daily.id)) && taskState(at(daily.id)) === 'scheduled' && at(daily.id).nextRunAt !== null)
     check('list: a paused task is active (it can be resumed), badged "paused"', !taskIsPast(at(paused.id)) && taskState(at(paused.id)) === 'paused')
+    // list_tasks: the agent's read-only view of the same list (only the caller's own tasks).
+    const lt = (args: J) => JSON.parse(tasks.listTasksCall(alice, 'no-thread', args, 'Europe/Amsterdam'))
+    const openList = lt({})
+    const ids = (l: J) => (l.tasks as J[]).map((t) => t.id)
+    check('list_tasks: open by default, active and paused tasks, not past ones', openList.status === 'open' && ids(openList).includes(daily.id) && ids(openList).includes(paused.id) && !ids(openList).includes(done.task.id) && !ids(openList).includes(expired.id) && /status past/.test(openList.past_not_listed ?? ''))
+    const dailyView = (openList.tasks as J[]).find((t) => t.id === daily.id)
+    check('list_tasks: a task has its state, schedule in words, next run in the user\'s zone, report_to and model', dailyView?.state === 'scheduled' && dailyView.kind === 'daily' && /^Every day at 08:00, Europe\/Amsterdam$/.test(dailyView.runs) && typeof dailyView.next_run === 'string' && /\d{2}:\d{2}/.test(dailyView.next_run) && typeof dailyView.report_to === 'string' && dailyView.model === MODEL)
+    check('list_tasks: a paused task says so and has no next run', (openList.tasks as J[]).find((t) => t.id === paused.id)?.state === 'paused' && (openList.tasks as J[]).find((t) => t.id === paused.id)?.next_run === null)
+    const pastList = lt({ status: 'past' })
+    check('list_tasks: status past lists what is over, with how it ended', ids(pastList).includes(done.task.id) && ids(pastList).includes(expired.id) && !ids(pastList).includes(daily.id) && /end date/.test((pastList.tasks as J[]).find((t) => t.id === expired.id)?.ended ?? ''))
+    const allList = lt({ status: 'all' })
+    check("list_tasks: status all lists both, never another account's", ids(allList).includes(daily.id) && ids(allList).includes(done.task.id) && !ids(allList).includes(bobs.id) && !ids(lt({ status: 'past' })).includes(bobs.id))
+    const one = lt({ task: done.task.id, runs: 99 })
+    check('list_tasks: one task in full, with its recent runs (bounded)', one.task?.id === done.task.id && /SCENARIO report-true/.test(one.task.instruction) && Array.isArray(one.recent_runs) && one.recent_runs.length === 1 && one.recent_runs[0].status === 'succeeded' && typeof one.task.last_run?.at === 'string')
+    check('list_tasks: by exact title too', lt({ task: 'a daily task' }).task?.id === daily.id)
+    let notMine = ''
+    try { lt({ task: bobs.id }) } catch (e) { notMine = (e as Error).message }
+    check("list_tasks: another account's task is not found", /No task/.test(notMine) && !notMine.includes("Bob's finished task"))
+    check('list_tasks: never in a task run, whatever the policy says', TASK_TOOLS.list_tasks?.unavailable && toolVerdict({ ...defaultPolicy(), tools: { list_tasks: 'allow' } }, 'list_tasks') === 'block')
+    check('the other task tools point to list_tasks for ids', tasks.taskChatTools().filter((t) => t.function.name !== 'create_task').every((t) => /list_tasks/.test(t.function.description)))
     const pastBefore = listed().filter(taskIsPast).length
     const cleared = tasks.clearPastTasks(alice)
     const left = listed()
@@ -1039,9 +1059,24 @@ try {
   const planOffered = (chats.at(-2)?.tools ?? []).map((t: J) => t.function.name)
   const planResult = ((await api('GET', `/api/agents/threads/${planned.id}`)).body.messages as J[]).find((m) => m.role === 'tool' && m.toolName === 'create_task')
   check('Plan mode: create_task is not offered, a call to it asks nothing and is refused', !planOffered.includes('create_task') && !planEvents.some((e) => e.type === 'approval') && /error/.test(planResult?.content ?? ''))
+  // list_tasks only reads: no card in Ask first, and it is there (and runs) while planning.
+  const asking = await chatThread({ permission: 'default', model: MODEL })
+  const listEvents = await chatTurn(asking.id, { name: 'list_tasks', arguments: { status: 'all' } })
+  const listResult = ((await api('GET', `/api/agents/threads/${asking.id}`)).body.messages as J[]).find((m) => m.role === 'tool' && m.toolName === 'list_tasks')
+  const listOut = JSON.parse(listResult?.content ?? '{}')
+  check('list_tasks runs without a card in Ask first, listing the task made above', !listEvents.some((e) => e.type === 'approval') && (listOut.tasks as J[] | undefined)?.some((t) => t.id === made?.id))
+  const othersTask = (await api('POST', '/api/agents/tasks', { spec: spec('report-false', { title: "The other account's task", schedule: { kind: 'daily', time: '06:00' } }) }, otherSid)).body
+  await chatTurn(asking.id, { name: 'list_tasks', arguments: { status: 'all' } })
+  const second = ((await api('GET', `/api/agents/threads/${asking.id}`)).body.messages as J[]).filter((m) => m.role === 'tool' && m.toolName === 'list_tasks').at(-1)
+  check("list_tasks over chat never lists another account's task", !!othersTask?.id && !String(second?.content ?? '').includes(othersTask.id) && !String(second?.content ?? '').includes("The other account's task"))
+  await api('DELETE', `/api/agents/tasks/${othersTask?.id}`, undefined, otherSid)
+  const planList = await chatTurn(planned.id, { name: 'list_tasks', arguments: {} })
+  const planListOffered = (chats.at(-2)?.tools ?? []).map((t: J) => t.function.name)
+  const planListResult = ((await api('GET', `/api/agents/threads/${planned.id}`)).body.messages as J[]).filter((m) => m.role === 'tool' && m.toolName === 'list_tasks').at(-1)
+  check('Plan mode: list_tasks is offered and runs, without a card', planListOffered.includes('list_tasks') && !planListOffered.includes('create_task') && !planList.some((e) => e.type === 'approval') && Array.isArray(JSON.parse(planListResult?.content ?? '{}').tasks))
   const bare = await chatThread({ permission: 'auto', model: MODEL, tools: [] })
   await chatTurn(bare.id, { name: 'update_todos', arguments: { items: [] } })
-  check('a thread with every tool off is not offered the task tools', !(chats.at(-2)?.tools ?? []).some((t: J) => ['create_task', 'update_task', 'cancel_task'].includes(t.function.name)))
+  check('a thread with every tool off is not offered the task tools', !(chats.at(-2)?.tools ?? []).some((t: J) => ['create_task', 'update_task', 'cancel_task', 'list_tasks'].includes(t.function.name)))
 
   // Review fix: a report in a thread reaches the model as quoted data, never as its own words.
   const reporting = (await api('POST', '/api/agents/tasks', { spec: spec('report-true', { title: 'Report into chat', report: { thread: 'fixed', threadId: thread.id, notify: false, email: 'off', when: 'always' } }) })).body

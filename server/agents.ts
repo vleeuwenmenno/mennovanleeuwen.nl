@@ -51,7 +51,7 @@ import { imagePromptSection } from './agentImagePrompt.ts'
 import { skillConfig } from './agentSkills.ts'
 import { activeItems, alwaysOnPrompt, isOffKey, MAX_THREAD_OFF, type SkillSurface } from '../src/data/agentSkillRules.ts'
 import { findSkill, folderOf, installSkills, listSkills, readSkillFile, removeSkill, skillFiles, type Folder, type Skill, type SkillPlaces } from './skills.ts'
-import { prepareTaskCall, stopTasksOf, TASK_CHAT_TOOLS, taskChatTools } from './agentTasks.ts'
+import { listTasksCall, prepareTaskCall, stopTasksOf, TASK_CHAT_TOOLS, TASK_READ_TOOLS, taskChatTools, taskReadTools } from './agentTasks.ts'
 import { CALL_VERDICTS, defaultPolicy, MAX_TRUSTED_SITES, normalizePolicy, TASK_TOOLS, TOOL_NAMES, type CallScope, type Decision, type RunVerdict, type ThreadTools, type Verdict as TaskVerdict } from '../src/data/agentTaskPolicy.ts'
 import { CONTINUATIONS_PER_MESSAGE, findSubagent, overviewLine, SPAWNS_PER_MESSAGE, SUBAGENT_CAPS, SUBAGENTS_KEPT, SUBAGENTS_PER_THREAD, SUBAGENTS_PER_USER, SUBAGENTS_TOTAL, type SubagentInfo, type SubagentOverview, type SubagentStatus } from '../src/data/agentSubagents.ts'
 import { commandNames, exitPlanTool, FILE_DELETE, readBody, STEERING, FILE_TOOLS, FILE_WRITES, PERMISSIONS, projectInstructions, readOnlyCommand, runFileTool, DELETE_COMMANDS, NETWORK_COMMANDS, STEERING_IN_LINE, terminalCapabilitiesTool, terminalGrant, terminalResourceGrants, terminalNeedsNetwork, terminalTool, workdirOf, workdirTools, type ClientGrant, type Permission, type TerminalAccess, type Workdir } from './workdir.ts'
@@ -2209,8 +2209,9 @@ function toolsFor(user: User, groups: readonly ToolGroup[] = TOOL_GROUPS, inProj
   if (imageSettings(user).url) tools.push(...videoTools(multiHost ? hostParam.host : undefined))
   // Background tasks (server/agentTasks.ts): making, changing and cancelling one always asks. Not
   // while planning (read only), nor in a thread with every tool group off (a task acts on its own).
-  // (Plugins doesn't count: with no plugin connected it offers nothing.)
-  if (opts.permission !== 'plan' && groups.some((g) => !ALWAYS_ON_GROUPS.includes(g) && g !== 'plugins')) tools.push(...taskChatTools())
+  // (Plugins doesn't count: with no plugin connected it offers nothing.) list_tasks only reads: it
+  // never asks and is there while planning too.
+  if (groups.some((g) => !ALWAYS_ON_GROUPS.includes(g) && g !== 'plugins')) tools.push(...taskReadTools(), ...(opts.permission !== 'plan' ? taskChatTools() : []))
   if (opts.workdir) tools.push(...workdirTools())
   if (opts.terminal) tools.push(terminalTool(), terminalCapabilitiesTool())
   if (opts.permission === 'plan') tools.push(exitPlanTool())
@@ -3372,7 +3373,7 @@ async function skillInvocation(user: User, places: SkillPlaces, text: string): P
 }
 
 /** Names come from the same registry as tool gating, including groups currently switched off. */
-export const mentionTools = () => [...Object.entries(GROUP_OF).map(([name, group]) => ({ name, group })), ...['ask_user', 'update_todos', 'exit_plan_mode', ...TASK_CHAT_TOOLS, ...SUBAGENT_TOOLS].map((name) => ({ name, group: null }))].sort((a, b) => a.name.localeCompare(b.name))
+export const mentionTools = () => [...Object.entries(GROUP_OF).map(([name, group]) => ({ name, group })), ...['ask_user', 'update_todos', 'exit_plan_mode', ...TASK_CHAT_TOOLS, ...TASK_READ_TOOLS, ...SUBAGENT_TOOLS].map((name) => ({ name, group: null }))].sort((a, b) => a.name.localeCompare(b.name))
 
 async function mentionContext(user: User, thread: Thread, text: string, signal: AbortSignal): Promise<Attachment[]> {
   const mentions = messageMentions(text)
@@ -4443,6 +4444,14 @@ async function turn(user: User, thread: string, ask: Ask, ctl: AbortController, 
             }
           }
           if (!offeredNow.has(c.name)) return JSON.stringify({ error: c.name === 'save_generated_image' ? imageFileSaveBlockers(user, current().tools, current().permission).join(' ') || 'Image saving is not available in this round; continue in this same thread on the next user message.' : `${c.name} is switched off for this thread` })
+          // Listing the user's background tasks only reads: it runs without asking, in every mode.
+          if (TASK_READ_TOOLS.has(c.name)) {
+            try {
+              return listTasksCall(user, row.id, c.arguments ?? {}, zone)
+            } catch (e) {
+              return JSON.stringify({ error: (e as Error).message })
+            }
+          }
           // Making, changing or cancelling a background task asks every time, in every mode
           // (Bypass too): the card shows the task as the server checked it, editable before allowing.
           if (TASK_CHAT_TOOLS.has(c.name)) {
@@ -5471,8 +5480,8 @@ type SubagentRow = { id: string; user_id: number; parent_thread: string; name: s
 type SubagentSpec = { instruction: string; model: string; permission: Permission; tools: ToolGroup[]; writeFiles: boolean }
 
 const SUBAGENT_TOOLS = new Set(['spawn_agent', 'message_agent', 'stop_agent', 'list_agents', 'agent_status'])
-/** Never in a subagent: what needs the user there (forms, plans, the terminal), what lasts beyond its job, and more subagents (one level deep). */
-const CHILD_NEVER = new Set(['exit_plan_mode', 'ask_user', 'terminal', 'terminal_capabilities', ...TASK_CHAT_TOOLS, ...SUBAGENT_TOOLS, ...THREAD_WRITES, 'create_project', 'rename_project', 'plan_video', 'render_video'])
+/** Never in a subagent: what needs the user there (forms, plans, the terminal), what lasts beyond its job, the account's tasks (list_tasks too: a subagent's job is scoped, the parent can list them), and more subagents (one level deep). */
+const CHILD_NEVER = new Set(['exit_plan_mode', 'ask_user', 'terminal', 'terminal_capabilities', ...TASK_CHAT_TOOLS, ...TASK_READ_TOOLS, ...SUBAGENT_TOOLS, ...THREAD_WRITES, 'create_project', 'rename_project', 'plan_video', 'render_video'])
 /** Groups a subagent never gets in v1 (pictures and videos land in a thread nobody looks at, renders cost the user's GPU, the terminal is the parent's window). */
 const CHILD_GROUPS_NEVER: ToolGroup[] = ['terminal', 'images', 'gpt_images']
 
