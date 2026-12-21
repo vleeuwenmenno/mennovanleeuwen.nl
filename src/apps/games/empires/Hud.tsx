@@ -1652,7 +1652,7 @@ const NO_DRAG = 'button, input, select, textarea, canvas, a, [data-nodrag]'
  * battle. Double-clicking an empty part puts it back. `bare` leaves the frame to the content (a
  * panel that draws its own); otherwise it gets one with `title` in its header.
  */
-export function Floating({ id, title, at, onClose, aside, onMove, bare, className = '', layout = battleLayout, vars, children }: {
+export function Floating({ id, title, at, onClose, aside, onMove, bare, pinned, className = '', layout = battleLayout, vars, children }: {
   id: string
   /** Where its position is kept: the battle's layout, or the galaxy map's. */
   layout?: LayoutStore
@@ -1662,6 +1662,9 @@ export function Floating({ id, title, at, onClose, aside, onMove, bare, classNam
   aside?: ReactNode
   onMove?: (box: { x: number; y: number; w: number; h: number }, root: { w: number; h: number }) => void
   bare?: boolean
+  /** It stands where the stylesheet puts it (the orbit view's docked panels): it can't be dragged,
+   * and where it was dragged to elsewhere is left alone. */
+  pinned?: boolean
   className?: string
   /** CSS custom properties for its stylesheet rules (the unit card's room beside the map, say). */
   vars?: Record<`--${string}`, string>
@@ -1772,14 +1775,14 @@ export function Floating({ id, title, at, onClose, aside, onMove, bare, classNam
   const style: React.CSSProperties = { ...(drag ? { left: drag.x, top: drag.y } : spot ? { left: spot.x, top: spot.y } : dock ? dockStyle(dock, fit) : at), ...vars }
   const root = box.current?.parentElement
   return (
-    <div ref={box} className={`ew-float ${bare ? 'is-bare' : ''} ${drag || moved ? 'is-moved' : ''} ${className}`} style={style} onPointerDown={grab} onDoubleClick={reset}>
+    <div ref={box} className={`ew-float ${bare ? 'is-bare' : ''} ${pinned ? 'is-pinned' : drag || moved ? 'is-moved' : ''} ${className}`} style={pinned ? vars : style} onPointerDown={pinned ? undefined : grab} onDoubleClick={pinned ? undefined : reset}>
       {drag?.snap && root && createPortal(<DockGuides snap={drag.snap} near={drag.near} />, root)}
       {bare ? (
         children
       ) : (
         <section className="ew-frame">
           <div className="ew-frame-in">
-            <header className="ew-frame-head ew-float-head" data-tip={byPointer('Drag any empty part to move it; double-click to put it back', 'Drag any empty part to move it; double-tap to put it back')}>
+            <header className="ew-frame-head ew-float-head" data-tip={pinned ? undefined : byPointer('Drag any empty part to move it; double-click to put it back', 'Drag any empty part to move it; double-tap to put it back')}>
               <h4>{title}</h4>
               {aside}
               {onClose && <button className="ew-close" onClick={onClose} aria-label={`Close the ${(title ?? 'panel').toLowerCase()}`}>×</button>}

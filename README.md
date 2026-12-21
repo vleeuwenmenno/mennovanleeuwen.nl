@@ -7256,17 +7256,43 @@ grid with a bar of how full it is, and an empty *New fleet* column while there a
 
 Zooming in past a planet on the galaxy map locks the camera onto it: the **orbit view**
 ([`Orbit.tsx`](src/apps/games/empires/Orbit.tsx), the camera in
-[`Conquest.tsx`](src/apps/games/empires/Conquest.tsx) `enterOrbit`, the panel in
-[`PlanetMap.tsx`](src/apps/games/empires/PlanetMap.tsx)). Zooming all the way in, the planet settles
-a little smaller and to one side, and its **battle map** sits pinned beside it (below it on a tall
-screen, a phone held upright), overlapping the planet's orbit by about 40% (`orbitFrame`). The panel
-has no handle: it moves with the planet, fading and sliding in over the last 15% of the zoom
-(`panelIn`), so going in and out is one continuous glide rather than a snap. The camera goes no
-closer than that (`K_ORBIT_MAX` at most) and keeps the planet where the frame puts it. The wheel
-eases into it once it would zoom past the planet under the cursor (`ORBIT_SNAP`), and so do a pinch,
-a double-click or a double tap on a planet, the zoom keys and buttons, *Orbit view* on a planet's
-action wheel and the planet picture in its shipyard. Zooming or pinching back out (`ORBIT_LEAVE`),
-Esc, the banner's *Leave* or a look anywhere else lets go.
+[`Conquest.tsx`](src/apps/games/empires/Conquest.tsx) `enterOrbit`, the battle map in
+[`PlanetMap.tsx`](src/apps/games/empires/PlanetMap.tsx)). The wheel eases into it once it would zoom
+past the planet under the cursor (`ORBIT_SNAP`), and so do a pinch, a double-click or a double tap
+on a planet, the zoom keys and buttons, *Orbit view* on a planet's action wheel and the planet
+picture in its shipyard. Zooming or pinching back out (`ORBIT_LEAVE`), Esc, the banner's *Leave* or a
+look anywhere else lets go.
+
+**One screen.** The orbit view is laid out as a whole by one function (`orbitFrame` in
+PlanetMap.tsx), which gives everything a fixed place for the size of the view; nothing floats, and
+nothing is ever over the planet:
+
+- **The stage**: the planet's own part of the screen, marked by four corner ticks, with a banner
+  along its top (*Orbit*, the planet's name, its kind, system and holder, *Leave*). The camera settles
+  where the planet and everything pictured round it (`ORBIT_REACH` planet radii out) fills the room
+  under the banner, and goes no closer (`K_ORBIT_MAX` at most).
+- **The rail**, down the right of a wide view: the **battle map** on top (as wide as two fifths of
+  the view allows, and leaving the card two fifths of the height, between 240 and 420 pixels) and the
+  **orders card** under it. With nothing picked the card lists what stands round the planet (each row
+  picks it), with the way to the planet's *Shipyard*; with a structure picked it shows its orders; with
+  the planet itself picked, its shipyard stands there instead.
+- **The fleets at the planet** (the fleet inventory, when the planet or a fleet there is picked) get
+  a rail of their own down the left of the stage, when the view is wide enough to leave the planet
+  300 pixels; the planet glides to the middle of what is left.
+- **A tall view** (a phone held upright) stacks them: the stage on top, the battle map under it.
+- **A touch screen, or a view under 520 pixels tall** (a phone on its side) has no room for the card
+  beside the map, so the card is a sheet over the battle map: a tap on a structure picks it and shows
+  it as a chip under the map (so it can still be dragged and turned on the map), and a tap on the chip
+  opens its card. The planet's own sheet keeps its head (*Deselect*, *Close*) along the top of the
+  same place and shows one thing at a time, the shipyard or the fleets there, by the head's button.
+- **Put away while in the orbit view**: the fleet list, the galaxy minimap, the selection panel, the
+  zoom buttons and the touch bar. They are for the galaxy; they come back when the view is left.
+
+The places reach the stylesheet as `--ob-*` variables on the screen's root (`orbitVars`), and the
+panels that are windows elsewhere (the shipyard, the fleet inventory) are `pinned` there
+(`Floating` in Hud.tsx): they can't be dragged, and where they were dragged to on the galaxy map is
+left as it was. The battle map fades and slides its last 28 pixels in over the final 15% of the zoom
+(`panelIn`), so going in and out is one continuous glide rather than a snap.
 
 The camera's glides (the wheel's zoom, flights to a place, going into the orbit view) are critically
 damped springs (`Glide` in Conquest.tsx): the zoom (as its log, so every doubling takes as long) and
@@ -7274,7 +7300,7 @@ where one point is on screen each glide toward their aim, solved exactly for eac
 it's the same at any frame rate. A glide starts from however the camera was already moving, so the
 wheel's or a pinch's speed carries into the snap rather than stopping and restarting; it never
 overshoots; and more notches or a snap on the way re-aim it instead of jumping. The planet glides
-sideways to its place beside the panel as the zoom settles; in the orbit view the wheel and a pinch
+sideways to its place on the stage as the zoom settles; in the orbit view the wheel and a pinch
 only zoom while it stays put, and leaving carries on from where the camera is. A flight far out
 zooms round the point that stays in place, so nothing swings out and back. The orbit view's
 pictures, panel and banner fade in as it's entered, and out over `ORBIT_FADE_MS` (taking no clicks)
@@ -7374,7 +7400,7 @@ glide, as it follows the hand).
 - **Orders:** a structure's card is built from the shipyard's own pages: the station's upgrade and
   expansions (and the empty sites), a yard (or the site to build it on, or its ruin to rebuild) and its expansions, a
   defense station's levels and module slots, with the planet's queue on top. A click on open space,
-  or Esc, puts the card away.
+  Esc, or the card's ✕ goes back to the list of what stands there.
 
 **Defense stations** ([`data/<faction>.ts`](src/apps/games/empires/data/) `orbital`,
 [`data.ts`](src/apps/games/empires/data.ts) `orbitalType`): up to two per planet (`ORBITAL_MAX`),

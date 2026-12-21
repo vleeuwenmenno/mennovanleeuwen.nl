@@ -7,7 +7,7 @@ import {
   BLOCKADES, CAPTURE_TIME, DAY, GALAXIES, GALAXY_AI, blockadeIn, canSee, contested, known, ownerFor, sees, type BlockadeRule, H, MAX_YARD, PLANET_KINDS, SIZES, STAR_COLOR, STATION_COST, STATION_INCOME, STATION_TIME, W, WEEK,
   autoResolve, clashBattle, buildAt, buildWork, cantRushAt, queueShare, rushLaunch, rushOffered, rushSlot, RUSH_GC, calendar, cancelBuild, cantBuildAt, cantUpgradeStation, cantWork, isWork, isYard, worksUp, workCost, workLock, workName, workTime, yardLock, YARD_KINDS, clashAt, deleteSave, dropWaypoint, eta, factionName, fleetsAt, incomeOf, listSaves, loadSave, moveFleet, plannedHops, renameSave, routeTo, newGalaxy, planetIncome, saveGalaxy,
   galaxyProfile, rivalOf, settlePending, stopFleet, systemOwner, tickGalaxy, upgradeStation, withdraw,
-  type Clash, type Fleet, type Galaxy, type GalaxyChoice, type GalaxySize, type Planet, type PlanetBase, type PlanetKind, type Side, type StarSystem, type WorkId, type YardKind,
+  type Clash, type Fleet, type Galaxy, type GalaxyChoice, type Known, type GalaxySize, type Planet, type PlanetBase, type PlanetKind, type Side, type StarSystem, type WorkId, type YardKind,
 } from './galaxy'
 import { fleetToSend, sendPreview, type SendWhat } from './galaxy'
 import type { MapDrop, MapDropHint } from './Inventory'
@@ -20,13 +20,13 @@ import type { BattleSnap } from './snapshot'
 import { loadCampaignBattle, saveCampaignBattle, setResume } from './keep'
 import { MAX_SEED, type MapDef } from './maps'
 import { autoLayoutOf, mapToPolar, planetMap } from './conquestMap'
-import { PlanetMapPanel, orbitFrame, placesOf, useShownLayout, type OrbitFrame } from './PlanetMap'
+import { PlanetMapPanel, orbitFrame, placesOf, useShownLayout, type OrbitFrame, type Slot } from './PlanetMap'
 import { LayoutSection, Modal, SettingsPanel } from './Menus'
 import { actionFor, getSettings, keyName, useSettings, type Action } from './settings'
 import type { FleetSide, World } from './sim'
 import type { EmpiresSound } from './sound'
 import { LongPress, SELPOP_KEEP, TAP_SLOP, TouchBar, WheelHost, coarseNow, getTouchMods, keyHint, isTouch, setTouchMod, shiftOf, useCoarse, useLongPressWheel, useTapAway, useWheel, type WheelItem, type WheelRequest } from './Touch'
-import { OrbitView, PlanetDefense, orbitThings, type OrbitThing } from './Orbit'
+import { OrbitView, PlanetDefense, orbitThings, structArt, structWork, withWork, workProgress, type OrbitThing } from './Orbit'
 import './touch-conquest.css'
 
 // Galactic conquest's screens: the setup, then the galaxy map (systems, lanes and fleets), the
@@ -404,8 +404,9 @@ const K_MAX = 140
 /**
  * The orbit view (see Orbit.tsx and PlanetMap.tsx): zooming in past a planet locks the camera onto
  * it. It settles at the zoom where the planet and everything round it (ORBIT_REACH planet radii out)
- * fits beside its battle map's panel, the planet a little smaller and to one side (above it on a tall
- * screen), and goes no closer (K_ORBIT_MAX at most). Zooming in further than ORBIT_SNAP of that (or of
+ * fills the stage the orbit view's layout leaves it (orbitFrame: its panels stand in a rail beside
+ * the stage, or below it on a tall screen, never over the planet), and goes no closer (K_ORBIT_MAX
+ * at most). Zooming in further than ORBIT_SNAP of that (or of
  * K_MAX, on a big screen) with the planet under the cursor eases into it, the panel fading and sliding
  * in as it comes, and zooming out below ORBIT_LEAVE of it lets go. Its pictures fade in as it's
  * entered and out over ORBIT_FADE_MS as it's left, rather than coming and going at once.
@@ -482,10 +483,10 @@ const aimGlide = (G: Glide, wp: number, wk: number) => {
  * glides its short way, as it follows the hand). */
 const reducedMQ = typeof matchMedia === 'function' ? matchMedia('(prefers-reduced-motion: reduce)') : null
 const reducedMotion = () => !!reducedMQ?.matches
-/** Where planet `p` and its battle map sit in the orbit view, in a view of `size`. */
-const orbitFrameOf = (g: Galaxy, p: Planet, size: { w: number; h: number }): OrbitFrame => {
+/** Where planet `p` and the panels round it sit in the orbit view, in a view of `size` (`o`: see orbitFrame). */
+const orbitFrameOf = (g: Galaxy, p: Planet, size: { w: number; h: number }, o: { touch?: boolean; fleets?: boolean }): OrbitFrame => {
   const m = planetMap(g, p.id).map
-  return orbitFrame(size, ORBIT_REACH * 2 * planetR(p), m.w / m.h, 20, K_ORBIT_MAX)
+  return orbitFrame(size, ORBIT_REACH * 2 * planetR(p), m.w / m.h, 20, K_ORBIT_MAX, o)
 }
 /** Where planet `p`'s structures are pictured round it: its layout on its battle map (as we know
  * it: `layout`, else the default) turned back round the planet. */
@@ -1493,8 +1494,15 @@ function GalaxyMap({ g, session, sound, onExit, onAbandon, onEnd, onLoad, onBatt
   const [orbit, setOrbitState] = useState(-1)
   const orbitRef = useRef(-1)
   const [orbitSel, setOrbitSel] = useState<StructId | null>(null)
-  /** Where the orbit view of planet `pid` puts it and its battle map, for the view's size now. */
-  const orbitAt = (pid: number) => orbitFrameOf(g, g.planets[pid], view.size)
+  // On a touch screen what is picked is a chip under the battle map; its card opens from it.
+  const [orbitCardOpen, setOrbitCardOpen] = useState(false)
+  // And there the planet's sheet shows one thing at a time: its shipyard, or the fleets in orbit.
+  const [orbitTab, setOrbitTab] = useState<'yard' | 'fleets'>('yard')
+  /** What the orbit view's layout goes by besides the view's size: a touch screen (the card opens as
+   * a sheet), and the fleets at the planet showing (they get a rail of their own). */
+  const orbitOpts = useRef({ touch: false, fleets: false })
+  /** Where the orbit view of planet `pid` puts it and its panels, for the view's size now. */
+  const orbitAt = (pid: number) => orbitFrameOf(g, g.planets[pid], view.size, orbitOpts.current)
   /** The zoom the orbit view of planet `pid` settles at. */
   const orbitK = (pid: number) => orbitAt(pid).k
   // Locked onto a planet, the camera stays on it, the planet where the orbit view has it on screen
@@ -1913,6 +1921,13 @@ function GalaxyMap({ g, session, sound, onExit, onAbandon, onEnd, onLoad, onBatt
   const selFleets = sel?.kind === 'fleets' ? g.fleets.filter((f) => sel.ids.includes(f.id)) : []
   const selPlanet = sel?.kind === 'planet' ? g.planets[sel.id] : undefined
   const selPlanets = sel?.kind === 'planets' ? sel.ids.map((id) => g.planets[id]) : selPlanet ? [selPlanet] : []
+  // The fleet inventory: our fleets at the selected planet (or where the selected fleets are), or
+  // the one selected fleet of ours in flight.
+  const selAll = selFleet ? [selFleet] : selFleets
+  const invPlanet = selPlanet ? selPlanet.id : selAll.length && selAll.every((f) => !f.leg && f.planet >= 0 && f.planet === selAll[0].planet) ? selAll[0].planet : -1
+  const invFlight = invPlanet < 0 && selFleet?.owner === ME && selFleet.leg ? selFleet : undefined
+  const invKey = invPlanet >= 0 ? `p${invPlanet}` : invFlight ? `f${invFlight.id}` : null
+  const showInv = !!invKey && invKey !== invClosed && (!!invFlight || fleetsAt(g, invPlanet).some((f) => f.owner === ME))
   // The orbit view's planet, as we know it.
   const orbitP = orbit >= 0 ? g.planets[orbit] : null
   // The planet whose orbit view and battle map are drawn: the one we're in, or the one just left
@@ -1923,10 +1938,16 @@ function GalaxyMap({ g, session, sound, onExit, onAbandon, onEnd, onLoad, onBatt
   const orbitLay = useShownLayout(g, shownP, orbitKn)
   const orbitSpots = useMemo(() => (orbitLay ? mapToPolar(orbitLay.pm.map, placesOf(orbitLay.shown)) : {}), [orbitLay])
   // Where the planet and its battle map sit (worked out again only when the view changes size).
+  const orbitFleets = orbit >= 0 && showInv && invPlanet === orbit
+  orbitOpts.current = { touch: compact, fleets: orbitFleets }
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  const orbitFr = useMemo(() => (shownP ? orbitAt(shownP.id) : null), [shownP, size.w, size.h])
-  // The view resized while in the orbit view: the planet back where the orbit view has it.
+  const orbitFr = useMemo(() => (shownP ? orbitAt(shownP.id) : null), [shownP, size.w, size.h, compact, orbitFleets])
+  const sized = useRef('')
+  // The view resized while in the orbit view (or its layout changed: the fleets' rail came or went):
+  // the planet glides to where the orbit view has it now.
   useEffect(() => {
+    const same = sized.current === `${size.w}x${size.h}`
+    sized.current = `${size.w}x${size.h}`
     if (orbitRef.current < 0) return
     // (Still gliding in: it glides to the new place instead.)
     const G = glide.current
@@ -1938,10 +1959,12 @@ function GalaxyMap({ g, session, sound, onExit, onAbandon, onEnd, onLoad, onBatt
       aimGlide(G, W_ORBIT, W_ORBIT)
       return
     }
+    // (A resize follows the window at once; a panel coming or going is a glide.)
+    if (same && !reducedMotion()) return orbitTo(orbitAt(orbitRef.current).k, W_ORBIT)
     glide.current = null
     moveCam(fix(camRef.current))
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [size.w, size.h])
+  }, [size.w, size.h, compact, orbitFleets])
   // Something else selected (a fleet, a planet) lets go of what's picked in the orbit view.
   useEffect(() => {
     if (sel) setOrbitSel(null)
@@ -2610,14 +2633,6 @@ function GalaxyMap({ g, session, sound, onExit, onAbandon, onEnd, onLoad, onBatt
     }
   }
 
-  // The fleet inventory: our fleets at the selected planet (or where the selected fleets are), or
-  // the one selected fleet of ours in flight.
-  const selAll = selFleet ? [selFleet] : selFleets
-  const invPlanet = selPlanet ? selPlanet.id : selAll.length && selAll.every((f) => !f.leg && f.planet >= 0 && f.planet === selAll[0].planet) ? selAll[0].planet : -1
-  const invFlight = invPlanet < 0 && selFleet?.owner === ME && selFleet.leg ? selFleet : undefined
-  const invKey = invPlanet >= 0 ? `p${invPlanet}` : invFlight ? `f${invFlight.id}` : null
-  const showInv = !!invKey && invKey !== invClosed && (!!invFlight || fleetsAt(g, invPlanet).some((f) => f.owner === ME))
-
   const myIncome = incomeOf(g, ME)
   const myFleets = g.fleets.filter((f) => f.owner === ME)
   const idleFleets = myFleets.filter((f) => !f.leg && !f.route.length && !f.waypoints?.length && f.planet >= 0)
@@ -2680,7 +2695,7 @@ function GalaxyMap({ g, session, sound, onExit, onAbandon, onEnd, onLoad, onBatt
    * headed), with a name for the hint and where to ring it. Null off the map or away from anything. */
   const dropTarget = (cx: number, cy: number) => {
     const el = document.elementFromPoint(cx, cy)
-    if (!el || !viewEl.current?.contains(el) || el.closest('.ew-float, .ew-gzoom, .ew-orbithint')) return null
+    if (!el || !viewEl.current?.contains(el) || el.closest('.ew-float, .ew-gzoom, .ew-obanner')) return null
     const hit = mapHit(el, cx, cy)
     if (!hit) return null
     if ('planet' in hit) return { planet: hit.planet.id, name: hit.planet.name, at: planetAt(g, hit.planet), r: planetR(hit.planet) }
@@ -2853,7 +2868,7 @@ function GalaxyMap({ g, session, sound, onExit, onAbandon, onEnd, onLoad, onBatt
   }
 
   return (
-    <div ref={rootEl} className={`ew-root ew-deck ew-galaxy ew-${myFaction} ${selPlanet ? 'has-dock' : ''} ${mapOpen ? 'is-map-open' : ''} ${sheetOpen ? 'has-sheet' : ''} ${dragAway ? 'is-dragaway' : ''}`} style={{ ['--ew-accent' as string]: FACTIONS[myFaction].color }} onContextMenu={noMenu}>
+    <div ref={rootEl} className={`ew-root ew-deck ew-galaxy ew-${myFaction} ${selPlanet ? 'has-dock' : ''} ${mapOpen ? 'is-map-open' : ''} ${sheetOpen ? 'has-sheet' : ''} ${dragAway ? 'is-dragaway' : ''} ${orbitP && orbitFr ? `is-orbit ${orbitFr.side === 'right' ? 'is-orbit-wide' : ''} ${orbitFr.sheet ? 'is-orbit-sheet' : ''} ${orbitFr.inv ? 'has-orbit-fleets' : ''} ${orbitFr.sheet && showInv && (orbitTab === 'fleets' || !selPlanet) ? 'is-orbit-fleets-tab' : ''}` : ''}`} style={{ ['--ew-accent' as string]: FACTIONS[myFaction].color, ...(orbitP && orbitFr ? orbitVars(orbitFr, viewEl.current?.offsetTop ?? 0) : null) }} onContextMenu={noMenu}>
       <WheelHost>
         <WheelHook to={wheel} />
         <Tips />
@@ -2984,6 +2999,7 @@ function GalaxyMap({ g, session, sound, onExit, onAbandon, onEnd, onLoad, onBatt
                 onPick={(id) => {
                   sound.click()
                   setOrbitSel(id)
+                  setOrbitCardOpen(false)
                   if (id && sel) setSel(null)
                 }}
               />
@@ -2994,8 +3010,6 @@ function GalaxyMap({ g, session, sound, onExit, onAbandon, onEnd, onLoad, onBatt
                   kn={orbitKn}
                   lay={orbitLay}
                   view={view}
-                  at={planetAt(g, shownP)}
-                  span={ORBIT_REACH * 2 * planetR(shownP)}
                   kIn={orbitK(shownP.id)}
                   frame={orbitFr}
                   sel={orbitSel}
@@ -3005,6 +3019,7 @@ function GalaxyMap({ g, session, sound, onExit, onAbandon, onEnd, onLoad, onBatt
                   onPick={(id) => {
                     sound.click()
                     setOrbitSel(id)
+                    setOrbitCardOpen(false)
                     if (id && sel) setSel(null)
                   }}
                   onChange={() => setFrame((n) => n + 1)}
@@ -3012,10 +3027,22 @@ function GalaxyMap({ g, session, sound, onExit, onAbandon, onEnd, onLoad, onBatt
               )}
             </div>
           )}
-          {orbitP && (
-            <div className="ew-orbithint" onPointerDown={(e) => e.stopPropagation()}>
-              <span><b>Orbit view</b> · {orbitP.name}{orbitP.owner === ME ? (compact ? ': tap a structure for its orders, drag it on the battle map to place it' : ': click a structure for its orders, drag it on the battle map to place it, R to turn it') : ''}</span>
-              <button onClick={() => (sound.click(), leaveOrbit(true))} data-tip={`Back out to the system${keyHint('Esc')}`}>{compact || coarseNow() ? 'Leave' : 'Leave · Esc'}</button>
+          {/* The orbit view's stage: the planet's own part of the screen, its banner along the top
+              (where we are, and the way out); everything else stands round it (see orbitFrame). */}
+          {orbitP && orbitFr && orbitKn && (
+            <div className="ew-ostage" style={{ left: orbitFr.stage.x, top: orbitFr.stage.y, width: orbitFr.stage.w, height: orbitFr.stage.h }}>
+              <header className="ew-obanner" onPointerDown={(e) => e.stopPropagation()} onClick={(e) => e.stopPropagation()} onDoubleClick={(e) => e.stopPropagation()}>
+                <span className="ew-obanner-tag">Orbit</span>
+                <span className="ew-obanner-what">
+                  <b>{orbitP.name}</b>
+                  <small>
+                    {PLANET_KINDS[orbitP.kind].name} · <span className="ew-obanner-sys">{g.systems[orbitP.system].name} system · </span>
+                    <em style={{ color: color(g, orbitKn.owner) }}>{orbitKn.owner < 0 ? 'Unclaimed' : orbitKn.owner === ME ? 'Ours' : factionName(g, orbitKn.owner)}</em>
+                    {!orbitKn.live && ` · ${orbitKn.t <= 0 ? 'pre-war charts' : `last seen day ${dayOf(orbitKn.t)}`}`}
+                  </small>
+                </span>
+                <button onClick={() => (sound.click(), leaveOrbit(true))} data-tip={`Back out to the system${keyHint('Esc')}`}>{compact || coarseNow() ? 'Leave' : 'Leave · Esc'}</button>
+              </header>
             </div>
           )}
           {dropShow && <DropPreview view={view} size={size} show={dropShow} />}
@@ -3037,7 +3064,8 @@ function GalaxyMap({ g, session, sound, onExit, onAbandon, onEnd, onLoad, onBatt
           </button>
         } />
 
-        {compact && sel && (sheetOpen ? <GSheetHead g={g} sel={sel} onDeselect={() => (setSel(null), sound.click())} onClose={() => (setSelOpen(false), sound.click())} />
+        {compact && sel && (sheetOpen ? <GSheetHead g={g} sel={sel} onDeselect={() => (setSel(null), sound.click())} onClose={() => (setSelOpen(false), sound.click())}
+          tab={orbitP && orbitFr?.sheet && selPlanet && showInv ? { label: orbitTab === 'fleets' ? 'Shipyard' : 'Fleets', go: () => (sound.click(), setOrbitTab(orbitTab === 'fleets' ? 'yard' : 'fleets')) } : undefined} />
           : <div className="ew-gselchipbar"><GSelChip g={g} sel={sel} onOpen={() => (setSelOpen(true), sound.click())} onClear={() => (setSel(null), sound.click())} /></div>)}
 
         {/* Our fleets, to find them quickly. */}
@@ -3136,15 +3164,30 @@ function GalaxyMap({ g, session, sound, onExit, onAbandon, onEnd, onLoad, onBatt
             }}
             onClose={() => setInvClosed(invKey)}
             mapDrop={mapDrop}
+            pinned={!!orbitP && !!orbitFr && (!!orbitFr.inv || orbitFr.sheet)}
           />
         )}
-        {orbitP && orbitSel && (
-          <OrbitCard key={`${orbitP.id}:${orbitSel}`} g={g} p={orbitP} id={orbitSel} sound={sound} toast={toast} onClose={() => (sound.click(), setOrbitSel(null))} onPick={(s) => (sound.click(), setOrbitSel(s))} />
+        {/* The orders card, in its place in the orbit view's rail: of the structure picked, else what
+            stands there to pick from. Where it has no room of its own (a touch screen) it opens over
+            the battle map from the chip of what is picked. */}
+        {orbitP && orbitFr && !(selPlanet && orbitP === selPlanet) && (orbitFr.sheet ? !!orbitSel && orbitCardOpen : true) && (
+          <OrbitCard key={`${orbitP.id}:${orbitSel}`} g={g} p={orbitP} id={orbitSel} sound={sound} toast={toast}
+            onClose={() => (sound.click(), orbitFr.sheet ? setOrbitCardOpen(false) : setOrbitSel(null))}
+            onPick={(s) => (sound.click(), setOrbitSel(s), setOrbitCardOpen(true))}
+            onShipyard={orbitP.owner === ME ? () => (sound.click(), setSel({ kind: 'planet', id: orbitP.id }), compact && setSelOpen(true)) : undefined} />
+        )}
+        {orbitP && orbitFr?.sheet && !sel && !(orbitSel && orbitCardOpen) && (
+          <div className="ew-gselchipbar ew-ochipbar">
+            {orbitSel
+              ? <OrbitChip g={g} p={orbitP} id={orbitSel} onOpen={() => (sound.click(), setOrbitCardOpen(true))} onClear={() => (sound.click(), setOrbitSel(null))} />
+              : <button className="ew-ochip-all" onClick={() => (sound.click(), setOrbitSel('station'), setOrbitCardOpen(true))} disabled={!orbitKn?.station}>{orbitKn?.station ? 'Tap a structure for its orders' : 'Nothing stands here'}</button>}
+          </div>
         )}
         {selPlanet && !(orbitSel && orbitP === selPlanet) && (!compact || sheetOpen) && (
           <PlanetDock
             g={g}
             p={selPlanet}
+            pinned={!!orbitP}
             sound={sound}
             onClose={() => setSel(null)}
             onFleet={pickFleet}
@@ -3153,6 +3196,7 @@ function GalaxyMap({ g, session, sound, onExit, onAbandon, onEnd, onLoad, onBatt
               // As a click on that structure in the orbit view: into the view (if not in it), and it picked.
               if (orbitRef.current !== selPlanet.id) enterOrbit(selPlanet.id)
               setOrbitSel(id)
+              setOrbitCardOpen(true)
             }}
             toast={toast}
           />
@@ -3422,7 +3466,7 @@ function GalaxyMinimap({ g, view, onLook, onCapital, onIdle, idle, onEconomy, ec
  * strike craft on two pages) with the build queue as holograms standing on the window's edge. A
  * planet that isn't ours shows what holds it instead.
  */
-function PlanetDock({ g, p, sound, onClose, onFleet, onLook, onOpen, toast }: { g: Galaxy; p: Planet; sound: EmpiresSound; onClose: () => void; onFleet: (f: Fleet) => void; onLook: () => void; onOpen: (id: StructId) => void; toast: (t: string, tone?: GToast['tone']) => void }) {
+function PlanetDock({ g, p, pinned, sound, onClose, onFleet, onLook, onOpen, toast }: { g: Galaxy; p: Planet; /** In the orbit view: it stands in the card's place there. */ pinned?: boolean; sound: EmpiresSound; onClose: () => void; onFleet: (f: Fleet) => void; onLook: () => void; onOpen: (id: StructId) => void; toast: (t: string, tone?: GToast['tone']) => void }) {
   const ours = p.owner === ME
   // What we know of it: as it is where we see the system, else as we last saw it.
   const kn = known(g, ME, p)
@@ -3513,7 +3557,7 @@ function PlanetDock({ g, p, sound, onClose, onFleet, onLook, onOpen, toast }: { 
     </button>
   )
   return (
-    <Floating id="gDock" bare at={{ left: 375, bottom: 6 }} className="ew-detailfloat ew-gdock" layout={galaxyLayout}>
+    <Floating id="gDock" bare pinned={pinned} at={{ left: 375, bottom: 6 }} className="ew-detailfloat ew-gdock" layout={galaxyLayout}>
       <div className="ew-stationwrap">
         {ours && (p.station > 0 || p.queue.length > 0) && <BuildQueue queue={queue} max={MAX_YARD} campaign rush={rush} onCancel={(i) => (cancelBuild(g, ME, p.id, i), sound.unqueued())} />}
         <Frame className={`ew-detail is-station ew-gplanet ${theirs ? 'is-enemy' : ''}`}>
@@ -3619,23 +3663,106 @@ function PlanetDock({ g, p, sound, onClose, onFleet, onLook, onOpen, toast }: { 
   )
 }
 
+/** The orbit view's panels' places (orbitFrame) as CSS variables on the screen's root, in its own
+ * pixels (`top`: the map view's top edge in it): the stylesheet stands the card, the fleets at the
+ * planet and the chip there (empires.css "The orbit view as one screen"). */
+function orbitVars(fr: OrbitFrame, top: number): Record<string, string> {
+  const px = (v: number) => `${Math.round(v)}px`
+  const box = (name: string, b: Slot) => ({ [`--ob-${name}-x`]: px(b.x), [`--ob-${name}-y`]: px(b.y + top), [`--ob-${name}-w`]: px(b.w), [`--ob-${name}-h`]: px(b.h) })
+  return { ...box('card', fr.card), ...box('map', fr.map), ...(fr.inv ? box('inv', fr.inv) : null), '--ob-chip-x': px(fr.chip.x), '--ob-chip-y': px(fr.chip.y + top) }
+}
+
+/** What a structure round a planet is up to, in a few words: for the orbit view's list and chip. */
+function structLine(p: Planet, th: OrbitThing, kn: Known, busy: boolean): string {
+  if (th.state === 'building') return `Under construction · ${workProgress(p).left}s`
+  if (th.state === 'ruin') return 'Ruin · rebuilt for half'
+  if (th.state === 'ghost') return 'Empty site'
+  if (busy) return `Upgrading · ${workProgress(p).left}s`
+  if (th.id === 'station') return `Level ${kn.station}`
+  if (th.id === 'yard' || th.id === 'cyard') return 'Shipyard'
+  const o = kn.base.orb?.[th.id === 'def1' ? 1 : 0]
+  return o ? `Level ${o.level} · ${o.mods.filter(Boolean).length}/${orbitalSlots(o.level)} modules` : 'Defense station'
+}
+
+/** What is picked in the orbit view on a touch screen, as one button: its card opens from it. */
+function OrbitChip({ g, p, id, onOpen, onClear }: { g: Galaxy; p: Planet; id: StructId; onOpen: () => void; onClear: () => void }) {
+  const kn = known(g, ME, p)
+  const fac = kn.owner >= 0 ? g.sides[kn.owner].faction : g.sides[ME].faction
+  const work = structWork(fac, p, kn.base, kn.live)
+  const th = withWork(orbitThings(fac, kn.station, kn.base, p.owner === ME), work).find((x) => x.id === id)
+  if (!th) return null
+  const art = structArt(th.t, 64)
+  return <SelChip icon={art ? <img className="ew-selchip-img" src={art.url} alt="" /> : 'yard'} label={`${th.name} · orders`} title={`${th.name}: ${structLine(p, th, kn, work?.id === th.id)}`} onOpen={onOpen} onClear={onClear} />
+}
+
 /**
- * The orbit view's card: what the structure picked round the planet is, and (ours) its orders, from
- * the same pieces as the planet's shipyard: the station's upgrade and expansions, a yard (or its
- * site, or its ruin) and its expansions, a defense station's levels and module slots; the planet's
- * queue under them, and putting the layout back.
+ * The orbit view's card, in its place in the rail under the battle map (a sheet over the map on a
+ * touch screen): what the structure picked round the planet is, and (ours) its orders, from the same
+ * pieces as the planet's shipyard: the station's upgrade and expansions, a yard (or its site, or its
+ * ruin) and its expansions, a defense station's levels and module slots; the planet's queue over
+ * them, and putting the layout back. With nothing picked (`id` null) it lists what stands there, each
+ * a button that picks it, and (ours) the way to the planet's shipyard.
  */
-function OrbitCard({ g, p, id, sound, toast, onClose, onPick }: { g: Galaxy; p: Planet; id: StructId; sound: EmpiresSound; toast: (t: string, tone?: GToast['tone']) => void; onClose: () => void; /** Picks another structure (or an empty site) for the card. */ onPick: (id: StructId) => void }) {
+function OrbitCard({ g, p, id, sound, toast, onClose, onPick, onShipyard }: { g: Galaxy; p: Planet; id: StructId | null; sound: EmpiresSound; toast: (t: string, tone?: GToast['tone']) => void; onClose: () => void; /** Picks another structure (or an empty site) for the card. */ onPick: (id: StructId) => void; /** Opens the planet's shipyard in the card's place (ours). */ onShipyard?: () => void }) {
   const ours = p.owner === ME
   const coarse = useCoarse()
   const kn = known(g, ME, p)
   const fac = kn.owner >= 0 ? g.sides[kn.owner].faction : g.sides[ME].faction
-  const all = orbitThings(fac, kn.station, kn.base, ours)
-  const th = all.find((x) => x.id === id)
+  const work = structWork(fac, p, kn.base, kn.live)
+  const all = withWork(orbitThings(fac, kn.station, kn.base, ours), work)
+  const th = id ? all.find((x) => x.id === id) : undefined
   // The empty sites (ours), which show nowhere else in the orbit view: each picked here to order it.
   const sites = all.filter((x) => x.state === 'ghost')
-  if (!th) return null
   const who = ours ? { who: `Yours · ${FACTIONS[fac].long}`, rel: 'own' } : { who: FACTIONS[fac].long, rel: 'enemy' }
+  const reset = () => {
+    resetLayout(g, ME, p.id)
+    sound.click()
+  }
+  const foot = ours && kn.station > 0 && (
+    <footer className="ew-gorbit-foot">
+      <small className="ew-muted">{coarse ? 'Drag a structure on the battle map to place it; pick it to turn it by its handle.' : 'Drag a structure on the battle map to place it; pick it to turn it (its handle, the wheel or R). Battles here stand it so.'}</small>
+      <button className="ew-gp-up" disabled={!p.layout} onClick={reset} data-tip="Put every structure back where it stands by default on the planet's battle map, facing its default way">Reset layout</button>
+    </footer>
+  )
+  if (!th) {
+    // Nothing picked: what stands round the planet, to pick from.
+    const note = kn.owner < 0 || !kn.station
+      ? ours ? 'No station yet: build one from the shipyard to defend the planet and build ships here.' : kn.live ? 'Nothing stands here.' : 'Nothing stood here when we last looked.'
+      : ours ? null : kn.live ? 'What stands there now.' : 'As we last saw it: it may have changed since.'
+    return (
+      <Floating id="gOrbit" bare pinned at={{ left: 375, bottom: 6 }} className="ew-gorbitcard" layout={galaxyLayout}>
+        <div className="ew-stationwrap">
+          {ours && p.queue.length > 0 && <BuildQueue queue={planetQueue(g, p)} max={MAX_YARD} campaign onCancel={(i) => (cancelBuild(g, ME, p.id, i), sound.unqueued())} />}
+          <Frame className={`ew-gorbit is-list ${ours ? '' : 'is-enemy'}`}>
+            <header className="ew-yardhead">
+              <h5 className="ew-yardtitle">In orbit<span className="ew-gp-headname"> · {p.name}</span></h5>
+              {onShipyard && (
+                <button className="ew-gp-up" onClick={onShipyard} data-tip={`The shipyard of ${p.name}: build ships, yards and defenses, and see the fleets in orbit`}>
+                  <Icon name="yard" size={13} /> Shipyard
+                </button>
+              )}
+            </header>
+            <div className="ew-gorbit-body">
+              {note && <p className="ew-gp-note">{note}</p>}
+              <div className="ew-olist" role="group" aria-label={`In orbit of ${p.name}`}>
+                {all.map((x) => (
+                  <button key={x.id} className={`ew-olist-row is-${x.state}`} onClick={() => onPick(x.id)} data-site={x.state === 'ghost' ? x.id : undefined} {...unitTip(x.t, who)}>
+                    <ShipArt t={x.t} className={x.state === 'ruin' ? 'is-ruin' : x.state === 'ghost' || x.state === 'building' ? 'is-ghost' : ''} />
+                    <span>
+                      <b>{x.name}</b>
+                      <small>{structLine(p, x, kn, work?.id === x.id)}</small>
+                    </span>
+                    <Icon name="move" size={13} />
+                  </button>
+                ))}
+              </div>
+            </div>
+            {foot}
+          </Frame>
+        </div>
+      </Floating>
+    )
+  }
   const upWhy = cantUpgradeStation(g, ME, p.id)
   const upgrade = () => {
     const why = upgradeStation(g, ME, p.id)
@@ -3646,12 +3773,8 @@ function OrbitCard({ g, p, id, sound, toast, onClose, onPick }: { g: Galaxy; p: 
   }
   const yard = id === 'yard' || id === 'cyard' ? id : null
   const site = id === 'def0' ? 0 : id === 'def1' ? 1 : -1
-  const reset = () => {
-    resetLayout(g, ME, p.id)
-    sound.click()
-  }
   return (
-    <Floating id="gOrbit" bare at={{ left: 375, bottom: 6 }} className="ew-gorbitcard" layout={galaxyLayout}>
+    <Floating id="gOrbit" bare pinned at={{ left: 375, bottom: 6 }} className="ew-gorbitcard" layout={galaxyLayout}>
       <div className="ew-stationwrap">
         {ours && p.queue.length > 0 && <BuildQueue queue={planetQueue(g, p)} max={MAX_YARD} campaign onCancel={(i) => (cancelBuild(g, ME, p.id, i), sound.unqueued())} />}
         <Frame className={`ew-gorbit ${ours ? '' : 'is-enemy'}`}>
@@ -3662,7 +3785,7 @@ function OrbitCard({ g, p, id, sound, toast, onClose, onPick }: { g: Galaxy; p: 
                 <Icon name="yard" size={13} /> Upgrade <Icon name="credits" size={12} /> {STATION_COST[p.station + 1]}
               </button>
             )}
-            <button className="ew-close" onClick={onClose} aria-label="Close">✕</button>
+            <button className="ew-close" onClick={onClose} aria-label="Back to what stands here" data-tip="Back to everything in orbit">✕</button>
           </header>
           <div className="ew-gorbit-body">
             {!ours ? (
@@ -3699,12 +3822,7 @@ function OrbitCard({ g, p, id, sound, toast, onClose, onPick }: { g: Galaxy; p: 
               <PlanetDefense g={g} p={p} sound={sound} toast={toast} only={site} />
             )}
           </div>
-          {ours && (
-            <footer className="ew-gorbit-foot">
-              <small className="ew-muted">{coarse ? 'Drag a structure on the battle map to place it; pick it to turn it by its handle.' : 'Drag a structure on the battle map to place it; pick it to turn it (its handle, the wheel or R). Battles here stand it so.'}</small>
-              <button className="ew-gp-up" disabled={!p.layout} onClick={reset} data-tip="Put every structure back where it stands by default on the planet's battle map, facing its default way">Reset layout</button>
-            </footer>
-          )}
+          {foot}
         </Frame>
       </div>
     </Floating>
@@ -4144,7 +4262,7 @@ function GSelChip({ g, sel, onOpen, onClear }: { g: Galaxy; sel: NonNullable<Sel
 }
 
 /** Over the open sheet: what it shows, and buttons to let go of it or fold it away again. */
-function GSheetHead({ g, sel, onDeselect, onClose }: { g: Galaxy; sel: NonNullable<Sel>; onDeselect: () => void; onClose: () => void }) {
+function GSheetHead({ g, sel, onDeselect, onClose, tab }: { g: Galaxy; sel: NonNullable<Sel>; onDeselect: () => void; onClose: () => void; /** In the orbit view: the other thing the sheet can show (the planet's shipyard, or the fleets there). */ tab?: { label: string; go: () => void } }) {
   const s = selSummary(g, sel)
   return (
     <div className="ew-selpop ew-gselhead" data-nodrag>
@@ -4153,6 +4271,7 @@ function GSheetHead({ g, sel, onDeselect, onClose }: { g: Galaxy; sel: NonNullab
         <b>{s.label}</b>
         {s.count !== undefined && <em>{s.count}</em>}
       </span>
+      {tab && <button className="ew-gselhead-tab" onClick={tab.go}>{tab.label}</button>}
       <button onClick={onDeselect} aria-label="Deselect">✕ Deselect</button>
       <button onClick={onClose} aria-label="Close">Close</button>
     </div>

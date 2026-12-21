@@ -88,7 +88,7 @@ function hitAt(g: Galaxy, el: Element | null, cx: number, cy: number): Hit | nul
   return { fleet, cell, item: f && cell ? itemAt(f, cell.x, cell.y) : undefined, head: !!el.closest('[data-inv-head]'), toggle: !!el.closest('[data-inv-toggle]') }
 }
 
-export function FleetInventory({ g, planet, flight, selected, sound, toast, onSelect, onMoved, onClose, mapDrop }: {
+export function FleetInventory({ g, planet, flight, selected, sound, toast, onSelect, onMoved, onClose, mapDrop, pinned }: {
   g: Galaxy
   /** The planet whose fleets of ours it shows, or -1 for `flight`, one of ours in flight. */
   planet: number
@@ -101,6 +101,8 @@ export function FleetInventory({ g, planet, flight, selected, sound, toast, onSe
   /** Ships went from one fleet to another (which may have emptied and gone). */
   onMoved: (from: number, to: Fleet) => void
   onClose: () => void
+  /** In the orbit view: it stands in the fleets' rail there. */
+  pinned?: boolean
   /** Ships dragged out of the panel onto the map: sent there (see MapDrop). */
   mapDrop?: MapDrop
 }) {
@@ -651,7 +653,7 @@ export function FleetInventory({ g, planet, flight, selected, sound, toast, onSe
   )
 
   return (
-    <Floating id="gInv" title={p ? `Fleets at ${p.name}` : 'Fleet in flight'} at={{ right: 6, top: 56 }} className={`ew-inv ${carry ? 'is-carrying' : ''} ${out ? 'is-out' : ''}`} layout={galaxyLayout} onClose={onClose}
+    <Floating id="gInv" pinned={pinned} title={p ? `Fleets at ${p.name}` : 'Fleet in flight'} at={{ right: 6, top: 56 }} className={`ew-inv ${carry ? 'is-carrying' : ''} ${out ? 'is-out' : ''}`} layout={galaxyLayout} onClose={onClose}
       aside={!moving && <b className="ew-selcount" data-tip={`Fleets of ours here, of at most ${MAX_FLEETS}`}>{fleets.length}/{MAX_FLEETS}</b>}>
       {strip}
       <div className="ew-inv-body" ref={bodyRef} data-nodrag onPointerDown={down} onDoubleClick={dbl} onKeyDown={keyed} onContextMenu={(e) => e.preventDefault()}>

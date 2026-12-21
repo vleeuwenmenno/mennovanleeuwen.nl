@@ -1,6 +1,7 @@
 /* --- Galactic conquest: the orbit view's battle map (PlanetMap.tsx) ---------------------------- */
 
-/* Pinned beside the planet: the camera places it (transform) and fades it in (opacity). */
+/* In its own place in the orbit view's rail (orbitFrame): placed by its transform, faded in by the
+   camera (opacity). */
 .ew-pmap {
   position: absolute;
   left: 0;
