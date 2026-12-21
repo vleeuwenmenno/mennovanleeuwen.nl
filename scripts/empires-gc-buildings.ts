@@ -19,6 +19,7 @@ import { PROFILES, fleetThink, newBrain } from '../src/apps/games/empires/ai.ts'
 import { resultOf } from '../src/apps/games/empires/result.ts'
 import { STEP, baseLeft, cantBuild, cmdDeploy, cmdExpand, newFleetBattle, placement, tick, type FleetSide, type World } from '../src/apps/games/empires/sim.ts'
 import * as G from '../src/apps/games/empires/galaxy.ts'
+import { LEGACY } from '../src/apps/games/empires/conquestResearch.ts'
 import type { Galaxy, Planet } from '../src/apps/games/empires/galaxy.ts'
 
 // Saves go to localStorage, which Node only has with a file behind it: a plain map does here.
@@ -47,6 +48,10 @@ const check = (what: string, ok: boolean, detail = '') => {
 }
 const campaign = (credits = 20000) => {
   const g = G.newGalaxy({ choice: { kind: 'rim' }, size: 'standard', faction: 'republic', difficulty: 'medium', credits })
+  // (As a campaign from before research: the flagship hulls, a defense station's third level and
+  // Rush launch are researched, which is what these checks build with. scripts/empires-gc-research.ts
+  // checks the research itself.)
+  for (const s of g.sides) s.research = { done: [...LEGACY], queue: [] }
   // (The AI sits these out unless a check wants it.)
   g.aiT[1] = 1e9
   const cap = g.planets.find((p) => p.owner === 0 && p.station === 3)!
@@ -126,6 +131,10 @@ const credits = (g: Galaxy) => g.sides[0].credits
   })())
   // The droids too: the ion frigate is a frigate.
   const g2 = G.newGalaxy({ choice: { kind: 'rim' }, size: 'standard', faction: 'droid', difficulty: 'medium', credits: 20000 })
+  // (As a campaign from before research: the flagship hulls, a defense station's third level and
+  // Rush launch are researched, which is what these checks build with. scripts/empires-gc-research.ts
+  // checks the research itself.)
+  for (const s of g2.sides) s.research = { done: [...LEGACY], queue: [] }
   const out2 = g2.planets.find((p) => p.owner === 0 && p.station === 1)!
   out2.station = 3
   check('the droid frigates need a yard as well', G.cantBuildAt(g2, 0, out2.id, 'd-ion') === 'Needs a Frigate Yard here' && G.cantBuildAt(g2, 0, out2.id, 'd-frigate') === 'Needs a Frigate Yard here')
@@ -341,7 +350,7 @@ function copy(b: G.PlanetBase): G.PlanetBase {
   lv2.queue = [{ unit: 'station', left: 10, total: 50 }, { unit: 'r-gunship', left: 21, total: 21 }]
   store.set('mvlos.empires.save.old1', JSON.stringify(old))
   const back = G.loadSave('old1')
-  check('an old save loads', !!back && back.v === 5)
+  check('an old save loads', !!back && back.v === 6)
   const at = (id: number) => back!.planets[id]
   check('a level 3 capital gets both yards it used to build from', at(g.planets.find((p) => p.owner === 0 && p.station === 3)!.id).base.yards.yard === 'up' && at(g.planets.find((p) => p.owner === 0 && p.station === 3)!.id).base.yards.cyard === 'up')
   check('level 2: a Frigate Yard; level 4: both; level 1: none', at(lv2.id).base.yards.yard === 'up' && !at(lv2.id).base.yards.cyard && at(lv4.id).base.yards.cyard === 'up' && G.YARD_KINDS.every((k) => !back!.planets.find((p) => p.station === 1)?.base.yards[k]))
@@ -795,11 +804,11 @@ function copy(b: G.PlanetBase): G.PlanetBase {
     const { g, cap } = rushCampaign()
     G.rushLaunch(g, 0, cap.id)
     g.sides[0].credits = 1
-    check('a save is version 5', G.saveGalaxy(g) && g.v === 5)
+    check('a save is version 6', G.saveGalaxy(g) && g.v === 6)
     const key = `mvlos.empires.save.${g.save.id}`
     const loaded = G.loadSave(g.save.id)!
     const it = loaded.fleets.flatMap((f) => f.items).find((i) => i.rush)
-    check('a rushed ship and the planet\'s cooldown survive a save', !!it && near(it.rush!.done, 0.62, 0.001) && loaded.planets[cap.id].rushAt === cap.rushAt && loaded.v === 5, JSON.stringify(it?.rush))
+    check('a rushed ship and the planet\'s cooldown survive a save', !!it && near(it.rush!.done, 0.62, 0.001) && loaded.planets[cap.id].rushAt === cap.rushAt && loaded.v === 6, JSON.stringify(it?.rush))
     const old = JSON.parse(store.get(key)!) as Galaxy & { v: number }
     old.v = 2
     for (const f of old.fleets) for (const i of f.items) delete i.rush
@@ -809,7 +818,7 @@ function copy(b: G.PlanetBase): G.PlanetBase {
     }
     store.set(key, JSON.stringify(old))
     const o = G.loadSave(g.save.id)!
-    check('a version 2 save loads, every ship a normal ship', !!o && o.v === 5 && o.fleets.every((f) => f.items.every((i) => !i.rush)) && o.fleets.reduce((n, f) => n + f.ships.length, 0) === g.fleets.reduce((n, f) => n + f.ships.length, 0))
+    check('a version 2 save loads, every ship a normal ship', !!o && o.v === 6 && o.fleets.every((f) => f.items.every((i) => !i.rush)) && o.fleets.reduce((n, f) => n + f.ships.length, 0) === g.fleets.reduce((n, f) => n + f.ships.length, 0))
     const ok = G.autoResolve(o, { planet: cap.id, holder: 0, attacker: 1, station: 0, holderShips: ['r-cruiser'], holderHeld: [], attackerShips: ['d-gunship'], attackerHeld: [] }, 3)
     check('and plays (a battle without rushed ships has no word of them)', ok.rushed === undefined)
     const bad = JSON.parse(store.get(key)!) as Galaxy & { v: number }

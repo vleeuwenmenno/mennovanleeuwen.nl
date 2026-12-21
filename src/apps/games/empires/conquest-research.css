@@ -1,0 +1,121 @@
+/* Galactic conquest's research: the button in the galaxy map's top bar and what the research screen
+   adds to the skirmish tech tree's own tiles, wires and queue (empires.css, "ew-tt-"). */
+
+/* The button: a top-bar cell like the shipyards', with a bar that fills as the research runs and a
+   mark while nothing is being researched and something could be. It stays on the narrowest phones
+   (the shipyards button goes there): the map has no other way to the screen. */
+.ew-deck .ew-resbtn {
+  position: relative;
+  overflow: hidden;
+  padding: 0 14px;
+  color: var(--ew-muted);
+}
+.ew-deck .ew-resbtn.is-busy,
+.ew-deck .ew-resbtn.is-on {
+  color: var(--ew-head);
+}
+.ew-deck .ew-resbtn.is-idle {
+  color: var(--ew-gold);
+}
+.ew-deck .ew-resbtn:hover {
+  color: #fff;
+}
+.ew-resbtn-label {
+  font-family: var(--ew-display);
+  font-size: var(--ew-fs-xs);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+.ew-resbtn em {
+  position: absolute;
+  top: 3px;
+  right: 7px;
+  min-width: 14px;
+  height: 14px;
+  padding: 0 3px;
+  border-radius: 7px;
+  background: var(--ew-gold);
+  color: #061020;
+  font-weight: 700;
+  font-size: var(--ew-fs-micro);
+  line-height: 14px;
+  font-family: var(--ew-body);
+  font-style: normal;
+  text-align: center;
+}
+.ew-resbtn i {
+  position: absolute;
+  left: 10px;
+  right: 10px;
+  bottom: 4px;
+  height: 2px;
+  background: var(--ew-good);
+  transform-origin: left;
+}
+/* A narrow top bar: the picture alone. */
+@container (max-width: 720px) {
+  .ew-resbtn-label {
+    display: none;
+  }
+  .ew-deck .ew-resbtn {
+    padding: 0 12px;
+  }
+}
+
+/* The screen: over the whole map, as wide as it gets. */
+.ew-modal.is-research {
+  width: min(1240px, 100%);
+  height: 100%;
+}
+.ew-rs-income {
+  margin-left: 8px;
+  font-family: var(--ew-body);
+  font-size: var(--ew-fs-xs);
+  font-weight: 400;
+  color: var(--ew-good);
+}
+/* A field's heading: its name and what it is about, then what it draws on from the map. */
+.ew-rs-field {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.ew-rs-field ~ .ew-rs-field {
+  margin-top: 6px;
+  padding-top: 10px;
+  border-top: 1px solid color-mix(in srgb, var(--ew-gold) 28%, transparent);
+}
+.ew-rs-worlds {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 8px;
+  margin: 0;
+  font-size: var(--ew-fs-xs);
+  color: var(--ew-muted);
+}
+.ew-rs-worlds b {
+  font-weight: 600;
+  color: var(--ew-muted);
+}
+.ew-rs-worlds.is-held b {
+  color: var(--ew-good);
+}
+.ew-rs-worlds em {
+  padding: 0 6px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--ew-muted) 45%, transparent);
+  font-style: normal;
+  font-variant-numeric: tabular-nums;
+}
+.ew-rs-worlds.is-held em {
+  border-color: color-mix(in srgb, var(--ew-good) 60%, transparent);
+  color: var(--ew-good);
+}
+.ew-rs-fieldicon {
+  display: grid;
+  place-items: center;
+  height: 40px;
+  color: var(--ew-head);
+}

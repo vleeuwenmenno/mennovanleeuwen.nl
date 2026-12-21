@@ -109,7 +109,9 @@ if (huge) {
   const six = lockstep(seatsOf(['republic', 'droid', 'swarm'], huge), Math.max(1, minutes / 2), 'six admirals', { m: huge })
   console.log(`final hash with six admirals ${stateHash(six.w).toString(16)}`)
 }
-const rich = lockstep(seatsOf(['republic', 'droid', 'swarm', 'droid']), Math.max(2, (minutes * 4) / 3), 'with defense stations', { credits: 10000, freeze: 0.7, profiles: [0, 0, 0, 1] })
+// (Ten minutes: the admirals take their doctrines before they raise a defense station a level,
+// which comes a little after minute eight.)
+const rich = lockstep(seatsOf(['republic', 'droid', 'swarm', 'droid']), Math.max(2, (minutes * 5) / 3), 'with defense stations', { credits: 10000, freeze: 0.7, profiles: [0, 0, 0, 1] })
 const f = rich.forts
 console.log(`defense stations: ${f.built} built, ${f.ups} upgrades, ${f.fitted} modules fitted; ${f.frozen} standing and ${f.busy} with work under way when frozen`)
 if (!failed && (!f.built || !f.ups || !f.fitted || !f.frozen)) {

@@ -18,16 +18,16 @@
 // (see `reach` and `scaled`), so the numbers below stay the ones to balance against each other.
 
 import { DROID } from './data/droid.ts'
-import { ORBITAL_FRAME, reach, type AbilityId, type Ability, type BaseModule, type Berth, type FactionData, type FactionId, type FactionInfo, type Hardpoint, type Layout, type ModuleId, type OrbitalModId, type OrbitalModule, type OrbitalPlan, type StationPlan, type Tech, type Tier, type UnitType, type Weapon, type WeaponKind, type Works } from './data/kit.ts'
+import { ORBITAL_FRAME, reach, type BranchId, type FleetScope, type TechBranch, type TechChoice, type AbilityId, type Ability, type BaseModule, type Berth, type FactionData, type FactionId, type FactionInfo, type Hardpoint, type Layout, type ModuleId, type OrbitalModId, type OrbitalModule, type OrbitalPlan, type StationPlan, type Tech, type Tier, type UnitType, type Weapon, type WeaponKind, type Works } from './data/kit.ts'
 import { REPUBLIC } from './data/republic.ts'
 import { SWARM } from './data/swarm.ts'
 import { STATION_SIZE, sized } from './models/sizes.ts'
 import { SPEED_SCALE, mapDist } from './scale.ts'
 
 export type {
-  Ability, AbilityId, BaseModule, FactionId, FactionInfo, Hardpoint, HardpointKind, ModuleArt, ModuleId, OrbitalModId, OrbitalModule, OrbitalPlan, OrbitalStage, StationModule, StationPlan, Tech, TechEffect, Tier, UnitType, Weapon, WeaponKind, Works,
+  Ability, AbilityId, BaseModule, BranchId, FleetScope, TechBranch, TechChoice, FactionId, FactionInfo, Hardpoint, HardpointKind, ModuleArt, ModuleId, OrbitalModId, OrbitalModule, OrbitalPlan, OrbitalStage, StationModule, StationPlan, Tech, TechEffect, Tier, UnitType, Weapon, WeaponKind, Works,
 } from './data/kit.ts'
-export { ORBITAL_FRAME, ORBITAL_MODS } from './data/kit.ts'
+export { BRANCH_IDS, ORBITAL_FRAME, ORBITAL_MODS } from './data/kit.ts'
 
 /** Every faction's data, in the order the menus list them (and their units go into UNITS). */
 const KITS: FactionData[] = [REPUBLIC, DROID, SWARM]
@@ -588,8 +588,70 @@ export const MAX_QUEUE = 6
 /** Every faction's research, one faction after the other (see each faction's file). */
 export const TECHS: Tech[] = KITS.flatMap((k) => k.techs)
 
-export const TECH: Record<string, Tech> = Object.fromEntries(TECHS.map((t) => [t.id, t]))
+/**
+ * What Galactic conquest's research does in a battle (conquestResearch.ts hands a side the ids): the
+ * same for every faction but its last three, which are its own field's. Research like any other to
+ * the sim (each reaches a class of units, see Tech `fleet`), but only a campaign gives it: it is in
+ * TECH and not in TECHS, so no tree lists it and no battle researches it (Tech `gc`).
+ */
+const gcTech = (f: FactionId, id: string, name: string, to: FleetScope, effect: Tech['effect']): Tech => ({ id: `${prefixOf(f)}-gc-${id}`, faction: f, for: '', name, blurb: '', cost: 0, time: 0, level: 1, effect: {}, fleet: { to, effect }, gc: true })
+export const GC_BATTLE: Tech[] = FACTION_IDS.flatMap((f) => [
+  gcTech(f, 'plating', 'Hardened structures', 'structures', { hull: 0.2, shield: 0.25, regen: 0.25 }),
+  gcTech(f, 'guns', 'Planetary batteries', 'structures', { range: 0.12, cooldown: -0.12 }),
+  ...(f === 'republic' ? [gcTech(f, 'own1', 'Deflector academies', 'ships', { shield: 0.15, regen: 0.2 })] : f === 'droid' ? [gcTech(f, 'own1', 'Networked targeting', 'ships', { damage: 0.08 }), gcTech(f, 'own2', 'Kill-chain relays', 'ships', { range: 0.06, cooldown: -0.05 })] : [gcTech(f, 'own1', 'Adaptive carapace', 'ships', { hull: 0.1, regrow: 0.3 }), gcTech(f, 'own2', 'Symbiotic hulls', 'ships', { hull: 0.05, regrowDelay: -0.3 })]),
+])
+/** The id of faction `f`'s conquest battle research `id` (see GC_BATTLE). */
+export const gcBattleId = (f: FactionId, id: string) => `${prefixOf(f)}-gc-${id}`
+
+export const TECH: Record<string, Tech> = Object.fromEntries([...TECHS, ...GC_BATTLE].map((t) => [t.id, t]))
 export const techsFor = (unitId: string) => TECHS.filter((t) => t.for === unitId)
+
+/** Whether a unit type is in a class a doctrine reaches (see FleetScope). */
+export function inScope(to: FleetScope, t: UnitType): boolean {
+  switch (to) {
+    case 'strike': return t.tier === 'fighter'
+    case 'light': return t.tier === 'fighter' || t.tier === 'gunship'
+    case 'warship': return t.tier === 'frigate' || t.tier === 'cruiser' || t.tier === 'capital'
+    case 'ships': return isShip(t)
+    case 'structures': return !isShip(t)
+  }
+}
+/** What a doctrine's class is called, for the tree and the codex. */
+export const SCOPE_NAME: Record<FleetScope, string> = { strike: 'Strike craft', light: 'Strike craft, gunships and corvettes', warship: 'Frigates, destroyers, cruisers and flagships', ships: 'Every ship', structures: 'Station, yards and platforms' }
+
+/** Each faction's forks (see Tech `choice`), in the order they open, and its names for the branches. */
+export const CHOICES: Record<FactionId, TechChoice[]> = byFaction((k) => k.choices)
+export const BRANCHES: Record<FactionId, Record<BranchId, TechBranch>> = byFaction((k) => k.branches)
+/** The doctrines that rule research `id` out by being taken: the other ways out of its fork. */
+export const rivalsOf = (id: string): Tech[] => {
+  const t = TECH[id]
+  return t?.choice ? TECHS.filter((x) => x.choice === t.choice && x.id !== id) : []
+}
+/** The fork research `id` belongs to: its own (a doctrine), or the one of the doctrine it builds
+ * on, however far back. Undefined for research outside the doctrines. */
+const FORK: Record<string, string | undefined> = {}
+for (const t of TECHS) FORK[t.id] = t.choice ?? (t.requires ?? []).map((r) => FORK[r]).find(Boolean)
+/** The doctrine research `id` stands on (itself, for a doctrine): what has to be chosen for it. */
+const ROOT: Record<string, string | undefined> = {}
+for (const t of TECHS) ROOT[t.id] = t.choice ? t.id : (t.requires ?? []).map((r) => ROOT[r]).find(Boolean)
+export const forkOf = (id: string) => FORK[id]
+export const rootOf = (id: string) => ROOT[id]
+/** Everything that goes with choosing doctrine `id`: itself and the research behind it. */
+export const behind = (id: string): Tech[] => TECHS.filter((t) => ROOT[t.id] === id)
+/** The branch of its faction's tree a piece of research sits in: the doctrines (and what is behind
+ * them), the station's, or its ship class's (strike craft and gunships, the escorts a Frigate Yard
+ * builds, or the heavy ships and the Capital Yard). */
+export function branchOf(t: Tech): BranchId {
+  if (FORK[t.id]) return 'doctrine'
+  const u = UNIT[t.for]
+  if (!u || u.tier === 'station') return 'command'
+  if (u.tier === 'yard') return u.id.endsWith('cyard') ? 'line' : 'escort'
+  if (u.tier === 'cruiser' || u.tier === 'capital') return 'line'
+  if (u.tier === 'frigate' || u.kind === 'support') return 'escort'
+  return 'wing'
+}
+/** A faction's research in one branch, in the order its file lists it (prerequisites first). */
+export const branchTechs = (f: FactionId, b: BranchId) => TECHS.filter((t) => t.faction === f && branchOf(t) === b)
 export const MAX_RESEARCH = 4
 /** The station-level upgrade shares the research queue under this id. */
 export const LEVEL_UP = 'level'

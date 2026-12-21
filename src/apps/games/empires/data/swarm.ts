@@ -14,7 +14,7 @@
 // tendril lance is a turbolaser, an acid sprayer flak, a spore cannon a missile launcher, a bio-turret
 // the Feeding Node's point defence, and the brood chambers are hangars.
 
-import { M, P, flak, gun as baseGun, laser, missile, sGun, sPart, spinal, tech, torpedo, turbo, type DefenseKind, type Deck, type FactionData, type Hardpoint, type Layout, type UnitType, type Weapon } from './kit.ts'
+import { M, P, flak, gun as baseGun, laser, missile, sGun, sPart, spinal, tech, doctrine, torpedo, turbo, type DefenseKind, type Deck, type FactionData, type Hardpoint, type Layout, type UnitType, type Weapon } from './kit.ts'
 
 const DECK: Deck = { centre: [5, 5], corners: [[2.6, 2.9], [7.4, 2.9], [2.6, 7.2], [7.4, 7.2]], sides: [[0.9, 5], [9.1, 5]], wells: [[1.8, 5.1], [8.2, 5.1]], core: [5, 5], pd: [5, 8], pad: [5, 1.7] }
 
@@ -399,21 +399,42 @@ export const SWARM: FactionData = {
     tech('swarm', 's-gunship', 's-gs-shell', 'Thickened carapace', 'Ravagers grow 25% more hull.', 400, 28, 1, { hull: 0.25 }),
     tech('swarm', 's-gunship', 's-gs-cycle', 'Twitch muscles', 'Ravager weapon organs fire 15% faster.', 450, 28, 1, { cooldown: -0.15 }, ['s-gs-shell']),
     tech('swarm', 's-repair', 's-re-wing', 'Mender strain', 'Breeds healers in the Hive Nexus: unlocks the Mender and its Field repair.', 300, 22, 1, {}),
-    tech('swarm', 's-bomber', 's-bo-pods', 'Caustic spores', 'Brood spore sacs deal 25% more damage.', 500, 32, 2, { damage: 0.25 }),
+    tech('swarm', 's-bomber', 's-bo-pods', 'Caustic spores', 'Brood spore sacs deal 25% more damage.', 500, 32, 2, { damage: 0.25 }, ['s-fi-line']),
     tech('swarm', 's-corvette', 's-co-coils', 'Engorged sacs', 'Leeches grow 30% more hull, so they live long enough to feed.', 550, 36, 2, { hull: 0.3 }),
     tech('swarm', 's-corvette', 's-co-drain', 'Deeper tendrils', 'Leech tendrils bite 30% harder, latch onto one more enemy at once, and pass on 20% more of what they drain.', 600, 38, 2, { drain: 0.3, drainHeal: 0.2, drainTargets: 1 }, ['s-co-coils']),
     tech('swarm', 's-frigate', 's-fr-plate', 'Chitin layering', 'Harvesters grow 25% more hull.', 550, 36, 2, { hull: 0.25 }),
     tech('swarm', 's-frigate', 's-fr-prong', 'Adaptive organs', 'Harvester weapon organs adapt to their prey: 20% more damage.', 600, 36, 2, { damage: 0.2 }, ['s-fr-plate']),
-    tech('swarm', 's-destroyer', 's-de-barb', 'Barbed lance', 'Impaler lances grow hooked barbs that tear as they go in: 25% more damage.', 650, 38, 2, { damage: 0.25 }),
+    tech('swarm', 's-destroyer', 's-de-barb', 'Barbed lance', 'Impaler lances grow hooked barbs that tear as they go in: 25% more damage.', 650, 38, 2, { damage: 0.25 }, ['s-fr-plate']),
     tech('swarm', 's-destroyer', 's-de-sinew', 'Coiled sinews', 'The sinews that drive the Impaler\'s lance coil tighter: it thrusts 20% faster.', 650, 38, 2, { cooldown: -0.2 }, ['s-de-barb']),
     tech('swarm', 's-cruiser', 's-cr-ray', 'Acid glands', 'Devourer weapon organs deal 20% more damage.', 800, 42, 3, { damage: 0.2 }),
     tech('swarm', 's-cruiser', 's-cr-thrust', 'Engine sacs', 'Devourers swim 20% faster.', 650, 36, 3, { speed: 0.2 }, ['s-cr-ray']),
-    tech('swarm', 's-capital', 's-ca-hangar', 'Brood chambers', 'Leviathans spawn Stingers faster and keep a second brood out.', 1100, 55, 4, { hangar: 1 }),
+    tech('swarm', 's-capital', 's-ca-hangar', 'Brood chambers', 'Leviathans spawn Stingers faster and keep a second brood out.', 1100, 55, 4, { hangar: 1 }, ['s-cr-ray']),
     tech('swarm', 's-capital', 's-ca-armour', 'Ancient carapace', 'Leviathans grow 25% more hull.', 1100, 55, 4, { hull: 0.25 }, ['s-ca-hangar']),
-    tech('swarm', 's-battleship', 's-bs-brood', 'Endless brood', 'Broodmothers hatch Stingers faster and keep one more brood out.', 1100, 55, 4, { hangar: 1 }),
+    tech('swarm', 's-battleship', 's-bs-brood', 'Endless brood', 'Broodmothers hatch Stingers faster and keep one more brood out.', 1100, 55, 4, { hangar: 1 }, ['s-cr-ray']),
     tech('swarm', 's-battleship', 's-bs-womb', 'Swollen wombs', 'Broodmothers grow 20% more hull, and it grows back 50% faster.', 1100, 55, 4, { hull: 0.2, regrow: 0.5 }, ['s-bs-brood']),
     tech('swarm', 's-cyard', 's-yd-rush', 'Premature birth', 'Warships are pushed out of the pit before they are fully grown: the Leviathan Spawning Pit can rush out the warship it is growing once it is half grown (Rush launch). It comes out wounded, its weapon organs still unformed, and needs Menders or Weavers to finish it. Needs a Leviathan Spawning Pit.', 750, 40, 3, {}),
+    // Adaptations. The Swarm chooses what it breeds (a tide of small bodies or a few apex strains),
+    // then what the hive adapts to (the prey's shields, or its own hunger).
+    doctrine('swarm', 's-station', 's-dc-tide', 'Endless tide', 'The hive breeds small and breeds often: every strike craft, gunship and Leech of ours hatches 20% faster and swims 10% faster.', 650, 38, 2, 's-fi-line', { choice: 's-doc1', fleet: { to: 'light', effect: { build: -0.2, speed: 0.1 } } }),
+    doctrine('swarm', 's-station', 's-dc-frenzy', 'Feeding frenzy', 'Blood in the water: every strike craft, gunship and Leech of ours deals 15% more damage.', 750, 42, 3, 's-fi-guns', { requires: ['s-dc-tide'], fleet: { to: 'light', effect: { damage: 0.15 } } }),
+    doctrine('swarm', 's-station', 's-dc-apex', 'Apex strains', 'The hive breeds few and breeds them huge: every frigate, destroyer, cruiser and flagship of ours has 18% more hull, and it grows back 30% faster.', 700, 42, 2, 's-fr-plate', { choice: 's-doc1', fleet: { to: 'warship', effect: { hull: 0.18, regrow: 0.3 } } }),
+    doctrine('swarm', 's-station', 's-dc-bone', 'Bone plating', 'Bone ridges over every big body, and spurs on them: our frigates, destroyers, cruisers and flagships have another 10% hull and deal 8% more damage.', 800, 45, 3, 's-ca-armour', { requires: ['s-dc-apex'], fleet: { to: 'warship', effect: { hull: 0.1, damage: 0.08 } } }),
+    doctrine('swarm', 's-station', 's-dc-acid', 'Corrosive strain', 'Every weapon organ secretes a film that eats energy fields: every ship of ours hits shields 20% harder, and deals 5% more damage.', 750, 42, 3, 's-cr-ray', { choice: 's-doc2', fleet: { to: 'ships', effect: { shieldDamage: 0.2, damage: 0.05 } } }),
+    doctrine('swarm', 's-station', 's-dc-melt', 'Dissolving enzymes', 'The glands refill before the last volley lands: every ship of ours fires 8% faster.', 850, 48, 4, 's-de-sinew', { requires: ['s-dc-acid'], fleet: { to: 'ships', effect: { cooldown: -0.08 } } }),
+    doctrine('swarm', 's-station', 's-dc-feed', 'Voracious feeders', 'The hive eats first and fights after: Feeding Nodes bring in 20% more credits while the digestive organ stands, and every ship of ours hatches 10% faster.', 750, 45, 3, 's-st-ore', { choice: 's-doc2', requires: ['s-st-ore'], effect: { mines: 0.2, fleetBuild: -0.1 } }),
+    doctrine('swarm', 's-station', 's-dc-bloom', 'Hive bloom', 'The well-fed hive spreads: our Hive Nexus, nurseries, nodes and defense growths have 20% more hull, and it grows back 50% faster.', 850, 48, 4, 's-hv-regrow', { requires: ['s-dc-feed'], fleet: { to: 'structures', effect: { hull: 0.2, regrow: 0.5 } } }),
   ],
+  choices: [
+    { id: 's-doc1', name: 'Brood path', blurb: 'What the hive breeds: a tide of small bodies, or a few apex strains.' },
+    { id: 's-doc2', name: 'Hive adaptation', blurb: 'What the hive adapts to: the prey\'s shields, or its own hunger.' },
+  ],
+  branches: {
+    doctrine: { name: 'Adaptations', blurb: 'Two choices that shape the whole brood. Each rules the other way out.' },
+    command: { name: 'Hive Nexus', blurb: 'The hive: its growth, stalks, organs and pools.' },
+    wing: { name: 'Broodlings', blurb: 'Stingers, Ravagers, Broods and Menders.' },
+    escort: { name: 'Hunters', blurb: 'Leeches, Harvesters and Impalers.' },
+    line: { name: 'Titans', blurb: 'Devourers, the great beasts and the Spawning Pit.' },
+  },
   rushTech: 's-yd-rush',
   mineFlak: MINE_FLAK,
   // On the Brood Nursery two module sockets on the flanks and one at the stern; on the Spawning Pit

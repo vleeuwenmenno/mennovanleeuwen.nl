@@ -1,4 +1,4 @@
-import { ORBITALS, ORBITAL_TOP, defenseModTime, defenseTime, defenseType, moduleLook, orbitalSlots, LEVEL_UP, MAX_LEVEL, stageName, MAX_RESEARCH, MODULE, TECH, UPGRADES, WORKS_NAME, buildable, modulesFor, techsFor, unitOf, worksOf, yardOf, type FactionId, type ModuleId, type UnitType, type Works } from './data'
+import { BRANCHES, CHOICES, ORBITALS, ORBITAL_TOP, SCOPE_NAME, behind, branchTechs, defenseModTime, defenseTime, defenseType, moduleLook, orbitalSlots, LEVEL_UP, MAX_LEVEL, rivalsOf, stageName, MAX_RESEARCH, MODULE, TECH, UNIT, UPGRADES, WORKS_NAME, modulesFor, unitOf, yardOf, type BranchId, type FactionId, type ModuleId, type TechChoice, type Works } from './data'
 import { createContext, useContext, useState, type CSSProperties } from 'react'
 import { createPortal } from 'react-dom'
 import { Icon, TechIcon, defenseModArt, fmt, levelBlurb, moduleState, researchName, techIconUrl, techState, unitArt, type Hud, type TechStatus } from './Hud'
@@ -9,10 +9,12 @@ import { CANCEL_TIP, useCancelPress, useCoarse } from './Touch'
 import { useMediaQuery } from '../../../os/useMediaQuery'
 
 
-// The tech tree: everything a faction can research, one line for the station (its levels and its
-// own upgrades) and one per ship type, with prerequisites drawn as connectors. It opens over the
-// battle without pausing it, as research screens do in most RTS games, so everything here is read
-// live and the queue can be managed while the fight goes on.
+// The tech tree: everything a faction can research, as a tree in branches. First its doctrines:
+// two forks, each a choice between two ways of fighting that rule each other out, with the research
+// each opens behind it. Then the station (its levels and its own upgrades), and three branches of
+// ship classes, each with its own trunks and forks, prerequisites drawn as connectors. It opens over
+// the battle without pausing it, as research screens do in most RTS games, so everything here is
+// read live and the queue can be managed while the fight goes on.
 //
 // Every tile is the same thing (NodeTile): a picture in a round medallion, the whole name, and one
 // line saying what it costs and where it stands. What it does is a hover away with a mouse (its
@@ -21,53 +23,61 @@ import { useMediaQuery } from '../../../os/useMediaQuery'
 
 // Tile sizes in px. The connectors are drawn in an SVG over a grid with these exact tracks, so the
 // CSS grid and the lines agree without measuring anything.
-const NODE_W = 208
-const NODE_H = 72
-const LANE_GAP = 8
+export const NODE_W = 208
+export const NODE_H = 72
+export const LANE_GAP = 8
 /** Lines without prerequisites (a building's expansions): the rail their tiles hang from. */
 const BUS_H = 16
 /** The widths that differ on a narrow (portrait phone) screen: a slimmer head and gap, so a whole
  * tile fits beside the head. There, a line without prerequisites stacks its tiles instead. */
-type Metrics = { narrow: boolean; head: number; gap: number }
-const WIDE: Metrics = { narrow: false, head: 132, gap: 34 }
-const NARROW: Metrics = { narrow: true, head: 84, gap: 20 }
+export type Metrics = { narrow: boolean; head: number; gap: number }
+export const WIDE: Metrics = { narrow: false, head: 132, gap: 34 }
+export const NARROW: Metrics = { narrow: true, head: 84, gap: 20 }
 
 /** A tile in the tree: a tech, or a station level (all of which research as LEVEL_UP). */
 type TreeNode = { key: string; id: string; requires: string[]; level?: number }
-type Line = { t: UnitType; nodes: TreeNode[] }
+/** One line of the tree: a branch (`branch`, with the picture at its head) or a doctrine fork (`fork`). */
+type Line = { key: string; nodes: TreeNode[]; branch?: BranchId; fork?: TechChoice }
 
-/** `hybrid`: a battle with yards, where the Capital Yard's research (Rushed construction) gets a line. */
+const techNode = (id: string): TreeNode => ({ key: id, id, requires: TECH[id].requires ?? [] })
+
+/**
+ * The lines of a faction's tree, top to bottom: a line per doctrine fork (its two ways out, each
+ * with what it opens behind it), the station's (its levels, then its research), and one per branch
+ * of ship classes. `hybrid`: a battle with yards, where the Capital Yard's research (Rushed
+ * construction) is in its branch.
+ */
 function linesFor(faction: FactionId, hybrid: boolean): Line[] {
-  const st = unitOf(faction, 'station')
   const levels: TreeNode[] = []
   for (let l = 2; l <= MAX_LEVEL; l++) levels.push({ key: `level-${l}`, id: LEVEL_UP, requires: l > 2 ? [`level-${l - 1}`] : [], level: l })
-  const techs = (unitId: string): TreeNode[] => techsFor(unitId).map((t) => ({ key: t.id, id: t.id, requires: t.requires ?? [] }))
-  const cyard = yardOf(faction, 'cyard')
-  return [{ t: st, nodes: [...levels, ...techs(st.id)] }, ...(hybrid ? [{ t: cyard, nodes: techs(cyard.id) }] : []), ...buildable(faction).map((t) => ({ t, nodes: techs(t.id) }))]
+  const techs = (b: BranchId) => branchTechs(faction, b).filter((t) => hybrid || UNIT[t.for]?.tier !== 'yard').map((t) => techNode(t.id))
+  const forks: Line[] = CHOICES[faction].map((c) => ({ key: c.id, fork: c, nodes: branchTechs(faction, 'doctrine').filter((t) => t.choice === c.id).flatMap((t) => behind(t.id)).map((t) => techNode(t.id)) }))
+  return [...forks, { key: 'command', branch: 'command', nodes: [...levels, ...techs('command')] }, ...(['wing', 'escort', 'line'] as BranchId[]).map((b) => ({ key: b, branch: b, nodes: techs(b) }))]
 }
 
 /**
- * Place a line's tiles: a tile sits one column right of its furthest prerequisite and stays in its
- * first prerequisite's lane when that spot is free, so chains read left to right on one row.
+ * Place a line's tiles as a tree: a tile sits one column right of the prerequisite it hangs from
+ * (its first in this line), and everything that hangs from a tile takes the rows right under it, so
+ * a fork's wires never cross another trunk's. A tile with nothing before it starts a trunk.
  */
-function layout(nodes: TreeNode[]) {
+export function layout(nodes: { key: string; requires: string[] }[]) {
   const at = new Map<string, { col: number; lane: number }>()
-  const taken = new Set<string>()
-  let lanes = 0
-  for (const n of nodes) {
-    const reqs = n.requires.map((r) => at.get(r)).filter((p): p is { col: number; lane: number } => !!p)
-    const col = reqs.length ? Math.max(...reqs.map((p) => p.col)) + 1 : 0
-    let lane = reqs.length ? reqs[0].lane : lanes
-    if (taken.has(`${col}:${lane}`)) lane = lanes
-    lanes = Math.max(lanes, lane + 1)
-    taken.add(`${col}:${lane}`)
+  const keys = new Set(nodes.map((n) => n.key))
+  type N = (typeof nodes)[number]
+  const parent = (n: N) => n.requires.find((r) => keys.has(r))
+  const put = (n: N, col: number, lane: number): number => {
     at.set(n.key, { col, lane })
+    let used = 0
+    for (const kid of nodes) if (parent(kid) === n.key) used += put(kid, col + 1, lane + used)
+    return Math.max(1, used)
   }
+  let lanes = 0
+  for (const n of nodes) if (!parent(n)) lanes += put(n, 0, lanes)
   return { at, lanes: Math.max(1, lanes), cols: Math.max(1, ...[...at.values()].map((p) => p.col + 1)) }
 }
 
-const nodeX = (m: Metrics, col: number) => m.head + m.gap + col * (NODE_W + m.gap)
-const laneY = (lane: number) => lane * (NODE_H + LANE_GAP) + NODE_H / 2
+export const nodeX = (m: Metrics, col: number) => m.head + m.gap + col * (NODE_W + m.gap)
+export const laneY = (lane: number) => lane * (NODE_H + LANE_GAP) + NODE_H / 2
 
 type Props = {
   w: World; me: Owner; hud: Hud; onResearch: (id: string) => void; onCancel: (index: number) => void; onClose: () => void
@@ -78,7 +88,7 @@ type Props = {
 
 /** What every tile shares: whether fingers are in play, which tile's details are open, and where
  * the detail bar goes. */
-const TreeCtx = createContext<{ coarse: boolean; sel: string | null; setSel: (k: string | null) => void; slot: HTMLElement | null; m: Metrics }>({ coarse: false, sel: null, setSel: () => {}, slot: null, m: WIDE })
+export const TreeCtx = createContext<{ coarse: boolean; sel: string | null; setSel: (k: string | null) => void; slot: HTMLElement | null; m: Metrics }>({ coarse: false, sel: null, setSel: () => {}, slot: null, m: WIDE })
 
 export function TechTree({ w, me, hud, onResearch, onCancel, onClose, onExpand, onCancelExpand }: Props) {
   const faction = w.players[me].faction
@@ -87,6 +97,7 @@ export function TechTree({ w, me, hud, onResearch, onCancel, onClose, onExpand, 
   const m = useMediaQuery('(max-width: 600px)') ? NARROW : WIDE
   const [sel, setSel] = useState<string | null>(null)
   const [slot, setSlot] = useState<HTMLElement | null>(null)
+  const doc = BRANCHES[faction].doctrine
   return (
     <Modal title="Tech tree" onClose={onClose} className="is-tree">
       <ResearchQueue hud={hud} onCancel={onCancel} />
@@ -99,14 +110,23 @@ export function TechTree({ w, me, hud, onResearch, onCancel, onClose, onExpand, 
           <li className="is-busy">In progress</li>
           <li className="is-done">Researched</li>
           <li className="is-locked">Locked</li>
+          <li className="is-barred">Given up</li>
         </ul>
       </div>
       <TreeCtx.Provider value={{ coarse, sel, setSel, slot, m }}>
         <div className="ew-tt-scroll">
+          <p className="ew-tt-title"><strong>{doc.name}</strong> {doc.blurb}</p>
+          {lines.filter((l) => l.fork).map((line) => (
+            <TreeLine key={line.key} line={line} w={w} me={me} hud={hud} faction={faction} onResearch={onResearch} onCancel={onCancel} />
+          ))}
+          <p className="ew-tt-title"><strong>Research</strong> The station and three branches of ship classes. A tile needs the one it hangs from first.</p>
+          {lines.filter((l) => l.branch === 'command').map((line) => (
+            <TreeLine key={line.key} line={line} w={w} me={me} hud={hud} faction={faction} onResearch={onResearch} onCancel={onCancel} />
+          ))}
           {w.hybrid && onExpand && onCancelExpand && (['station', 'yard', 'cyard'] as Works[]).map((k) => <BaseLine key={k} kind={k} w={w} me={me} hud={hud} faction={faction} onExpand={onExpand} onCancel={onCancelExpand} />)}
           {defenseCap(w) > 0 && <FortLine w={w} me={me} hud={hud} faction={faction} />}
-          {lines.map((line) => (
-            <TreeLine key={line.t.id} line={line} w={w} me={me} hud={hud} faction={faction} onResearch={onResearch} onCancel={onCancel} />
+          {lines.filter((l) => l.branch && l.branch !== 'command').map((line) => (
+            <TreeLine key={line.key} line={line} w={w} me={me} hud={hud} faction={faction} onResearch={onResearch} onCancel={onCancel} />
           ))}
         </div>
       </TreeCtx.Provider>
@@ -119,6 +139,8 @@ export function TechTree({ w, me, hud, onResearch, onCancel, onClose, onExpand, 
 /** The small marks on a tile's medallion: researched, and locked. */
 const CHECK = 'M5 12.5l4.5 4.5L19 7.5'
 const LOCK = 'M7 11V8a5 5 0 0 1 10 0v3 M5.5 11h13v9h-13z'
+/** Given up with a doctrine: a circle with a bar through it. */
+const BARRED = 'M12 4a8 8 0 1 0 0 16a8 8 0 0 0 0-16 M6.5 17.5l11-11'
 
 type TileProps = {
   /** Its own name among every tile of the tree: which tile's details are open on a touch screen. */
@@ -132,8 +154,12 @@ type TileProps = {
   blurb: string
   /** Why it can't be had (or anything else worth knowing), for the tooltip and the detail bar. */
   why?: string | null
+  /** A doctrine not chosen yet: what choosing it gives up, said in the tooltip and the detail bar. */
+  cost2?: string | null
   cost?: number
   time?: number
+  /** The time in words, where it isn't seconds (the campaign's research: "6 days"). */
+  timeText?: string
   /** Where it stands, in a word or two: the right end of its bottom line. */
   label: string
   progress?: number
@@ -151,12 +177,13 @@ type TileProps = {
  * for price, time and where it stands. A mouse reads what it does in its tooltip and clicks to
  * queue it; a finger taps to open the detail bar, which has the description and the button.
  */
-function NodeTile(p: TileProps) {
+export function NodeTile(p: TileProps) {
   const { coarse, sel, setSel, slot } = useContext(TreeCtx)
   const press = useCancelPress()
   const open = coarse && sel === p.k
   const done = p.status === 'done'
-  const tip = `${p.name}\n${p.blurb}${p.cancel ? `\n\n${CANCEL_TIP}` : p.why && !done ? `\n\n${p.why}` : ''}`
+  const barred = p.status === 'barred'
+  const tip = `${p.name}\n${p.blurb}${p.cost2 && !done && !barred ? `\n\n${p.cost2}` : ''}${p.cancel ? `\n\n${CANCEL_TIP}` : p.why && !done ? `\n\n${p.why}` : ''}`
   return (
     <div className={`ew-tnode is-${p.status} ${p.level ? 'is-level' : ''} ${open ? 'is-sel' : ''}`} style={p.style}>
       <button
@@ -178,8 +205,8 @@ function NodeTile(p: TileProps) {
       >
         <span className={`ew-techicon ew-tt-medal is-${p.status}`} style={{ ['--p' as string]: `${(p.progress ?? 0) * 360}deg` }}>
           {p.art && <img src={p.art} alt="" />}
-          {(done || p.status === 'locked') && (
-            <svg className="ew-tt-mark" viewBox="0 0 24 24" aria-hidden="true"><path d={done ? CHECK : LOCK} /></svg>
+          {(done || barred || p.status === 'locked') && (
+            <svg className="ew-tt-mark" viewBox="0 0 24 24" aria-hidden="true"><path d={done ? CHECK : barred ? BARRED : LOCK} /></svg>
           )}
         </span>
         <span className="ew-tnode-text">
@@ -187,10 +214,10 @@ function NodeTile(p: TileProps) {
               pushed it out of the top of the tile. */}
           <strong>{p.over && <small className="ew-tnode-over">{p.over}</small>}{p.name}</strong>
           <span className="ew-tnode-foot">
-            {p.status === 'locked' ? <em className="is-why">{p.why}</em> : (
+            {p.status === 'locked' || barred ? <em className="is-why">{p.why}</em> : (
               <>
                 {!done && p.cost !== undefined && <span className="ew-cost"><Icon name="credits" size={12} /> {fmt(p.cost)}</span>}
-                {!done && p.time !== undefined && p.status !== 'poor' && p.status !== 'busy' && <span className="ew-time"><Icon name="time" size={12} /> {p.time}s</span>}
+                {!done && p.time !== undefined && p.status !== 'poor' && p.status !== 'busy' && <span className="ew-time"><Icon name="time" size={12} /> {p.timeText ?? `${p.time}s`}</span>}
                 <em>{p.label}</em>
               </>
             )}
@@ -209,18 +236,19 @@ function NodeTile(p: TileProps) {
           <div className="ew-tt-info-text">
             <strong>{p.over ? `${p.over}: ${p.name}` : p.name}</strong>
             <p>{p.blurb}</p>
+            {p.cost2 && !done && !barred && <p className="is-giveup">{p.cost2}</p>}
             {p.why && !done && !p.cancel && <p className="is-why">{p.why}</p>}
           </div>
           <div className="ew-tt-info-act">
             {!done && p.cost !== undefined && (
               <span className="ew-tt-info-price">
                 <span className="ew-cost"><Icon name="credits" size={13} /> {fmt(p.cost)}</span>
-                {p.time !== undefined && <span className="ew-time"><Icon name="time" size={13} /> {p.time}s</span>}
+                {p.time !== undefined && <span className="ew-time"><Icon name="time" size={13} /> {p.timeText ?? `${p.time}s`}</span>}
               </span>
             )}
             {p.cancel ? <button className="ew-tt-info-cancel" onClick={p.cancel}>Cancel: {p.label}</button>
               : p.act ? <button className="ew-go" disabled={p.status !== 'ready'} onClick={p.act}>{p.status === 'ready' ? (p.actLabel ?? 'Research') : p.label}</button>
-                : p.status !== 'locked' && <em>{p.label}</em>}
+                : p.status !== 'locked' && !barred && <em>{p.label}</em>}
             <button className="ew-close" onClick={() => setSel(null)} aria-label="Close details">✕</button>
           </div>
         </div>,
@@ -399,22 +427,32 @@ function FortLine({ w, me, hud, faction }: { w: World; me: Owner; hud: Hud; fact
 
 type LineProps = { line: Line; w: World; me: Owner; hud: Hud; faction: FactionId; onResearch: (id: string) => void; onCancel: (index: number) => void }
 
+/** The ship class at the head of a branch: its picture stands for the branch. */
+const BRANCH_HEAD: Record<Exclude<BranchId, 'doctrine' | 'command'>, 'fighter' | 'frigate' | 'cruiser'> = { wing: 'fighter', escort: 'frigate', line: 'cruiser' }
+/** A fork's head: one line in, two out. */
+export const FORK = 'M3 12h7 M10 12c4 0 4-6 8-6h3 M10 12c4 0 4 6 8 6h3 M18.5 3.5L21 6l-2.5 2.5 M18.5 15.5L21 18l-2.5 2.5'
+
 function TreeLine({ line, w, me, hud, faction, onResearch, onCancel }: LineProps) {
-  const { t, nodes } = line
+  const { nodes, fork, branch } = line
   const art = unitArt
-  const station = t.tier === 'station'
+  const station = branch === 'command'
   const { at, lanes, cols } = layout(nodes)
   const states = new Map(nodes.map((n) => [n.key, nodeState(w, me, hud, n)]))
   const { m } = useContext(TreeCtx)
   const width = nodeX(m, cols) - m.gap
   const height = lanes * (NODE_H + LANE_GAP) - LANE_GAP
-  const locked = !station && t.level > hud.level
   // Connector style follows the tile it leads to: green once researched, bright while it can be
-  // had, dim and dashed while it's still locked.
-  const tone = (s: TechStatus) => (s === 'done' ? 'is-done' : s === 'locked' ? 'is-locked' : 'is-open')
+  // had, dim and dashed while it's still locked, and gone faint once it is given up.
+  const tone = (s: TechStatus) => (s === 'done' ? 'is-done' : s === 'barred' ? 'is-barred' : s === 'locked' ? 'is-locked' : 'is-open')
+  // A fork: which way was taken (researched, or in the queue), if any.
+  const options = fork ? nodes.filter((n) => TECH[n.id]?.choice === fork.id) : []
+  const taken = options.find((n) => hud.techs.includes(n.id) || hud.research.some((r) => r.id === n.id))
+  const done = nodes.filter((n) => states.get(n.key)!.status === 'done').length
+  const head = branch === 'wing' || branch === 'escort' || branch === 'line' ? unitOf(faction, BRANCH_HEAD[branch]) : unitOf(faction, 'station')
+  const gate = fork ? Math.min(...options.map((n) => TECH[n.id].level)) : 0
   return (
     <section
-      className={`ew-tt-line ${station ? 'is-station' : ''}`}
+      className={`ew-tt-line ${station ? 'is-station' : ''} ${fork ? 'is-fork' : ''}`}
       style={{
         gridTemplateColumns: `${m.head}px repeat(${cols}, ${NODE_W}px)`,
         gridTemplateRows: `repeat(${lanes}, ${NODE_H}px)`,
@@ -430,7 +468,7 @@ function TreeLine({ line, w, me, hud, faction, onResearch, onCancel }: LineProps
           const y = laneY(p.lane)
           const c = tone(states.get(n.key)!.status)
           // Roots hang off the line's header; everything else off its prerequisites.
-          if (!n.requires.length) return <path key={n.key} className={c} d={`M${m.head} ${height / 2}H${x - m.gap / 2}V${y}H${x}`} />
+          if (!n.requires.some((r) => at.has(r))) return <path key={n.key} className={`${c} ${fork ? 'is-choice' : ''}`} d={`M${m.head} ${height / 2}H${x - m.gap / 2}V${y}H${x}`} />
           return n.requires.map((r) => {
             const q = at.get(r)
             if (!q) return null
@@ -438,15 +476,25 @@ function TreeLine({ line, w, me, hud, faction, onResearch, onCancel }: LineProps
           })
         })}
       </svg>
-      <div className={`ew-tt-head ${locked ? 'is-locked' : ''}`} style={{ gridRow: `1 / span ${lanes}` }}>
-        <img src={art(t.sprite)} alt="" />
-        <strong>{station ? 'Station' : t.tier === 'yard' ? WORKS_NAME[worksOf(t) ?? 'cyard'] : t.name}</strong>
-        <small>{station ? `Level ${hud.level} of ${MAX_LEVEL}` : locked ? `Needs station level ${t.level}` : t.tier === 'yard' ? (w.units.some((u) => !u.dead && u.owner === me && u.t.id === t.id && !u.site) ? 'Standing' : 'Not built yet') : t.squad > 1 ? `Squadron of ${t.squad}` : `${t.tier[0].toUpperCase()}${t.tier.slice(1)}`}</small>
-      </div>
+      {fork ? (
+        <div className={`ew-tt-head is-fork ${hud.level < gate ? 'is-locked' : ''}`} style={{ gridRow: `1 / span ${lanes}` }} data-tip={`${fork.name}\n${fork.blurb}\n\nOne of the two may be researched; the other, and what is behind it, is then given up for the rest of the battle. Cancelling it while it is still in the queue opens the choice again.`}>
+          <svg className="ew-tt-forkicon" viewBox="0 0 24 24" aria-hidden="true"><path d={FORK} /></svg>
+          <strong>{fork.name}</strong>
+          <small>{taken ? `Chosen: ${TECH[taken.id].name}` : hud.level < gate ? `Needs station level ${gate}` : 'Choose one'}</small>
+        </div>
+      ) : (
+        <div className="ew-tt-head" style={{ gridRow: `1 / span ${lanes}` }} data-tip={`${BRANCHES[faction][branch!].name}\n${BRANCHES[faction][branch!].blurb}`}>
+          <img src={art(head.sprite)} alt="" />
+          <strong>{BRANCHES[faction][branch!].name}</strong>
+          <small>{station ? `Level ${hud.level} of ${MAX_LEVEL}` : `${done} of ${nodes.length} researched`}</small>
+        </div>
+      )}
+      {/* Where a fork's two ways part: the word that says only one of them can be had. */}
+      {fork && !taken && <b className="ew-tt-or" style={{ left: m.head + m.gap / 2, top: height / 2 }} aria-hidden="true">or</b>}
       {nodes.map((n) => {
         const p = at.get(n.key)!
         return (
-          <Tile key={n.key} n={n} s={states.get(n.key)!} hud={hud} faction={faction} col={p.col} lane={p.lane} onResearch={onResearch} onCancel={onCancel} />
+          <Tile key={n.key} n={n} s={states.get(n.key)!} hud={hud} faction={faction} col={p.col} lane={p.lane} head={station ? '' : head.id} onResearch={onResearch} onCancel={onCancel} />
         )
       })}
     </section>
@@ -462,25 +510,42 @@ function nodeState(w: World, me: Owner, hud: Hud, n: TreeNode): NodeState {
   return { status: 'locked', why: `Needs station level ${n.level - 1}`, slot: -1, progress: 0, left: 0 }
 }
 
-function Tile({ n, s, hud, faction, col, lane, onResearch, onCancel }: {
-  n: TreeNode; s: NodeState; hud: Hud; faction: FactionId; col: number; lane: number; onResearch: (id: string) => void; onCancel: (index: number) => void
+/** What choosing doctrine `id` gives up, in a sentence: the other way out of its fork and what is behind that. */
+function givesUp(id: string): string | null {
+  const lost = rivalsOf(id).flatMap((r) => behind(r.id)).map((t) => t.name)
+  return lost.length ? `Choosing it gives up ${lost.length > 1 ? `${lost.slice(0, -1).join(', ')} and ${lost[lost.length - 1]}` : lost[0]} for the rest of the battle.` : null
+}
+
+/** The first word of a ship's name ("Lance"): which ship a tile is for, in a branch of several. */
+const shortName = (unitId: string) => UNIT[unitId]?.name.split(' ')[0] ?? ''
+
+function Tile({ n, s, hud, faction, col, lane, head, onResearch, onCancel }: {
+  n: TreeNode; s: NodeState; hud: Hud; faction: FactionId; col: number; lane: number
+  /** The unit at the head of the tile's line ('' for the station's): a tile for another one says which. */
+  head: string
+  onResearch: (id: string) => void; onCancel: (index: number) => void
 }) {
   const t = n.level ? null : TECH[n.id]
   const price = t ? { cost: t.cost, time: t.time } : UPGRADES[n.level!]!
   const blurb = t ? t.blurb : levelBlurb(faction, n.level!)
   const queued = s.slot >= 0
   const label =
-    s.status === 'done' ? 'Researched'
+    s.status === 'done' ? (t?.choice ? 'Chosen' : 'Researched')
       : s.status === 'busy' ? `${Math.ceil(s.left)}s left`
         : s.status === 'queued' ? `Queued #${s.slot + 1}`
-          : s.status === 'poor' ? (s.why === 'Not enough credits' ? `Need ${fmt(price.cost - hud.credits)} more` : 'Queue full')
-            : 'Research'
+          : s.status === 'barred' ? 'Given up'
+            : s.status === 'poor' ? (s.why === 'Not enough credits' ? `Need ${fmt(price.cost - hud.credits)} more` : 'Queue full')
+              : t?.choice ? 'Choose' : 'Research'
   // Later station levels all research as LEVEL_UP, so only the next one may queue it.
   const mine = n.level === undefined || n.level === hud.level + 1
+  // Which ship it is for, where the line holds several; a doctrine says which class it reaches.
+  const yard = t && UNIT[t.for]?.tier === 'yard'
+  const over = n.level ? `Level ${n.level}` : t?.fleet ? undefined : t && head && !yard ? shortName(t.for) : yard ? 'Yard' : undefined
   return (
-    <NodeTile k={n.key} status={s.status} art={techIconUrl(n.id)} over={n.level ? `Level ${n.level}` : undefined} name={t ? t.name : stageName(faction, n.level!)} blurb={blurb} why={s.why}
+    <NodeTile k={n.key} status={s.status} art={techIconUrl(n.id)} over={over} name={t ? t.name : stageName(faction, n.level!)}
+      blurb={t?.fleet ? `${blurb}\nReaches: ${SCOPE_NAME[t.fleet.to].toLowerCase()}.` : blurb} why={s.why} cost2={t?.choice ? givesUp(t.id) : null}
       cost={price.cost} time={price.time} label={label} progress={s.progress} level={!!n.level}
-      act={!queued && mine && (s.status === 'ready' || s.status === 'poor') ? () => onResearch(n.id) : null}
+      act={!queued && mine && (s.status === 'ready' || s.status === 'poor') ? () => onResearch(n.id) : null} actLabel={t?.choice ? 'Choose' : undefined}
       cancel={queued && mine ? () => onCancel(s.slot) : null}
       style={{ gridColumn: col + 2, gridRow: lane + 1 }} />
   )
