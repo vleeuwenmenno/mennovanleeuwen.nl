@@ -8213,11 +8213,12 @@ and no rule writes its own pixel size: sizes come from one scale of CSS variable
   figures, so the big top-bar figures can still shift by a pixel or two as their digits change.
 - **Symbols** written as text (⇧, arrows) fall back to the OS's JetBrains Mono, second in both
   stacks, before whatever the machine has installed.
-- **Labels are never cut.** A name wraps onto a second line or gets a wider box; an ellipsis is
-  only for free text a player typed (lobby and save names) and for one-line status lines whose full
-  text is a tap or a hover away. A building's kind ("Bastion Outpost · Command Station") wraps under
-  its name, and on a phone a build card lies on its side (picture, then the whole name) because
-  the sheet's row is too low for the desktop's square card.
+- **Names are never cut.** The name of a ship, a building or a piece of research wraps onto a
+  second line or gets a wider box. A building's kind ("Bastion Outpost · Command Station") wraps
+  under its name, a tech-tree tile shows its whole title, and on a phone a build card lies on its
+  side (picture, then the whole name) because the sheet's row is too low for the desktop's square
+  card. An ellipsis is left for free text a player typed (lobby and save names) and for one-line
+  summaries whose full text is shown elsewhere (a map's blurb in the picker, an order line).
 - The ghosts the fleet inventory draws on `<body>` while dragging sit outside `.ew-root`, so the
   type variables are declared for them too.
 - Text drawn on the battle canvas (`render.ts`) is not part of this scale.
