@@ -9,7 +9,7 @@ import { HP_COLOR } from './icons'
 import { modelFor } from './models/index'
 import { thumbnail } from './models/paint'
 import type { EmpiresSound } from './sound'
-import { TAP_SLOP } from './Touch'
+import { TAP_SLOP, byPointer } from './Touch'
 
 // Galactic conquest's orbit view: zoomed right in on one planet, its Command Station, its yards and
 // its defense stations round it, drawn as their real models (from the same cached bitmaps as the
@@ -258,7 +258,7 @@ export function OrbitView({ p, at, R, view, kIn, sel, faction, live, base, stati
           const w = (dw + long * 0.08) * f
           const h = (dh + long * 0.08) * f
           const busyHere = work?.id === th.id
-          const tip = `${th.name}${th.state === 'building' ? `: under construction, ${workProgress(p).left}s left` : busyHere ? `: upgrading, ${workProgress(p).left}s left` : th.state === 'ruin' ? ': destroyed in a battle, rebuilt for half' : ''}. Click for its orders${ours ? `; drag it on the battle map beside the planet to place it${th.state !== 'ruin' ? ' and turn it' : ''}` : ''}.${ours && th.id === 'station' ? ' Its card lists the empty sites to build on.' : ''}`
+          const tip = `${th.name}${th.state === 'building' ? `: under construction, ${workProgress(p).left}s left` : busyHere ? `: upgrading, ${workProgress(p).left}s left` : th.state === 'ruin' ? ': destroyed in a battle, rebuilt for half' : ''}. ${byPointer('Click', 'Tap')} for its orders${ours ? `; drag it on the battle map beside the planet to place it${th.state !== 'ruin' ? ' and turn it' : ''}` : ''}.${ours && th.id === 'station' ? ' Its card lists the empty sites to build on.' : ''}`
           // A ruin whose rebuilding is in the planet's queue shows it.
           const busy = ours && th.state === 'ruin' && p.queue.some((q) => q.unit === (th.id === 'def0' ? 'orb0' : th.id === 'def1' ? 'orb1' : th.id))
           return (
@@ -343,7 +343,7 @@ export function PlanetDefense({ g, p, sound, toast, only }: { g: Galaxy; p: Plan
         <div key={i} className="ew-gdef" role="group" aria-label={`Defense site ${i + 1}`}>
           {only === undefined && <small>Defense site {i + 1}</small>}
           <button className={`ew-shipcard ew-yardcard ${o?.ruin ? 'is-ruin' : ''} ${lock && !busy ? 'is-locked' : ''}`} onClick={() => order(build)}
-            {...unitTip(t, who, `${o?.ruin ? `A ruin: rebuild it as the ${orbitalName(f, lv)} for ${Math.round(REBUILD * 100)}% of what its levels cost (its modules were lost).` : `Build the ${orbitalName(f, 1)} on this site: ${plan.stages[0].hull.toLocaleString('en-US')} hull and one module slot, two at level 2 and four at level 3.`} Fought in every battle here, in orbit beside the Command Station.\n\n${busy ? 'Click to call it off (refunded).' : lock ?? 'Click to build it.'}`)}
+            {...unitTip(t, who, `${o?.ruin ? `A ruin: rebuild it as the ${orbitalName(f, lv)} for ${Math.round(REBUILD * 100)}% of what its levels cost (its modules were lost).` : `Build the ${orbitalName(f, 1)} on this site: ${plan.stages[0].hull.toLocaleString('en-US')} hull and one module slot, two at level 2 and four at level 3.`} Fought in every battle here, in orbit beside the Command Station.\n\n${busy ? `${byPointer('Click', 'Tap')} to call it off (refunded).` : lock ?? `${byPointer('Click', 'Tap')} to build it.`}`)}
             aria-label={`Defense site ${i + 1}: ${o?.ruin ? 'ruin' : 'empty'}`}>
             <ShipArt t={t} className={o?.ruin ? 'is-ruin' : 'is-ghost'} />
             <strong>{o?.ruin ? `Rebuild ${orbitalName(f, lv)}` : `Build ${orbitalName(f, 1)}`}</strong>
@@ -369,7 +369,7 @@ export function PlanetDefense({ g, p, sound, toast, only }: { g: Galaxy; p: Plan
         <div className="ew-gdef-side">
         {o.level < ORBITAL_TOP && (
           <button className={`ew-gp-up ew-gdef-up ${upLock && !upBusy ? 'is-off' : ''}`} onClick={() => order(up)}
-            data-tip={`Upgrade to the ${orbitalName(f, o.level + 1)}: ${orbitalSlots(o.level + 1)} module slots, more hull. ${orbitalCost(g, ME, p, up)} credits, ${Math.round(orbitalTime(g, ME, p, up))} s.${upBusy ? '\nClick to call it off (refunded).' : upLock ? `\n${upLock}` : ''}`}>
+            data-tip={`Upgrade to the ${orbitalName(f, o.level + 1)}: ${orbitalSlots(o.level + 1)} module slots, more hull. ${orbitalCost(g, ME, p, up)} credits, ${Math.round(orbitalTime(g, ME, p, up))} s.${upBusy ? `\n${byPointer('Click', 'Tap')} to call it off (refunded).` : upLock ? `\n${upLock}` : ''}`}>
             <Icon name="yard" size={13} /> {upBusy ? (queued(up) === 0 ? `${Math.ceil(p.queue[0].left)}s` : 'Queued') : `Level ${o.level + 1}`} {!upBusy && <><Icon name="credits" size={12} /> {orbitalCost(g, ME, p, up)}</>}
           </button>
         )}
@@ -383,7 +383,7 @@ export function PlanetDefense({ g, p, sound, toast, only }: { g: Galaxy; p: Plan
             return (
               <button key={s} className={`ew-gdef-slot ${have ? '' : 'is-locked'} ${on ? 'is-on' : ''} ${m ? 'is-full' : ''} ${into ? 'is-fitting' : ''}`} disabled={!have}
                 onClick={() => (sound.click(), setPick(on ? null : { i, slot: s }))}
-                data-tip={have ? `${slotLabel(s)}: ${m ? `${m.name}. ${m.blurb}` : 'empty.'}${into ? `\nBeing fitted: ${into.name}.` : ''}\nClick to ${m ? 'swap it for another module' : 'fit a module'}.` : `${slotLabel(s)}: comes with level ${slotLevel(s)}.`}
+                data-tip={have ? `${slotLabel(s)}: ${m ? `${m.name}. ${m.blurb}` : 'empty.'}${into ? `\nBeing fitted: ${into.name}.` : ''}\n${byPointer('Click', 'Tap')} to ${m ? 'swap it for another module' : 'fit a module'}.` : `${slotLabel(s)}: comes with level ${slotLevel(s)}.`}
                 aria-label={`${slotLabel(s)}: ${m?.name ?? (have ? 'empty' : 'locked')}`}>
                 {m ? <span className="ew-modicon" style={{ ['--c' as string]: HP_COLOR[m.kind] }}><HpIcon kind={m.kind} size={16} /></span> : <i className="ew-gdef-empty">{have ? '+' : `Lv${slotLevel(s)}`}</i>}
                 <small>{m?.name ?? (have ? 'Empty' : 'Locked')}</small>
@@ -401,7 +401,7 @@ export function PlanetDefense({ g, p, sound, toast, only }: { g: Galaxy; p: Plan
               const lock = orbitalLock(g, ME, p.id, w)
               return (
                 <button key={m.id} className={`ew-shipcard ew-modcard ${busy ? 'is-busy' : lock ? 'is-locked' : ''}`} onClick={() => order(w)}
-                  data-tip={`${m.name}\n${m.blurb}\n${m.cost} credits, ${m.time} s. Into slot ${pick.slot + 1}${o.mods[pick.slot] ? `, in place of the ${orbitalMod(f, o.mods[pick.slot]!).name}` : ''}. Lost if it is shot off in a battle here.\n\n${busy ? 'Click to call it off (refunded).' : lock ?? 'Click to fit it.'}`}
+                  data-tip={`${m.name}\n${m.blurb}\n${m.cost} credits, ${m.time} s. Into slot ${pick.slot + 1}${o.mods[pick.slot] ? `, in place of the ${orbitalMod(f, o.mods[pick.slot]!).name}` : ''}. Lost if it is shot off in a battle here.\n\n${busy ? `${byPointer('Click', 'Tap')} to call it off (refunded).` : lock ?? `${byPointer('Click', 'Tap')} to fit it.`}`}
                   aria-label={m.name}>
                   <span className="ew-modicon" style={{ ['--c' as string]: HP_COLOR[m.kind] }}><HpIcon kind={m.kind} size={22} /></span>
                   <strong>{m.name}</strong>

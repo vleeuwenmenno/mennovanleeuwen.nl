@@ -21,6 +21,7 @@ import { STEP, cmdSite, defensesOf, newWorld, stateHash, tick, type World } from
 import { FACTIONS } from '../src/apps/games/empires/data.ts'
 import { PROFILE_IDS, newBrain, think, type Brain } from '../src/apps/games/empires/ai.ts'
 import { outdatedSnapshot, restoreBrain, restoreWorld, snapBrain, snapshotWorld } from '../src/apps/games/empires/snapshot.ts'
+import { STATION_SIZE, stationReach } from '../src/apps/games/empires/models/sizes.ts'
 import type { FactionId } from '../src/apps/games/empires/data.ts'
 
 const minutes = Number(process.argv[2] ?? 6)
@@ -108,7 +109,9 @@ if (huge) {
   const six = lockstep(seatsOf(['republic', 'droid', 'swarm'], huge), Math.max(1, minutes / 2), 'six admirals', { m: huge })
   console.log(`final hash with six admirals ${stateHash(six.w).toString(16)}`)
 }
-const rich = lockstep(seatsOf(['republic', 'droid', 'swarm', 'droid']), Math.max(2, (minutes * 4) / 3), 'with defense stations', { credits: 10000, freeze: 0.7, profiles: [0, 0, 0, 1] })
+// (Ten minutes: the admirals take their doctrines before they raise a defense station a level,
+// which comes a little after minute eight.)
+const rich = lockstep(seatsOf(['republic', 'droid', 'swarm', 'droid']), Math.max(2, (minutes * 5) / 3), 'with defense stations', { credits: 10000, freeze: 0.7, profiles: [0, 0, 0, 1] })
 const f = rich.forts
 console.log(`defense stations: ${f.built} built, ${f.ups} upgrades, ${f.fitted} modules fitted; ${f.frozen} standing and ${f.busy} with work under way when frozen`)
 if (!failed && (!f.built || !f.ups || !f.fitted || !f.frozen)) {
@@ -149,5 +152,36 @@ if (restoreWorld(asOld()) || restoreWorld(asOld('classic')) || !outdatedSnapshot
   console.error('a battle saved at Classic ship sizes is not refused as outdated')
   failed = true
 }
+// A battle saved before the Command Station stood at its size (snapshot version 2): its stations'
+// types were a third as wide, their guns and sensors shorter by what the size put on the hull. It
+// loads with today's stations, damage and reloads kept, and carries on as the battle it was.
+const small = JSON.parse(snapshotWorld(a.w))
+small.v = 2
+for (const t of small.types) {
+  if (t.tier !== 'station') continue
+  const grow = Math.round(stationReach(t))
+  t.size /= STATION_SIZE
+  t.sensor -= grow
+  for (const h of t.hardpoints) if (h.weapon) h.weapon.range -= grow
+}
+for (const u of small.units) if (small.types[u.t].tier === 'station') for (const g of u.guns) if (g.hp >= 0) g.w = small.types[u.t].hardpoints[g.hp].weapon
+const grown = restoreWorld(JSON.stringify(small))
+const stations = (w: World) => w.units.filter((u) => u.t.tier === 'station')
+const sameStation = (x: World['units'][number], y: World['units'][number]) =>
+  x.t.size === y.t.size && x.t.sensor === y.t.sensor && x.guns.length === y.guns.length && x.guns.every((g, i) => g.w.range === y.guns[i].w.range && g.cd === y.guns[i].cd) && x.hps.every((h, i) => h.hp === y.hps[i].hp)
+if (!grown || !stations(a.w).length || stations(grown).length !== stations(a.w).length || !stations(grown).every((u, i) => sameStation(u, stations(a.w)[i])) || stateHash(grown) !== stateHash(a.w)) {
+  console.error('a battle saved before the Command Station stood at its size does not load with today\'s stations')
+  failed = true
+} else {
+  const now = restoreWorld(snapshotWorld(a.w))!
+  for (let t = 0; t < 30 / STEP; t++) for (const w of [grown, now]) {
+    tick(w)
+    w.events.length = 0
+  }
+  if (stateHash(grown) !== stateHash(now)) {
+    console.error('a battle saved before the Command Station stood at its size drifts from the same battle saved today')
+    failed = true
+  }
+}
 if (failed) process.exit(1)
-console.log('in sync (defense stations built, upgraded and fitted; defense platforms on ore); old saves: Big carries on, Classic is refused')
+console.log('in sync (defense stations built, upgraded and fitted; defense platforms on ore); old saves: Big carries on, small stations grow, Classic is refused')

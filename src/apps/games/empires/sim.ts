@@ -4,10 +4,10 @@ import { inside, mirrored, rng, type MapDef, type Pt } from './maps.ts'
 import { ROCK_HIT, clearLine, crosses, findPath, navCost, navGrid, reachCheck, rockStamp, stampRock, type NavGrid, type Soft } from './nav.ts'
 import { mapDist, rangeDist } from './scale.ts'
 import { autoLayout } from './conquestMap.ts'
-import { BIG_SPREAD, sizeClass } from './models/sizes.ts'
+import { BIG_SPREAD, sizeClass, stationReach } from './models/sizes.ts'
 import {
-  ABILITIES, FACTIONS, moduleFits, siteUpgradeOf, YARD_BERTHS, MODULE, MODULE_FX, MODULE_QUEUE, REBUILD_MODULE, RUSH, RUSH_TECH, WORKS_NAME, needsModule, worksOf, yardOf, yardType, type ModuleId, ARMOR_BONUS, BASE_POP, BUILD_RADIUS, DEFENSE_WING, ENGINEERS, FIELD_REPAIR, MENDABLE, REBUILD, SITE_REFUND, YARD_MAX, builtAt, isEngineer, mineType, STATIONS, wingOf, type SiteUpgradeId, BEACON_INCOME, BEACON_SENSOR, SITE_UPGRADES, YIELD_PER_LEVEL, BEACON_POP, LEVEL_UP, MAX_CAPITALS, MAX_LEVEL, MAX_QUEUE, MAX_RESEARCH, MINE_INCOME, POP_PER_LEVEL, START_CREDITS, STATION_INCOME,
-  SURVEY_RADIUS, SURVEY_TIME, TECH, UNIT, UNITS, UPGRADES, accuracy, dims, effect, isShip, orbitalKey, orbitalType, stationType, unitOf, type AbilityId, type FactionId, type OrbitalModId, type TechEffect, type Tier, type UnitType, type Weapon,
+  ABILITIES, FACTIONS, FACTION_IDS, moduleFits, siteUpgradeOf, YARD_BERTHS, MODULE, MODULE_FX, MODULE_QUEUE, REBUILD_MODULE, RUSH, RUSH_TECH, WORKS_NAME, needsModule, worksOf, yardOf, yardType, type ModuleId, ARMOR_BONUS, BASE_POP, BUILD_RADIUS, DEFENSE_WING, ENGINEERS, FIELD_REPAIR, MENDABLE, REBUILD, SITE_REFUND, YARD_MAX, builtAt, isEngineer, mineType, STATIONS, wingOf, type SiteUpgradeId, BEACON_INCOME, BEACON_SENSOR, SITE_UPGRADES, YIELD_PER_LEVEL, BEACON_POP, LEVEL_UP, MAX_CAPITALS, MAX_LEVEL, MAX_QUEUE, MAX_RESEARCH, MINE_INCOME, POP_PER_LEVEL, START_CREDITS, STATION_INCOME,
+  SURVEY_RADIUS, SURVEY_TIME, TECH, UNIT, UNITS, UPGRADES, inScope, rivalsOf, accuracy, dims, effect, isShip, orbitalKey, orbitalType, stationType, unitOf, type AbilityId, type FactionId, type OrbitalModId, type Tech, type TechEffect, type Tier, type UnitType, type Weapon,
   type WeaponKind, DEFENSE_QUEUE, ORBITAL_MODS, ORBITAL_TOP, ORBITALS, cleanDefense, defenseModTime, defenseTime, defenseType, orbitalMod, orbitalName, orbitalSlotLevel, orbitalSlots, placeType,
 } from './data.ts'
 
@@ -368,6 +368,9 @@ export type Shot = {
   x: number; y: number; vx: number; vy: number; left: number; kind: WeaponKind; owner: Owner; target: number; hp: number; dmg: number; hit: boolean; sx: number; sy: number; age: number; from: number
   /** How much harder it hits shields than its damage says (research, TechEffect shieldDamage): 1 when left out. */
   sh?: number
+  /** Fired by a ship whose guns research has made stronger: how much (its damage research, 1.2 for
+   * +20%), for the renderer to draw a heavier bolt. Left out when it has none. */
+  up?: number
 }
 
 export type SimEvent =
@@ -590,6 +593,15 @@ export const radius = (t: UnitType) => {
   return (w + h) * 0.25
 }
 
+/**
+ * How far short of a target's middle a gun's range may fall and still reach it: half its radius,
+ * an allowance for the target's size. A Command Station's counts from the hull it was first
+ * written with, and the rest of its size (models/sizes.ts stationReach) on top in full, so ships
+ * fight it from as far off its hull as they did, rather than from over its outer decks, and a
+ * short-ranged ship held off by the hull (see the end of moveUnit) can still reach it.
+ */
+export const hitPad = (t: UnitType) => (radius(t) + stationReach(t)) * 0.5
+
 /** World position of a point on the sprite's 0-10 grid. */
 export function shipPoint(u: Unit, gx: number, gy: number) {
   const [w, h] = dims(u.t)
@@ -625,29 +637,37 @@ export const sensorOf = (u: Unit) =>
 export const planned = (u: Unit) => !!u.site && !u.site.started
 export const speedOf = (u: Unit) => u.t.speed * u.mods.speed * (0.25 + 0.75 * share(u, 'engine')) * (u.slow > 0 ? 0.33 : 1)
 
-/** Everything a player has researched for one unit type (or for its station), added up. */
-export function techBonus(p: Player, unitId: string): TechEffect {
+/** Everything a player has researched for one unit type (or for its station), added up: the
+ * research for that type, and the doctrines that reach its whole class (Tech `fleet`). `of`: the
+ * type itself, where its id alone doesn't say (a defense station's isn't in UNIT); given as
+ * null, only the research for the type itself counts. */
+export function techBonus(p: Player, unitId: string, of: UnitType | null = Object.hasOwn(UNIT, unitId) ? UNIT[unitId] : null): TechEffect {
   const out: TechEffect = {}
+  const add = (e: TechEffect) => {
+    for (const [k, v] of Object.entries(e) as [keyof TechEffect, number][]) out[k] = (out[k] ?? 0) + v
+  }
   for (const id of p.techs) {
     const t = TECH[id]
-    if (t?.for !== unitId) continue
-    for (const [k, v] of Object.entries(t.effect) as [keyof TechEffect, number][]) out[k] = (out[k] ?? 0) + v
+    if (!t) continue
+    if (t.for === unitId) add(t.effect)
+    if (t.fleet && of && inScope(t.fleet.to, of)) add(t.fleet.effect)
   }
   return out
 }
 /** Whether the Armour works' extra hull goes to ships of this type: the ships the Frigate Yard builds. */
 const plated = (t: UnitType) => t.tier === 'frigate' || t.kind === 'support'
 function modsFor(p: Player, t: UnitType): Mods {
-  const e = techBonus(p, t.id)
+  const e = techBonus(p, t.id, t)
   // The Armour works adds its plate to the hull research, rather than multiplying it.
   const plate = p.armour && plated(t) ? MODULE_FX.armour : 0
-  const mods: Mods = { hull: 1 + (e.hull ?? 0) + plate, shield: 1 + (e.shield ?? 0), regen: 1 + (e.regen ?? 0), damage: 1 + (e.damage ?? 0), speed: 1 + (e.speed ?? 0), cooldown: 1 + (e.cooldown ?? 0), range: 1 + (e.range ?? 0) }
+  const mods: Mods = { hull: Math.max(0.2, 1 + (e.hull ?? 0) + plate), shield: 1 + (e.shield ?? 0), regen: 1 + (e.regen ?? 0), damage: 1 + (e.damage ?? 0), speed: 1 + (e.speed ?? 0), cooldown: 1 + (e.cooldown ?? 0), range: 1 + (e.range ?? 0) }
   // The faction mechanics' research: set only when some research changes them.
   if (e.shieldDamage) mods.shieldDamage = 1 + e.shieldDamage
   if (e.aura) mods.aura = e.aura
   if (e.auraRadius) mods.auraRadius = 1 + e.auraRadius
-  // Living hulls also take the station's regrowth research, which is for every unit of the side.
-  const st = t.id === stationOf(p) ? {} : techBonus(p, stationOf(p))
+  // Living hulls also take the station's regrowth research, which is for every unit of the side
+  // (the station's own research only: a doctrine that reaches the structures stays with them).
+  const st = t.id === stationOf(p) ? {} : techBonus(p, stationOf(p), null)
   const regrow = (e.regrow ?? 0) + (st.regrow ?? 0)
   const regrowDelay = (e.regrowDelay ?? 0) + (st.regrowDelay ?? 0)
   if (regrow) mods.regrow = 1 + regrow
@@ -756,13 +776,13 @@ function gunReach(u: Unit, g: Gun) {
 /**
  * Where a warship attacking `e` stops, as a distance between their centres: as soon as every gun
  * that counts against it (see relevantGuns) reaches, with a little to spare. A gun reaches a
- * target once its centre is within range plus half the target's radius (see `shoot`), so that is
+ * target once its centre is within range plus the target's allowance (hitPad, see `shoot`), so that is
  * measured the same way. `reach` is where the shortest of those guns stops reaching. A ship with
  * nothing that counts closes to its best gun's range, as before.
  */
 export function stopDistance(u: Unit, e: Unit): { stop: number; reach: number } {
   const guns = relevantGuns(u, e.t.tier)
-  const half = radius(e.t) * 0.5
+  const half = hitPad(e.t)
   if (!guns.length) {
     const stop = fightRange(u.t) * u.mods.range * 0.8 + half
     return { stop, reach: stop / 0.8 }
@@ -818,17 +838,23 @@ export function spawnGroup(w: World, id: string, owner: Owner, x: number, y: num
 /** `at` is where the station goes; the map's spawn point when left out. */
 export type Seat = { faction: FactionId; team: number; spawn: number; incomeMul?: number; at?: Pt }
 
+/** Half the longest side of the biggest Command Station there is (any faction's, at its last
+ * level): the room a station's start keeps, whoever starts there and however far it grows. */
+export const STATION_ROOM = Math.max(...FACTION_IDS.map((f) => Math.max(...dims(stationType(f, MAX_LEVEL, []))))) * 0.5
+
 /** Why a station can't start at (x, y), or null when it can: it needs open space, clear of rocks,
- * fields, ore, beacons, wrecks and the other stations (`others`). Rocks don't depend on where
- * stations start, so any world on the map will do for checking. */
+ * fields, ore, beacons, wrecks and the other stations (`others`), with room for the hull it grows
+ * to (STATION_ROOM). Rocks don't depend on where stations start, so any world on the map will do
+ * for checking. */
 export function startProblem(w: World, x: number, y: number, others: Pt[]): string | null {
-  if (x < 350 || y < 350 || x > w.w - 350 || y > w.h - 350) return 'Too close to the edge of the map'
-  if (others.some((o) => d2(x, y, o.x, o.y) < sq(mapDist(1400)))) return 'Too close to another station'
-  if (w.rocks.some((k) => d2(x, y, k.x, k.y) < sq(k.r + 380))) return 'Too close to the rocks'
-  if (inside(w.map.fields, x, y, 300)) return 'Inside an asteroid field'
-  if (w.nodes.some((n) => d2(x, y, n.x, n.y) < sq(450))) return 'Too close to an ore asteroid'
-  if (w.beacons.some((b) => d2(x, y, b.x, b.y) < sq(500))) return 'Too close to a beacon'
-  if (w.wrecks.some((h) => d2(x, y, h.x, h.y) < sq(h.size * 0.6 + 300))) return 'Too close to a wreck'
+  const R = STATION_ROOM
+  if (x < R + 120 || y < R + 120 || x > w.w - R - 120 || y > w.h - R - 120) return 'Too close to the edge of the map'
+  if (others.some((o) => d2(x, y, o.x, o.y) < sq(R * 2 + mapDist(1000)))) return 'Too close to another station'
+  if (w.rocks.some((k) => d2(x, y, k.x, k.y) < sq(k.r + R + 150))) return 'Too close to the rocks'
+  if (inside(w.map.fields, x, y, R + 70)) return 'Inside an asteroid field'
+  if (w.nodes.some((n) => d2(x, y, n.x, n.y) < sq(R + n.r + 300))) return 'Too close to an ore asteroid'
+  if (w.beacons.some((b) => d2(x, y, b.x, b.y) < sq(R + 300))) return 'Too close to a beacon'
+  if (w.wrecks.some((h) => d2(x, y, h.x, h.y) < sq(h.size * 0.6 + R + 70))) return 'Too close to a wreck'
   return null
 }
 
@@ -876,9 +902,11 @@ export function newWorld(map: MapDef, seats: Seat[], opts: { seed?: number; cred
   w.players = seats.map((s) => {
     const sp = s.at ?? map.spawns[s.spawn]
     const d = M.hypot(c.x - sp.x, c.y - sp.y) || 1
+    // The rally point: in front of the station, clear of the hull it grows to.
+    const out = mapDist(600) + stationReach(stationType(s.faction, MAX_LEVEL, []))
     return {
       faction: s.faction, team: s.team, spawn: s.spawn, start: { x: sp.x, y: sp.y }, alive: true, credits: opts.credits ?? START_CREDITS, income: 0, incomeMul: s.incomeMul ?? 1, level: 1, station: 0,
-      queue: [], reserve: [], research: [], techs: [], rally: { x: sp.x + ((c.x - sp.x) / d) * mapDist(600), y: sp.y + ((c.y - sp.y) / d) * mapDist(600) }, pop: 0, popCap: BASE_POP, lastAlarm: -99,
+      queue: [], reserve: [], research: [], techs: [], rally: { x: sp.x + ((c.x - sp.x) / d) * out, y: sp.y + ((c.y - sp.y) / d) * out }, pop: 0, popCap: BASE_POP, lastAlarm: -99,
       stats: { built: 0, lost: 0, killed: 0, earned: 0 },
       incomeParts: { station: 0, mines: 0, beacons: 0 },
       earnedBy: { station: 0, mines: 0, beacons: 0, salvage: 0, refunds: 0 },
@@ -1247,7 +1275,7 @@ export function cmdPatrol(w: World, owner: Owner, ids: number[], x: number, y: n
 }
 
 /** Whether an enemy is inside an area order's circle (any part of its hull counts). */
-const inArea = (o: { x: number; y: number; r: number }, e: Unit) => d2(e.x, e.y, o.x, o.y) < sq(o.r + radius(e.t) * 0.5)
+const inArea = (o: { x: number; y: number; r: number }, e: Unit) => d2(e.x, e.y, o.x, o.y) < sq(o.r + hitPad(e.t))
 
 /**
  * The target a ship takes under an area order: the enemy in the circle its guns hurt most, made
@@ -2031,14 +2059,41 @@ export function researchCost(p: Player, id: string) {
 }
 
 /**
+ * The doctrine that rules research `id` out for good, or null: another way out of its fork (Tech
+ * `choice`) that is researched or in the queue, for the doctrine itself and for everything that
+ * builds on it. Cancelling the queued one opens the fork again; once researched it is final.
+ */
+export function ruledOut(p: Player, id: string): Tech | null {
+  const has = (x: string) => p.techs.includes(x) || p.research.some((q) => q.id === x)
+  const seen = new Set<string>()
+  const walk = (x: string): Tech | null => {
+    if (seen.has(x)) return null
+    seen.add(x)
+    const t = TECH[x]
+    if (!t) return null
+    const rival = rivalsOf(x).find((r) => has(r.id))
+    if (rival) return rival
+    for (const r of t.requires ?? []) {
+      const hit = walk(r)
+      if (hit) return hit
+    }
+    return null
+  }
+  return walk(id)
+}
+
+/**
  * What rules a piece of research out regardless of credits and queue space: it's done, or the
  * station level or a prerequisite is missing. The tech tree shows these as locked.
  */
 export function researchLock(p: Player, id: string): string | null {
   if (id === LEVEL_UP) return p.level >= MAX_LEVEL ? 'Fully upgraded' : null
   const t = TECH[id]
-  if (!t || t.faction !== p.faction) return 'Unknown research'
+  // (Galactic conquest's own research is given by the campaign, never researched in a battle.)
+  if (!t || t.gc || t.faction !== p.faction) return 'Unknown research'
   if (p.techs.includes(id)) return 'Already researched'
+  const out = ruledOut(p, id)
+  if (out) return `Given up for ${out.name}`
   if (t.level > p.level) return `Needs station level ${t.level}`
   // A prerequisite already in the queue is enough: the queue runs in order, so it finishes first.
   const missing = (t.requires ?? []).filter((r) => !p.techs.includes(r) && !p.research.some((q) => q.id === r))
@@ -2112,7 +2167,7 @@ function restation(w: World, u: Unit) {
 }
 
 /** Swap a unit to another form of its type (a grown station, a platform with a part added): parts
- * it already had, matched by key, keep their damage and reload; new ones arrive whole, scaled by
+ * it already had, matched by key, keep their damage and reload (a gun takes the new form's weapon); new ones arrive whole, scaled by
  * `scale` (a platform's armour). Its hull is left to the caller. */
 function retype(w: World, u: Unit, t: UnitType, scale = 1) {
   const old = new Map(u.t.hardpoints.map((h, i) => [h.key, i]))
@@ -2123,7 +2178,9 @@ function retype(w: World, u: Unit, t: UnitType, scale = 1) {
   const guns = gunsOf(w, t).map((g) => {
     const i = old.get(t.hardpoints[g.hp]?.key)
     const had = i === undefined ? undefined : u.guns.find((x) => x.hp === i)
-    return had ? { ...had, hp: g.hp } : g
+    // (Its reload and target, on the new form's weapon: a station's guns reach further as its
+    // hull grows, see data.ts stationType.)
+    return had ? { ...had, hp: g.hp, w: g.w } : g
   })
   u.t = t
   u.hps = hps
@@ -2139,8 +2196,10 @@ function finishResearch(w: World, o: Owner, id: string) {
   // The station's regrowth research reaches every living hull of the side (see modsFor).
   const fx = TECH[id].effect
   const wide = forId === stationOf(p) && !!(fx.regrow || fx.regrowDelay)
+  // A doctrine reaches every unit of ours in its class.
+  const fleet = TECH[id].fleet
   for (const u of w.units) {
-    if (u.dead || u.owner !== o || (u.t.id !== forId && !(wide && u.t.regrow))) continue
+    if (u.dead || u.owner !== o || (u.t.id !== forId && !(wide && u.t.regrow) && !(fleet && inScope(fleet.to, u.t)))) continue
     remod(w, u)
     if (u.t.tier === 'station') restation(w, u)
   }
@@ -2988,7 +3047,7 @@ function launch(w: World, carrier: Unit, extra = false) {
   if (!extra) {
     // (A station's defense wing is its own: only its brood counts here.)
     const out = new Set(w.units.filter((u) => !u.dead && u.parent === carrier.id && u.t.kind !== 'wing').map((u) => u.squad))
-    if (out.size >= c.max + (techBonus(w.players[carrier.owner], carrier.t.id).hangar ?? 0)) return
+    if (out.size >= c.max + (techBonus(w.players[carrier.owner], carrier.t.id, carrier.t).hangar ?? 0)) return
   }
   const bays = carrier.t.hardpoints.map((h, i) => (h.kind === 'hangar' && alive(carrier, i) ? i : -1)).filter((i) => i >= 0)
   const bay = hpPos(carrier, bays[Math.floor(rand(w) * bays.length)])
@@ -3443,7 +3502,7 @@ function attackSpots(w: World, e: Unit, g: Unit[], key: number) {
   const mid = Math.abs(sx) + Math.abs(sy) > 1e-6 ? M.atan2(sy, sx) : M.atan2(g[0].y - e.y, g[0].x - e.x)
   const bearing = (m: Unit) => wrap(M.atan2(m.y - e.y, m.x - e.x) - mid)
   const ships = g.map((m) => ({ m, stop: stopDistance(m, e).stop, r: radius(m.t) })).sort((a, b) => b.stop - a.stop || a.m.id - b.m.id)
-  const inner = radius(e.t) * 0.5 + 20
+  const inner = hitPad(e.t) + 20
   // How far out the next row may sit: the previous row's nearest spot, less the widest hull in it.
   let limit = Infinity
   let i = 0
@@ -3477,7 +3536,7 @@ function attackSpots(w: World, e: Unit, g: Unit[], key: number) {
  * turn all the way round. */
 function gunBears(u: Unit, g: Gun, e: Unit) {
   const from = g.hp >= 0 ? hpPos(u, g.hp) : u
-  const rr = g.w.range * u.mods.range + radius(e.t) * 0.5
+  const rr = g.w.range * u.mods.range + hitPad(e.t)
   if (d2(e.x, e.y, from.x, from.y) > rr * rr) return false
   return !g.w.arc || Math.abs(wrap(M.atan2(e.y - u.y, e.x - u.x) - u.a)) <= g.w.arc
 }
@@ -3579,7 +3638,7 @@ function closeIn(w: World, u: Unit, e: Unit, max: number, dt: number) {
   const key = groupKey(g)
   if (!u.slot || u.slot.t !== e.id || u.slot.key !== key || w.time - u.slot.at >= RESLOT) attackSpots(w, e, g, key)
   const s = u.slot!
-  const d = Math.max(radius(e.t) * 0.5 + radius(t) + 20, stop - s.inset)
+  const d = Math.max(hitPad(e.t) + radius(t) + 20, stop - s.inset)
   const px = e.x + M.cos(s.a) * d
   const py = e.y + M.sin(s.a) * d
   const off = M.hypot(px - u.x, py - u.y)
@@ -3972,6 +4031,7 @@ function fire(w: World, u: Unit, g: Gun, e: Unit) {
     x: from.x, y: from.y, vx: (ax - from.x) / Math.max(t, 0.001), vy: (ay - from.y) / Math.max(t, 0.001), left: hit ? t : t * 1.6,
     kind: g.w.kind, owner: u.owner, target: e.id, hp, dmg, hit, sx: from.x, sy: from.y, age: 0, from: u.id,
     ...(u.mods.shieldDamage ? { sh: u.mods.shieldDamage } : {}),
+    ...(u.mods.damage > 1.001 ? { up: u.mods.damage } : {}),
   })
   w.events.push({ k: 'fire', kind: g.w.kind, x: from.x, y: from.y, owner: u.owner, light: u.t.tier === 'fighter' })
 }
@@ -3997,7 +4057,7 @@ function shoot(w: World, u: Unit, dt: number) {
     if (g.cd > 0) continue
     const from = g.hp >= 0 ? hpPos(u, g.hp) : u
     const inReach = (e: Unit) => {
-      const rr = g.w.range * u.mods.range + radius(e.t) * 0.5
+      const rr = g.w.range * u.mods.range + hitPad(e.t)
       if (d2(e.x, e.y, from.x, from.y) > rr * rr) return false
       if (g.w.arc && Math.abs(wrap(M.atan2(e.y - u.y, e.x - u.x) - u.a)) > g.w.arc) return false
       return true
@@ -4123,7 +4183,7 @@ function economy(w: World, dt: number) {
         if (u.owner === o && isShip(u.t) && u.hull < u.hullMax) mend.set(u, Math.max(mend.get(u) ?? 0, rate))
       })
     const repair = moduleUp(st, 'dock') ? techBonus(p, st.t.id).repair : 0
-    if (repair) dock(st.x, st.y, rangeDist(900), repair)
+    if (repair) dock(st.x, st.y, rangeDist(900) + stationReach(st.t), repair)
     if (w.hybrid) for (const y of w.units) if (!y.dead && y.owner === o && y.t.tier === 'yard' && expUp(y, 'drydock')) dock(y.x, y.y, radius(y.t) + MODULE_FX.reach, MODULE_FX.repair)
     if (w.hybrid) for (const y of w.units) if (!y.dead && y.owner === o && y.t.tier === 'yard' && expUp(y, 'drydock')) near(w, y.x, y.y, radius(y.t) + MODULE_FX.reach, (u) => u.rush && u.owner === o && (u.rush.work = true))
     for (const [u, rate] of mend) u.hull = Math.min(hullCap(u), u.hull + u.hullMax * rate * dt)
@@ -4368,7 +4428,7 @@ function turboReach(st: Unit): { x: number; y: number; r: number }[] {
 /** Whether `e` is inside the station's turbolaser reach (and `extra` more): within range of one of
  * the guns, plus half its own size, as `shoot` measures it. */
 export function inGuardZone(st: Unit, e: Unit, extra = 0, guns = turboReach(st)) {
-  const half = radius(e.t) * 0.5
+  const half = hitPad(e.t)
   return guns.some((g) => d2(e.x, e.y, g.x, g.y) <= sq(g.r + half + extra))
 }
 
@@ -4391,10 +4451,11 @@ function guardPick(w: World, u: Unit, st: Unit): Unit | undefined {
   return best
 }
 
-/** Whether a defense wing craft is at home: its station stands and it's within reach of it. */
+/** Whether a defense wing craft is at home: its station stands and it's within reach of it (as far
+ * past a Command Station's hull as DEFENSE_WING.radius was written for, see stationReach). */
 export function atHome(w: World, u: Unit) {
   const st = u.parent ? w.byId.get(u.parent) : undefined
-  return !!st && !st.dead && d2(u.x, u.y, st.x, st.y) < sq(DEFENSE_WING.radius)
+  return !!st && !st.dead && d2(u.x, u.y, st.x, st.y) < sq(DEFENSE_WING.radius + stationReach(st.t))
 }
 
 /** A station's defense wing as it stands: craft left, full strength, and seconds to the next one
@@ -4512,7 +4573,7 @@ function stationOver(u: Unit, g: Unit) {
 /** How far from the middle of the ship it escorts an escort takes on enemies: its guns' reach from
  * the big hull's edge (its radius), plus half the enemy's own hull, and `extra`. */
 function inEscortZone(u: Unit, g: Unit, e: Unit, extra = 0) {
-  const r = fightRange(u.t) * u.mods.range + radius(g.t) + radius(e.t) * 0.5 + extra
+  const r = fightRange(u.t) * u.mods.range + radius(g.t) + hitPad(e.t) + extra
   return d2(e.x, e.y, g.x, g.y) <= r * r
 }
 
@@ -4761,7 +4822,7 @@ function tenders(w: World, dt: number) {
     const ward = u.order.k === 'mend' ? w.byId.get(u.order.id) : wardOf(w, u)
     const wi = ward ? hurt.indexOf(ward) : -1
     if (wi > 0) hurt.unshift(...hurt.splice(wi, 1))
-    const rate = sp.repair * (1 + (techBonus(w.players[u.owner], u.t.id).repair ?? 0)) * dt
+    const rate = sp.repair * (1 + (techBonus(w.players[u.owner], u.t.id, u.t).repair ?? 0)) * dt
     for (const o of hurt.slice(0, sp.max)) {
       o.hull = Math.min(hullCap(o), o.hull + rate)
       u.mending.push(o.id)
@@ -4950,7 +5011,7 @@ export function tick(w: World, dt = STEP) {
     }
     if (u.t.carrier) {
       // A station's brood keeps a clock of its own: its hangarT is its defense wing's.
-      const every = u.t.carrier.every * (techBonus(w.players[u.owner], u.t.id).hangar ? 0.7 : 1)
+      const every = u.t.carrier.every * (techBonus(w.players[u.owner], u.t.id, u.t).hangar ? 0.7 : 1)
       if (u.t.tier === 'station') {
         u.broodT = (u.broodT ?? 0) + dt
         if (u.broodT >= every) {
@@ -5090,8 +5151,12 @@ export function newFleetBattle(map: MapDef, sides: FleetSide[], opts: { seed?: n
     // A loose block facing the middle: rows across, big ships in the middle rows.
     const fx = M.cos(face)
     const fy = M.sin(face)
-    const ahead = o === 0 && s.station ? 650 : 0
+    // The holder's fleet forms up in front of its station: the front row as far out from the
+    // hull as it always was from the station as first written, the rows behind it clear of the
+    // hull too.
     const perRow = 5
+    const home = o === 0 && s.station ? w.byId.get(p.station) : undefined
+    const ahead = home ? 650 + stationReach(home.t) + Math.max(0, Math.ceil(field.length / perRow) - 2) * 260 : 0
     field.forEach((id, i) => {
       const rush = fieldRush[i]
       const row = Math.floor(i / perRow)

@@ -6,13 +6,13 @@ import { ENTRY_R, cleanTurn, planetMap, type LayoutPlace, type PlanetLayout, typ
 import { drawTerrainOverview } from './render'
 import { LAYOUT_IDS, STATION_ENTRY_GAP, homeZone, layoutProblem, layoutTop, layoutWorld, nearestClear, standBase, stationProblem, type LayoutItem, type Stood, type World } from './sim'
 import type { EmpiresSound } from './sound'
-import { TAP_SLOP } from './Touch'
+import { TAP_SLOP, byPointer } from './Touch'
 import './planetmap.css'
 
-// The orbit view's battle map: zoomed all the way in on a planet, it settles a little smaller, to
-// one side, and this panel sits beside it (below it on a tall screen), pinned to it: no handle, it
-// moves with the planet as the camera eases in and out, fading and sliding in as the zoom crosses
-// into the orbit view. It shows the battle map that planet is always fought on (conquestMap.ts): its
+// The orbit view's battle map: zoomed all the way in on a planet, the screen is laid out round it
+// (orbitFrame): the planet on a stage of its own, and this panel in a rail beside it (below it on a
+// tall screen), in a fixed place: no handle, never over the planet, fading and sliding the last
+// little way in as the zoom crosses into the orbit view. It shows the battle map that planet is always fought on (conquestMap.ts): its
 // terrain and rocks, the planet far below, an entry zone for every hyperlane into the system (named
 // after the system at its other end) and the structures that stand there in a battle, each its real
 // model at its true size and heading, laid out exactly as a battle stands them (sim.ts standBase on
@@ -31,52 +31,85 @@ import './planetmap.css'
 // they were (the fog of war, galaxy.ts Intel.layout).
 
 const ME = 0
-/** The panel's near edge, out from the planet's middle as a share of the width of the orbit view
- * (the planet and what is pictured round it): it overlaps the pictures' ring by 40%, the planet's
- * own edge a little. */
-const OVERLAP = 0.1
 /** The panel's header, and its padding round the map (pixels). */
 const HEAD = 30
 const PAD = 12
-/** Room the galaxy screen's top bar takes. */
-const TOP = 46
+/** The gap between the orbit view's panels, and from them to the screen's edges (pixels). */
+const GAP = 8
+/** The room the orbit view's banner takes along the top of the planet's stage (pixels). */
+export const ORBIT_BANNER = 48
+/** The room under the battle map kept for the chip of what is picked on a touch screen (pixels). */
+const CHIP_ROW = 54
 
-/** Where the orbit view puts a planet and its battle map: the zoom it settles at, the planet's middle
- * on screen from the view's middle (dx, dy), and the panel's side and size. */
-export type OrbitFrame = { k: number; dx: number; dy: number; side: 'right' | 'below'; pw: number; ph: number }
+/** A box on screen, in pixels from the map view's top left corner. */
+export type Slot = { x: number; y: number; w: number; h: number }
+/**
+ * The orbit view as one screen: the zoom it settles at and the planet's middle on screen from the
+ * view's middle (dx, dy), and a fixed place for everything round it, none of it over the planet:
+ * `stage`, the planet's own part of the screen (its banner along the top); `map`, the battle map's
+ * panel (`mw`: the map's width inside it); `card`, where the orders card goes; `inv`, the fleets at
+ * the planet when they show beside it. `side`: the panels in a rail to the right of the stage, or
+ * stacked below it (a tall screen). `sheet`: the card has no room of its own (a touch screen: it
+ * opens over the battle map from the chip under it, at `chip`).
+ */
+export type OrbitFrame = { k: number; dx: number; dy: number; side: 'right' | 'below'; pw: number; ph: number; mw: number; stage: Slot; map: Slot; card: Slot; inv: Slot | null; sheet: boolean; chip: { x: number; y: number } }
 
 /**
  * The orbit view's frame in a view of `size`, for a planet whose pictures reach `span` map units
- * across at zoom 1 (and a battle map of `aspect`): the panel beside the planet on a wide view, below
- * it on a tall one (a phone held upright), the planet a little smaller than the view so they fit
- * together, overlapping by OVERLAP.
+ * across at zoom 1 (and a battle map of `aspect`). On a wide view the battle map and the orders card
+ * stand in a rail down the right and the planet takes the rest, the fleets at the planet (`fleets`:
+ * shown) in a rail of their own down the left; on a tall one (a phone held upright) the planet is on
+ * top and the panels below it. With `touch` the card opens as a sheet over the battle map instead of
+ * taking room: a phone has none to spare, on its side least of all.
  */
-export function orbitFrame(size: { w: number; h: number }, span: number, aspect: number, kMin: number, kMax: number): OrbitFrame {
+export function orbitFrame(size: { w: number; h: number }, span: number, aspect: number, kMin: number, kMax: number, o: { touch?: boolean; fleets?: boolean } = {}): OrbitFrame {
   const W = size.w
-  const H = Math.max(160, size.h - TOP - 10)
+  const H = Math.max(200, size.h)
   const below = W < H * 1.1
+  // A view too short for the card under the map (a phone on its side) opens it over the map too.
+  const sheet = !!o.touch || (!below && H < 520)
+  const mapH = (mw: number) => Math.round(HEAD + mw / aspect + PAD / 2)
   let pw: number
-  let ph: number
-  let D: number
+  let mw: number
+  let stage: Slot
+  let map: Slot
+  let card: Slot
+  let inv: Slot | null = null
   if (!below) {
-    pw = Math.max(240, Math.min(640, W * 0.44))
-    ph = pw / aspect + HEAD + PAD
-    if (ph > H * 0.94) {
-      ph = H * 0.94
-      pw = (ph - HEAD - PAD) * aspect
-    }
-    D = Math.min(H * 0.86, (W * 0.97 - pw) / (0.5 + OVERLAP))
+    pw = Math.round(Math.max(300, Math.min(820, W * (sheet ? 0.5 : 0.42))))
+    mw = pw - PAD
+    // The map takes the rail's whole height on a sheet (less the chip's row); else it leaves the
+    // card a good part of it (two fifths, between 240 and 420 pixels). The rail is as wide as the
+    // map comes out.
+    const most = sheet ? H - 2 * GAP - CHIP_ROW : H - 3 * GAP - Math.round(Math.max(240, Math.min(420, H * 0.4)))
+    if (mapH(mw) > most) mw = Math.max(200, Math.floor((most - HEAD - PAD / 2) * aspect))
+    pw = mw + PAD
+    const ph = mapH(mw)
+    map = { x: W - GAP - pw, y: GAP, w: pw, h: ph }
+    card = sheet ? { x: map.x, y: GAP, w: pw, h: H - 2 * GAP } : { x: map.x, y: ph + 2 * GAP, w: pw, h: H - ph - 3 * GAP }
+    // The fleets' rail, when there is room for it beside a planet still worth looking at.
+    const iw = Math.min(400, Math.round(W * 0.26))
+    if (o.fleets && !sheet && W - pw - iw - 4 * GAP >= 300) inv = { x: GAP, y: GAP + ORBIT_BANNER, w: iw, h: H - 2 * GAP - ORBIT_BANNER }
+    stage = { x: GAP, y: GAP, w: W - pw - 3 * GAP, h: H - 2 * GAP }
   } else {
-    pw = Math.min(W - 16, 560)
-    ph = pw / aspect + HEAD + PAD
-    D = Math.min(W * 0.94, (H * 0.97 - ph) / (0.5 + OVERLAP))
+    pw = Math.min(W - 2 * GAP, 560)
+    mw = pw - PAD
+    const low = sheet ? CHIP_ROW : Math.round(Math.min(300, H * 0.3)) + GAP
+    // The planet keeps a good third of the height.
+    const most = Math.round(H * 0.62) - low
+    if (mapH(mw) > most) mw = Math.floor((most - HEAD - PAD / 2) * aspect)
+    const ph = mapH(mw)
+    map = { x: Math.round((W - pw) / 2), y: H - GAP - low - ph, w: pw, h: ph }
+    card = sheet ? { x: map.x, y: map.y, w: pw, h: ph + low } : { x: map.x, y: map.y + ph + GAP, w: pw, h: low - GAP }
+    stage = { x: GAP, y: GAP, w: W - 2 * GAP, h: map.y - 2 * GAP }
   }
-  const k = Math.max(kMin, Math.min(kMax, D / span))
-  D = span * k
-  const total = (0.5 + OVERLAP) * D + (below ? ph : pw)
-  const px = below ? W / 2 : (W - total) / 2 + D / 2
-  const py = below ? TOP + (H - total) / 2 + D / 2 : TOP + H / 2
-  return { k, dx: px - W / 2, dy: py - size.h / 2, side: below ? 'below' : 'right', pw, ph }
+  // The planet and what is pictured round it: in the middle of the stage's room under its banner
+  // (and beside the fleets' rail).
+  const left = inv ? inv.w + GAP : 0
+  const room = { x: stage.x + left, y: stage.y + ORBIT_BANNER, w: stage.w - left, h: stage.h - ORBIT_BANNER }
+  const k = Math.max(kMin, Math.min(kMax, (Math.min(room.w, room.h) * 0.98) / span))
+  const chip = { x: map.x + map.w / 2, y: map.y + map.h + CHIP_ROW / 2 }
+  return { k, dx: room.x + room.w / 2 - W / 2, dy: room.y + room.h / 2 - size.h / 2, side: below ? 'below' : 'right', pw, ph: map.h, mw, stage, map, card, inv, sheet, chip }
 }
 
 /** How far into the orbit view the zoom is (0 at 85% of its zoom, 1 there): the panel fades and
@@ -162,19 +195,16 @@ export function useShownLayout(g: Galaxy, p: Planet | null, kn: Known | null): S
 }
 
 /**
- * The battle map panel pinned to planet `p` in the orbit view (see the top of this file). `at`, `span`
- * and `kIn`: where the planet is on the galaxy map, how far its pictures reach at zoom 1, and the
- * zoom the orbit view settles at; `frame`: where the panel goes (orbitFrame).
+ * The battle map panel of planet `p` in the orbit view (see the top of this file). `kIn`: the zoom
+ * the orbit view settles at; `frame`: where the panel goes (orbitFrame).
  */
-export function PlanetMapPanel({ g, p, kn, lay, view, at, span, kIn, frame, sel, coarse, sound, toast, onPick, onChange }: {
+export function PlanetMapPanel({ g, p, kn, lay, view, kIn, frame, sel, coarse, sound, toast, onPick, onChange }: {
   g: Galaxy
   p: Planet
   kn: Known
   /** What stands there (useShownLayout). */
   lay: ShownLayout
   view: OrbitCam
-  at: { x: number; y: number }
-  span: number
   kIn: number
   frame: OrbitFrame
   sel: StructId | null
@@ -190,7 +220,7 @@ export function PlanetMapPanel({ g, p, kn, lay, view, at, span, kIn, frame, sel,
   const ours = kn.owner === ME && kn.live && p.owner === ME
   const { pm, w, f, shown, work, items, stationT } = lay
   const map = pm.map
-  const mw = frame.pw - PAD
+  const mw = frame.mw
   const s = mw / map.w
   const mh = map.h * s
   const [drag, setDrag] = useState<{ id: StructId; x: number; y: number; a?: number; why: string | null } | null>(null)
@@ -199,21 +229,15 @@ export function PlanetMapPanel({ g, p, kn, lay, view, at, span, kIn, frame, sel,
   /** The drag under way, for R to turn what is being dragged. */
   const dragging = useRef<{ id: StructId; turnBy: (by: number) => void } | null>(null)
 
-  // The camera places the panel beside the planet (no render): it follows the planet, and fades
-  // and slides in as the zoom reaches the orbit view.
+  // The panel stands in its own place on the screen (the frame's); the camera only fades it and
+  // slides it the last little way in as the zoom reaches the orbit view (no render).
   useLayoutEffect(() => {
     const aim = () => {
       const el = root.current
       if (!el) return
-      const { x, y, k } = view.cam
-      const sx = (at.x - x) * k + view.size.w / 2
-      const sy = (at.y - y) * k + view.size.h / 2
-      const D = span * k
-      const t = panelIn(k, kIn)
-      const slide = (1 - t) * 28
-      const left = frame.side === 'right' ? sx + OVERLAP * D + slide : sx - frame.pw / 2
-      const top = frame.side === 'right' ? sy - frame.ph / 2 : sy + OVERLAP * D + slide
-      const tr = `translate(${Math.round(left)}px, ${Math.round(top)}px)`
+      const t = panelIn(view.cam.k, kIn)
+      const slide = Math.round((1 - t) * 28)
+      const tr = `translate(${frame.map.x + (frame.side === 'right' ? slide : 0)}px, ${frame.map.y + (frame.side === 'right' ? 0 : slide)}px)`
       if (el.style.transform !== tr) el.style.transform = tr
       const o = t.toFixed(3)
       if (el.style.opacity !== o) el.style.opacity = o
@@ -221,7 +245,7 @@ export function PlanetMapPanel({ g, p, kn, lay, view, at, span, kIn, frame, sel,
     }
     aim()
     return view.sub(aim)
-  }, [view, at.x, at.y, span, kIn, frame])
+  }, [view, kIn, frame])
 
   // The map itself, drawn once per look: space, its terrain and rocks.
   useLayoutEffect(() => {
@@ -502,7 +526,7 @@ export function PlanetMapPanel({ g, p, kn, lay, view, at, span, kIn, frame, sel,
   const fog = !kn.live
   const note = kn.owner < 0 || !kn.station
     ? fog ? (kn.t <= 0 ? 'Pre-war charts' : 'As last seen') : 'No station'
-    : fog ? (kn.t <= 0 ? 'Pre-war charts' : `Last seen day ${dayOf(kn.t)}`) : ours ? (coarse ? 'Drag to place, pick to turn' : 'Drag to place, pick to turn: battles here stand them so') : 'Live'
+    : fog ? (kn.t <= 0 ? 'Pre-war charts' : `Last seen day ${dayOf(kn.t)}`) : ours ? 'Drag to place, pick to turn' : 'Live'
   const st = drag?.id === 'station' ? drag : station
   // Where the station may go (while it's dragged): our third of the map, clear of the entry zones.
   const zone = homeZone(map, pm.home)
@@ -522,7 +546,7 @@ export function PlanetMapPanel({ g, p, kn, lay, view, at, span, kIn, frame, sel,
       <header className="ew-pmap-head">
         <b>{p.name}</b>
         <span className="ew-pmap-sub">Battle map</span>
-        <small className="ew-pmap-note">{note}</small>
+        <small className="ew-pmap-note" data-tip={ours ? `Battles at ${p.name} stand every structure where it is placed here, turned as it is here.` : undefined}>{note}</small>
       </header>
       <div ref={box} className="ew-pmap-map" style={{ width: mw, height: mh }} onPointerDown={() => sel && onPick(null)}>
         {map.planet && (
@@ -560,7 +584,7 @@ export function PlanetMapPanel({ g, p, kn, lay, view, at, span, kIn, frame, sel,
           const turnable = canTurn(x.id)
           const why = d?.why ?? tr?.why ?? null
           const busy = work?.id === x.id
-          const tip = `${x.name}${x.state === 'building' ? `: under construction, ${workProgress(p).left}s left` : busy ? `: upgrading, ${workProgress(p).left}s left` : x.state === 'ruin' ? ': a ruin, rebuilt for half' : ''}${fog ? ' (as last seen)' : ''}.${ours ? ` Drag it to where it stands in battles here; click for its orders${turnable ? `, then turn it by its handle${coarse ? '' : ', the wheel or R'}` : ''}.${x.id === 'station' ? ' The station moves anywhere in our third of the map, clear of the entry zones, and takes the rest along.' : ''}` : ' Click for what it is.'}`
+          const tip = `${x.name}${x.state === 'building' ? `: under construction, ${workProgress(p).left}s left` : busy ? `: upgrading, ${workProgress(p).left}s left` : x.state === 'ruin' ? ': a ruin, rebuilt for half' : ''}${fog ? ' (as last seen)' : ''}.${ours ? ` Drag it to where it stands in battles here; ${byPointer('click', 'tap')} for its orders${turnable ? `, then turn it by its handle${coarse ? '' : ', the wheel or R'}` : ''}.${x.id === 'station' ? ' The station moves anywhere in our third of the map, clear of the entry zones, and takes the rest along.' : ''}` : ` ${byPointer('Click', 'Tap')} for what it is.`}`
           // The handle it is turned by, at its nose, a little way out past its hit area.
           const reach = hit / 2 + (coarse ? 22 : 14)
           const handle = turnable && sel === x.id && !d
@@ -586,7 +610,7 @@ export function PlanetMapPanel({ g, p, kn, lay, view, at, span, kIn, frame, sel,
                     type="button"
                     className={`ew-pturn ${coarse ? 'is-coarse' : ''} ${tr ? 'is-on' : ''}`}
                     style={{ left: `calc(${px(cx)} + ${(Math.cos(a) * reach).toFixed(1)}px)`, top: `calc(${px(cy)} + ${(Math.sin(a) * reach).toFixed(1)}px)` }}
-                    data-tip={`Turn the ${x.name}: drag this round it${coarse ? '' : ', or use the wheel over it, R and Shift+R'}. Battles here stand it turned so.${turnOf(x.id) !== undefined ? ' Double-click to turn it back the way it faces by default.' : ''}`}
+                    data-tip={`Turn the ${x.name}: drag this round it${coarse ? '' : ', or use the wheel over it, R and Shift+R'}. Battles here stand it turned so.${turnOf(x.id) !== undefined ? ` ${byPointer('Double-click', 'Double-tap')} to turn it back the way it faces by default.` : ''}`}
                     aria-label={`Turn the ${x.name}`}
                     data-turn={x.id}
                     onPointerDown={(e) => turnDown(x.id, e)}

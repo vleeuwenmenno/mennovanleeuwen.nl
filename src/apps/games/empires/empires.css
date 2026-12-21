@@ -1,6 +1,32 @@
 /* Empires At War: a dark command-deck HUD over the battle canvas. Scoped under .ew-root so it
    never leaks into the rest of the OS. --ew-accent follows the player's faction. */
 
+/* Type. Two faces, both served by the OS itself (src/styles.css and src/fonts/orbitron.css), so
+   the game reads the same on every machine and at /play/empires: Space Grotesk for everything
+   that is read, Orbitron for headings and the big figures. Sizes come from this scale and nowhere
+   else: a rule that needs a size picks a step, it never writes its own pixels. The ghosts the
+   inventory draws on <body> while dragging sit outside .ew-root, so they get the scale too. */
+.ew-root,
+.ew-inv-ghost,
+.ew-inv-maphint {
+  /* JetBrains Mono second: the OS's copy carries the symbols the interface writes as text (✕ ⇧ ▢
+     arrows), so those don't depend on what the machine has installed either. */
+  --ew-body: 'Space Grotesk', 'JetBrains Mono', system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --ew-display: 'Orbitron', 'Space Grotesk', 'JetBrains Mono', system-ui, sans-serif;
+  --ew-mono: 'JetBrains Mono', ui-monospace, monospace;
+  --ew-fs-micro: 10px; /* key hints, badges, the smallest card lines */
+  --ew-fs-xs: 11px; /* captions, small labels */
+  --ew-fs-sm: 12px; /* secondary text */
+  --ew-fs-md: 13px; /* body */
+  --ew-fs-lg: 15px; /* emphasised values, list titles */
+  --ew-fs-xl: 18px; /* panel and dialog titles */
+  --ew-fs-2xl: 22px; /* screen titles */
+  --ew-fs-3xl: 30px; /* the one headline on a screen */
+  --ew-fs-hero: clamp(40px, 9cqi, 88px); /* the verdict when a battle ends, and nothing else */
+  font-family: var(--ew-body);
+  /* Figures keep their column while they change: credits, timers, counts. */
+  font-variant-numeric: tabular-nums;
+}
 .ew-root {
   --ew-bg: rgba(7, 11, 24, 0.84);
   --ew-bg-2: rgba(20, 30, 56, 0.9);
@@ -11,7 +37,6 @@
   --ew-good: #7dffa0;
   --ew-bad: #ff6a5e;
   --ew-gold: #f2c14a;
-  --ew-display: 'Orbitron', 'Eurostile', 'Segoe UI', system-ui, sans-serif;
   position: relative;
   flex: 1;
   min-height: 0;
@@ -22,7 +47,10 @@
   overflow: clip;
   background: #04060d;
   color: var(--ew-text);
-  font: 13px/1.35 system-ui, -apple-system, 'Segoe UI', sans-serif;
+  font-weight: 400;
+  font-size: var(--ew-fs-md);
+  line-height: 1.35;
+  font-family: var(--ew-body);
   container-type: inline-size;
 }
 .ew-root button {
@@ -49,10 +77,12 @@
   color: var(--ew-muted);
 }
 .ew-small {
-  font-size: 11.5px;
+  font-size: var(--ew-fs-sm);
 }
 .ew-root kbd {
-  font: 11px ui-monospace, monospace;
+  font-weight: 400;
+  font-size: var(--ew-fs-xs);
+  font-family: var(--ew-mono);
   padding: 0 4px;
   border: 1px solid var(--ew-line);
   border-radius: 3px;
@@ -143,7 +173,7 @@
   gap: 12px;
   padding: 11px 16px;
   font-family: var(--ew-display);
-  font-size: 13px;
+  font-size: var(--ew-fs-md);
   font-weight: 700;
   letter-spacing: 0.1em;
   text-transform: uppercase;
@@ -171,7 +201,10 @@
   border-radius: 4px;
   border: 1px solid rgba(242, 193, 74, 0.45);
   color: var(--ew-gold);
-  font: 600 9.5px/1.3 system-ui, sans-serif;
+  font-weight: 600;
+  font-size: var(--ew-fs-micro);
+  line-height: 1.3;
+  font-family: var(--ew-body);
   font-style: normal;
   letter-spacing: 0.08em;
   text-transform: uppercase;
@@ -243,7 +276,7 @@
   margin-bottom: -1px;
   padding: 6px 12px 7px;
   font-family: var(--ew-display);
-  font-size: 10.5px;
+  font-size: var(--ew-fs-xs);
   font-weight: 700;
   letter-spacing: 0.08em;
   text-transform: uppercase;
@@ -306,6 +339,41 @@
   line-height: 20px;
   color: var(--ew-muted);
 }
+/* The cross of a close or cancel button is drawn, not typed: ✕ is in neither of the game's faces,
+   so as a letter it came from whatever the machine had (and from nothing at all where it had
+   none). The letter stays in the markup for the copy-paste and the screen reader's sake, at no
+   size; with no font size the line's baseline is its middle, so the drawn cross sits half below it. */
+.ew-root .ew-close,
+.ew-root .ew-tnode-x,
+.ew-root .ew-selchip-x,
+.ew-root .ew-inv-x,
+.ew-root .ew-cx-x {
+  font-size: 0 !important;
+}
+.ew-root .ew-close::before,
+.ew-root .ew-tnode-x::before,
+.ew-root .ew-selchip-x::before,
+.ew-root .ew-inv-x::before,
+.ew-root .ew-cx-x::before {
+  content: '';
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  vertical-align: -5px;
+  background:
+    linear-gradient(45deg, transparent calc(50% - 0.9px), currentColor calc(50% - 0.9px) calc(50% + 0.9px), transparent calc(50% + 0.9px)),
+    linear-gradient(-45deg, transparent calc(50% - 0.9px), currentColor calc(50% - 0.9px) calc(50% + 0.9px), transparent calc(50% + 0.9px));
+}
+.ew-root .ew-tnode-x::before {
+  width: 8px;
+  height: 8px;
+  vertical-align: -4px;
+}
+.ew-root .ew-selchip-x::before {
+  width: 14px;
+  height: 14px;
+  vertical-align: -7px;
+}
 .ew-form {
   display: flex;
   flex-direction: column;
@@ -315,7 +383,7 @@
 .ew-lobby h5 {
   margin: 6px 0 0;
   font-family: var(--ew-display);
-  font-size: 10.5px;
+  font-size: var(--ew-fs-xs);
   letter-spacing: 0.12em;
   text-transform: uppercase;
   color: var(--ew-head);
@@ -343,7 +411,7 @@
 }
 .ew-deck .ew-seg button {
   padding: 4px 10px;
-  font-size: 12px;
+  font-size: var(--ew-fs-sm);
 }
 .ew-soundtest {
   display: flex;
@@ -359,7 +427,7 @@
 .ew-deck .ew-soundgrid button,
 .ew-deck .ew-soundtest-open {
   padding: 4px 8px;
-  font-size: 11.5px;
+  font-size: var(--ew-fs-sm);
   text-align: left;
 }
 .ew-keys {
@@ -371,7 +439,7 @@
   min-width: 64px;
   padding: 4px 10px;
   font-family: var(--ew-display);
-  font-size: 12px;
+  font-size: var(--ew-fs-sm);
   text-align: center;
 }
 .ew-form-foot {
@@ -389,7 +457,7 @@
 .ew-howto kbd,
 .ew-pausebox kbd {
   font-family: var(--ew-display);
-  font-size: 10.5px;
+  font-size: var(--ew-fs-xs);
   padding: 1px 5px;
   margin: 0 1px;
   border: 1px solid var(--ew-cell-line);
@@ -412,7 +480,7 @@
   padding: 12px 16px 4px;
 }
 .ew-lobby-head h2 {
-  font-size: 20px;
+  font-size: var(--ew-fs-2xl);
   color: var(--ew-head);
   text-transform: uppercase;
   letter-spacing: 0.12em;
@@ -724,11 +792,11 @@
   min-width: 0;
 }
 .ew-launch-text {
-  font-size: 13px;
+  font-size: var(--ew-fs-md);
   color: var(--ew-head);
 }
 .ew-launch-note small {
-  font-size: 11.5px;
+  font-size: var(--ew-fs-sm);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -762,7 +830,7 @@
     display: none;
   }
   .ew-launch-text {
-    font-size: 12px;
+    font-size: var(--ew-fs-sm);
   }
   .ew-deck .ew-launch-acts > button {
     min-width: 0;
@@ -791,7 +859,7 @@
   margin: 0;
   padding: 0;
   list-style: none;
-  font-size: 11px;
+  font-size: var(--ew-fs-xs);
   color: var(--ew-muted);
 }
 .ew-legend li {
@@ -859,7 +927,7 @@
   padding: 0 8px;
   background: none;
   border: none;
-  font-size: 10.5px;
+  font-size: var(--ew-fs-xs);
   text-transform: uppercase;
   letter-spacing: 0.1em;
   color: var(--ew-muted);
@@ -883,7 +951,9 @@
   border: none;
   display: grid;
   place-items: center;
-  font: 700 12px system-ui;
+  font-weight: 700;
+  font-size: var(--ew-fs-sm);
+  font-family: var(--ew-body);
   color: #050813;
   flex: none;
 }
@@ -938,7 +1008,7 @@
 /* Small text buttons, as in frame headers. */
 .ew-deck .ew-chip {
   padding: 3px 10px;
-  font-size: 11.5px;
+  font-size: var(--ew-fs-sm);
   border-radius: 10px;
   white-space: nowrap;
 }
@@ -1001,7 +1071,7 @@
   min-width: 0;
   padding: 6px 0;
   font: inherit;
-  font-size: 13px;
+  font-size: var(--ew-fs-md);
   color: var(--ew-text);
   background: none;
   border: 0;
@@ -1053,7 +1123,7 @@
 .ew-maprow.is-head {
   flex: none;
   padding: 0 15px 0 7px;
-  font-size: 10.5px;
+  font-size: var(--ew-fs-xs);
   letter-spacing: 0.1em;
   text-transform: uppercase;
   color: var(--ew-muted);
@@ -1093,7 +1163,7 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   font-family: var(--ew-display);
-  font-size: 12.5px;
+  font-size: var(--ew-fs-md);
   letter-spacing: 0.04em;
   color: var(--ew-head);
 }
@@ -1102,7 +1172,7 @@
   padding: 0 6px;
   border-radius: 8px;
   border: 1px solid var(--ew-cell-line);
-  font-size: 10px;
+  font-size: var(--ew-fs-micro);
   font-style: normal;
   letter-spacing: 0.08em;
   text-transform: uppercase;
@@ -1116,12 +1186,12 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 11.5px;
+  font-size: var(--ew-fs-sm);
   color: var(--ew-muted);
 }
 .ew-maprow-short {
   display: none;
-  font-size: 11.5px;
+  font-size: var(--ew-fs-sm);
   color: var(--ew-muted);
 }
 .ew-maprow-size {
@@ -1131,24 +1201,24 @@
 }
 .ew-maprow-size b {
   font-weight: 600;
-  font-size: 12px;
+  font-size: var(--ew-fs-sm);
 }
 .ew-maprow-size small,
 .ew-maprow-n {
   font-variant-numeric: tabular-nums;
 }
 .ew-maprow-size small {
-  font-size: 11px;
+  font-size: var(--ew-fs-xs);
   color: var(--ew-muted);
 }
 .ew-maprow-n {
-  font-size: 13px;
+  font-size: var(--ew-fs-md);
 }
 .ew-maplist-sep {
   flex: none;
   margin: 6px 0 0;
   font-family: var(--ew-display);
-  font-size: 10px;
+  font-size: var(--ew-fs-micro);
   letter-spacing: 0.12em;
   text-transform: uppercase;
   color: var(--ew-muted);
@@ -1230,17 +1300,87 @@
     height: 100%;
   }
 }
+/* Choosing where to start: one slim bar (step, what to do, the button), docked under the top bar
+   where it is clear of the start area it asks you to click in. Phones dock it along the bottom
+   instead (touch-battle.css). It rises in with the translate property, since transform would
+   fight the centring. */
 .ew-deploybox {
-  width: min(400px, calc(100% - 32px));
+  position: absolute;
+  top: 58px;
+  left: 50%;
+  translate: -50% 0;
+  z-index: 4;
+  width: max-content;
+  max-width: min(620px, calc(100% - 24px));
+  animation: ew-fade-in var(--ew-t-in) var(--ew-ease-out);
+}
+.ew-deploybox .ew-frame-in {
+  flex-direction: row;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 10px 8px 14px;
+}
+.ew-deploy-step {
+  flex: none;
+  font-family: var(--ew-display);
+  font-size: var(--ew-fs-2xl);
+  font-weight: 700;
+  line-height: 1;
+  color: var(--ew-gold);
+}
+.ew-deploy-step small {
+  font-size: var(--ew-fs-xs);
+  font-weight: 500;
+  color: var(--ew-muted);
+}
+.ew-deploy-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.ew-deploy-text strong {
+  font-family: var(--ew-display);
+  font-size: var(--ew-fs-sm);
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--ew-head);
+}
+.ew-deploy-text span {
+  font-size: var(--ew-fs-sm);
+  color: #c4d0e4;
+}
+.ew-root .ew-deploybox .ew-go {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  white-space: nowrap;
+}
+.ew-deploybox .ew-go kbd {
+  font-family: var(--ew-body);
+  font-size: var(--ew-fs-micro);
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  padding: 1px 5px;
+  border: 1px solid rgba(255, 255, 255, 0.45);
+  border-radius: 4px;
+  text-transform: none;
+  color: inherit;
+}
+/* The station is down: the button, now live, draws the eye once. */
+.ew-deploybox.is-placed .ew-go {
+  animation: ew-pop-in var(--ew-t-in) var(--ew-ease-out);
 }
 strong.ew-slotwho {
   font-family: var(--ew-display);
-  font-size: 12.5px;
+  font-size: var(--ew-fs-md);
   color: var(--ew-head);
 }
 .ew-deck select {
   font: inherit;
-  font-size: 12px;
+  font-size: var(--ew-fs-sm);
   color: var(--ew-text);
   background: var(--ew-cell);
   border: 1px solid var(--ew-cell-line);
@@ -1259,12 +1399,12 @@ strong.ew-slotwho {
 }
 .ew-deck .ew-teamtag {
   padding: 3px 10px;
-  font-size: 11.5px;
+  font-size: var(--ew-fs-sm);
   border-radius: 10px;
 }
 span.ew-teamtag {
   padding: 3px 10px;
-  font-size: 11.5px;
+  font-size: var(--ew-fs-sm);
   border-radius: 10px;
 }
 .ew-teamtag.is-own {
@@ -1293,7 +1433,7 @@ span.ew-teamtag {
   display: flex;
   flex-direction: column;
   gap: 4px;
-  font-size: 10.5px;
+  font-size: var(--ew-fs-xs);
   text-transform: uppercase;
   letter-spacing: 0.1em;
   color: var(--ew-muted);
@@ -1307,7 +1447,7 @@ span.ew-teamtag {
   flex: 1;
   min-width: 0;
   font: inherit;
-  font-size: 14px;
+  font-size: var(--ew-fs-lg);
   text-transform: none;
   letter-spacing: normal;
   color: var(--ew-text);
@@ -1317,7 +1457,7 @@ span.ew-teamtag {
   padding: 7px 9px;
 }
 .ew-deck .ew-mp-say input {
-  font-size: 12.5px;
+  font-size: var(--ew-fs-md);
   padding: 5px 8px;
 }
 .ew-deck .ew-mp-name input:focus,
@@ -1339,7 +1479,7 @@ span.ew-teamtag {
   background: rgba(242, 193, 74, 0.12);
   border: 1px solid rgba(242, 193, 74, 0.4);
   color: #f6dc9c;
-  font-size: 12px;
+  font-size: var(--ew-fs-sm);
 }
 .ew-menu-frame .ew-mp-status {
   margin: 0;
@@ -1367,12 +1507,12 @@ span.ew-teamtag {
 }
 .ew-mp-me strong {
   font-family: var(--ew-display);
-  font-size: 12.5px;
+  font-size: var(--ew-fs-md);
   color: var(--ew-head);
 }
 .ew-mp-as {
   min-width: 0;
-  font-size: 12px;
+  font-size: var(--ew-fs-sm);
   color: var(--ew-muted);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1449,7 +1589,7 @@ span.ew-teamtag {
   white-space: nowrap;
 }
 .ew-mp-state {
-  font-size: 11.5px;
+  font-size: var(--ew-fs-sm);
   text-align: center;
   color: var(--ew-muted);
 }
@@ -1464,7 +1604,7 @@ span.ew-teamtag {
   font-weight: 700;
 }
 .ew-deck .ew-mp-sit {
-  font-size: 11.5px;
+  font-size: var(--ew-fs-sm);
   padding: 3px 6px;
 }
 .ew-deck .ew-mp-ready {
@@ -1493,7 +1633,7 @@ span.ew-teamtag {
   color: var(--ew-head);
 }
 .ew-mp-notice {
-  font-size: 11.5px;
+  font-size: var(--ew-fs-sm);
   font-style: italic;
   color: var(--ew-muted);
 }
@@ -1556,7 +1696,7 @@ span.ew-teamtag {
   list-style: none;
   margin: 8px 0 4px;
   padding: 0;
-  font-size: 12px;
+  font-size: var(--ew-fs-sm);
   color: #c4d0e4;
 }
 
@@ -1567,7 +1707,7 @@ span.ew-teamtag {
 }
 
 .ew-result h2 {
-  font-size: 30px;
+  font-size: var(--ew-fs-3xl);
 }
 .ew-result.is-won h2 {
   color: var(--ew-gold);
@@ -1675,7 +1815,7 @@ span.ew-teamtag {
 }
 .ew-big {
   font-family: var(--ew-display);
-  font-size: 17px;
+  font-size: var(--ew-fs-xl);
   font-weight: 700;
   letter-spacing: 0.02em;
 }
@@ -1712,7 +1852,7 @@ span.ew-teamtag {
 .ew-frame-head h4 {
   margin: 0;
   font-family: var(--ew-display);
-  font-size: 11.5px;
+  font-size: var(--ew-fs-sm);
   font-weight: 700;
   letter-spacing: 0.12em;
   text-transform: uppercase;
@@ -1760,11 +1900,11 @@ span.ew-teamtag {
   background: linear-gradient(180deg, rgba(18, 28, 54, 0.98), rgba(8, 13, 28, 0.98));
   border: 1px solid rgba(183, 154, 98, 0.35);
   clip-path: polygon(8px 0, calc(100% - 8px) 0, 100% 50%, calc(100% - 8px) 100%, 8px 100%, 0 50%);
-  font-size: 12.5px;
+  font-size: var(--ew-fs-md);
 }
 .ew-top-cell small {
   color: var(--ew-muted);
-  font-size: 11.5px;
+  font-size: var(--ew-fs-sm);
 }
 .ew-top-cell.is-full .ew-big {
   color: var(--ew-bad);
@@ -1785,7 +1925,7 @@ span.ew-teamtag {
 }
 .ew-top-faction strong {
   font-family: var(--ew-display);
-  font-size: 13px;
+  font-size: var(--ew-fs-md);
   letter-spacing: 0.1em;
   text-transform: uppercase;
   color: var(--ew-head);
@@ -1832,7 +1972,7 @@ span.ew-teamtag {
 }
 .ew-clock b {
   font-family: var(--ew-display);
-  font-size: 15px;
+  font-size: var(--ew-fs-lg);
 }
 .ew-speed {
   gap: 3px;
@@ -1841,7 +1981,7 @@ span.ew-teamtag {
 .ew-deck .ew-speed button {
   padding: 3px 11px;
   font-family: var(--ew-display);
-  font-size: 12px;
+  font-size: var(--ew-fs-sm);
 }
 .ew-deck .ew-top-btn {
   border-radius: 0;
@@ -1881,7 +2021,7 @@ span.ew-teamtag {
   align-items: center;
   gap: 8px;
   padding: 6px 10px 6px 12px;
-  font-size: 12.5px;
+  font-size: var(--ew-fs-md);
   line-height: 1.35;
   color: var(--ew-text);
 }
@@ -1899,7 +2039,7 @@ span.ew-teamtag {
   border-radius: 4px;
   background: transparent;
   color: var(--ew-muted);
-  font-size: 15px;
+  font-size: var(--ew-fs-lg);
   line-height: 1;
   opacity: 0;
   transition: opacity 0.12s;
@@ -1927,7 +2067,7 @@ span.ew-teamtag {
 .ew-toast-go {
   flex: none;
   font-style: normal;
-  font-size: 14px;
+  font-size: var(--ew-fs-lg);
   line-height: 1;
   color: var(--ew-muted);
   transition: color 0.12s;
@@ -1957,7 +2097,7 @@ span.ew-teamtag {
   border-radius: 8px;
   background: rgba(14, 30, 64, 0.92);
   border: 1px solid var(--ew-active-hi);
-  font-size: 12px;
+  font-size: var(--ew-fs-sm);
   z-index: 3;
 }
 
@@ -2043,7 +2183,7 @@ span.ew-teamtag {
   justify-content: center;
   gap: 5px;
   padding: 3px 4px;
-  font-size: 11.5px;
+  font-size: var(--ew-fs-sm);
 }
 .ew-mapfilters i {
   width: 7px;
@@ -2112,7 +2252,7 @@ span.ew-teamtag {
 }
 .ew-side-info strong {
   font-family: var(--ew-display);
-  font-size: 13px;
+  font-size: var(--ew-fs-md);
   letter-spacing: 0.05em;
   color: var(--ew-head);
 }
@@ -2195,7 +2335,7 @@ span.ew-teamtag {
   gap: 4px;
   padding: 2px 8px 2px 5px;
   border-radius: 5px;
-  font-size: 11.5px;
+  font-size: var(--ew-fs-sm);
   color: var(--c);
   background: rgba(20, 32, 60, 0.8);
   border: 1px solid color-mix(in srgb, var(--c) 35%, transparent);
@@ -2225,7 +2365,7 @@ span.ew-teamtag {
 }
 .ew-unithead strong {
   font-family: var(--ew-display);
-  font-size: 14px;
+  font-size: var(--ew-fs-lg);
   letter-spacing: 0.04em;
   color: var(--ew-head);
 }
@@ -2233,7 +2373,7 @@ span.ew-teamtag {
   display: flex;
   flex-wrap: wrap;
   gap: 4px 10px;
-  font-size: 11.5px;
+  font-size: var(--ew-fs-sm);
 }
 .ew-counters b {
   font-weight: 600;
@@ -2247,7 +2387,7 @@ span.ew-teamtag {
 }
 .ew-rank {
   font-family: var(--ew-display);
-  font-size: 10.5px;
+  font-size: var(--ew-fs-xs);
   letter-spacing: 0.06em;
   color: var(--ew-gold);
 }
@@ -2260,11 +2400,11 @@ span.ew-teamtag {
   align-items: center;
   gap: 5px;
   align-self: flex-start;
-  font-size: 11px;
+  font-size: var(--ew-fs-xs);
   color: #5fe6d0;
 }
 .ew-deck .ew-tag {
-  font-size: 10px;
+  font-size: var(--ew-fs-micro);
   text-transform: uppercase;
   letter-spacing: 0.08em;
   padding: 1px 7px;
@@ -2293,7 +2433,7 @@ span.ew-teamtag {
   grid-template-columns: auto 1fr auto;
   gap: 4px 8px;
   align-items: center;
-  font-size: 11.5px;
+  font-size: var(--ew-fs-sm);
   color: #b9c8e0;
 }
 .ew-bars small {
@@ -2350,7 +2490,7 @@ span.ew-teamtag {
   object-fit: contain;
 }
 .ew-fleetrow strong {
-  font-size: 12px;
+  font-size: var(--ew-fs-sm);
 }
 .ew-fleetrow .ew-bar {
   grid-column: 2 / 4;
@@ -2366,7 +2506,7 @@ span.ew-teamtag {
 .ew-yardtitle {
   margin: 0;
   font-family: var(--ew-display);
-  font-size: 11.5px;
+  font-size: var(--ew-fs-sm);
   font-weight: 700;
   letter-spacing: 0.12em;
   text-transform: uppercase;
@@ -2394,13 +2534,13 @@ span.ew-teamtag {
 }
 .ew-treebtn strong {
   font-family: var(--ew-display);
-  font-size: 11px;
+  font-size: var(--ew-fs-xs);
   font-weight: 700;
   letter-spacing: 0.1em;
   text-transform: uppercase;
 }
 .ew-treebtn small {
-  font-size: 10.5px;
+  font-size: var(--ew-fs-xs);
   color: var(--ew-muted);
   white-space: nowrap;
   overflow: hidden;
@@ -2411,7 +2551,7 @@ span.ew-teamtag {
 }
 .ew-treebtn b {
   font-family: var(--ew-display);
-  font-size: 11px;
+  font-size: var(--ew-fs-xs);
   color: var(--ew-muted);
 }
 .ew-treebtn kbd {
@@ -2430,7 +2570,7 @@ span.ew-teamtag {
   gap: 3px;
 }
 .ew-slots-label {
-  font-size: 10.5px;
+  font-size: var(--ew-fs-xs);
   color: var(--ew-muted);
   margin-right: 4px;
 }
@@ -2456,7 +2596,7 @@ span.ew-teamtag {
   display: grid;
   place-items: center;
   color: rgba(140, 170, 220, 0.4);
-  font-size: 14px;
+  font-size: var(--ew-fs-lg);
 }
 .ew-slot img {
   width: 100%;
@@ -2477,7 +2617,9 @@ span.ew-teamtag {
   right: 2px;
   bottom: 0;
   z-index: 2;
-  font: 600 9.5px system-ui;
+  font-weight: 600;
+  font-size: var(--ew-fs-micro);
+  font-family: var(--ew-body);
   color: #fff;
   text-shadow: 0 1px 2px #000;
 }
@@ -2514,7 +2656,7 @@ span.ew-teamtag {
 }
 .ew-shipcard strong {
   grid-column: 1 / -1;
-  font-size: 10.5px;
+  font-size: var(--ew-fs-xs);
   font-weight: 600;
   line-height: 1.15;
   min-height: 2.3em;
@@ -2527,7 +2669,7 @@ span.ew-teamtag {
   display: inline-flex;
   align-items: center;
   gap: 3px;
-  font-size: 10.5px;
+  font-size: var(--ew-fs-xs);
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
 }
@@ -2571,7 +2713,7 @@ span.ew-teamtag {
   top: 18px;
   transform: translateX(-50%);
   white-space: nowrap;
-  font-size: 10px;
+  font-size: var(--ew-fs-micro);
   padding: 1px 6px;
   border-radius: 6px;
   background: rgba(0, 0, 0, 0.8);
@@ -2587,7 +2729,10 @@ span.ew-teamtag {
   border-radius: 9px;
   background: var(--ew-good);
   color: #062010;
-  font: 700 10px/17px system-ui;
+  font-weight: 700;
+  font-size: var(--ew-fs-micro);
+  line-height: 17px;
+  font-family: var(--ew-body);
   text-align: center;
 }
 .ew-siteopts {
@@ -2656,7 +2801,7 @@ span.ew-teamtag {
   grid-row: span 2;
 }
 .ew-tech strong {
-  font-size: 10.5px;
+  font-size: var(--ew-fs-xs);
   font-weight: 600;
   line-height: 1.25;
   white-space: nowrap;
@@ -2664,7 +2809,7 @@ span.ew-teamtag {
   text-overflow: ellipsis;
 }
 .ew-tech span:not(.ew-techicon) {
-  font-size: 10px;
+  font-size: var(--ew-fs-micro);
   color: var(--ew-gold);
 }
 .ew-deck .ew-tech.is-done {
@@ -2693,19 +2838,29 @@ span.ew-teamtag {
 .ew-tech.is-poor {
   opacity: 0.6;
 }
+.ew-tech.is-barred {
+  opacity: 0.45;
+}
+.ew-tech.is-barred strong {
+  text-decoration: line-through;
+}
+.ew-techicon.is-barred img {
+  filter: grayscale(1) brightness(0.4);
+}
 .ew-deck .ew-unittree {
   display: inline-flex;
   align-items: center;
   gap: 5px;
   padding: 5px 9px;
-  font-size: 11px;
+  font-size: var(--ew-fs-xs);
   color: var(--ew-head);
   border-color: rgba(183, 154, 98, 0.45);
 }
 
 /* --- Tech tree: a big panel over the battle, which keeps running behind it. --- */
+/* Wide enough for a line's head and four tiles side by side. */
 .ew-modal.is-tree {
-  width: min(1010px, 100%);
+  width: min(1150px, 100%);
 }
 .ew-modal.is-tree > .ew-frame,
 .ew-modal.is-tree .ew-frame-in {
@@ -2727,13 +2882,13 @@ span.ew-teamtag {
   flex-direction: column;
   margin-right: 4px;
   font-family: var(--ew-display);
-  font-size: 10px;
+  font-size: var(--ew-fs-micro);
   letter-spacing: 0.12em;
   text-transform: uppercase;
   color: var(--ew-head);
 }
 .ew-tt-qlabel b {
-  font-size: 15px;
+  font-size: var(--ew-fs-lg);
   color: var(--ew-text);
 }
 .ew-tt-slot {
@@ -2744,8 +2899,9 @@ span.ew-teamtag {
   flex: 1 1 0;
   min-width: 140px;
   max-width: 210px;
-  height: 46px;
-  padding: 0 6px;
+  /* (At least: a long name on a narrow slot takes a third line, and the slot grows for it.) */
+  min-height: 46px;
+  padding: 3px 6px;
   overflow: hidden;
   border: 1px solid var(--ew-cell-line);
   border-radius: 5px;
@@ -2759,7 +2915,7 @@ span.ew-teamtag {
   border-style: dashed;
   background: rgba(20, 32, 60, 0.4);
   color: rgba(140, 170, 220, 0.5);
-  font-size: 11px;
+  font-size: var(--ew-fs-xs);
 }
 .ew-tt-slot > span:not(.ew-techicon) {
   display: flex;
@@ -2769,14 +2925,13 @@ span.ew-teamtag {
   line-height: 1.2;
 }
 .ew-tt-slot strong {
-  font-size: 11px;
+  font-size: var(--ew-fs-xs);
   font-weight: 600;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  line-height: 1.15;
+  overflow-wrap: anywhere;
 }
 .ew-tt-slot small {
-  font-size: 10.5px;
+  font-size: var(--ew-fs-xs);
   color: var(--ew-muted);
 }
 .ew-tt-slot.is-busy small {
@@ -2785,9 +2940,11 @@ span.ew-teamtag {
 .ew-tt-slot > i {
   position: absolute;
   left: 0;
+  right: 0;
   bottom: 0;
   height: 2px;
   background: var(--ew-good);
+  transform-origin: 0 50%;
 }
 .ew-tt-credits {
   margin-left: auto;
@@ -2795,13 +2952,45 @@ span.ew-teamtag {
   align-items: center;
   gap: 6px;
   font-family: var(--ew-display);
-  font-size: 15px;
+  font-size: var(--ew-fs-lg);
   font-weight: 700;
   color: var(--ew-gold);
 }
 .ew-tt-hint {
-  margin: 0;
   flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 16px;
+}
+.ew-tt-hint p {
+  margin: 0;
+}
+/* What a tile's rim means, each word behind a dot in its tile's own colours. */
+.ew-tt-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: var(--ew-fs-xs);
+  color: var(--ew-muted);
+}
+.ew-tt-legend li {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+}
+.ew-tt-legend li::before {
+  content: '';
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  border: 1.5px solid var(--tt-rim);
+  background: var(--tt-fill);
 }
 .ew-tt-scroll {
   flex: 1;
@@ -2838,6 +3027,7 @@ span.ew-teamtag {
   fill: none;
   stroke-width: 2;
   stroke-linejoin: round;
+  stroke-linecap: round;
 }
 .ew-tt-wires .is-open {
   stroke: rgba(110, 165, 255, 0.8);
@@ -2848,6 +3038,71 @@ span.ew-teamtag {
 .ew-tt-wires .is-locked {
   stroke: rgba(140, 155, 180, 0.35);
   stroke-dasharray: 4 4;
+}
+.ew-tt-wires .is-barred {
+  stroke: color-mix(in srgb, var(--ew-bad) 28%, transparent);
+  stroke-dasharray: 2 6;
+}
+/* A fork's two ways out: in gold while the choice is open, so it reads as one or the other. */
+.ew-tt-wires .is-choice.is-open,
+.ew-tt-wires .is-choice.is-locked {
+  stroke: color-mix(in srgb, var(--ew-gold) 75%, transparent);
+  stroke-width: 2.5;
+}
+.ew-tt-wires .is-choice.is-locked {
+  stroke: color-mix(in srgb, var(--ew-gold) 38%, transparent);
+}
+/* The word where a fork's ways part. */
+.ew-tt-or {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  padding: 1px 6px 2px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--ew-gold) 70%, transparent);
+  background: rgb(14, 18, 30);
+  font-family: var(--ew-display);
+  font-size: var(--ew-fs-xs);
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--ew-gold);
+  pointer-events: none;
+}
+/* The headings over the tree's two parts: its doctrines, and everything else. */
+.ew-tt-title {
+  flex: none;
+  margin: 0;
+  font-size: var(--ew-fs-xs);
+  color: var(--ew-muted);
+}
+.ew-tt-title strong {
+  margin-right: 6px;
+  font-family: var(--ew-display);
+  font-size: var(--ew-fs-sm);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--ew-head);
+}
+.ew-tt-title ~ .ew-tt-title {
+  margin-top: 4px;
+}
+.ew-tt-head.is-fork {
+  background: radial-gradient(circle at 50% 40%, color-mix(in srgb, var(--ew-gold) 20%, transparent), transparent 70%);
+}
+.ew-tt-head.is-fork small {
+  color: var(--ew-gold);
+}
+.ew-tt-forkicon {
+  width: 34px;
+  height: 34px;
+  fill: none;
+  stroke: var(--ew-gold);
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.ew-tt-head.is-fork.is-locked .ew-tt-forkicon {
+  stroke: var(--ew-muted);
 }
 .ew-tt-head {
   position: relative;
@@ -2863,7 +3118,7 @@ span.ew-teamtag {
 }
 .ew-tt-head img {
   width: 100%;
-  height: 58px;
+  height: 46px;
   object-fit: contain;
   filter: drop-shadow(0 2px 4px rgba(0, 0, 0, 0.6));
 }
@@ -2872,19 +3127,79 @@ span.ew-teamtag {
 }
 .ew-tt-head strong {
   font-family: var(--ew-display);
-  font-size: 10.5px;
+  font-size: var(--ew-fs-xs);
   letter-spacing: 0.06em;
   color: var(--ew-head);
 }
 .ew-tt-head small {
-  font-size: 10.5px;
+  font-size: var(--ew-fs-xs);
+  line-height: 1.2;
   color: var(--ew-muted);
+}
+/* A narrow screen's slimmer head (TechTree.tsx, NARROW). */
+@container (max-width: 600px) {
+  .ew-tt-head img {
+    height: 38px;
+  }
+  .is-station .ew-tt-head img {
+    height: 56px;
+  }
+  .ew-tt-head strong,
+  .ew-tt-head small {
+    overflow-wrap: anywhere;
+  }
 }
 .ew-tt-head.is-locked img {
   filter: grayscale(1) brightness(0.45);
 }
 .ew-tt-head.is-locked small {
   color: var(--ew-gold);
+}
+
+/* A tile. Its state is one pair of colours, --tt-rim and --tt-fill, that the border, the medallion
+   and the legend's dot all draw with:
+     ready    available now: the accent blue, and the word "Research"
+     poor     available but too dear: the same rim, its price in red
+     queued   waiting its turn: a dashed blue rim
+     busy     in progress: green, a bar along the bottom and a ring round the picture filling
+     done     researched: a quiet green, a tick on the picture
+     locked   out of reach: grey and dashed, the picture dark, a lock on it */
+.ew-tnode,
+.ew-tt-legend li,
+.ew-tt-info {
+  --tt-rim: rgba(110, 165, 255, 0.75);
+  --tt-fill: rgba(40, 70, 130, 0.55);
+}
+.ew-tnode.is-busy,
+.ew-tt-legend .is-busy,
+.ew-tt-info.is-busy {
+  --tt-rim: var(--ew-good);
+  --tt-fill: color-mix(in srgb, var(--ew-good) 30%, transparent);
+}
+.ew-tnode.is-done,
+.ew-tt-legend .is-done,
+.ew-tt-info.is-done {
+  --tt-rim: color-mix(in srgb, var(--ew-good) 55%, transparent);
+  --tt-fill: color-mix(in srgb, var(--ew-good) 55%, transparent);
+}
+.ew-tnode.is-locked,
+.ew-tt-legend .is-locked,
+.ew-tt-info.is-locked {
+  --tt-rim: rgba(140, 155, 180, 0.4);
+  --tt-fill: transparent;
+}
+.ew-tt-legend .is-locked::before {
+  border-style: dashed;
+}
+/* Given up with a doctrine: the other way out of a fork, and what was behind it. */
+.ew-tnode.is-barred,
+.ew-tt-legend .is-barred,
+.ew-tt-info.is-barred {
+  --tt-rim: color-mix(in srgb, var(--ew-bad) 45%, transparent);
+  --tt-fill: transparent;
+}
+.ew-tt-legend .is-barred::before {
+  background: linear-gradient(135deg, transparent 42%, var(--tt-rim) 42% 58%, transparent 58%);
 }
 .ew-tnode {
   position: relative;
@@ -2898,13 +3213,46 @@ span.ew-teamtag {
   display: flex;
   align-items: center;
   gap: 9px;
-  padding: 6px 9px 6px 7px;
+  padding: 6px 9px 6px 8px;
   overflow: hidden;
   text-align: left;
+  border-color: var(--tt-rim);
   background: linear-gradient(180deg, rgba(26, 40, 74, 0.96), rgba(12, 18, 36, 0.96));
 }
-.ew-deck .ew-tnode-main:hover:not(:disabled) {
+.ew-deck .ew-tnode-main:hover {
   background: linear-gradient(180deg, rgba(40, 62, 110, 0.98), rgba(16, 24, 48, 0.98));
+}
+.ew-deck .ew-tnode-main[aria-disabled='true'] {
+  cursor: default;
+}
+.ew-tt-medal {
+  width: 46px;
+  height: 46px;
+}
+.ew-tt-medal.ew-techicon {
+  box-shadow: inset 0 0 0 1.5px var(--tt-rim);
+}
+/* The mark in the medallion's corner: a tick once it is researched, a lock while it is out of reach. */
+.ew-tt-mark {
+  position: absolute;
+  right: -3px;
+  bottom: -3px;
+  width: 17px;
+  height: 17px;
+  padding: 2.5px;
+  border-radius: 50%;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  color: #06140c;
+  background: var(--ew-good);
+}
+.is-locked > .ew-tt-mark {
+  color: var(--ew-gold);
+  background: rgb(14, 18, 30);
+  box-shadow: 0 0 0 1px rgba(242, 193, 74, 0.5);
 }
 .ew-tnode-text {
   flex: 1;
@@ -2912,33 +3260,41 @@ span.ew-teamtag {
   align-self: stretch;
   display: flex;
   flex-direction: column;
+  justify-content: center;
   gap: 2px;
 }
-.ew-tnode-text strong {
-  font-size: 12px;
-  font-weight: 600;
-  color: #eef3fb;
+.ew-tnode-over {
+  font-family: var(--ew-display);
+  font-size: var(--ew-fs-micro);
+  line-height: 1.1;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--ew-gold);
+  font-weight: 400;
+  margin-right: 0.6em;
   white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  padding-right: 12px;
 }
-.ew-tnode-text small {
-  font-size: 10.5px;
-  line-height: 1.3;
-  color: #9fb0ca;
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
+/* The whole name, on as many lines as it takes: never cut. */
+.ew-tnode-text strong {
+  font-size: var(--ew-fs-sm);
+  font-weight: 600;
+  line-height: 1.2;
+  color: #eef3fb;
+  text-wrap: balance;
+  overflow-wrap: anywhere;
+}
+.ew-tnode:has(.ew-tnode-x) .ew-tnode-text strong {
+  padding-right: 14px;
 }
 .ew-tnode-foot {
-  margin-top: auto;
   display: flex;
   align-items: center;
-  gap: 8px;
+  flex-wrap: wrap;
+  gap: 0 8px;
   min-width: 0;
-  font-size: 10.5px;
+  margin-top: 2px;
+  font-size: var(--ew-fs-xs);
+  line-height: 1.25;
 }
 .ew-tnode-foot em {
   margin-left: auto;
@@ -2950,16 +3306,17 @@ span.ew-teamtag {
 .ew-tnode-foot em.is-why {
   margin-left: 0;
   font-weight: 500;
+  white-space: normal;
   color: var(--ew-gold);
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 .ew-tnode-bar {
   position: absolute;
   left: 0;
+  right: 0;
   bottom: 0;
-  height: 2px;
+  height: 3px;
   background: var(--ew-good);
+  transform-origin: 0 50%;
 }
 .ew-deck .ew-tnode-x {
   position: absolute;
@@ -2968,41 +3325,154 @@ span.ew-teamtag {
   z-index: 1;
   padding: 0 5px;
   line-height: 16px;
-  font-size: 10px;
+  font-size: var(--ew-fs-micro);
   color: var(--ew-muted);
 }
-.ew-tnode.is-level .ew-tnode-main {
-  border-color: rgba(242, 193, 74, 0.35);
+.ew-deck .ew-tnode.is-level .ew-tnode-main {
+  background: linear-gradient(180deg, rgba(58, 48, 26, 0.6), rgba(12, 18, 36, 0.96) 70%);
 }
 .ew-deck .ew-tnode.is-done .ew-tnode-main {
-  opacity: 1;
-  border-color: rgba(125, 255, 160, 0.45);
-  background: linear-gradient(180deg, rgba(30, 80, 50, 0.5), rgba(12, 30, 24, 0.9));
+  background: linear-gradient(180deg, rgba(24, 60, 42, 0.5), rgba(12, 26, 24, 0.9));
 }
 .ew-tnode.is-done .ew-tnode-foot em {
+  margin-left: 0;
   color: var(--ew-good);
 }
 .ew-deck .ew-tnode.is-busy .ew-tnode-main {
-  border-color: var(--ew-good);
-  box-shadow: 0 0 12px rgba(125, 255, 160, 0.2);
+  box-shadow: 0 0 14px color-mix(in srgb, var(--ew-good) 28%, transparent);
 }
 .ew-tnode.is-busy .ew-tnode-foot em {
-  color: #fff;
+  color: var(--ew-good);
 }
 .ew-deck .ew-tnode.is-queued .ew-tnode-main {
-  border-color: #8fbaff;
+  border-style: dashed;
 }
 .ew-tnode.is-queued .ew-tnode-foot em {
   color: #b9d3ff;
 }
-.ew-tnode.is-poor .ew-tnode-main {
-  opacity: 0.75;
-}
+.ew-tnode.is-poor .ew-cost,
 .ew-tnode.is-poor .ew-tnode-foot em {
   color: var(--ew-bad);
 }
-.ew-tnode.is-locked .ew-tnode-main {
-  opacity: 0.6;
+.ew-deck .ew-tnode.is-locked .ew-tnode-main {
+  border-style: dashed;
+  background: rgba(12, 16, 28, 0.8);
+}
+.ew-tnode.is-locked .ew-tnode-text strong {
+  color: #97a4ba;
+}
+.ew-tnode.is-locked .ew-tt-medal img {
+  filter: grayscale(1) brightness(0.45);
+}
+.ew-deck .ew-tnode.is-barred .ew-tnode-main {
+  background: rgba(12, 16, 28, 0.6);
+  opacity: 0.72;
+}
+.ew-tnode.is-barred .ew-tnode-text strong {
+  color: var(--ew-muted);
+  text-decoration: line-through;
+  text-decoration-color: color-mix(in srgb, var(--ew-bad) 70%, transparent);
+}
+.ew-tnode.is-barred .ew-tt-medal img {
+  filter: grayscale(1) brightness(0.4);
+}
+.ew-tnode.is-barred .ew-tnode-foot em.is-why {
+  color: color-mix(in srgb, var(--ew-bad) 75%, var(--ew-muted));
+}
+.is-barred > .ew-tt-mark {
+  background: rgb(14, 18, 30);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--ew-bad) 55%, transparent);
+  color: var(--ew-bad);
+}
+/* Touch: the tile whose details are open under the tree. */
+.ew-deck .ew-tnode.is-sel .ew-tnode-main {
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--ew-accent) 80%, #fff);
+}
+
+/* Touch: the open tile's details, docked under the tree: what it does, why it can't be had, its
+   price and the button that queues it. */
+.ew-tt-infoslot {
+  flex: none;
+}
+.ew-tt-infoslot:empty {
+  display: none;
+}
+.ew-tt-info {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border: 1px solid var(--tt-rim);
+  border-radius: 6px;
+  background: rgba(8, 13, 28, 0.96);
+  animation: ew-settle-in var(--ew-t-in) var(--ew-ease-out);
+}
+.ew-tt-info-text {
+  flex: 1 1 0;
+  min-width: 0;
+}
+.ew-tt-info-text strong {
+  font-size: var(--ew-fs-md);
+  color: #eef3fb;
+}
+.ew-tt-info-text p {
+  margin: 2px 0 0;
+  font-size: var(--ew-fs-sm);
+  line-height: 1.35;
+  color: #b6c4da;
+}
+.ew-tt-info-text p.is-giveup {
+  color: var(--ew-gold);
+}
+.ew-tt-info-text p.is-why {
+  color: var(--ew-gold);
+}
+.ew-tt-info-act {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.ew-tt-info-act em {
+  font-style: normal;
+  font-weight: 600;
+  color: var(--ew-muted);
+}
+.ew-tt-info-price {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 1px;
+}
+.ew-root.ew-deck .ew-tt-info-act button {
+  min-height: 40px;
+  padding: 6px 14px;
+}
+.ew-deck .ew-tt-info-cancel {
+  color: #ffc4be;
+  border-color: rgba(255, 106, 94, 0.45);
+}
+/* A phone on its side has no height to spare: the tree's instructions go (the legend stays). */
+@media (pointer: coarse) and (max-height: 500px) {
+  .ew-tt-hint p {
+    display: none;
+  }
+}
+/* A narrow screen: the description takes the bar's width, price and button go under it; a long
+   one scrolls inside the bar rather than pushing the tree out of sight. */
+@container (max-width: 600px) {
+  .ew-tt-info {
+    flex-wrap: wrap;
+    max-height: 42cqh;
+    overflow-y: auto;
+  }
+  .ew-tt-info-text {
+    flex-basis: calc(100% - 60px);
+  }
+  .ew-tt-info-act {
+    flex: 1 1 100%;
+    justify-content: flex-end;
+  }
 }
 
 /* Selected units and the command grid. */
@@ -3026,7 +3496,7 @@ span.ew-teamtag {
   gap: 4px;
   min-height: 28px;
   padding: 0 11px 0 9px;
-  font-size: 11.5px;
+  font-size: var(--ew-fs-sm);
   background: linear-gradient(180deg, rgba(18, 28, 54, 0.98), rgba(8, 13, 28, 0.98));
   border: 1px solid rgba(183, 154, 98, 0.45);
   border-radius: 0;
@@ -3038,7 +3508,7 @@ span.ew-teamtag {
 }
 .ew-gchip b {
   font-family: var(--ew-display);
-  font-size: 12.5px;
+  font-size: var(--ew-fs-md);
   color: var(--ew-gold);
 }
 .ew-gchip img {
@@ -3069,7 +3539,10 @@ span.ew-teamtag {
   border-radius: 8px;
   background: #f2c14a;
   color: #1a1206;
-  font: 700 9.5px/15px system-ui;
+  font-weight: 700;
+  font-size: var(--ew-fs-micro);
+  line-height: 15px;
+  font-family: var(--ew-body);
   font-style: normal;
 }
 .ew-seltiles {
@@ -3098,7 +3571,9 @@ span.ew-teamtag {
   position: absolute;
   top: 1px;
   right: 3px;
-  font: 600 10px system-ui;
+  font-weight: 600;
+  font-size: var(--ew-fs-micro);
+  font-family: var(--ew-body);
   font-style: normal;
   color: #fff;
 }
@@ -3112,7 +3587,7 @@ span.ew-teamtag {
 }
 .ew-selmore {
   align-self: center;
-  font-size: 12px;
+  font-size: var(--ew-fs-sm);
   color: var(--ew-muted);
 }
 .ew-cmdgrid {
@@ -3128,7 +3603,7 @@ span.ew-teamtag {
   align-items: center;
   gap: 2px;
   padding: 5px 4px 4px;
-  font-size: 11.5px;
+  font-size: var(--ew-fs-sm);
   color: #d6e2f5;
 }
 .ew-cmdbtn kbd {
@@ -3137,7 +3612,7 @@ span.ew-teamtag {
   right: 4px;
   border: none;
   padding: 0;
-  font-size: 9.5px;
+  font-size: var(--ew-fs-micro);
   color: var(--ew-muted);
 }
 .ew-cmdbtn:disabled {
@@ -3185,7 +3660,7 @@ span.ew-teamtag {
   min-width: 52px;
   text-align: right;
   font-family: var(--ew-display);
-  font-size: 13px;
+  font-size: var(--ew-fs-md);
   color: var(--ew-gold);
 }
 
@@ -3203,7 +3678,7 @@ span.ew-teamtag {
   }
   .ew-hpchip {
     padding: 2px 5px 2px 3px;
-    font-size: 10.5px;
+    font-size: var(--ew-fs-xs);
   }
   .ew-selframe {
     width: 260px;
@@ -3215,7 +3690,7 @@ span.ew-teamtag {
     width: 160px;
   }
   .ew-cmdbtn span {
-    font-size: 10.5px;
+    font-size: var(--ew-fs-xs);
   }
 }
 @container (max-width: 940px) {
@@ -3271,7 +3746,7 @@ span.ew-teamtag {
 .ew-terrain-note {
   grid-column: 1 / -1;
   margin: 0;
-  font-size: 11px;
+  font-size: var(--ew-fs-xs);
   color: #d9b8ff;
 }
 
@@ -3306,7 +3781,7 @@ span.ew-teamtag {
 .ew-gen h6 {
   margin: 0;
   font-family: var(--ew-display);
-  font-size: 11px;
+  font-size: var(--ew-fs-xs);
   letter-spacing: 0.12em;
   text-transform: uppercase;
   color: var(--ew-gold);
@@ -3315,7 +3790,7 @@ span.ew-teamtag {
   display: flex;
   flex-direction: column;
   gap: 4px;
-  font-size: 11.5px;
+  font-size: var(--ew-fs-sm);
   color: #c4d0e4;
 }
 .ew-genfield .ew-seg {
@@ -3330,7 +3805,7 @@ span.ew-teamtag {
 .ew-deck .ew-genseed input {
   width: 110px;
   font: inherit;
-  font-size: 13px;
+  font-size: var(--ew-fs-md);
   color: var(--ew-text);
   background: var(--ew-cell);
   border: 1px solid var(--ew-cell-line);
@@ -3407,7 +3882,7 @@ span.ew-teamtag {
 }
 .ew-reinf-ro {
   font-family: var(--ew-display);
-  font-size: 13px;
+  font-size: var(--ew-fs-md);
   color: var(--ew-gold);
 }
 .ew-deck .ew-slot.is-jump {
@@ -3455,7 +3930,7 @@ span.ew-teamtag {
   pointer-events: none;
 }
 .ew-reserve-tile span {
-  font-size: 10.5px;
+  font-size: var(--ew-fs-xs);
   line-height: 1.15;
   text-align: center;
 }
@@ -3463,7 +3938,9 @@ span.ew-teamtag {
   position: absolute;
   top: 3px;
   right: 5px;
-  font: 700 11px system-ui;
+  font-weight: 700;
+  font-size: var(--ew-fs-xs);
+  font-family: var(--ew-body);
   color: var(--ew-good);
 }
 
@@ -3503,7 +3980,7 @@ span.ew-teamtag {
   gap: 4px;
   align-self: flex-start;
   padding: 3px 9px;
-  font-size: 11.5px;
+  font-size: var(--ew-fs-sm);
   border-radius: 6px;
   color: var(--ew-good);
   border: 1px solid color-mix(in srgb, var(--ew-good) 45%, transparent);
@@ -3557,7 +4034,7 @@ span.ew-teamtag {
   gap: 4px;
   padding: 2px 7px;
   border-radius: 6px;
-  font-size: 11px;
+  font-size: var(--ew-fs-xs);
   color: var(--ew-accent);
   border: 1px solid color-mix(in srgb, var(--ew-accent) 50%, transparent);
   background: rgba(8, 14, 30, 0.7);
@@ -3592,7 +4069,10 @@ span.ew-teamtag {
   background: rgba(6, 10, 22, 0.96);
   box-shadow: 0 6px 18px rgba(0, 0, 0, 0.55);
   color: var(--ew-text);
-  font: 12px/1.45 system-ui, sans-serif;
+  font-weight: 400;
+  font-size: var(--ew-fs-sm);
+  line-height: 1.45;
+  font-family: var(--ew-body);
   white-space: pre-line;
   pointer-events: none;
 }
@@ -3620,7 +4100,7 @@ span.ew-teamtag {
   min-width: 44px;
   text-align: center;
   font-family: var(--ew-display);
-  font-size: 15px;
+  font-size: var(--ew-fs-lg);
 }
 /* Multiplayer has no pause or speed: the clock is all there is, so it stays when space is short. */
 .ew-timectl.is-clockonly .ew-clockval {
@@ -3638,7 +4118,7 @@ span.ew-teamtag {
 }
 .ew-deck .ew-timectl .ew-speedbtn {
   font-family: var(--ew-display);
-  font-size: 12px;
+  font-size: var(--ew-fs-sm);
   color: var(--ew-accent);
   border: 1px solid color-mix(in srgb, var(--ew-accent) 40%, transparent);
 }
@@ -3671,12 +4151,12 @@ span.ew-teamtag {
 }
 .ew-bm-head strong {
   font-family: var(--ew-display);
-  font-size: 15px;
+  font-size: var(--ew-fs-lg);
   letter-spacing: 0.06em;
   color: var(--ew-head);
 }
 .ew-bm-head small {
-  font-size: 11.5px;
+  font-size: var(--ew-fs-sm);
 }
 .ew-bm-stats {
   display: grid;
@@ -3692,7 +4172,7 @@ span.ew-teamtag {
   border: 1px solid var(--ew-line);
 }
 .ew-bm-stats dt {
-  font-size: 10px;
+  font-size: var(--ew-fs-micro);
   text-transform: uppercase;
   letter-spacing: 0.08em;
   color: var(--ew-muted);
@@ -3700,12 +4180,12 @@ span.ew-teamtag {
 .ew-bm-stats dd {
   margin: 2px 0 0;
   font-family: var(--ew-display);
-  font-size: 15px;
+  font-size: var(--ew-fs-lg);
 }
 .ew-deck .ew-bm-resume {
   justify-content: center;
   padding: 13px 16px;
-  font-size: 14px;
+  font-size: var(--ew-fs-lg);
 }
 .ew-bm-quick {
   display: flex;
@@ -3718,7 +4198,7 @@ span.ew-teamtag {
   justify-content: center;
   gap: 6px;
   padding: 8px 6px;
-  font-size: 12px;
+  font-size: var(--ew-fs-sm);
   color: var(--ew-muted);
 }
 .ew-deck .ew-bm-toggle.is-on {
@@ -3743,7 +4223,7 @@ span.ew-teamtag {
   border: 0;
   background: transparent;
   font-family: var(--ew-display);
-  font-size: 12px;
+  font-size: var(--ew-fs-sm);
 }
 .ew-deck .ew-bm-speed button.is-on {
   color: #fff;
@@ -3767,7 +4247,7 @@ span.ew-teamtag {
   justify-content: center;
   gap: 7px;
   padding: 9px 8px;
-  font-size: 11.5px;
+  font-size: var(--ew-fs-sm);
   letter-spacing: 0.06em;
 }
 .ew-bm-confirm {
@@ -3778,7 +4258,7 @@ span.ew-teamtag {
   border-radius: 8px;
   border: 1px solid rgba(255, 106, 94, 0.45);
   background: rgba(60, 12, 12, 0.45);
-  font-size: 12.5px;
+  font-size: var(--ew-fs-md);
 }
 .ew-bm-confirm div {
   display: grid;
@@ -3818,7 +4298,10 @@ span.ew-teamtag {
   border-radius: 8px;
   background: var(--ew-good);
   color: #062010;
-  font: 700 10px/16px system-ui;
+  font-weight: 700;
+  font-size: var(--ew-fs-micro);
+  line-height: 16px;
+  font-family: var(--ew-body);
   font-style: normal;
   text-align: center;
   box-shadow: 0 0 0 2px #10182c;
@@ -3875,7 +4358,10 @@ span.ew-teamtag {
   border-radius: 7px;
   background: var(--ew-accent);
   color: #061020;
-  font: 700 9.5px/14px system-ui;
+  font-weight: 700;
+  font-size: var(--ew-fs-micro);
+  line-height: 14px;
+  font-family: var(--ew-body);
   font-style: normal;
   text-align: center;
 }
@@ -3944,7 +4430,7 @@ span.ew-teamtag {
 }
 .ew-score thead th {
   font-weight: 500;
-  font-size: 10.5px;
+  font-size: var(--ew-fs-xs);
   letter-spacing: 0.08em;
   text-transform: uppercase;
   color: var(--ew-muted);
@@ -3952,7 +4438,7 @@ span.ew-teamtag {
 .ew-score .ew-score-side th {
   padding-top: 9px;
   font-family: var(--ew-display);
-  font-size: 10.5px;
+  font-size: var(--ew-fs-xs);
   letter-spacing: 0.1em;
   text-transform: uppercase;
   color: var(--ew-head);
@@ -3990,7 +4476,7 @@ span.ew-teamtag {
 /* The ping stays even where narrow top bars drop their small print. */
 .ew-top-cell.ew-playersbtn small {
   display: inline;
-  font-size: 11px;
+  font-size: var(--ew-fs-xs);
   font-variant-numeric: tabular-nums;
 }
 
@@ -4017,7 +4503,7 @@ span.ew-teamtag {
 .ew-econ h5 {
   margin: 4px 0 0;
   font-family: var(--ew-display);
-  font-size: 10.5px;
+  font-size: var(--ew-fs-xs);
   letter-spacing: 0.1em;
   text-transform: uppercase;
   color: var(--ew-muted);
@@ -4037,10 +4523,10 @@ span.ew-teamtag {
 }
 .ew-econ-top b {
   font-family: var(--ew-display);
-  font-size: 16px;
+  font-size: var(--ew-fs-xl);
 }
 .ew-econ-top b small {
-  font-size: 10px;
+  font-size: var(--ew-fs-micro);
 }
 .ew-refund {
   color: #c890ff;
@@ -4065,7 +4551,7 @@ span.ew-teamtag {
   grid-template-columns: minmax(0, 1.4fr) 1fr auto;
   align-items: center;
   gap: 8px;
-  font-size: 11.5px;
+  font-size: var(--ew-fs-sm);
 }
 .ew-econ-row > span:first-child {
   white-space: nowrap;
@@ -4144,7 +4630,7 @@ span.ew-teamtag {
   flex-wrap: wrap;
   gap: 4px 12px;
   margin-top: 4px;
-  font-size: 10.5px;
+  font-size: var(--ew-fs-xs);
 }
 .ew-econ-legend i {
   display: inline-block;
@@ -4166,7 +4652,7 @@ span.ew-teamtag {
   display: flex;
   flex-direction: column;
   gap: 2px;
-  font-size: 11.5px;
+  font-size: var(--ew-fs-sm);
 }
 .ew-econ-log li {
   display: grid;
@@ -4227,7 +4713,7 @@ span.ew-teamtag {
   min-width: 150px;
   padding: 5px 9px;
   text-align: left;
-  font-size: 11.5px;
+  font-size: var(--ew-fs-sm);
 }
 .ew-siteupg-btn strong {
   font-weight: 600;
@@ -4347,7 +4833,7 @@ span.ew-teamtag {
   flex: 1;
   margin: 0;
   font-family: var(--ew-display);
-  font-size: 10.5px;
+  font-size: var(--ew-fs-xs);
   letter-spacing: 0.1em;
   text-transform: uppercase;
   color: var(--ew-muted);
@@ -4357,7 +4843,7 @@ span.ew-teamtag {
   align-items: center;
   gap: 4px;
   padding: 4px 9px;
-  font-size: 11.5px;
+  font-size: var(--ew-fs-sm);
   border-radius: 6px;
 }
 .ew-deck .ew-bm-mini.is-primary {
@@ -4382,7 +4868,7 @@ span.ew-teamtag {
   background: rgba(6, 10, 22, 0.8);
   color: var(--ew-text);
   font: inherit;
-  font-size: 12px;
+  font-size: var(--ew-fs-sm);
 }
 .ew-bm-layout ul {
   list-style: none;
@@ -4401,7 +4887,7 @@ span.ew-teamtag {
   padding: 3px 4px;
   border-radius: 6px;
   background: rgba(20, 32, 60, 0.45);
-  font-size: 12.5px;
+  font-size: var(--ew-fs-md);
 }
 .ew-bm-layout li > span {
   flex: 1;
@@ -4417,7 +4903,7 @@ span.ew-teamtag {
   border: 0;
   background: transparent;
   color: var(--ew-muted);
-  font-size: 15px;
+  font-size: var(--ew-fs-lg);
 }
 .ew-deck .ew-bm-star.is-on {
   color: var(--ew-gold);
@@ -4442,7 +4928,7 @@ span.ew-teamtag {
 }
 .ew-sitecard strong {
   grid-column: 1 / -1;
-  font-size: 11.5px;
+  font-size: var(--ew-fs-sm);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -4454,10 +4940,10 @@ span.ew-teamtag {
   align-items: center;
   gap: 3px;
   white-space: nowrap;
-  font-size: 10.5px;
+  font-size: var(--ew-fs-xs);
 }
 .ew-sitecard small {
-  font-size: 10px;
+  font-size: var(--ew-fs-micro);
   line-height: 1.25;
   display: -webkit-box;
   -webkit-line-clamp: 2;
@@ -4511,7 +4997,7 @@ span.ew-teamtag {
   justify-content: center;
   gap: 3px;
   padding: 5px 4px;
-  font-size: 10.5px;
+  font-size: var(--ew-fs-xs);
   color: var(--ew-muted);
 }
 .ew-deck .ew-yardtabs button.is-on {
@@ -4526,7 +5012,7 @@ span.ew-teamtag {
   justify-content: flex-start;
   gap: 5px;
   padding: 2px 6px;
-  font-size: 10px;
+  font-size: var(--ew-fs-micro);
 }
 .ew-yardtabs:has(> :nth-child(4)) em {
   top: 50%;
@@ -4537,7 +5023,7 @@ span.ew-teamtag {
   top: 3px;
   right: 4px;
   font-style: normal;
-  font-size: 9.5px;
+  font-size: var(--ew-fs-micro);
   opacity: 0.7;
 }
 .ew-yard {
@@ -4572,7 +5058,7 @@ span.ew-teamtag {
 }
 .ew-yard .ew-shipcard strong {
   grid-column: 1 / -1;
-  font-size: 10px;
+  font-size: var(--ew-fs-micro);
   line-height: 1.15;
   white-space: nowrap;
   overflow: hidden;
@@ -4583,7 +5069,7 @@ span.ew-teamtag {
   display: inline-flex;
   align-items: center;
   gap: 2px;
-  font-size: 9.5px;
+  font-size: var(--ew-fs-micro);
   white-space: nowrap;
 }
 .ew-yard .ew-shipcard .ew-cost {
@@ -4595,7 +5081,7 @@ span.ew-teamtag {
   right: 3px;
   transform: none;
   padding: 0 4px;
-  font-size: 9px;
+  font-size: var(--ew-fs-micro);
 }
 .ew-yard .ew-qbadge {
   top: auto;
@@ -4603,7 +5089,7 @@ span.ew-teamtag {
   right: 3px;
   min-width: 14px;
   height: 14px;
-  font-size: 9px;
+  font-size: var(--ew-fs-micro);
   line-height: 14px;
 }
 .ew-deck .ew-yard .ew-reservebtn {
@@ -4627,7 +5113,7 @@ span.ew-teamtag {
   border-radius: 5px;
   color: #fff;
   background: color-mix(in srgb, var(--ew-accent) 30%, rgba(6, 12, 28, 0.92));
-  font-size: 9.5px;
+  font-size: var(--ew-fs-micro);
   font-variant-numeric: tabular-nums;
   line-height: 1;
 }
@@ -4655,7 +5141,7 @@ span.ew-teamtag {
   min-height: 34px;
   padding: 2px 10px 2px 4px;
   font-family: var(--ew-display);
-  font-size: 10.5px;
+  font-size: var(--ew-fs-xs);
   font-weight: 700;
   letter-spacing: 0.08em;
   text-transform: uppercase;
@@ -4668,7 +5154,7 @@ span.ew-teamtag {
 }
 .ew-basetabs button em {
   font-style: normal;
-  font-size: 9.5px;
+  font-size: var(--ew-fs-micro);
   letter-spacing: 0;
   color: var(--ew-gold);
 }
@@ -4746,7 +5232,7 @@ span.ew-teamtag {
 }
 .ew-modline {
   grid-column: 1 / -1;
-  font-size: 10px;
+  font-size: var(--ew-fs-micro);
   color: #b9c8e0;
   white-space: nowrap;
 }
@@ -4789,7 +5275,7 @@ span.ew-teamtag {
   flex-direction: column;
   gap: 6px;
   max-width: 280px;
-  font-size: 12px;
+  font-size: var(--ew-fs-sm);
 }
 .ew-deck .ew-sitebox .ew-repair {
   align-self: flex-start;
@@ -4809,7 +5295,7 @@ span.ew-teamtag {
   flex-wrap: wrap;
 }
 .ew-engbuild > header strong {
-  font-size: 11px;
+  font-size: var(--ew-fs-xs);
   letter-spacing: 0.08em;
   text-transform: uppercase;
   color: var(--ew-gold);
@@ -4860,7 +5346,7 @@ span.ew-teamtag {
 }
 .ew-yardcard .ew-yc-crew {
   grid-column: 1 / -1;
-  font-size: 9.5px;
+  font-size: var(--ew-fs-micro);
   color: #b9c8e0;
   white-space: nowrap;
 }
@@ -4872,7 +5358,7 @@ span.ew-teamtag {
   justify-content: center;
   padding: 6px 10px;
   text-align: center;
-  font-size: 11px;
+  font-size: var(--ew-fs-xs);
   font-weight: 700;
   line-height: 1.25;
   color: var(--ew-gold);
@@ -4890,7 +5376,7 @@ span.ew-teamtag {
   min-height: 40px;
   margin: 0;
   padding: 6px 8px;
-  font-size: 12px;
+  font-size: var(--ew-fs-sm);
   white-space: nowrap;
 }
 .ew-top .ew-yardbtn {
@@ -4908,7 +5394,7 @@ span.ew-teamtag {
   display: flex;
   flex-direction: column;
   gap: 3px;
-  font-size: 11px;
+  font-size: var(--ew-fs-xs);
 }
 .ew-focus > span {
   display: inline-flex;
@@ -4919,7 +5405,7 @@ span.ew-teamtag {
 .ew-deck .ew-focus-x {
   padding: 0 6px;
   border-radius: 4px;
-  font-size: 12px;
+  font-size: var(--ew-fs-sm);
   line-height: 16px;
 }
 .ew-focus-pick {
@@ -4948,7 +5434,7 @@ span.ew-teamtag {
 .ew-yard .ew-shipcard strong {
   align-self: center;
   max-width: 100%;
-  font-size: 9.5px;
+  font-size: var(--ew-fs-micro);
   line-height: 1.15;
   text-align: center;
   white-space: normal;
@@ -4960,7 +5446,7 @@ span.ew-teamtag {
 .ew-yard .ew-shipcard .ew-cost,
 .ew-yard .ew-shipcard .ew-time {
   grid-row: 3;
-  font-size: 9px;
+  font-size: var(--ew-fs-micro);
 }
 .ew-yard .ew-shipcard .ew-cost {
   justify-self: start;
@@ -5083,7 +5569,9 @@ span.ew-teamtag {
   position: absolute;
   top: 0;
   right: -2px;
-  font: 600 9.5px system-ui;
+  font-weight: 600;
+  font-size: var(--ew-fs-micro);
+  font-family: var(--ew-body);
   font-style: normal;
   color: #bff6ff;
   text-shadow: 0 0 3px rgba(0, 0, 0, 0.9);
@@ -5096,7 +5584,7 @@ span.ew-teamtag {
 }
 .ew-holo-more {
   align-self: center;
-  font-size: 11px;
+  font-size: var(--ew-fs-xs);
   color: #bff6ff;
   pointer-events: auto;
 }
@@ -5135,18 +5623,18 @@ span.ew-teamtag {
   min-width: 0;
 }
 .ew-intel header strong {
-  font-size: 13.5px;
+  font-size: var(--ew-fs-md);
   font-weight: 650;
   color: #fff;
 }
 .ew-intel header small {
   color: var(--ew-muted);
-  font-size: 11px;
+  font-size: var(--ew-fs-xs);
   text-transform: capitalize;
 }
 .ew-intel header em {
   font-style: normal;
-  font-size: 11px;
+  font-size: var(--ew-fs-xs);
   font-weight: 600;
   color: #7dffa0;
 }
@@ -5158,14 +5646,14 @@ span.ew-teamtag {
 }
 .ew-intel p {
   margin: 0;
-  font-size: 11.5px;
+  font-size: var(--ew-fs-sm);
   line-height: 1.4;
   color: #c4d0e4;
 }
 .ew-intel-vs {
   display: grid;
   gap: 2px;
-  font-size: 11.5px;
+  font-size: var(--ew-fs-sm);
 }
 .ew-intel-vs b {
   font-weight: 650;
@@ -5189,7 +5677,7 @@ span.ew-teamtag {
   display: flex;
   justify-content: space-between;
   gap: 6px;
-  font-size: 11px;
+  font-size: var(--ew-fs-xs);
 }
 .ew-intel-stats dt {
   color: var(--ew-muted);
@@ -5209,7 +5697,7 @@ span.ew-teamtag {
   grid-template-columns: 66px 1fr 30px;
   gap: 6px;
   align-items: center;
-  font-size: 10.5px;
+  font-size: var(--ew-fs-xs);
   color: var(--ew-muted);
 }
 .ew-intel-fire i {
@@ -5237,26 +5725,26 @@ span.ew-teamtag {
   display: flex;
   align-items: center;
   gap: 12px;
-  font-size: 12px;
+  font-size: var(--ew-fs-sm);
 }
 .ew-intel footer .ew-time {
   justify-self: auto;
 }
 .ew-intel-lv {
   margin-left: auto;
-  font-size: 10.5px;
+  font-size: var(--ew-fs-xs);
   color: var(--ew-muted);
 }
 .ew-intel-note {
   white-space: pre-line;
   padding-top: 5px;
   border-top: 1px solid rgba(255, 255, 255, 0.08);
-  font-size: 11px !important;
+  font-size: var(--ew-fs-xs) !important;
   color: var(--ew-muted) !important;
 }
 .ew-intel-h {
   margin-bottom: -3px;
-  font-size: 10px;
+  font-size: var(--ew-fs-micro);
   text-transform: uppercase;
   letter-spacing: 0.08em;
   color: var(--ew-muted);
@@ -5336,9 +5824,121 @@ span.ew-teamtag {
   width: 100%;
   height: 100%;
 }
+/* The hyperlanes, as routes on a chart: a soft band with a line down it. Open space a faint dotted
+   line; inside our space a solid line in our colour; inside theirs a dashed one in theirs; across
+   the front a bright broken line over a red band. */
 .ew-glane {
-  stroke: rgba(140, 180, 240, 0.28);
+  fill: none;
+  stroke: rgba(150, 185, 240, 0.34);
+  stroke-width: 1.3;
+  stroke-dasharray: 1.5 5;
+  stroke-linecap: round;
+}
+.ew-glane.is-band {
+  stroke-dasharray: none;
+  stroke-width: 7;
+  stroke-opacity: 0.07;
+}
+.ew-glane.is-ours {
+  stroke-width: 1.8;
+  stroke-dasharray: none;
+  stroke-opacity: 0.8;
+}
+.ew-glane.is-ours.is-band {
+  stroke-width: 8;
+  stroke-opacity: 0.16;
+}
+.ew-glane.is-theirs {
+  stroke-width: 1.6;
+  stroke-dasharray: 7 5;
+  stroke-linecap: butt;
+  stroke-opacity: 0.7;
+}
+.ew-glane.is-theirs.is-band {
+  stroke-dasharray: none;
+  stroke-width: 8;
+  stroke-opacity: 0.1;
+}
+.ew-glane.is-front {
+  stroke: rgba(255, 236, 200, 0.75);
+  stroke-width: 1.6;
+  stroke-dasharray: 3 4;
+  stroke-linecap: butt;
+}
+.ew-glane.is-front.is-band {
+  stroke: #ff5a50;
+  stroke-dasharray: none;
+  stroke-width: 9;
+  stroke-opacity: 0.16;
+}
+/* The territories' borders: ours solid, theirs dashed, the front a bright line over a red band. */
+.ew-gborder {
+  fill: none;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  pointer-events: none;
+}
+.ew-gborder.is-ours {
+  stroke-opacity: 0.95;
+}
+.ew-gborder.is-theirs {
+  stroke-dasharray: 9 6;
+  stroke-linecap: butt;
+  stroke-opacity: 0.85;
+}
+.ew-gborder.is-frontband {
+  stroke: #ff5a50;
+  stroke-width: 8;
+  stroke-opacity: 0.28;
+}
+.ew-gborder.is-front {
+  stroke: #fff3d6;
+  stroke-width: 2.4;
+}
+.ew-gsvg.is-mini .ew-gborder {
+  stroke-width: 1.2;
+}
+.ew-gsvg.is-mini .ew-gborder.is-frontband,
+.ew-gsvg.is-mini .ew-glane.is-band {
+  display: none;
+}
+/* A system's crest: its holder's emblem on a dark plate edged in its colour. */
+.ew-gcrest-plate {
+  fill: #0b1226;
+  stroke-width: 1.8;
+}
+/* One of our systems with an enemy fleet on its way. */
+.ew-gthreat path {
+  fill: #ff5a50;
+  stroke: #1a0606;
   stroke-width: 1.4;
+  stroke-linejoin: round;
+}
+.ew-gthreat text {
+  fill: #fff;
+  font-weight: 800;
+  font-size: var(--ew-fs-xs);
+  font-family: var(--ew-body);
+  text-anchor: middle;
+  pointer-events: none;
+}
+/* Fleets: ours filled plates edged in white, theirs edged dark (parked) or hollow (in flight). */
+.ew-gfleet-plate {
+  stroke: rgba(255, 255, 255, 0.85);
+  stroke-width: 1.2;
+  stroke-linejoin: round;
+}
+.ew-gfleet-plate.is-hollow {
+  fill: #0b1226;
+  stroke-width: 2.2;
+}
+.ew-gwake {
+  fill: none;
+  stroke-width: 2.5;
+  stroke-linecap: round;
+  stroke-dasharray: 2 5;
+  stroke-opacity: 0.75;
 }
 .ew-groute {
   fill: none;
@@ -5360,7 +5960,9 @@ span.ew-teamtag {
 }
 .ew-gname {
   fill: #c9d6ee;
-  font: 600 10.5px system-ui, sans-serif;
+  font-weight: 600;
+  font-size: var(--ew-fs-xs);
+  font-family: var(--ew-body);
   text-anchor: middle;
   paint-order: stroke;
   stroke: rgba(0, 0, 0, 0.8);
@@ -5394,7 +5996,9 @@ span.ew-teamtag {
 .ew-gfleet text,
 .ew-sfleet text {
   fill: #fff;
-  font: 700 9px system-ui, sans-serif;
+  font-weight: 700;
+  font-size: var(--ew-fs-micro);
+  font-family: var(--ew-body);
   text-anchor: middle;
   pointer-events: none;
 }
@@ -5412,7 +6016,7 @@ span.ew-teamtag {
   cursor: pointer;
 }
 .ew-sfleet text {
-  font-size: 11px;
+  font-size: var(--ew-fs-xs);
 }
 .ew-sfleet.is-sel rect {
   stroke: #fff;
@@ -5520,9 +6124,62 @@ span.ew-teamtag {
   left: 0;
   top: 0;
 }
-.ew-gterr {
-  width: 92px;
-  height: 92px;
+/* The territories' bitmap (territory.ts), and the sector grid's lines (one path in the map). */
+.ew-gworld > .ew-gterrmap {
+  position: absolute;
+  left: 0;
+  top: 0;
+}
+.ew-ggrid {
+  fill: none;
+  stroke: rgba(140, 180, 240, 0.09);
+  stroke-width: 1;
+  pointer-events: none;
+}
+/* The backdrop's far layers, under the map: stars far off and dust nearer, each a repeating tile a
+   tile bigger than the view, moved a fraction of the way the map moves (GalaxyView's `aim`). */
+.ew-gskies {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+.ew-gsky {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: calc(100% + 512px);
+  height: calc(100% + 512px);
+  will-change: transform;
+}
+.ew-gsky.is-far {
+  background:
+    radial-gradient(1px 1px at 37px 61px, rgba(255, 255, 255, 0.75), transparent 100%),
+    radial-gradient(1px 1px at 142px 203px, rgba(200, 220, 255, 0.6), transparent 100%),
+    radial-gradient(1.5px 1.5px at 251px 97px, rgba(255, 240, 220, 0.7), transparent 100%),
+    radial-gradient(1px 1px at 331px 412px, rgba(255, 255, 255, 0.55), transparent 100%),
+    radial-gradient(1px 1px at 468px 289px, rgba(190, 210, 255, 0.65), transparent 100%),
+    radial-gradient(1px 1px at 89px 371px, rgba(255, 255, 255, 0.45), transparent 100%),
+    radial-gradient(1.5px 1.5px at 405px 44px, rgba(220, 230, 255, 0.6), transparent 100%),
+    radial-gradient(1px 1px at 203px 478px, rgba(255, 255, 255, 0.5), transparent 100%);
+  background-size: 512px 512px;
+}
+.ew-gsky.is-near {
+  background:
+    radial-gradient(2px 2px at 120px 340px, rgba(255, 255, 255, 0.8), transparent 100%),
+    radial-gradient(2.5px 2.5px at 390px 150px, rgba(255, 236, 200, 0.75), transparent 100%),
+    radial-gradient(2px 2px at 300px 460px, rgba(190, 215, 255, 0.7), transparent 100%),
+    radial-gradient(160px 120px at 150px 120px, rgba(90, 120, 220, 0.1), transparent 100%),
+    radial-gradient(190px 140px at 400px 380px, rgba(170, 90, 200, 0.08), transparent 100%);
+  background-size: 512px 512px;
+}
+/* A vignette over the map's edges, so the middle of the view reads as nearer. */
+.ew-gmap::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: radial-gradient(ellipse at 50% 50%, transparent 55%, rgba(2, 4, 10, 0.55) 100%);
 }
 .ew-gstar {
   width: 14px;
@@ -5535,7 +6192,9 @@ span.ew-teamtag {
 }
 .ew-spname {
   fill: #dbe6f8;
-  font: 600 13px system-ui, sans-serif;
+  font-weight: 600;
+  font-size: var(--ew-fs-md);
+  font-family: var(--ew-body);
   text-anchor: middle;
   paint-order: stroke;
   stroke: rgba(0, 0, 0, 0.85);
@@ -5544,7 +6203,9 @@ span.ew-teamtag {
 }
 .ew-slv {
   fill: #fff;
-  font: 700 11px system-ui, sans-serif;
+  font-weight: 700;
+  font-size: var(--ew-fs-xs);
+  font-family: var(--ew-body);
   text-anchor: middle;
 }
 /* The fog of war: a system we don't see shows what we last saw there, faded and greyed, the star
@@ -5561,7 +6222,10 @@ span.ew-teamtag {
 }
 .ew-spseen {
   fill: #9fb0cc;
-  font: italic 500 11px system-ui, sans-serif;
+  font-style: italic;
+  font-weight: 500;
+  font-size: var(--ew-fs-xs);
+  font-family: var(--ew-body);
   text-anchor: middle;
   paint-order: stroke;
   stroke: rgba(0, 0, 0, 0.85);
@@ -5599,7 +6263,7 @@ span.ew-teamtag {
   gap: 6px;
   padding: 3px 7px;
   text-align: left;
-  font-size: 12px;
+  font-size: var(--ew-fs-sm);
 }
 .ew-gfleets li span {
   overflow: hidden;
@@ -5628,7 +6292,7 @@ span.ew-teamtag {
   height: 26px;
 }
 .ew-gship span {
-  font-size: 12px;
+  font-size: var(--ew-fs-sm);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -5637,7 +6301,7 @@ span.ew-teamtag {
   font-variant-numeric: tabular-nums;
 }
 .ew-ghint {
-  font-size: 11.5px;
+  font-size: var(--ew-fs-sm);
   color: #b9c9e2;
   padding: 5px 8px;
   border-left: 2px solid var(--ew-accent);
@@ -5649,7 +6313,7 @@ span.ew-teamtag {
   gap: 4px;
 }
 .ew-deck .ew-gp-fleets button {
-  font-size: 11.5px;
+  font-size: var(--ew-fs-sm);
 }
 
 /* The battle prompt. */
@@ -5686,7 +6350,7 @@ span.ew-teamtag {
   background: transparent;
   color: inherit;
   font: inherit;
-  font-size: 12px;
+  font-size: var(--ew-fs-sm);
   cursor: pointer;
 }
 .ew-gb-tool:hover {
@@ -5713,7 +6377,7 @@ span.ew-teamtag {
 }
 .ew-gb-bar strong {
   font-family: var(--ew-display);
-  font-size: 12px;
+  font-size: var(--ew-fs-sm);
   letter-spacing: 0.06em;
   text-transform: uppercase;
   white-space: nowrap;
@@ -5722,7 +6386,7 @@ span.ew-teamtag {
 }
 .ew-gb-bar em {
   font-style: normal;
-  font-size: 12px;
+  font-size: var(--ew-fs-sm);
   color: var(--ew-muted);
 }
 .ew-gb-bar-gap {
@@ -5753,7 +6417,7 @@ span.ew-teamtag {
 .ew-gb-side h5 {
   margin: 0;
   font-family: var(--ew-display);
-  font-size: 12px;
+  font-size: var(--ew-fs-sm);
   letter-spacing: 0.08em;
   text-transform: uppercase;
 }
@@ -5774,7 +6438,7 @@ span.ew-teamtag {
   align-items: center;
   gap: 10px;
   margin: 12px 0 10px;
-  font-size: 12px;
+  font-size: var(--ew-fs-sm);
 }
 .ew-gb-odds i {
   height: 6px;
@@ -5807,7 +6471,7 @@ span.ew-teamtag {
   padding: 0;
   display: grid;
   place-items: center;
-  font-size: 18px;
+  font-size: var(--ew-fs-xl);
   line-height: 1;
 }
 .ew-gview {
@@ -5821,13 +6485,13 @@ span.ew-teamtag {
   pointer-events: none;
 }
 .ew-gname.is-big {
-  font-size: 13px;
+  font-size: var(--ew-fs-md);
   letter-spacing: 0.08em;
   text-transform: uppercase;
   fill: #e4edff;
 }
 .ew-gfleet.is-orbit text {
-  font-size: 11px;
+  font-size: var(--ew-fs-xs);
 }
 .ew-gfleet.is-sel rect {
   stroke: #fff;
@@ -5927,12 +6591,12 @@ span.ew-teamtag {
 }
 .ew-gecon-sum small {
   color: var(--ew-muted);
-  font-size: 10.5px;
+  font-size: var(--ew-fs-xs);
   text-transform: uppercase;
   letter-spacing: 0.06em;
 }
 .ew-gecon-sum b {
-  font-size: 17px;
+  font-size: var(--ew-fs-xl);
   font-variant-numeric: tabular-nums;
 }
 .ew-gecon .is-good {
@@ -5970,7 +6634,7 @@ span.ew-teamtag {
   flex-wrap: wrap;
   gap: 4px 14px;
   margin-top: 4px;
-  font-size: 11px;
+  font-size: var(--ew-fs-xs);
 }
 .ew-gchart-legend i {
   display: inline-block;
@@ -5995,7 +6659,7 @@ span.ew-teamtag {
 }
 .ew-deck .ew-gecon-sort button {
   padding: 2px 8px;
-  font-size: 11.5px;
+  font-size: var(--ew-fs-sm);
 }
 .ew-gecon-list {
   display: grid;
@@ -6043,7 +6707,7 @@ span.ew-teamtag {
 .ew-gecon-tag {
   padding: 1px 6px;
   border-radius: 4px;
-  font-size: 10px;
+  font-size: var(--ew-fs-micro);
   font-style: normal;
   text-transform: uppercase;
   letter-spacing: 0.05em;
@@ -6113,7 +6777,7 @@ span.ew-teamtag {
   gap: 8px;
   padding: 3px 6px;
   border-bottom: 1px solid rgba(255, 255, 255, 0.05);
-  font-size: 12px;
+  font-size: var(--ew-fs-sm);
 }
 .ew-gecon-ledger b {
   font-variant-numeric: tabular-nums;
@@ -6124,7 +6788,7 @@ span.ew-teamtag {
   gap: 4px 14px;
   padding-top: 8px;
   border-top: 1px solid rgba(255, 255, 255, 0.07);
-  font-size: 11.5px;
+  font-size: var(--ew-fs-sm);
 }
 @container (max-width: 560px) {
   .ew-gecon-sum {
@@ -6205,7 +6869,7 @@ span.ew-teamtag {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  font-size: 12px;
+  font-size: var(--ew-fs-sm);
 }
 .ew-gp-line b {
   color: var(--ew-good);
@@ -6221,7 +6885,7 @@ span.ew-teamtag {
   align-items: center;
   gap: 5px;
   padding: 3px 9px;
-  font-size: 12px;
+  font-size: var(--ew-fs-sm);
   color: var(--ew-gold);
   border-color: rgba(242, 193, 74, 0.45);
 }
@@ -6232,7 +6896,7 @@ span.ew-teamtag {
 .ew-gp-note {
   margin: 0;
   max-width: 420px;
-  font-size: 12px;
+  font-size: var(--ew-fs-sm);
   line-height: 1.45;
   color: #b9c9e2;
 }
@@ -6317,7 +6981,7 @@ span.ew-teamtag {
   transform: rotate(180deg);
   text-align: center;
   font-family: var(--ew-display);
-  font-size: 9.5px;
+  font-size: var(--ew-fs-micro);
   letter-spacing: 0.1em;
   text-transform: uppercase;
   color: var(--ew-gold);
@@ -6341,7 +7005,7 @@ span.ew-teamtag {
   gap: 4px 6px;
   margin-top: 6px;
   max-width: 460px;
-  font-size: 11px;
+  font-size: var(--ew-fs-xs);
 }
 .ew-gp-base > small {
   width: 100%;
@@ -6390,7 +7054,10 @@ span.ew-teamtag {
   max-width: 55%;
   overflow: hidden;
   text-overflow: ellipsis;
-  font: 500 11px/1.3 system-ui, sans-serif;
+  font-weight: 500;
+  font-size: var(--ew-fs-xs);
+  line-height: 1.3;
+  font-family: var(--ew-body);
   font-style: normal;
   letter-spacing: 0;
   text-transform: none;
@@ -6430,7 +7097,7 @@ span.ew-teamtag {
   min-width: 0;
 }
 .ew-save-info b {
-  font-size: 13.5px;
+  font-size: var(--ew-fs-md);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -6479,12 +7146,13 @@ span.ew-teamtag {
    the systems. The glow (glowRings) is a blur in map units: zoomed in it spreads
    so wide it can't be seen, so it fades out by a zoom of 6 and is left out past it (B_GLOW). */
 .ew-gring {
-  stroke-width: 2.5;
-  stroke-dasharray: 7 5;
+  stroke-width: 2;
   opacity: 0.9;
 }
+/* (Ours a solid ring, theirs a broken one: the same two line styles as the territories' borders.) */
 .ew-gring.is-theirs {
-  stroke-width: 3.5;
+  stroke-width: 3;
+  stroke-dasharray: 7 5;
 }
 .ew-gp-block {
   font-weight: 600;
@@ -6514,12 +7182,16 @@ span.ew-teamtag {
 /* Taking a planet: a tag over it, a ring round the system when zoomed out, and bars in the panels. */
 .ew-gcaptag {
   fill: #e8f0ff;
-  font: 600 11px system-ui, sans-serif;
+  font-weight: 600;
+  font-size: var(--ew-fs-xs);
+  font-family: var(--ew-body);
   text-anchor: middle;
   dominant-baseline: middle;
 }
 .ew-gcaptext {
-  font: 700 10.5px system-ui, sans-serif;
+  font-weight: 700;
+  font-size: var(--ew-fs-xs);
+  font-family: var(--ew-body);
   text-anchor: middle;
   paint-order: stroke;
   stroke: rgba(0, 0, 0, 0.85);
@@ -6536,7 +7208,7 @@ span.ew-teamtag {
   display: grid;
   gap: 3px;
   width: 100%;
-  font-size: 11.5px;
+  font-size: var(--ew-fs-sm);
   font-weight: 600;
   color: var(--cap);
 }
@@ -6561,7 +7233,10 @@ span.ew-teamtag {
   border: 1px solid rgba(255, 170, 90, 0.6);
   background: rgba(255, 170, 90, 0.12);
   color: #ffbf7a;
-  font: 700 9.5px/1.4 system-ui, sans-serif;
+  font-weight: 700;
+  font-size: var(--ew-fs-micro);
+  line-height: 1.4;
+  font-family: var(--ew-body);
   font-style: normal;
   letter-spacing: 0.08em;
   text-transform: uppercase;
@@ -6569,7 +7244,7 @@ span.ew-teamtag {
 }
 .ew-top-faction .ew-beta {
   margin-left: 4px;
-  font-size: 8.5px;
+  font-size: var(--ew-fs-micro);
   padding: 0 4px;
 }
 
@@ -6598,7 +7273,7 @@ span.ew-teamtag {
   border: 0;
   background: rgba(255, 255, 255, 0.04);
   text-align: left;
-  font-size: 12px;
+  font-size: var(--ew-fs-sm);
 }
 .ew-gselwhere i {
   flex: none;
@@ -6665,7 +7340,9 @@ span.ew-teamtag {
 }
 .ew-gwaypt text {
   fill: var(--ew-good);
-  font: 700 10px system-ui;
+  font-weight: 700;
+  font-size: var(--ew-fs-micro);
+  font-family: var(--ew-body);
   text-anchor: middle;
 }
 /* Zoomed out: a ring round a system with picked planets, solid when it's all of them. */
@@ -6766,7 +7443,7 @@ span.ew-teamtag {
   padding: 0 4px;
   border-radius: 8px;
   font-style: normal;
-  font-size: 9px;
+  font-size: var(--ew-fs-micro);
   line-height: 15px;
   text-align: center;
   color: #10131c;
@@ -6798,7 +7475,7 @@ span.ew-teamtag {
   margin-bottom: -1px;
   padding: 3px 12px 4px;
   font-family: var(--ew-display);
-  font-size: 11px;
+  font-size: var(--ew-fs-xs);
   font-weight: 700;
   letter-spacing: 0.08em;
   text-transform: uppercase;
@@ -6823,7 +7500,7 @@ span.ew-teamtag {
 .ew-bp-tabs em {
   font-style: normal;
   font-family: inherit;
-  font-size: 10px;
+  font-size: var(--ew-fs-micro);
   letter-spacing: 0;
   padding: 0 5px;
   border-radius: 7px;
@@ -6860,7 +7537,7 @@ span.ew-teamtag {
   filter: grayscale(1) brightness(1.4);
 }
 .ew-ghost-text {
-  font-size: 11.5px;
+  font-size: var(--ew-fs-sm);
   text-align: center;
   color: var(--ew-muted);
 }
@@ -6897,8 +7574,8 @@ span.ew-teamtag {
   height: 16px;
   border-radius: 50%;
   border: 1px solid rgba(242, 193, 74, 0.6);
-  font-family: Georgia, serif;
-  font-size: 11px;
+  font-family: var(--ew-body);
+  font-size: var(--ew-fs-xs);
   font-style: italic;
   font-weight: 700;
   line-height: 1;
@@ -6920,7 +7597,15 @@ span.ew-teamtag {
   max-width: 100%;
   min-width: 0;
 }
-.ew-detail.is-station .ew-side-info small,
+/* What the building is ("Bastion Outpost · Command Station") wraps under its name rather than
+   losing its first letters off the side of a centred line. */
+.ew-detail.is-station .ew-side-info small {
+  white-space: normal;
+  text-wrap: balance;
+  overflow-wrap: anywhere;
+  line-height: 1.25;
+  text-align: center;
+}
 .ew-detail.is-station .ew-wing,
 .ew-detail.is-station .ew-focus > span {
   overflow: hidden;
@@ -6958,7 +7643,7 @@ span.ew-teamtag {
   .ew-infodot {
     width: 22px;
     height: 22px;
-    font-size: 13px;
+    font-size: var(--ew-fs-md);
   }
 }
 /* The rotate buttons and Cancel share one row that wraps on a small window instead of clipping. */
@@ -7022,7 +7707,9 @@ span.ew-teamtag {
   border-radius: 6px;
   background: linear-gradient(180deg, rgba(150, 82, 20, 0.92), rgba(92, 46, 12, 0.92));
   color: #ffe2b0;
-  font: 600 12px system-ui, sans-serif;
+  font-weight: 600;
+  font-size: var(--ew-fs-sm);
+  font-family: var(--ew-body);
   letter-spacing: 0.02em;
   white-space: nowrap;
   cursor: pointer;
@@ -7065,7 +7752,7 @@ span.ew-teamtag {
 .ew-intel-rush,
 .ew-deck .ew-rushnote {
   color: #ffc878;
-  font-size: 12px;
+  font-size: var(--ew-fs-sm);
 }
 
 /* --- Credits for allies (GiftPanel in Hud.tsx): the top bar's send button and its panel. --- */
@@ -7088,7 +7775,7 @@ span.ew-teamtag {
 .ew-deck .ew-giftx {
   padding: 0 7px;
   line-height: 18px;
-  font-size: 16px;
+  font-size: var(--ew-fs-xl);
 }
 .ew-giftallies {
   display: flex;
@@ -7132,7 +7819,7 @@ span.ew-teamtag {
 }
 .ew-deck .ew-giftamts button {
   padding: 5px 4px;
-  font-size: 12px;
+  font-size: var(--ew-fs-sm);
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
 }
@@ -7140,12 +7827,12 @@ span.ew-teamtag {
   display: flex;
   align-items: center;
   gap: 8px;
-  font-size: 12.5px;
+  font-size: var(--ew-fs-md);
 }
 .ew-deck .ew-giftcustom input {
   width: 120px;
   font: inherit;
-  font-size: 13px;
+  font-size: var(--ew-fs-md);
   color: var(--ew-text);
   background: var(--ew-cell);
   border: 1px solid var(--ew-cell-line);
@@ -7157,7 +7844,7 @@ span.ew-teamtag {
   align-self: stretch;
 }
 .ew-giftpop small[role='status'] {
-  font-size: 12px;
+  font-size: var(--ew-fs-sm);
 }
 
 /* --- The unit card fits its 240 px without scrolling (UnitDetail in Hud.tsx): a header row with the
@@ -7185,7 +7872,7 @@ span.ew-teamtag {
   display: flex;
   flex-wrap: wrap;
   gap: 3px 14px;
-  font-size: 10.5px;
+  font-size: var(--ew-fs-xs);
 }
 .ew-barcell {
   flex: 1 1 170px;
@@ -7200,14 +7887,14 @@ span.ew-teamtag {
   min-width: 30px;
 }
 .ew-bars.is-compact small {
-  font-size: 10.5px;
+  font-size: var(--ew-fs-xs);
 }
 .ew-bars.is-compact .ew-terrain-note {
   flex-basis: 100%;
-  font-size: 10.5px;
+  font-size: var(--ew-fs-xs);
 }
 .ew-deck .ew-detail.is-unit .ew-rushnote {
-  font-size: 11px;
+  font-size: var(--ew-fs-xs);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -7221,14 +7908,14 @@ span.ew-teamtag {
 .ew-deck .ew-unitrow .ew-repair {
   align-self: center;
   padding: 2px 8px;
-  font-size: 11px;
+  font-size: var(--ew-fs-xs);
 }
 .ew-detail.is-unit .ew-hpsum {
   gap: 3px;
 }
 .ew-detail.is-unit .ew-hpchip {
   padding: 1px 6px 1px 4px;
-  font-size: 10.5px;
+  font-size: var(--ew-fs-xs);
 }
 .ew-detail.is-unit .ew-unittech {
   flex-wrap: nowrap;
@@ -7251,7 +7938,7 @@ span.ew-teamtag {
   flex: 1 1 0;
   min-width: 0;
   padding: 3px 7px;
-  font-size: 11px;
+  font-size: var(--ew-fs-xs);
 }
 .ew-detail.is-unit .ew-siteupg-btn strong {
   white-space: nowrap;
@@ -7295,7 +7982,7 @@ span.ew-teamtag {
   height: 26px;
 }
 .ew-deck .ew-engbuild .ew-yard .ew-yardcard strong {
-  font-size: 10px;
+  font-size: var(--ew-fs-micro);
   overflow: hidden;
   text-overflow: ellipsis;
 }
@@ -7306,13 +7993,13 @@ span.ew-teamtag {
   gap: 5px;
   min-width: 0;
   overflow: hidden;
-  font-size: 9.5px;
+  font-size: var(--ew-fs-micro);
   white-space: nowrap;
 }
 .ew-yc-line .ew-cost,
 .ew-yc-line .ew-time {
   gap: 2px;
-  font-size: 9.5px;
+  font-size: var(--ew-fs-micro);
 }
 .ew-yardcard .ew-yc-line .ew-yc-crew {
   grid-column: auto;
@@ -7335,7 +8022,7 @@ span.ew-teamtag {
   right: 3px;
   padding: 0 5px;
   border-radius: 6px;
-  font-size: 9px;
+  font-size: var(--ew-fs-micro);
   font-weight: 700;
   line-height: 14px;
   color: var(--ew-gold);
@@ -7361,7 +8048,7 @@ span.ew-teamtag {
   .ew-detail.is-station .ew-hpchip {
     gap: 2px;
     padding: 1px 4px 1px 3px;
-    font-size: 10px;
+    font-size: var(--ew-fs-micro);
   }
   .ew-detail.is-station .ew-hpchip svg {
     width: 11px;
@@ -7384,7 +8071,7 @@ span.ew-teamtag {
     min-width: 0;
     gap: 4px;
     padding: 3px 5px 4px;
-    font-size: 10px;
+    font-size: var(--ew-fs-micro);
     letter-spacing: 0;
   }
   /* (The counts go: the cards under them show as much.) */
@@ -7426,7 +8113,7 @@ span.ew-teamtag {
   position: absolute;
   right: 2px;
   bottom: 1px;
-  font-size: 9px;
+  font-size: var(--ew-fs-micro);
   line-height: 1;
   text-shadow: 0 1px 2px #000;
 }
@@ -7469,7 +8156,7 @@ span.ew-teamtag {
   }
   .ew-battle .ew-detail.is-station .ew-bp .ew-yard .ew-shipcard.ew-modcard strong {
     min-height: 0;
-    font-size: 10px;
+    font-size: var(--ew-fs-micro);
     line-height: 1.15;
     white-space: normal;
     overflow: hidden;
@@ -7669,7 +8356,10 @@ span.ew-teamtag {
   left: 0;
   transform: translateX(-50%);
   white-space: nowrap;
-  font: 600 11px/1.2 var(--ew-display);
+  font-weight: 600;
+  font-size: var(--ew-fs-xs);
+  line-height: 1.2;
+  font-family: var(--ew-display);
   color: var(--ew-text);
   text-shadow: 0 1px 2px rgba(0, 0, 0, 0.9);
   pointer-events: none;
@@ -7684,15 +8374,7 @@ span.ew-teamtag {
 .ew-orbit.is-fog .ew-ostruct img {
   opacity: 0.6;
 }
-/* The orbit view's card. */
-.ew-gorbitcard {
-  width: max-content;
-  max-width: max(300px, min(600px, calc(100% - 381px - 330px)));
-}
-.ew-gorbit {
-  max-height: min(420px, calc(100vh - 160px));
-  overflow: auto;
-}
+/* The orbit view's card (its place: "The orbit view as one screen", below). */
 .ew-gorbit-body {
   display: grid;
   gap: 6px;
@@ -7770,11 +8452,11 @@ span.ew-teamtag {
   color: var(--ew-muted);
   letter-spacing: 0.06em;
   text-transform: uppercase;
-  font-size: 10px;
+  font-size: var(--ew-fs-micro);
 }
 .ew-gsite-txt .ew-modline {
   white-space: normal;
-  font-size: 12px;
+  font-size: var(--ew-fs-sm);
 }
 @media (pointer: coarse) {
   .ew-gsite {
@@ -7814,7 +8496,7 @@ span.ew-teamtag {
   color: var(--ew-muted);
   letter-spacing: 0.06em;
   text-transform: uppercase;
-  font-size: 10px;
+  font-size: var(--ew-fs-micro);
 }
 .ew-deck .ew-gdef .ew-yardcard {
   margin-left: 0 !important;
@@ -7870,12 +8552,12 @@ span.ew-teamtag {
   cursor: default;
 }
 .ew-gdef-slot small {
-  font-size: 10px;
+  font-size: var(--ew-fs-micro);
   line-height: 1.15;
   text-align: center;
 }
 .ew-gdef-slot em {
-  font-size: 9px;
+  font-size: var(--ew-fs-micro);
   font-style: normal;
   color: var(--ew-gold);
 }
@@ -7903,15 +8585,15 @@ span.ew-teamtag {
   gap: 4px 8px;
 }
 .ew-fort-head strong {
-  font-size: 13px;
+  font-size: var(--ew-fs-md);
 }
 .ew-fort-lv {
   font-style: normal;
-  font-size: 10px;
+  font-size: var(--ew-fs-micro);
   color: var(--ew-muted);
 }
 .ew-fort-hint {
-  font-size: 11px;
+  font-size: var(--ew-fs-xs);
   line-height: 1.35;
 }
 .ew-fort .ew-gdef-slots {
@@ -7983,7 +8665,7 @@ span.ew-teamtag {
   border-width: 1px;
 }
 .ew-fortmod strong {
-  font-size: 11px;
+  font-size: var(--ew-fs-xs);
   line-height: 1.2;
   white-space: nowrap;
   overflow: hidden;
@@ -7992,7 +8674,7 @@ span.ew-teamtag {
 .ew-fortmod-line {
   display: flex;
   gap: 8px;
-  font-size: 10px;
+  font-size: var(--ew-fs-micro);
   color: var(--ew-muted);
   white-space: nowrap;
 }
@@ -8014,17 +8696,7 @@ span.ew-teamtag {
     min-height: 56px;
   }
   .ew-ostruct-name {
-    font-size: 12px;
-  }
-  .ew-gorbitcard {
-    left: 6px !important;
-    right: 6px !important;
-    width: auto !important;
-    max-width: none;
-    translate: none !important;
-  }
-  .ew-gorbit {
-    max-height: 46vh;
+    font-size: var(--ew-fs-sm);
   }
 }
 /* The orbit view and its battle map (Conquest.tsx): the camera fades them as it zooms (their inline
@@ -8035,8 +8707,7 @@ span.ew-teamtag {
   display: contents;
 }
 .ew-orbitfade > .ew-orbit,
-.ew-orbitfade > .ew-pmap,
-.ew-orbithint {
+.ew-orbitfade > .ew-pmap {
   animation: ew-orbit-fadein 0.4s ease-out;
 }
 .ew-orbitfade.is-gone > .ew-orbit,
@@ -8059,51 +8730,299 @@ span.ew-teamtag {
 }
 @media (prefers-reduced-motion: reduce) {
   .ew-orbitfade > .ew-orbit,
-  .ew-orbitfade > .ew-pmap,
-  .ew-orbithint {
+  .ew-orbitfade > .ew-pmap {
     animation: none;
   }
 }
-/* The orbit view's banner: where we are, and the way out. */
-.ew-orbithint {
+/* --- The orbit view as one screen (PlanetMap.tsx orbitFrame, Conquest.tsx) -------------------------
+   Everything has a fixed place and none of it is over the planet: the planet on its stage (banner
+   along the top), the battle map and the orders card in a rail beside it (below it on a tall
+   screen), the fleets at the planet in a rail of their own. The places come from orbitFrame as
+   --ob-* variables on the root; the galaxy's own panels (the fleet list, the galaxy map, the
+   selection, the zoom buttons, the touch bar) are put away until the view is left. */
+.ew-galaxy.is-orbit .ew-float.ew-gfleets,
+.ew-galaxy.is-orbit .ew-float.ew-gmapframe,
+.ew-galaxy.is-orbit .ew-float.ew-gselfloat,
+.ew-galaxy.is-orbit .ew-gzoom,
+.ew-galaxy.is-orbit .ew-gtouchbar {
+  display: none !important;
+}
+/* The stage: a frame of four corner marks round the planet's part of the screen. */
+.ew-ostage {
   position: absolute;
-  top: 8px;
-  left: 50%;
-  transform: translateX(-50%);
+  z-index: 2;
+  container-type: inline-size;
+  box-sizing: border-box;
+  pointer-events: none;
+  --c: color-mix(in srgb, var(--ew-accent) 55%, transparent);
+  background:
+    linear-gradient(var(--c), var(--c)) left top / 18px 1px no-repeat,
+    linear-gradient(var(--c), var(--c)) left top / 1px 18px no-repeat,
+    linear-gradient(var(--c), var(--c)) right top / 18px 1px no-repeat,
+    linear-gradient(var(--c), var(--c)) right top / 1px 18px no-repeat,
+    linear-gradient(var(--c), var(--c)) left bottom / 18px 1px no-repeat,
+    linear-gradient(var(--c), var(--c)) left bottom / 1px 18px no-repeat,
+    linear-gradient(var(--c), var(--c)) right bottom / 18px 1px no-repeat,
+    linear-gradient(var(--c), var(--c)) right bottom / 1px 18px no-repeat;
+  animation: ew-orbit-fadein var(--ew-t-moment) var(--ew-ease-out);
+}
+/* Its banner: where we are, and the way out. It wraps rather than cut anything off. */
+.ew-obanner {
   display: flex;
-  gap: 10px;
   align-items: center;
-  max-width: calc(100% - 24px);
-  padding: 5px 6px 5px 12px;
-  border: 1px solid color-mix(in srgb, var(--ew-accent) 55%, transparent);
+  gap: 10px;
+  min-height: 40px;
+  padding: 4px 6px 4px 12px;
+  box-sizing: border-box;
+  border: 1px solid var(--ew-rim);
   border-radius: 8px;
-  background: rgba(6, 10, 22, 0.86);
+  background: linear-gradient(180deg, var(--ew-glass-2), var(--ew-glass));
+  box-shadow: 0 8px 24px color-mix(in srgb, var(--ew-bg) 70%, transparent), inset 0 1px 0 color-mix(in srgb, var(--ew-text) 12%, transparent);
   color: var(--ew-text);
-  font-size: 12px;
   pointer-events: auto;
 }
-.ew-orbithint span {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.ew-deck .ew-orbithint button {
+.ew-obanner-tag {
   flex: none;
-  padding: 4px 10px;
+  padding: 2px 7px;
+  border: 1px solid color-mix(in srgb, var(--ew-accent) 60%, transparent);
+  border-radius: 3px;
+  color: var(--ew-head);
+  font-family: var(--ew-display);
+  font-size: var(--ew-fs-micro);
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+}
+.ew-obanner-what {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 10px;
+  min-width: 0;
+  flex: 1;
+}
+.ew-obanner-what b {
+  font-family: var(--ew-display);
+  font-size: var(--ew-fs-lg);
+  letter-spacing: 0.06em;
+  color: var(--ew-head);
+}
+.ew-obanner-what small {
+  color: var(--ew-muted);
+  font-size: var(--ew-fs-sm);
+}
+.ew-obanner-what em {
+  font-style: normal;
+  font-weight: 600;
+}
+/* (A narrow stage leaves the system out: the planet's kind and holder are what matter.) */
+@container (max-width: 560px) {
+  .ew-obanner-sys {
+    display: none;
+  }
+}
+.ew-deck .ew-obanner button {
+  flex: none;
+  min-height: 30px;
+  padding: 4px 12px;
   border: 1px solid var(--ew-line);
   border-radius: 6px;
   background: rgba(20, 30, 56, 0.9);
   color: var(--ew-head);
+  font-size: var(--ew-fs-sm);
   cursor: pointer;
+  transition: background var(--ew-t-hover) var(--ew-ease), border-color var(--ew-t-hover) var(--ew-ease);
 }
-@media (pointer: coarse), (max-width: 719px) {
-  .ew-orbithint {
-    top: auto;
-    bottom: 64px;
+.ew-deck .ew-obanner button:hover {
+  border-color: var(--ew-accent);
+  background: rgba(30, 46, 84, 0.95);
+}
+/* The card's place: under the battle map in the rail, filling it; its content scrolls inside. */
+.ew-root.ew-galaxy.is-orbit .ew-float.ew-gorbitcard,
+.ew-root.ew-galaxy.is-orbit .ew-float.ew-gdock {
+  left: var(--ob-card-x) !important;
+  top: var(--ob-card-y) !important;
+  right: auto !important;
+  bottom: auto !important;
+  width: var(--ob-card-w) !important;
+  height: var(--ob-card-h);
+  max-width: none;
+  max-height: none;
+  translate: none !important;
+  z-index: 3;
+  display: flex;
+  flex-direction: column;
+  animation: ew-orbit-cardin var(--ew-t-in) var(--ew-ease-out);
+}
+@keyframes ew-orbit-cardin {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
   }
-  .ew-deck .ew-orbithint button {
-    min-height: 34px;
+}
+.ew-root.ew-galaxy.is-orbit .ew-gorbitcard > .ew-stationwrap,
+.ew-root.ew-galaxy.is-orbit .ew-gdock > .ew-stationwrap {
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  align-items: stretch;
+}
+.ew-root.ew-galaxy.is-orbit .ew-gorbitcard .ew-gorbit,
+.ew-root.ew-galaxy.is-orbit .ew-gdock .ew-detail {
+  flex: 1;
+  min-height: 0;
+  max-height: none;
+  overflow: auto;
+}
+.ew-galaxy.is-orbit .ew-gorbit > .ew-frame-in {
+  min-height: 100%;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+}
+.ew-galaxy.is-orbit .ew-gorbit .ew-gorbit-body {
+  flex: 1;
+  align-content: start;
+}
+/* What stands round the planet, to pick from (nothing picked). */
+.ew-olist {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+  gap: 4px;
+}
+.ew-deck .ew-olist-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  padding: 4px 10px 4px 6px;
+  border: 1px solid var(--ew-line);
+  border-radius: 6px;
+  background: rgba(16, 26, 50, 0.7);
+  color: var(--ew-text);
+  text-align: left;
+  cursor: pointer;
+  transition: background var(--ew-t-hover) var(--ew-ease), border-color var(--ew-t-hover) var(--ew-ease);
+}
+.ew-deck .ew-olist-row:hover {
+  border-color: var(--ew-accent);
+  background: rgba(30, 46, 84, 0.9);
+}
+.ew-olist-row .ew-art {
+  width: 36px;
+  height: 36px;
+  flex: none;
+}
+.ew-olist-row > span {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+}
+.ew-olist-row b {
+  font-size: var(--ew-fs-md);
+  color: var(--ew-head);
+}
+.ew-olist-row small {
+  color: var(--ew-muted);
+  font-size: var(--ew-fs-xs);
+}
+.ew-olist-row.is-ruin small {
+  color: var(--ew-bad);
+}
+.ew-olist-row.is-building small {
+  color: var(--ew-gold);
+}
+.ew-olist-row.is-ghost {
+  border-style: dashed;
+}
+.ew-olist-row > svg {
+  flex: none;
+  opacity: 0.5;
+}
+/* The fleets at the planet: a rail of their own down the left of the stage, under its banner. */
+.ew-root.ew-galaxy.is-orbit.has-orbit-fleets .ew-float.ew-inv {
+  left: var(--ob-inv-x) !important;
+  top: var(--ob-inv-y) !important;
+  right: auto !important;
+  bottom: auto !important;
+  width: var(--ob-inv-w) !important;
+  max-height: var(--ob-inv-h);
+  translate: none !important;
+  z-index: 3;
+}
+/* A sheet (a touch screen, a short one): the card opens over the battle map, from the chip of what
+   is picked, which sits under the map. */
+.ew-root.ew-galaxy.is-orbit-sheet .ew-float.ew-gorbitcard,
+.ew-root.ew-galaxy.is-orbit-sheet .ew-float.ew-gdock {
+  z-index: 7;
+  box-sizing: border-box;
+  padding: 4px;
+  border-radius: 8px;
+  background: rgb(7 11 24);
+  box-shadow: 0 0 0 1px var(--ew-rim), 0 8px 24px color-mix(in srgb, var(--ew-bg) 70%, transparent);
+}
+/* (The planet's sheet keeps its head, what it is and Deselect and Close, along the top of the card's
+   place, and shows one thing under it: the shipyard, or the fleets in orbit, by the head's button.) */
+.ew-root.ew-galaxy.is-orbit-sheet .ew-float.ew-gdock,
+.ew-root.ew-galaxy.is-orbit-sheet .ew-float.ew-inv {
+  left: var(--ob-card-x) !important;
+  top: calc(var(--ob-card-y) + 50px) !important;
+  right: auto !important;
+  bottom: auto !important;
+  width: var(--ob-card-w) !important;
+  height: calc(var(--ob-card-h) - 50px);
+  max-width: none;
+  max-height: none;
+  translate: none !important;
+  z-index: 7;
+  overflow: auto;
+}
+.ew-root.ew-galaxy.is-orbit-sheet .ew-float.ew-inv,
+.ew-root.ew-galaxy.is-orbit-sheet.is-orbit-fleets-tab .ew-float.ew-gdock {
+  display: none;
+}
+.ew-root.ew-galaxy.is-orbit-sheet.is-orbit-fleets-tab .ew-float.ew-inv {
+  display: block;
+  background: rgb(7 11 24);
+  border-radius: 8px;
+}
+.ew-root.ew-galaxy.is-orbit .ew-gselchipbar {
+  left: var(--ob-chip-x);
+  top: var(--ob-chip-y);
+  bottom: auto;
+  transform: translate(-50%, -50%);
+  max-width: calc(var(--ob-map-w) - 8px);
+}
+.ew-deck .ew-ochip-all {
+  min-height: 40px;
+  padding: 6px 14px;
+  white-space: nowrap;
+  border: 1px dashed var(--ew-line);
+  border-radius: 20px;
+  background: color-mix(in srgb, var(--ew-bg) 80%, transparent);
+  color: var(--ew-muted);
+  font-size: var(--ew-fs-sm);
+}
+.ew-root.ew-galaxy.is-orbit .ew-gselhead {
+  background: rgb(10 16 32);
+  left: var(--ob-card-x);
+  top: var(--ob-card-y);
+  width: var(--ob-card-w);
+  max-width: none;
+  box-sizing: border-box;
+  z-index: 8;
+}
+.ew-root.ew-galaxy.is-orbit .ew-gselhead .ew-gselhead-what {
+  flex: 1;
+}
+.ew-root.ew-galaxy.is-orbit-wide .ew-toasts {
+  right: calc(var(--ob-map-w) + 16px);
+  top: 104px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .ew-ostage,
+  .ew-galaxy.is-orbit .ew-float.ew-gorbitcard,
+  .ew-galaxy.is-orbit .ew-float.ew-gdock {
+    animation: none;
   }
 }
 /* A ruin whose rebuilding is under way in the planet's queue. */
@@ -8121,7 +9040,7 @@ span.ew-teamtag {
   }
 }
 .ew-slv.is-small {
-  font-size: 9px;
+  font-size: var(--ew-fs-micro);
 }
 
 /* Dock points, shown while a window is dragged (Floating, dock.ts): a small anchor at each place it
@@ -8184,7 +9103,7 @@ span.ew-teamtag {
   border-radius: 4px;
   background: var(--ew-glass);
   color: var(--ew-head);
-  font-size: 11px;
+  font-size: var(--ew-fs-xs);
   letter-spacing: 0.04em;
 }
 .ew-dockguides.is-touch .ew-dockpin {
@@ -8193,5 +9112,736 @@ span.ew-teamtag {
   margin: -11px 0 0 -11px;
 }
 .ew-dockguides.is-touch .ew-dockghost span {
-  font-size: 13px;
+  font-size: var(--ew-fs-md);
+}
+
+/* --- Motion -------------------------------------------------------------------------------------
+   One vocabulary for everything that moves in the interface: these durations and curves, and the
+   keyframes below. A rule that animates picks from them; it never writes its own milliseconds.
+   Only transform (and its own scale property), opacity and paint (colours, shadows) are animated,
+   never anything that lays the page out again. The HUD is used hundreds of times a match, so
+   nothing here waits before it answers: a press shows at once, an entrance is over in 140 ms, and
+   nothing blocks a click while it plays.
+
+   Floating things the game measures to keep on the screen (tooltips, popovers, the HUD's panels:
+   fit.ts) only fade: a scale would be measured half-grown. Dialogs and menus, which the layout
+   centres, scale as well. */
+.ew-root,
+.ew-inv-ghost,
+.ew-inv-maphint {
+  --ew-t-press: 60ms; /* a button going down */
+  --ew-t-hover: 110ms; /* hover in and out, a press letting go */
+  --ew-t-in: 140ms; /* panels, dialogs and menus arriving */
+  --ew-t-out: 90ms; /* and leaving (motion.ts waits this long: LEAVE_MS) */
+  --ew-t-tick: 280ms; /* a figure ticking, a card flashing */
+  --ew-t-moment: 520ms; /* the one slow thing: the result screen arriving */
+  --ew-ease-out: cubic-bezier(0.16, 0.84, 0.3, 1); /* arriving: fast, then settling */
+  --ew-ease-in: cubic-bezier(0.55, 0, 0.9, 0.45); /* leaving: gathering speed */
+  --ew-ease: cubic-bezier(0.3, 0, 0.2, 1); /* changing state in place */
+}
+/* The OS's reduced-motion preference: the same rules with no time in them, so states still change
+   and nothing travels. */
+@media (prefers-reduced-motion: reduce) {
+  .ew-root,
+  .ew-inv-ghost,
+  .ew-inv-maphint {
+    --ew-t-press: 0ms;
+    --ew-t-hover: 0ms;
+    --ew-t-in: 0ms;
+    --ew-t-out: 0ms;
+    --ew-t-tick: 0ms;
+    --ew-t-moment: 0ms;
+  }
+}
+
+@keyframes ew-fade-in {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes ew-fade-out {
+  to {
+    opacity: 0;
+  }
+}
+@keyframes ew-pop-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.965);
+  }
+}
+@keyframes ew-pop-out {
+  to {
+    opacity: 0;
+    transform: scale(0.98);
+  }
+}
+@keyframes ew-rise-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+}
+@keyframes ew-settle-in {
+  from {
+    opacity: 0;
+    transform: translateY(3px);
+  }
+}
+
+/* Buttons: every one eases between its states, goes down under a press and shows a ring to the
+   keyboard. The press uses the scale property, so a button placed with transform keeps its place. */
+.ew-root button {
+  transition:
+    background-color var(--ew-t-hover) var(--ew-ease),
+    border-color var(--ew-t-hover) var(--ew-ease),
+    color var(--ew-t-hover) var(--ew-ease),
+    box-shadow var(--ew-t-hover) var(--ew-ease),
+    opacity var(--ew-t-hover) var(--ew-ease),
+    filter var(--ew-t-hover) var(--ew-ease),
+    scale var(--ew-t-hover) var(--ew-ease-out);
+}
+.ew-root button:active:not(:disabled):not(.is-soon) {
+  scale: 0.97;
+  transition-duration: var(--ew-t-press);
+}
+.ew-root button:active:not(:disabled):not(.is-off):not(.is-locked):not(.is-soon) {
+  filter: brightness(0.86);
+}
+/* Rows as wide as a panel go down by a hair, not by a centimetre. */
+.ew-root button.ew-maprow:active,
+.ew-root button.ew-toast:active,
+.ew-root .ew-save-row button:active,
+.ew-root button.ew-go:active:not(:disabled),
+.ew-root button.ew-menu-btn:active:not(:disabled):not(.is-soon) {
+  scale: 0.985;
+}
+.ew-root button:focus-visible,
+.ew-root [role='button']:focus-visible,
+.ew-root select:focus-visible,
+.ew-root input:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--ew-accent) 75%, #fff);
+  outline-offset: 2px;
+}
+.ew-deck button:hover:not(:disabled):not(.is-on):not(.is-off):not(.is-locked) {
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--ew-accent) 22%, transparent), 0 2px 10px rgba(0, 0, 0, 0.35);
+}
+
+/* The call to action: it brightens and glows under the pointer. */
+.ew-root .ew-go:hover:not(:disabled) {
+  filter: brightness(1.1);
+  box-shadow: 0 0 0 1px rgba(160, 200, 255, 0.5), 0 0 22px rgba(80, 140, 255, 0.45);
+}
+
+/* Menu buttons: an accent bar grows down the left edge, and the label lights up. */
+.ew-deck .ew-menu-btn {
+  position: relative;
+}
+.ew-deck .ew-menu-btn::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 3px;
+  border-radius: 4px 0 0 4px;
+  background: var(--ew-accent);
+  transform: scaleY(0);
+  transition: transform var(--ew-t-hover) var(--ew-ease-out);
+}
+.ew-deck .ew-menu-btn:hover:not(:disabled):not(.is-soon),
+.ew-deck .ew-menu-btn:focus-visible {
+  color: #fff;
+  border-color: color-mix(in srgb, var(--ew-accent) 65%, transparent);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--ew-accent) 30%, transparent), 0 0 18px color-mix(in srgb, var(--ew-accent) 22%, transparent);
+}
+.ew-deck .ew-menu-btn:hover:not(:disabled):not(.is-soon)::before,
+.ew-deck .ew-menu-btn:focus-visible::before {
+  transform: none;
+}
+
+/* Cards (ships, yards, expansions, sites): the rim lights, the picture leans in. */
+.ew-deck .ew-shipcard:hover:not(:disabled):not(.is-off):not(.is-locked) {
+  border-color: color-mix(in srgb, var(--ew-accent) 70%, transparent);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--ew-accent) 28%, transparent), 0 4px 14px rgba(0, 0, 0, 0.45);
+}
+.ew-shipcard .ew-art,
+.ew-shipcard > img {
+  transition: scale var(--ew-t-hover) var(--ew-ease-out);
+}
+.ew-shipcard:hover:not(:disabled):not(.is-off):not(.is-locked) .ew-art,
+.ew-shipcard:hover:not(:disabled):not(.is-off):not(.is-locked) > img {
+  scale: 1.08;
+}
+
+/* A card answering its click (motion.ts, kick): a wash of light when the order is taken, the
+   queue badge popping with it, and a short shake when it is refused. */
+.ew-shipcard::after,
+.ew-tnode-main::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: radial-gradient(120% 90% at 50% 100%, color-mix(in srgb, var(--ew-good) 55%, transparent), color-mix(in srgb, var(--ew-good) 12%, transparent));
+  opacity: 0;
+  pointer-events: none;
+}
+.ew-shipcard[data-kick='ok1']::after,
+.ew-tnode-main[data-kick='ok1']::after {
+  animation: ew-flash-a var(--ew-t-tick) var(--ew-ease-out);
+}
+.ew-shipcard[data-kick='ok2']::after,
+.ew-tnode-main[data-kick='ok2']::after {
+  animation: ew-flash-b var(--ew-t-tick) var(--ew-ease-out);
+}
+.ew-shipcard[data-kick='ok1'] .ew-qbadge {
+  animation: ew-badge-a var(--ew-t-tick) var(--ew-ease-out);
+}
+.ew-shipcard[data-kick='ok2'] .ew-qbadge {
+  animation: ew-badge-b var(--ew-t-tick) var(--ew-ease-out);
+}
+.ew-shipcard[data-kick='no1'],
+.ew-tnode-main[data-kick='no1'] {
+  animation: ew-deny-a var(--ew-t-tick) var(--ew-ease);
+}
+.ew-shipcard[data-kick='no2'],
+.ew-tnode-main[data-kick='no2'] {
+  animation: ew-deny-b var(--ew-t-tick) var(--ew-ease);
+}
+@keyframes ew-flash-a {
+  from {
+    opacity: 0.9;
+  }
+}
+@keyframes ew-flash-b {
+  from {
+    opacity: 0.9;
+  }
+}
+@keyframes ew-badge-a {
+  from {
+    transform: scale(1.6);
+  }
+}
+@keyframes ew-badge-b {
+  from {
+    transform: scale(1.6);
+  }
+}
+@keyframes ew-deny-a {
+  25% {
+    transform: translateX(-3px);
+  }
+  60% {
+    transform: translateX(2px);
+  }
+}
+@keyframes ew-deny-b {
+  25% {
+    transform: translateX(-3px);
+  }
+  60% {
+    transform: translateX(2px);
+  }
+}
+
+/* A figure that changed (motion.ts, useTick): it drops in from above when it grew, comes up from
+   below when it shrank. */
+[data-tick='up1'] {
+  animation: ew-tick-up-a var(--ew-t-tick) var(--ew-ease-out);
+}
+[data-tick='up2'] {
+  animation: ew-tick-up-b var(--ew-t-tick) var(--ew-ease-out);
+}
+[data-tick='down1'] {
+  animation: ew-tick-down-a var(--ew-t-tick) var(--ew-ease-out);
+}
+[data-tick='down2'] {
+  animation: ew-tick-down-b var(--ew-t-tick) var(--ew-ease-out);
+}
+@keyframes ew-tick-up-a {
+  from {
+    opacity: 0.35;
+    transform: translateY(-5px);
+  }
+}
+@keyframes ew-tick-up-b {
+  from {
+    opacity: 0.35;
+    transform: translateY(-5px);
+  }
+}
+@keyframes ew-tick-down-a {
+  from {
+    opacity: 0.35;
+    transform: translateY(5px);
+  }
+}
+@keyframes ew-tick-down-b {
+  from {
+    opacity: 0.35;
+    transform: translateY(5px);
+  }
+}
+
+/* Dialogs: the backdrop fades, the panel scales up out of it, and both leave faster than they came
+   (is-leaving: motion.ts, useLeave). */
+.ew-modal-back {
+  animation: ew-fade-in var(--ew-t-in) var(--ew-ease-out);
+}
+.ew-modal-back > .ew-modal,
+.ew-modal-back > .ew-frame {
+  animation: ew-pop-in var(--ew-t-in) var(--ew-ease-out) backwards;
+}
+.ew-modal-back.is-leaving {
+  animation: ew-fade-out var(--ew-t-out) var(--ew-ease-in) forwards;
+  pointer-events: none;
+}
+.ew-modal-back.is-leaving > .ew-modal {
+  animation: ew-pop-out var(--ew-t-out) var(--ew-ease-in) forwards;
+}
+
+/* Menus and the lobby: the column and the panels rise into place, the buttons a beat apart. */
+.ew-menu-col,
+.ew-lobby-body {
+  animation: ew-rise-in var(--ew-t-in) var(--ew-ease-out) backwards;
+}
+.ew-menu-list > .ew-menu-btn {
+  animation: ew-settle-in var(--ew-t-in) var(--ew-ease-out) backwards;
+}
+.ew-menu-list > .ew-menu-btn:nth-child(2) {
+  animation-delay: 20ms;
+}
+.ew-menu-list > .ew-menu-btn:nth-child(3) {
+  animation-delay: 40ms;
+}
+.ew-menu-list > .ew-menu-btn:nth-child(4) {
+  animation-delay: 60ms;
+}
+.ew-menu-list > .ew-menu-btn:nth-child(n + 5) {
+  animation-delay: 80ms;
+}
+
+/* Things the game measures: a fade, nothing more. */
+.ew-tip,
+.ew-giftpop,
+.ew-modehint {
+  animation: ew-fade-in var(--ew-t-out) var(--ew-ease-out);
+}
+
+/* Tabs and lists: what a tab shows settles in rather than swapping in one frame, and a card that
+   joins a list arrives the same way. Opacity and a few pixels of transform only, so the panel
+   round it keeps its size. */
+.ew-set-page > *,
+.ew-yard > * {
+  animation: ew-settle-in var(--ew-t-in) var(--ew-ease-out) backwards;
+}
+
+/* --- The result ---------------------------------------------------------------------------------
+   The end of a battle is a screen of its own (Menus.tsx, Result), not a box over the HUD. While it
+   is up, everything the battle draws round the battlefield is hidden (whatever comes before it in
+   the battle's root, the canvas excepted), and the battlefield itself stays behind a wash in the
+   mood of the result: gold light from above for a victory; for a defeat the field goes grey and
+   the light is a red glow from below. */
+.ew-battle *:has(~ .ew-outcome):not(.ew-canvas) {
+  visibility: hidden;
+}
+.ew-canvas {
+  transition: filter var(--ew-t-moment) var(--ew-ease);
+}
+.ew-battle:has(.ew-outcome.is-lost) .ew-canvas {
+  filter: grayscale(0.9) brightness(0.65);
+}
+.ew-outcome {
+  --ew-crest: var(--ew-accent);
+  position: absolute;
+  inset: 0;
+  z-index: 8;
+  display: grid;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+  padding: 20px 16px calc(20px + var(--sab, 0px));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  color: var(--ew-text);
+  background:
+    radial-gradient(ellipse 90% 62% at 50% 0%, color-mix(in srgb, var(--ew-gold) 30%, transparent), transparent 72%),
+    linear-gradient(180deg, rgba(8, 10, 20, 0.7), rgba(3, 5, 12, 0.92));
+  animation: ew-fade-in var(--ew-t-moment) var(--ew-ease-out);
+}
+.ew-outcome.is-lost {
+  --ew-crest: #7d8494;
+  background:
+    radial-gradient(ellipse 110% 70% at 50% 100%, color-mix(in srgb, var(--ew-bad) 26%, transparent), transparent 72%),
+    linear-gradient(180deg, rgba(4, 4, 8, 0.86), rgba(10, 3, 4, 0.94));
+}
+.ew-outcome-in {
+  place-self: center;
+  width: min(820px, 100%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 18px;
+  text-align: center;
+}
+
+/* The banner: a band in the faction's colour with its crest set into it, then the verdict. */
+.ew-outcome-banner {
+  position: relative;
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+}
+.ew-outcome-banner::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 34px;
+  height: 28px;
+  background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--ew-crest) 55%, transparent) 22%, color-mix(in srgb, var(--ew-crest) 55%, transparent) 78%, transparent);
+  border-block: 1px solid color-mix(in srgb, var(--ew-crest) 80%, transparent);
+  mask: linear-gradient(90deg, transparent, #000 18%, #000 82%, transparent);
+}
+.ew-outcome-crest {
+  position: relative;
+  width: 96px;
+  height: 96px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: radial-gradient(circle, color-mix(in srgb, var(--ew-crest) 38%, #0a1020), #070b18 74%);
+  box-shadow:
+    0 0 0 2px var(--ew-crest),
+    0 0 0 6px rgba(7, 11, 24, 0.92),
+    0 0 0 7px color-mix(in srgb, var(--ew-crest) 55%, transparent),
+    0 0 44px color-mix(in srgb, var(--ew-crest) 50%, transparent);
+  animation: ew-crest-in var(--ew-t-moment) var(--ew-ease-out) backwards;
+}
+.ew-outcome-crest img {
+  width: 68%;
+  height: 68%;
+  object-fit: contain;
+  filter: drop-shadow(0 2px 6px rgba(0, 0, 0, 0.6));
+}
+.ew-outcome.is-lost .ew-outcome-crest {
+  box-shadow:
+    0 0 0 2px var(--ew-crest),
+    0 0 0 6px rgba(7, 8, 14, 0.92),
+    0 0 0 7px color-mix(in srgb, var(--ew-crest) 40%, transparent);
+  animation-name: ew-crest-fall;
+}
+.ew-outcome.is-lost .ew-outcome-crest img {
+  filter: grayscale(1) brightness(0.7);
+}
+.ew-outcome-faction {
+  margin-top: 6px;
+  font-family: var(--ew-display);
+  font-size: var(--ew-fs-xs);
+  letter-spacing: 0.32em;
+  /* The tracking after the last letter would push the word off centre. */
+  margin-right: -0.32em;
+  text-transform: uppercase;
+  color: color-mix(in srgb, var(--ew-crest) 60%, #fff);
+}
+.ew-outcome-banner h2 {
+  font-size: var(--ew-fs-hero);
+  font-weight: 900;
+  line-height: 1;
+  letter-spacing: 0.14em;
+  margin-right: -0.14em;
+  text-transform: uppercase;
+  background: linear-gradient(180deg, #fff6cf, var(--ew-gold) 52%, #a9781a);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  filter: drop-shadow(0 0 26px color-mix(in srgb, var(--ew-gold) 50%, transparent));
+  animation: ew-verdict-in var(--ew-t-moment) var(--ew-ease-out) calc(var(--ew-t-moment) * 0.2) backwards;
+}
+.ew-outcome.is-lost .ew-outcome-banner h2 {
+  letter-spacing: 0.08em;
+  margin-right: -0.08em;
+  background-image: linear-gradient(180deg, #dfe1e8, #8d909d 58%, color-mix(in srgb, var(--ew-bad) 55%, #4a4d58));
+  filter: drop-shadow(0 3px 0 rgba(0, 0, 0, 0.55));
+}
+.ew-outcome-banner p {
+  margin: 4px 0 0;
+  max-width: 46ch;
+  font-size: var(--ew-fs-lg);
+  color: #c9d4e6;
+  text-wrap: balance;
+}
+.ew-outcome-meta {
+  font-size: var(--ew-fs-sm);
+  letter-spacing: 0.04em;
+  color: var(--ew-muted);
+}
+.ew-outcome-banner p,
+.ew-outcome-meta,
+.ew-outcome-faction {
+  animation: ew-rise-in var(--ew-t-in) var(--ew-ease-out) calc(var(--ew-t-moment) * 0.5) backwards;
+}
+
+/* Our own battle in five figures, the score leading; they count up (motion.ts, useCountUp). */
+.ew-outcome-hero {
+  width: 100%;
+  margin: 0;
+  display: grid;
+  grid-template-columns: 1.5fr repeat(4, 1fr);
+  gap: 8px;
+  animation: ew-rise-in var(--ew-t-in) var(--ew-ease-out) calc(var(--ew-t-moment) * 0.62) backwards;
+}
+.ew-outcome-hero > div {
+  --cut: 9px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 2px;
+  padding: 10px 8px 9px;
+  background: linear-gradient(180deg, var(--ew-glass-2), var(--ew-glass));
+  border: 1px solid var(--ew-cell-line);
+  clip-path: polygon(var(--cut) 0, calc(100% - var(--cut)) 0, 100% var(--cut), 100% calc(100% - var(--cut)), calc(100% - var(--cut)) 100%, var(--cut) 100%, 0 calc(100% - var(--cut)), 0 var(--cut));
+}
+.ew-outcome-hero dd {
+  margin: 0;
+  font-family: var(--ew-display);
+  font-size: var(--ew-fs-2xl);
+  font-weight: 700;
+  line-height: 1.1;
+  color: var(--ew-head);
+}
+.ew-outcome-hero dt {
+  font-size: var(--ew-fs-xs);
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--ew-muted);
+}
+.ew-outcome-hero .is-score {
+  border-color: color-mix(in srgb, var(--ew-gold) 55%, transparent);
+  background: linear-gradient(180deg, color-mix(in srgb, var(--ew-gold) 16%, var(--ew-glass-2)), var(--ew-glass));
+}
+.ew-outcome-hero .is-score dd {
+  font-size: var(--ew-fs-3xl);
+  color: var(--ew-gold);
+}
+.ew-outcome.is-lost .ew-outcome-hero .is-score {
+  border-color: var(--ew-cell-line);
+  background: linear-gradient(180deg, var(--ew-glass-2), var(--ew-glass));
+}
+.ew-outcome.is-lost .ew-outcome-hero .is-score dd {
+  color: var(--ew-head);
+}
+
+/* Everyone, by side: a name wraps, never strikes through; who is out says so in a tag. */
+.ew-outcome-table {
+  width: 100%;
+  padding: 4px 10px 6px;
+  background: linear-gradient(180deg, var(--ew-glass-2), var(--ew-glass));
+  border: 1px solid rgba(183, 154, 98, 0.3);
+  border-radius: 6px;
+  animation: ew-rise-in var(--ew-t-in) var(--ew-ease-out) calc(var(--ew-t-moment) * 0.74) backwards;
+}
+.ew-outcome-table table {
+  width: 100%;
+  border-collapse: collapse;
+}
+.ew-outcome-table th,
+.ew-outcome-table td {
+  padding: 6px 8px;
+  text-align: right;
+  white-space: nowrap;
+  vertical-align: middle;
+}
+.ew-outcome-table thead th {
+  font-size: var(--ew-fs-xs);
+  font-weight: 500;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--ew-muted);
+  border-bottom: 1px solid rgba(183, 154, 98, 0.28);
+}
+.ew-outcome-table th:first-child {
+  width: 100%;
+  text-align: left;
+  white-space: normal;
+}
+.ew-outcome-table tbody th {
+  font-weight: 500;
+}
+.ew-outcome-table tbody th > * {
+  vertical-align: middle;
+}
+.ew-outcome-table tbody th img {
+  width: 20px;
+  height: 20px;
+  margin-right: 7px;
+  object-fit: contain;
+}
+.ew-outcome-table tbody th .ew-dot {
+  margin-right: 7px;
+}
+.ew-outcome-table tbody th span {
+  overflow-wrap: anywhere;
+}
+.ew-outcome-table td {
+  font-size: var(--ew-fs-md);
+  color: #cfd9ea;
+}
+.ew-outcome-table td:last-child {
+  font-weight: 700;
+  color: var(--ew-head);
+}
+.ew-outcome-table tbody tr + tr > * {
+  border-top: 1px solid rgba(120, 150, 210, 0.12);
+}
+.ew-outcome-table tr.is-me > * {
+  background: color-mix(in srgb, var(--ew-accent) 12%, transparent);
+}
+.ew-outcome-table tr.is-out th span,
+.ew-outcome-table tr.is-out td {
+  color: var(--ew-muted);
+}
+.ew-outcome-table .ew-outcome-side th {
+  padding-top: 10px;
+  font-family: var(--ew-display);
+  font-size: var(--ew-fs-xs);
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--ew-head);
+}
+.ew-outcome-table em {
+  display: inline-block;
+  margin-left: 8px;
+  padding: 1px 6px;
+  border: 1px solid color-mix(in srgb, var(--ew-bad) 55%, transparent);
+  border-radius: 4px;
+  font-family: var(--ew-body);
+  font-size: var(--ew-fs-micro);
+  font-style: normal;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: color-mix(in srgb, var(--ew-bad) 70%, #fff);
+}
+.ew-outcome-table .ew-outcome-side em,
+.ew-outcome-table em.is-win {
+  border-color: color-mix(in srgb, var(--ew-gold) 60%, transparent);
+  color: var(--ew-gold);
+}
+
+/* What next: the way on is the bright one. */
+.ew-outcome-next {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 10px;
+  width: 100%;
+  animation: ew-fade-in var(--ew-t-in) var(--ew-ease-out) calc(var(--ew-t-moment) * 0.86) backwards;
+}
+.ew-deck .ew-outcome-next .ew-menu-btn {
+  flex: 0 1 240px;
+  justify-content: center;
+  padding: 13px 20px;
+  text-align: center;
+}
+
+@keyframes ew-crest-in {
+  from {
+    opacity: 0;
+    transform: scale(1.5);
+  }
+}
+@keyframes ew-crest-fall {
+  from {
+    opacity: 0;
+    transform: translateY(-18px);
+  }
+}
+@keyframes ew-verdict-in {
+  from {
+    opacity: 0;
+    transform: scale(1.12);
+  }
+}
+
+/* A phone held upright: the score on its own row, the table down to kills, losses and score. */
+@container (max-width: 560px) {
+  .ew-outcome-in {
+    gap: 14px;
+  }
+  .ew-outcome-hero {
+    grid-template-columns: repeat(4, 1fr);
+  }
+  .ew-outcome-hero .is-score {
+    grid-column: 1 / -1;
+  }
+  .ew-outcome-hero dd {
+    font-size: var(--ew-fs-xl);
+  }
+  .ew-outcome-table {
+    padding-inline: 4px;
+  }
+  .ew-outcome-table :is(th, td):nth-child(2),
+  .ew-outcome-table :is(th, td):nth-child(5) {
+    display: none;
+  }
+  .ew-deck .ew-outcome-next .ew-menu-btn {
+    flex: 1 1 100%;
+  }
+}
+/* A phone on its side: the crest beside the verdict, so the figures and the buttons are in reach
+   without a scroll. */
+@media (max-height: 500px) {
+  .ew-outcome {
+    padding-block: 10px;
+  }
+  .ew-outcome-in {
+    gap: 9px;
+  }
+  .ew-outcome-banner {
+    display: grid;
+    grid-template-columns: auto auto;
+    justify-content: center;
+    align-items: center;
+    column-gap: 16px;
+    row-gap: 0;
+    text-align: left;
+  }
+  .ew-outcome-banner::before {
+    top: 50%;
+    translate: 0 -50%;
+    height: 22px;
+    opacity: 0.5;
+  }
+  .ew-outcome-crest {
+    grid-row: 1 / span 4;
+    width: 64px;
+    height: 64px;
+  }
+  .ew-outcome-faction {
+    margin-top: 0;
+  }
+  .ew-outcome-banner h2 {
+    font-size: var(--ew-fs-3xl);
+  }
+  .ew-outcome-banner p {
+    margin: 0;
+    font-size: var(--ew-fs-sm);
+  }
+  .ew-outcome-hero > div {
+    padding-block: 5px;
+  }
+  .ew-outcome-hero dd,
+  .ew-outcome-hero .is-score dd {
+    font-size: var(--ew-fs-xl);
+  }
+  .ew-outcome-table th,
+  .ew-outcome-table td {
+    padding-block: 3px;
+  }
+  .ew-deck .ew-outcome-next .ew-menu-btn {
+    padding-block: 9px;
+  }
 }

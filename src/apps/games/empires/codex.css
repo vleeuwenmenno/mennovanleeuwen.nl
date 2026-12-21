@@ -19,7 +19,7 @@
   background: linear-gradient(180deg, rgba(16, 26, 50, 0.95), rgba(9, 15, 30, 0.95));
 }
 .ew-cx-top h2 {
-  font-size: 18px;
+  font-size: var(--ew-fs-xl);
   color: var(--ew-head);
   text-transform: uppercase;
   margin-right: 6px;
@@ -49,7 +49,7 @@
 .ew-cx-stats h5 {
   margin: 0 0 4px;
   font-family: var(--ew-display);
-  font-size: 10.5px;
+  font-size: var(--ew-fs-xs);
   letter-spacing: 0.12em;
   text-transform: uppercase;
   color: var(--ew-head);
@@ -151,7 +151,7 @@
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  font-size: 11.5px;
+  font-size: var(--ew-fs-sm);
 }
 .ew-cx-warp:focus-visible {
   outline: 2px solid var(--ew-accent);
@@ -178,10 +178,10 @@
   box-shadow: 0 4px 14px rgba(0, 0, 0, 0.5);
 }
 .ew-cx-tip b {
-  font-size: 12.5px;
+  font-size: var(--ew-fs-md);
 }
 .ew-cx-tip small {
-  font-size: 11px;
+  font-size: var(--ew-fs-xs);
 }
 /* The selected module, at the top of the specifications. */
 .ew-cx-module {
@@ -205,11 +205,11 @@
   display: flex;
   align-items: center;
   gap: 6px;
-  font-size: 13.5px;
+  font-size: var(--ew-fs-md);
 }
 .ew-root .ew-cx-x {
   padding: 0 6px;
-  font-size: 11px;
+  font-size: var(--ew-fs-xs);
 }
 /* Hardpoint rows: each one picks its module on the model. */
 .ew-cx-list.ew-cx-hps li {
@@ -280,7 +280,7 @@
   text-align: right;
 }
 .ew-cx-parts button {
-  font-size: 11.5px;
+  font-size: var(--ew-fs-sm);
   padding: 2px 7px;
 }
 .ew-cx-destroy {
@@ -313,12 +313,12 @@
   gap: 8px;
 }
 .ew-cx-stats h3 {
-  font-size: 15px;
+  font-size: var(--ew-fs-lg);
 }
 .ew-cx-stats header em {
   font-style: normal;
   color: var(--ew-muted);
-  font-size: 11.5px;
+  font-size: var(--ew-fs-sm);
 }
 .ew-cx-stats p {
   margin: 0;
@@ -427,6 +427,6 @@
     grid-template-columns: 1fr;
   }
   .ew-cx-top h2 {
-    font-size: 15px;
+    font-size: var(--ew-fs-lg);
   }
 }

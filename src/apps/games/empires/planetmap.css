@@ -1,6 +1,7 @@
 /* --- Galactic conquest: the orbit view's battle map (PlanetMap.tsx) ---------------------------- */
 
-/* Pinned beside the planet: the camera places it (transform) and fades it in (opacity). */
+/* In its own place in the orbit view's rail (orbitFrame): placed by its transform, faded in by the
+   camera (opacity). */
 .ew-pmap {
   position: absolute;
   left: 0;
@@ -41,19 +42,22 @@
   overflow: hidden;
 }
 .ew-pmap-head b {
-  font: 700 13px/1 var(--ew-display);
+  font-weight: 700;
+  font-size: var(--ew-fs-md);
+  line-height: 1;
+  font-family: var(--ew-display);
   letter-spacing: 0.04em;
 }
 .ew-pmap-sub {
   color: var(--ew-muted);
-  font-size: 10px;
+  font-size: var(--ew-fs-micro);
   letter-spacing: 0.08em;
   text-transform: uppercase;
 }
 .ew-pmap-note {
   margin-left: auto;
   color: var(--ew-muted);
-  font-size: 11px;
+  font-size: var(--ew-fs-xs);
   overflow: hidden;
   text-overflow: ellipsis;
 }
@@ -113,7 +117,10 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font: 600 10px/1.2 var(--ew-display);
+  font-weight: 600;
+  font-size: var(--ew-fs-micro);
+  line-height: 1.2;
+  font-family: var(--ew-display);
   color: var(--ew-text);
   text-shadow: 0 1px 2px var(--ew-bg);
 }
@@ -275,14 +282,17 @@
   left: 50%;
   top: 5px;
   transform: translateX(-50%);
-  font: 600 9px/1 var(--ew-display);
+  font-weight: 600;
+  font-size: var(--ew-fs-micro);
+  line-height: 1;
+  font-family: var(--ew-display);
   color: var(--ew-gold);
   text-shadow: 0 1px 2px var(--ew-bg);
   white-space: nowrap;
 }
 .ew-owork b {
   top: 7px;
-  font-size: 11px;
+  font-size: var(--ew-fs-xs);
 }
 /* The Command Station's orbit card: the empty sites, to order something built on them. */
 .ew-gorbit-sites {

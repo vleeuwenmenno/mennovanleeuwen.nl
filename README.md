@@ -6872,8 +6872,8 @@ stored under it ([`session.ts`](src/apps/games/session.ts)) and removed when the
 startup, anything kept for a window that no longer exists is removed too.
 
 Save games stay until you delete them: Empires At War's Galactic conquest campaigns (they save into
-their slot as you play; load them from Galactic conquest → Load game), Gladiator's careers, high
-scores and settings. A campaign battle cut off by closing the window waits in the loaded campaign,
+their slot as you play; load them from Galactic conquest → Load game), its saved skirmishes (see
+"Empires At War saving and loading"), Gladiator's careers, high scores and settings. A campaign battle cut off by closing the window waits in the loaded campaign,
 to be fought again from the start.
 
 ### Direct links: games without MvL OS
@@ -7017,14 +7017,34 @@ grip). Each falls back to the shared name; only the words change. `hpName` (icon
 
 **Sound sets** ([`sound.ts`](src/apps/games/empires/sound.ts) `SET`, by faction id): the Republic's
 clone crews and blasters; the Confederacy's machine-shop military (plasma guns, cannons with
-clanking breeches, a command net of relays and pulse tones, no droid chatter); the Swarm's living
+clanking breeches, a command net of relays and servos, no droid chatter); the Swarm's living
 ships (spit, wet pulses, spore thuds, acid hisses, chitters, and the groans of its big ships, which
 also thud wetly when hit and tear rather than shear when they die). Each faction's crews answer in
-their own voice (`VOICE`): the Republic's clone radio beeps, the Confederacy's command net (a relay
-clack, then bit-crushed data-burst tones, with a servo whine under its big ships), the Swarm's
-chitter. FactionInfo `sound.turbo` still tunes the heavy guns' pitch. Settings → Sound test plays every faction's set.
+their own voice (`VOICE`): the Republic's clipped, breathy radio syllables, the
+Confederacy's command net (a sequence of relay clacks, with hull resonance under its big
+ships), and the Swarm's chitter. Order rhythms and ship registers distinguish replies. Sprung
+switches and overlapping chimes mark actions and progress. Two metal knocks warn of incoming fire.
+Stations repeat the call over a pressure release. Losing a frigate, cruiser or capital ship triggers
+a falling cascade, limited to once every 2.4 seconds. A blocked command snaps back like a latch.
 
-**Music** ([`music.ts`](src/apps/games/empires/music.ts)): six separate synthesised pieces (no shared bed) — menu fanfare, lobby arpeggios, calm skirmish underscore, skirmish combat (war drums), galactic map, and galaxy alarm. Hard cuts between them. Skirmish flips to combat on fight heat; the galaxy map flips to alarm on a threat. Original motifs, not film themes. Sound test auditions every piece.
+Each weapon excites a pair of resonant chambers. Republic guns ring like struck wire, Confederacy
+breeches slide shut and Swarm membranes flex. Light mounts vent quickly. Heavy mounts carry more
+pressure and wider stereo reflections. The direct sound stays centred in the stereo image before panning.
+Consecutive shots alternate takes. FactionInfo `sound.turbo` still tunes the heavy guns' pitch.
+Shield hits ripple through resonant noise, hulls flex and large explosions break into secondary
+blasts. Jump arrivals combine a low hull tone with higher pressure resonances. Each side
+has its own jump charge and arrival. Battle heat brings up distant stereo rumble. The mixer
+reserves space for jumps and ship losses in heavy fire. Settings → Sound test plays every
+faction's set, including light weapons, jumps and abilities.
+
+**Music** ([`music.ts`](src/apps/games/empires/music.ts)): six synthesised arrangements — menu
+fanfare, lobby arpeggios, calm skirmish underscore, skirmish combat (war drums), galactic map
+and galaxy alarm. Each location has a theme played by staggered string and horn sections with
+bow noise, breath and delayed vibrato. The score shares the stereo hall with battle sounds.
+Each theme develops over 32 bars with a contrasting bridge and reprise. Locations
+crossfade. Combat heat and galaxy threats bring in drums and horn parts without restarting the
+phrase. Alarms and endgame cues briefly lower the score. Sound test auditions every arrangement,
+including the battle rumble with combat music.
 
 **AI doctrine** (ai.ts `DOCTRINE`, on top of the admiral's profile): the Confederacy concentrates
 its fire from further off and sends its fast warships round the flank of a goal where that is
@@ -7195,7 +7215,7 @@ dots, ion violet), plus a faint dashed ring for its sensors. Pointing at one of 
 rings that gun alone, centred on the gun where it sits. That is how the battle measures it: a gun
 on a hardpoint fires from the hardpoint, out to its range (times any range research), and a target
 is in reach once its centre is within that plus half its radius, an allowance for the target's size
-the rings leave out. A unit's average reach is measured from its centre: for a ship, which turns
+the rings leave out (a Command Station's allowance is bigger, see "Ship sizes"). A unit's average reach is measured from its centre: for a ship, which turns
 its nose to what it fights, as its stopping distance does (a gun's range less how far it sits out
 to the side or behind the centre); for a structure, which never turns, averaged over every
 direction. On a touch screen, which has no hover, the selected ships show theirs, and a structure's
@@ -7222,8 +7242,8 @@ ours has *Repair it*. Fighters, bombers and the platforms on the ore are refused
 crews start a run by themselves on anything within 900 that has lost a tenth of itself. A new
 order calls a run off. The battle AI unlocks them now and then once it has warships (more often
 the harder it is), keeps a squadron or two guarding its most valuable warship, and sends them to
-its worst-hurt ship or station. Galactic conquest has no research, so there they are built like
-any other ship.
+its worst-hurt ship or station. A Galactic conquest battle researches nothing (the campaign's
+research is its own, see "Conquest research"), so there they are built like any other ship.
 
 **Repair orders.** With repair ships selected (the Mercy corvette, repair craft), a right-click on a
 damaged ship of ours or an ally's repairs it (`cmdMend` in sim.ts, the `mend` order): the pointer
@@ -7264,7 +7284,8 @@ hull, where it flies to, slows, stops and waits facing out (no circling). They t
 inside the reach of the station's turbolasers (measured from each turbolaser mount the way the
 guns measure it, research range bonuses included, so it grows with the station), chase it at
 most 250 further out, and fly back to their slots and park once it's dead or gone. They can be
-ordered anywhere and come home to guard once their orders are done, but more than 1,400 from their station, or
+ordered anywhere and come home to guard once their orders are done, but more than 1,400 from their station
+(as it was first written: what its size since put on the hull, 160 to 450 by level, comes on top), or
 once it's gone, their guns do 30% of their damage (they're drawn faded there, and the unit card
 says so). Lost craft come back from the station's hangar one at a time: the first 15 s after the
 last loss, then one every 25 s until the squadron is whole, even after it was wiped out. A
@@ -7277,6 +7298,48 @@ card shows "Defense wing 3/5 · next in 12 s". Stations in conquest fleet battle
 pnpm check:empires-repair   # Field repair: a station's hangar rebuilt and its wing back, a frigate's lost turret, determinism
 pnpm check:empires-heal     # repair orders: a Mercy on ours and an ally's, back to escorting, refusals, mixed selections, engineers, determinism
 ```
+
+## Galactic conquest galaxy map
+
+The galaxy map ([`Conquest.tsx`](src/apps/games/empires/Conquest.tsx) `GalaxyView`,
+[`territory.ts`](src/apps/games/empires/territory.ts)) is drawn as a chart of space rather than a
+graph of dots and lines. Who holds what never rests on colour alone (the Republic's red and the
+Confederacy's orange are close): every sign of ownership has a second cue.
+
+- **Territories.** Every system has a cell: the part of the map nearer to it than to any other
+  system, no further out than a reach of a little over half the usual distance between neighbours
+  (`territoryCells`), so space nobody is near stays open. Cells of one side that touch run together
+  into one territory; small holes their rims leave between them are closed. **Ours** is a plain tint
+  with a **solid** border, **theirs** is **hatched** with a **dashed** border, and the **front**, where
+  the two meet, is a bright line over a red band. A system we only know from an earlier look is
+  tinted half as strongly. The setup's preview and the minimap draw the same cells and borders.
+- **Systems.** A held system carries its side's **crest**: its emblem on a plate at the upper right
+  of the star, **round for ours** and a **diamond for theirs**; its tip says who holds it and tells of
+  any blockade. A blockade's ring is **solid when it is ours** and **broken when it is theirs**.
+- **Hyperlanes** are routes: a soft band with a line down it. Through open space a faint dotted
+  line; inside our space a solid line in our colour; inside theirs a dashed one in theirs; across
+  the front a bright broken line over a red band, so the ways into enemy space stand out.
+- **Fleets.** Parked in a system, ours are a rounded plate to the left of the star and theirs a
+  plate pointed at both ends to the right, each with its ship count. In flight a fleet is an
+  arrowhead with a dotted wake, **filled for ours, hollow for theirs**.
+- **Threats.** One of our systems with an enemy fleet in it, or in a system a single jump away, that
+  we can see, shows a red warning triangle; its tip counts the ships and names where they are. (A
+  fleet out on a lane is in hyperspace and nobody sees it, so this is what the fog of war lets us
+  know: see below.)
+- **Backdrop.** Under the map lie two more layers, far stars and nearer dust, each moved a fraction
+  of the way the map moves (`SKY_PARALLAX`), a sector grid in the map's own units (one path, a hair's width at any zoom), and a vignette
+  over the view's edges: the map has depth, and scrolling it shows it.
+- **Zoomed right out on a small screen** (below `K_FAR`, a phone showing the whole galaxy) the
+  markers shrink with the map instead of keeping their size on screen, and the systems' names are
+  left out: thirty rings, crests and names at full size would lie on top of one another there.
+
+**What it costs.** Nothing while the camera moves. The territories' fills are one bitmap
+(`paintTerritory`), painted again only when a system changes hands or comes into or goes out of
+sight, and only scaled by a zoom; their borders are four paths; all the lanes of a kind are one
+path (eight paths in all, where there was a line a lane), set again only while the systems open up;
+the backdrop's layers are two transforms a camera move, both the compositor's. The late campaign in
+the performance check has fewer elements on the map than before (777 against 806), draws nothing
+into a canvas while zooming or panning, and renders as rarely (see Performance guardrails).
 
 ## Galactic conquest fleets
 
@@ -7359,17 +7422,43 @@ grid with a bar of how full it is, and an empty *New fleet* column while there a
 
 Zooming in past a planet on the galaxy map locks the camera onto it: the **orbit view**
 ([`Orbit.tsx`](src/apps/games/empires/Orbit.tsx), the camera in
-[`Conquest.tsx`](src/apps/games/empires/Conquest.tsx) `enterOrbit`, the panel in
-[`PlanetMap.tsx`](src/apps/games/empires/PlanetMap.tsx)). Zooming all the way in, the planet settles
-a little smaller and to one side, and its **battle map** sits pinned beside it (below it on a tall
-screen, a phone held upright), overlapping the planet's orbit by about 40% (`orbitFrame`). The panel
-has no handle: it moves with the planet, fading and sliding in over the last 15% of the zoom
-(`panelIn`), so going in and out is one continuous glide rather than a snap. The camera goes no
-closer than that (`K_ORBIT_MAX` at most) and keeps the planet where the frame puts it. The wheel
-eases into it once it would zoom past the planet under the cursor (`ORBIT_SNAP`), and so do a pinch,
-a double-click or a double tap on a planet, the zoom keys and buttons, *Orbit view* on a planet's
-action wheel and the planet picture in its shipyard. Zooming or pinching back out (`ORBIT_LEAVE`),
-Esc, the banner's *Leave* or a look anywhere else lets go.
+[`Conquest.tsx`](src/apps/games/empires/Conquest.tsx) `enterOrbit`, the battle map in
+[`PlanetMap.tsx`](src/apps/games/empires/PlanetMap.tsx)). The wheel eases into it once it would zoom
+past the planet under the cursor (`ORBIT_SNAP`), and so do a pinch, a double-click or a double tap
+on a planet, the zoom keys and buttons, *Orbit view* on a planet's action wheel and the planet
+picture in its shipyard. Zooming or pinching back out (`ORBIT_LEAVE`), Esc, the banner's *Leave* or a
+look anywhere else lets go.
+
+**One screen.** The orbit view is laid out as a whole by one function (`orbitFrame` in
+PlanetMap.tsx), which gives everything a fixed place for the size of the view; nothing floats, and
+nothing is ever over the planet:
+
+- **The stage**: the planet's own part of the screen, marked by four corner ticks, with a banner
+  along its top (*Orbit*, the planet's name, its kind, system and holder, *Leave*). The camera settles
+  where the planet and everything pictured round it (`ORBIT_REACH` planet radii out) fills the room
+  under the banner, and goes no closer (`K_ORBIT_MAX` at most).
+- **The rail**, down the right of a wide view: the **battle map** on top (as wide as two fifths of
+  the view allows, and leaving the card two fifths of the height, between 240 and 420 pixels) and the
+  **orders card** under it. With nothing picked the card lists what stands round the planet (each row
+  picks it), with the way to the planet's *Shipyard*; with a structure picked it shows its orders; with
+  the planet itself picked, its shipyard stands there instead.
+- **The fleets at the planet** (the fleet inventory, when the planet or a fleet there is picked) get
+  a rail of their own down the left of the stage, when the view is wide enough to leave the planet
+  300 pixels; the planet glides to the middle of what is left.
+- **A tall view** (a phone held upright) stacks them: the stage on top, the battle map under it.
+- **A touch screen, or a view under 520 pixels tall** (a phone on its side) has no room for the card
+  beside the map, so the card is a sheet over the battle map: a tap on a structure picks it and shows
+  it as a chip under the map (so it can still be dragged and turned on the map), and a tap on the chip
+  opens its card. The planet's own sheet keeps its head (*Deselect*, *Close*) along the top of the
+  same place and shows one thing at a time, the shipyard or the fleets there, by the head's button.
+- **Put away while in the orbit view**: the fleet list, the galaxy minimap, the selection panel, the
+  zoom buttons and the touch bar. They are for the galaxy; they come back when the view is left.
+
+The places reach the stylesheet as `--ob-*` variables on the screen's root (`orbitVars`), and the
+panels that are windows elsewhere (the shipyard, the fleet inventory) are `pinned` there
+(`Floating` in Hud.tsx): they can't be dragged, and where they were dragged to on the galaxy map is
+left as it was. The battle map fades and slides its last 28 pixels in over the final 15% of the zoom
+(`panelIn`), so going in and out is one continuous glide rather than a snap.
 
 The camera's glides (the wheel's zoom, flights to a place, going into the orbit view) are critically
 damped springs (`Glide` in Conquest.tsx): the zoom (as its log, so every doubling takes as long) and
@@ -7377,7 +7466,7 @@ where one point is on screen each glide toward their aim, solved exactly for eac
 it's the same at any frame rate. A glide starts from however the camera was already moving, so the
 wheel's or a pinch's speed carries into the snap rather than stopping and restarting; it never
 overshoots; and more notches or a snap on the way re-aim it instead of jumping. The planet glides
-sideways to its place beside the panel as the zoom settles; in the orbit view the wheel and a pinch
+sideways to its place on the stage as the zoom settles; in the orbit view the wheel and a pinch
 only zoom while it stays put, and leaving carries on from where the camera is. A flight far out
 zooms round the point that stays in place, so nothing swings out and back. The orbit view's
 pictures, panel and banner fade in as it's entered, and out over `ORBIT_FADE_MS` (taking no clicks)
@@ -7477,7 +7566,7 @@ glide, as it follows the hand).
 - **Orders:** a structure's card is built from the shipyard's own pages: the station's upgrade and
   expansions (and the empty sites), a yard (or the site to build it on, or its ruin to rebuild) and its expansions, a
   defense station's levels and module slots, with the planet's queue on top. A click on open space,
-  or Esc, puts the card away.
+  Esc, or the card's ✕ goes back to the list of what stands there.
 
 **Defense stations** ([`data/<faction>.ts`](src/apps/games/empires/data/) `orbital`,
 [`data.ts`](src/apps/games/empires/data.ts) `orbitalType`): up to two per planet (`ORBITAL_MAX`),
@@ -7527,8 +7616,8 @@ empty one shows its open port.
   modules for every one standing, the upgrades, and the second site; it rebuilds ruins with its
   yards. Its estimate of a planet's defence (`defence`, `baseGuard`) counts what was spent on the
   defense stations it knows of.
-- **Saves:** campaigns are version 5 (`Planet.layout` on the planet's battle map, `Intel.layout`,
-  `Fleet.via`); version 4 (`PlanetBase.orb`) kept the layout as bearings round the planet, turned
+- **Saves:** campaigns are version 6 (research: `Side.research`, see "Conquest research"); version 5
+  brought `Planet.layout` on the planet's battle map, `Intel.layout` and `Fleet.via`; version 4 (`PlanetBase.orb`) kept the layout as bearings round the planet, turned
   onto the map on load where its battles stood them (`fromPolar`); older ones load with no defense
   stations and every structure at its default. Looks from before version 5 know no layout.
 
@@ -7704,7 +7793,11 @@ Balanced. Every profile plays the same game, with a purpose:
 - **Research** (`pickTech`): the station's refinery once mines pay for it, the repair dock once it
   flies cruisers or flagships, the station's guns (more the more defensive, and while its base is
   attacked), the repair craft once it has warships, and upgrades for the ships it flies most by the
-  credits of them, range, armour and shields first. Nothing but the refinery at level 1.
+  credits of them, range, armour and shields first. Nothing but the refinery at level 1. Research
+  that opens the way to something worth more counts for a share of that.
+- **Doctrines** (`pickDoctrine`): each fork decided once, a little after the station level that
+  opens it, by what its fleet is and how it plays, and bought before other research (see "The
+  skirmish tree").
 - **Ships** (`pickShip`): every ship it could build is weighed by how well it does against the
   enemy fleet it has seen (the damage it deals to that mix per credit, times how long it lasts
   under that mix's fire, from the same tables the guns use; it remembers what it saw, fading over
@@ -7859,8 +7952,8 @@ brood chambers) drawn in [`swarm/mounts.ts`](src/apps/games/empires/models/swarm
   show broken. All of it follows from the battle's own state.
 - **Death and wrecks** ([`fx.ts`](src/apps/games/empires/models/fx.ts)): fighters, gunships
   and structures burst into fragments that fade (a station's and a platform's slabs tumble slowly
-  and linger); flecks of debris are only drawn for a unit that died out of sight. Frigates,
-  cruisers and flagships leave the battle's wreck as before (`leaveWreck`, salvage, decay are
+  and linger), with a few shards of their own plating. Frigates,
+  cruisers and flagships break up in view first (see "Empires At War battle effects") and leave the battle's wreck as before (`leaveWreck`, salvage, decay are
   unchanged), and the hull lies there
   in one scorched piece, broken in half or in several pieces drifting slowly apart, until the wreck
   is salvaged or drifts off. Which one is picked from the wreck's id and the map's seed with
@@ -7885,12 +7978,47 @@ Classic sizes can't be carried on, and says so when it would be resumed, see `ou
 restart.)
 
 - **Size** (`SIZE_CLASSES`, `sizeClass`): strike craft ×1, gunships and corvettes ×1.15, frigates
-  ×1.4, cruisers ×1.7, flagships ×2.5, stations and platforms ×1. The yards grow with what they
-  build: the Frigate Yard ×1.4, the Capital Yard ×2.5. The hit radius, collisions, the keep apart
+  ×1.4, cruisers ×1.7, flagships ×2.5, platforms and defense stations ×1. The yards grow with what
+  they build: the Frigate Yard ×1.4, the Capital Yard ×2.5. The Command Station has a size of its
+  own (below). The hit radius, collisions, the keep apart
   spacing, spawning and jump-in spots, guard posts, Field repair orbits, building placement and
   turret and module sizes all follow the hull. A warship looks round itself for hulls to keep clear
   of as far as the biggest hull there can be, so a gunship makes way for a flagship as much as the
   other way. Scattered rocks keep clear of each start's build radius, so the yards have room.
+- **The Command Station** (`STATION_SIZE`, applied by `stationType` in data.ts): three times the
+  size its frame was first written for, so the thing a battle is fought over is the biggest
+  structure on the map at every level. In world units, longest side by level 1 to 4: Republic
+  480 / 805 / 1,304 / 1,380, Confederacy 721 / 1,034 / 1,346 / 1,394, Swarm 493 / 781 / 1,142 /
+  1,380 (it was 160 to 465, smaller than a frigate at level 1). For scale: a frigate is about 190
+  long, a cruiser 375 to 425, a flagship 950, the Capital Yard 1,075. The model is drawn from the
+  same frame, so modules, turrets, hangar doors and expansion sockets keep their places on it.
+  What goes with the size:
+  - *Its guns and sensors* reach as far past the hull as they did: each gun's range and the
+    station's sight grow by as much as the hull's radius grew (`stationReach`: 160 at level 1 to
+    about 450 at level 4), the rule the warships follow. So a level-4 turbolaser reaches 1,330 from
+    its mount and flak 870. On a hull three times as wide the guns sit further apart, so fewer of
+    them bear on a ship attacking from one side than did on the small hull (at level 4 about five
+    of the eight turbolasers on a frigate, where all eight did), and about as many on a flagship.
+  - *Ships attacking it* stand as far off its hull as they did: a gun reaches a target once its
+    centre is within range plus an allowance for the target's size (`hitPad` in sim.ts: half its
+    radius), and a Command Station's allowance counts what its size added in full. Without that,
+    short-ranged ships held off by the hull could not reach it at all.
+  - *What was measured from its middle* moved out with the hull: the repair docks' reach, how far
+    out its defense wing counts as at home, the rally point new ships gather at, the AI's
+    gathering spot in front of it, and where the holder's fleet forms up in a conquest battle.
+  - *Where it may start* (`startProblem`): with room for the hull it grows to (`STATION_ROOM`, half
+    the longest side of the biggest level-4 station, about 700): that far plus 120 from the map's
+    edge, clear of rocks, asteroid fields, ore, beacons and wrecks by it, and other stations twice
+    it plus 1,250 apart. Every spawn point of every map, and of generated maps, has that room.
+  - *Yards and defense stations* keep clear of the station at its biggest plus 60, as before, which
+    is now about 760 from its middle. Most maps put a start about 1,100 from the nearest edge, so
+    a yard no longer fits straight behind the station on that side: bases spread to the sides and
+    front, where the build radius (2,200) has room.
+  - *Saved battles* from before carry their stations' old types; they are swapped for today's as
+    the battle loads (snapshot version 3, `growStation` in snapshot.ts), keeping damage, reloads
+    and targets. A yard that was built close to the old hull may sit under the edge of the new one.
+    Conquest layouts are checked again whenever a planet's base is stood (`standBase`), so a yard
+    or defense station placed too near moves to the nearest clear spot.
 - **Hardpoints** (each faction's `layout`, merged as `BIG_LAYOUT` in data.ts): every warship with
   hardpoints has a layout on its 0-10 grid, one
   turret per gun, spread over the hull with room between them. Carrier fighters launch from the
@@ -7911,7 +8039,7 @@ restart.)
   barbette. The gunships keep their shape with a calmer surface (`calm`). Cruisers break into three
   chunks, the flagships into four, the Gyre's ring into segments round its core.
 - **Bolts**: slim and long (`BOLTS` in render.ts), so they read as streaks of light next to the
-  big hulls.
+  big hulls (how they are drawn: "Empires At War battle effects").
 
 A move order never ends on top of a station or platform: the spot is moved out to the first place
 clear of its hull (`offRocks` in sim.ts), so a big hull arrives instead of being pushed back for
@@ -7971,6 +8099,104 @@ sound is on.
 ```sh
 pnpm check:empires-models   # every unit has a model that builds, its mounts match the hardpoints, parts come off soundly, breaks are deterministic and weighted, small craft and structures burst into real fragments
 ```
+
+## Empires At War battle effects
+
+What moves and reacts in a battle is drawn by [`render.ts`](src/apps/games/empires/render.ts), with
+its bitmaps and shapes in [`battlefx.ts`](src/apps/games/empires/battlefx.ts). All of it is on
+screen only: the battle (sim.ts) knows nothing of it and is never held up for it, and what an effect
+picks at random never comes from the battle's own random numbers (a break-up is laid out from the
+spot the ship died on, so every player sees the same one). Nothing of it is saved: a battle
+restored mid-fight simply starts with no effects running.
+
+**Explosions.**
+
+- **Smoke** is a soft, lumpy puff painted once per colour (`smokePuff`, three shapes), drawn turned
+  and growing, under the fire: it blooms as its fire dies, swells fast and then slowly, drifts off
+  and thins out. Each side's smoke is its palette's; the Swarm's is a violet mist. Burning ships and
+  parts flying off trail it too, less the more smoke is already about (`TRAIL_SMOKE` in render.ts,
+  `TRAIL_PUFFS` in fx.ts), and explosions throw less of theirs as the count nears `SMOKE_MAX` (never
+  under a quarter), so a fleet battle's smoke costs about the same to draw as a duel's. A puff under
+  2.5 pixels isn't drawn.
+- **Shock waves** thin out and fade as they spread (the stroke's width and alpha both fall), and
+  only a ship's last blast throws one.
+- **Debris** is shards of plating (`SHARDS`) in the dead ship's own hull colours (`wreckageOf`),
+  tumbling off and shrinking away; each colour's shards are one path and one fill.
+- **Breaking up.** Strike craft and gunships go in one blast. A frigate, cruiser or flagship (or a
+  structure) goes in a chain of blasts that walks along its hull from one end, then a last, biggest
+  one in its middle: more blasts, bigger and slower, the bigger the ship (about a second for a
+  frigate, three for a flagship; `breakUp`). A warship that was in view keeps its hull through it
+  (`Dying`): as it died, jolting with each blast, burnt black partway, small fires breaking out
+  along it, and shedding the parts its wreck will be missing one blast at a time (the models' own
+  detachable parts, `flyPart`). After the last blast the hull fades into the wreck, which holds
+  together until then (`ModelFx.hold`) and only then starts to drift apart; the wreck's salvage
+  ring and credits fade in with it. Salvage itself is the battle's and starts when it always did.
+- **The Swarm tears wetly.** A living ship bursts in its own ichor (green and violet, no white-hot
+  fire), throws wet drops instead of plating, leaves mist instead of smoke and a soft, warbling
+  ring instead of a shock wave; and the pieces of its wreck stay joined for a few seconds by
+  strands that stretch, thin and snap (`drawStrands` in fx.ts).
+
+**Weapon fire** (`FIRE` in render.ts holds the sizes and thresholds).
+
+- **Bolts** keep their side's colour (`FactionInfo.bolt`; flak its amber, missiles their warm
+  exhaust, ion its pale blue). A bolt whose glow is at least 8 pixels thick on screen is a glow
+  bitmap (`boltSprite`: a soft glow swelling from a thin tail to a bright head, a white core along
+  it), painted once per colour and placed with one `setTransform`. Smaller than that the softness
+  can't be seen, so bolts are tapered slivers gathered by colour: one path and one fill per colour
+  and one for all the white cores, never shorter than 10 pixels or thinner than 1.3, so a fleet
+  fight seen from far off is still streaks in each side's colour. A fight with 200 ships draws its
+  shots in a handful of calls rather than two strokes each. A frame draws at most 90 bolts as
+  bitmaps (`FIRE.maxSprites`): over that, the thickness asked for rises frame by frame until it
+  fits, so the thinnest bolts turn to slivers first, and it eases back as the fight thins out.
+- **Muzzle flashes** for every gun: while a shot is young (`FIRE.muzzle`), a burst at the point it
+  left from, thrown the way it went (`muzzleSprite`), sized by the weapon. They are drawn off the
+  battle's own shots, so nothing is kept for them; at most 48 a frame (`FIRE.maxFlashes`), the
+  smallest guns' going first, the same way.
+- **Recoil**: a turret that turns is thrown back along its aim for a moment by its own shot
+  (`drawMounts`' `kick`). The battle doesn't say which gun fired, so it is the gun a young shot of
+  that ship left from.
+- **Hull hits** leave a hot spot that cools in half a second, stuck to the hull it hit (`scorch`),
+  with the sparks they always threw (all sparks of one colour are one path and one stroke); a
+  light gun's only once it is more than a speck, and at most 64 at once.
+- **Shield hits** light the shield's cells: a patch of hexagons just inside its edge where it was
+  struck, spreading a ring further as it fades, with that stretch of the edge and a ripple out from
+  the impact (`drawShields`). All of one side's struck shields at one stage of fading are a single
+  path and stroke. (The flat arc and the tinted disc over the whole ship are gone.)
+
+**Selection** (`MARK` in render.ts).
+
+- **Brackets, not circles.** A selected unit has four corner brackets round the box its hull fills
+  as it is turned, the hovered one a fainter, thinner set. All brackets of one colour are one path
+  and one stroke, drawn over the ships. (A circle of a flagship's radius ran off the screen.)
+- **Hardpoint markers** (the icon discs with each part's health round them) show on the one ship
+  that is selected, on the ship under the pointer, and on a selected ship among others once the
+  camera is at zoom 0.9 or closer or the ship itself is at least 45% of the view's longer side long
+  on screen (`MARK.hpFill`), and as before only on hulls big enough on screen to read them. So a
+  fleet selected from afar is hulls and brackets, and a ship being inspected still shows every part
+  and which are down. On a touch screen (no pointer) that means a flagship that fills much of the
+  phone shows its parts with the rest of the fleet selected; for a smaller ship, tap it or zoom in.
+- **Squadrons share their marks.** Below zoom 0.9, strike craft that fly together (a squadron, or
+  a station's defense wing) and are within 110 pixels of each other get one bracket round them
+  and one bar: the squadron's hull and shields added up. Spread further apart (a wing round its
+  station, a dogfight), each keeps its own. On a touch screen, where the selection shows its weapon
+  ranges, a squadron shows one set of rings, not one per craft, wherever its craft come in the
+  selection.
+- Health and shield bars are otherwise as they were (`View.bars`): the selected and hovered units,
+  and those hit lately or all, by the setting.
+
+**The screen answers big explosions.** A ship's last blast knocks the view (`knock` in render.ts):
+trauma from 0 to 1, by the ship's size (a frigate a nudge, a flagship or a station the full jolt)
+and by how near the middle of the view it went off, nothing from one well off screen. The picture is
+then drawn a few pixels off (at most `SHAKE.px`, by the square of the trauma, which drains in well
+under a second), and for flagships and stations a brief flash of light is added over the whole
+battle. It is only ever a nudge to where the frame is drawn: the camera the game reads, clicks and
+the battle itself are untouched, and nothing is ever paused for it (a hit-stop would break
+multiplayer). **Settings → Gameplay → Screen shake and flash on big explosions** in the game (and
+Settings → Apps → Games → Empires At War in the OS) turns both off, and both are always off when the
+system asks for reduced motion (`prefers-reduced-motion`, as the rest of MvL OS goes by). Both
+are checked when a frame is drawn too, so switching the setting off stops a shake and a flash that
+are under way at once, also in a paused battle (Settings pauses it). The fog of war is painted 16
+pixels past every edge of the screen (`FOG_PAD`), so the shifted picture stays fogged to its edges.
 
 ## Empires At War launching from the yards and reinforcements
 
@@ -8045,7 +8271,12 @@ untouched. The style is picked from the ship's faction (`WARP_STYLE` in
 and its branch in `WarpFx` and in `JUMPS` in [`sound.ts`](src/apps/games/empires/sound.ts).
 
 - **Republic: hyperspace.** Light gathers where the ship will be, with turning rings and streaks
-  reaching back; it streaks in, stretched long, and snaps to a stop. A retreating ship gathers
+  reaching back; then it comes in the way it leaves, mirrored: from far back along its heading,
+  stretched long, braking hard into place. One curve runs through it (`arriveK` in render.ts): the
+  first 0.55 s (`ARRIVE`) are a streak of light before the battle has the ship, and when it drops
+  out (a flash, one thin ripple, sparks thrown forward) the ship itself is still a little
+  stretched and short of its mark, and eases onto it over the next 0.42 s (`SETTLE`). The battle
+  has the ship at its mark from the moment it arrives; only the drawing eases. A retreating ship gathers
   light and tightening rings, then streaks away ahead. Drawn in
   [`render.ts`](src/apps/games/empires/render.ts) (`drawWarps`, `drawCharge`, `drawDeparts`).
 - **Swarm: wormholes.** While the jump charges, a wormhole tears open behind the drop point: a
@@ -8075,6 +8306,306 @@ floor in screen pixels, so both read at every zoom. Twenty jumping in at once (a
 start) cost about as much to draw as twenty Republic jumps. The retreat's charge arc round the ship
 is the same for all three.
 
+## Empires At War tech tree and conquest research
+
+Research comes in two layers. A **skirmish** (and a multiplayer battle) has the battle's own tree:
+bought with the battle's credits, researched in seconds, gone when the battle ends. **Galactic
+conquest** has a strategic tree of its own on the campaign's clock, kept in the save, and what a
+side has researched there is what its fleets and stations start every campaign battle with (a
+campaign battle has no credits, so nothing is researched in it).
+
+### The skirmish tree
+
+Each faction's research ([`data/republic.ts`](src/apps/games/empires/data/republic.ts),
+`droid.ts`, `swarm.ts`) is a tree in five **branches** (`BranchId`, `branchOf` in
+[`data.ts`](src/apps/games/empires/data.ts)): its doctrines, the station (its levels and its own
+research), strike craft and gunships, the escorts a Frigate Yard builds, and the heavy ships with
+the Capital Yard. Inside a branch research hangs from what it needs (`Tech.requires`): a ship's
+second upgrade from its first, and across ships where one builds on another (the bombers on the
+interceptors' airframes, the Sentinel's projectors on the Warden's deflectors, both flagships on the
+cruiser's first upgrade). The station level is still the other gate.
+
+**Doctrines** are the choices. Each faction has two **forks** (`FactionData.choices`), the first
+open at station level 2 and the second at level 3, each with two ways out that rule each other out
+(`Tech.choice`): researching one, or only queueing it, gives up the other and everything behind it
+for the rest of the battle (`ruledOut` in [`sim.ts`](src/apps/games/empires/sim.ts)). Cancelling it
+while it is still in the queue gives the credits back and opens the fork again; once researched it is
+final. Behind each way is one more piece of research at the next station level. A doctrine reaches a
+whole class of units at once (`Tech.fleet`, `FleetScope`: strike craft; strike craft, gunships and
+corvettes; frigates and up; every ship; or the structures), on top of each unit's own research, for
+ships already flying and ships built after. The factions' forks say what they are:
+
+- **Republic:** *Naval doctrine* (Starfighter Command, its flight decks, against Line of Battle, its
+  big guns) and *Grand strategy* (Fortress worlds against an Expeditionary fleet).
+- **Confederacy:** *Production directive* (Drone saturation against the Siege directive) and *Core
+  directive* (Overclocked reactors, faster ships with thinner hulls, against Foundry worlds, the
+  economy).
+- **Swarm:** *Brood path* (Endless tide against Apex strains) and *Hive adaptation* (a Corrosive
+  strain that eats shields against Voracious feeders).
+
+Research stays short: nothing takes over a minute or 1,200 credits, and the deepest piece is under
+three minutes of research from nothing.
+
+**Republic**
+
+| Branch | Research | Credits | Seconds | Station level | Needs | What it does |
+| --- | --- | ---: | ---: | ---: | --- | --- |
+| Doctrines | Starfighter Command | 700 | 45 | 2 | not Line of Battle (Naval doctrine) | The navy is built round its flight decks: every strike craft of ours (interceptors, bombers, repair craft and the defense wing) deals 20% more damage and flies 10% faster. |
+| Doctrines | Ace squadrons | 800 | 45 | 3 | Starfighter Command | Veteran pilots and better cockpits: every strike craft of ours has 25% more hull and 25% stronger shields. |
+| Doctrines | Line of Battle | 750 | 45 | 2 | not Starfighter Command (Naval doctrine) | The navy is built round its big guns: every frigate, destroyer, cruiser and flagship of ours has 15% stronger shields and guns that reach 6% further. |
+| Doctrines | Massed salvos | 850 | 50 | 3 | Line of Battle | The line fires as one: every frigate, destroyer, cruiser and flagship of ours deals 10% more damage. |
+| Doctrines | Fortress worlds | 800 | 50 | 3 | not Expeditionary fleet (Grand strategy) | The Republic digs in: the station, yards, platforms and defense stations of ours have 25% more hull and 25% stronger shields, recharging 25% faster. |
+| Doctrines | Citadel batteries | 900 | 50 | 4 | Fortress worlds | Long-barrelled emplacements and drilled crews: the guns of our station, platforms and defense stations reach 12% further and fire 10% faster. |
+| Doctrines | Expeditionary fleet | 800 | 50 | 3 | not Fortress worlds (Grand strategy) | The Republic carries the war out: every ship of ours flies 10% faster and is built 10% faster. |
+| Doctrines | Forward supply | 900 | 50 | 4 | Expeditionary fleet | Tenders and spare parts with every squadron: every ship of ours has 8% more hull, and its shields recharge 30% faster. |
+| Bastion Command | Turbolaser emplacements | 700 | 45 | 1 | - | A targeting array on a habitat by the Bastion's core: its turbolasers hit 25% harder while the array stands. |
+| Bastion Command | Advanced refineries | 600 | 40 | 1 | - | A refinery on a habitat by the Bastion's core: mining platforms bring in 25% more credits while it stands. |
+| Bastion Command | Repair docks | 800 | 45 | 2 | Turbolaser emplacements | A repair dock on the Bastion's south docking module: our ships near it repair 2% of their hull a second while it stands. |
+| Starfighter Corps | Reinforced hulls | 400 | 30 | 1 | - | Lance interceptors get 25% more hull. |
+| Starfighter Corps | Proton payload | 500 | 35 | 2 | Reinforced hulls | Lasers and torpedoes deal 25% more damage. |
+| Starfighter Corps | Flak tracking | 450 | 30 | 1 | - | Halberd guns deal 20% more damage. |
+| Starfighter Corps | Afterburners | 350 | 25 | 1 | Flak tracking | Halberds fly 20% faster. |
+| Starfighter Corps | Engineer wing | 300 | 25 | 1 | - | Trains clone engineers for the hangar: unlocks the Suture repair fighter and its Field repair. |
+| Starfighter Corps | Heavy payload | 550 | 35 | 2 | Reinforced hulls | Hammer bombs deal 25% more damage. |
+| Escort Squadrons | Veteran work crews | 600 | 40 | 2 | - | Mercy corvettes repair 40% faster. |
+| Escort Squadrons | Deflector upgrade | 600 | 40 | 2 | - | Warden shields 30% stronger, recharging faster. |
+| Escort Squadrons | Point-defence computers | 650 | 40 | 2 | Deflector upgrade | Warden guns fire 15% faster. |
+| Escort Squadrons | Projector arrays | 650 | 40 | 2 | Deflector upgrade | Sentinel projectors pour more power into the fleet's shields: ships in their reach recharge 150% faster instead of 100%. |
+| Escort Squadrons | Wide-field emitters | 600 | 40 | 2 | Projector arrays | Sentinel projectors reach 25% further, and its own shields are 20% stronger. |
+| Battle Line | Heavy capacitors | 900 | 50 | 3 | - | Paladin turbolasers deal 20% more damage. |
+| Battle Line | Armour plating | 800 | 45 | 3 | Heavy capacitors | Paladins get 25% more hull. |
+| Battle Line | Fleet targeting array | 1200 | 60 | 4 | Heavy capacitors | Sovereign guns reach 15% further. |
+| Battle Line | Reinforced shield bulbs | 1200 | 60 | 4 | Fleet targeting array | Sovereign shields 30% stronger, recharging faster. |
+| Battle Line | Fleet command | 1100 | 55 | 4 | Heavy capacitors | The Resolute's command bridge links more of the fleet: its fire control reaches 20% further and adds 5% more damage. |
+| Battle Line | Flight deck crews | 1100 | 55 | 4 | Fleet command | Resolutes launch Lance squadrons faster and keep one more squadron out. |
+| Battle Line | Rushed construction | 800 | 45 | 3 | - | Crews trained to launch a warship before it is finished: the Capital Yard can rush out the ship it is building once it is half done (Rush launch). |
+
+**Confederacy**
+
+| Branch | Research | Credits | Seconds | Station level | Needs | What it does |
+| --- | --- | ---: | ---: | ---: | --- | --- |
+| Directives | Drone saturation | 650 | 40 | 2 | not Siege directive (Production directive) | The foundries turn out small craft without pause: every strike craft, gunship and corvette of ours is built 25% faster and has 10% more hull. |
+| Directives | Networked wings | 800 | 45 | 3 | Drone saturation | Every drone shares one firing solution: the guns of our strike craft, gunships and corvettes fire 12% faster. |
+| Directives | Siege directive | 750 | 45 | 2 | not Drone saturation (Production directive) | The foundries turn out heavy hulls and the guns for them: every frigate, destroyer, cruiser and flagship of ours deals 12% more damage. |
+| Directives | Breaching batteries | 850 | 50 | 3 | Siege directive | Longer accelerator rails on every heavy hull: the guns of our frigates, destroyers, cruisers and flagships reach 10% further. |
+| Directives | Overclocked reactors | 800 | 45 | 3 | not Foundry worlds (Core directive) | Every reactor run past its limits: every ship of ours flies 12% faster and fires 10% faster, and has 8% less hull for it. |
+| Directives | Surge capacitors | 900 | 50 | 4 | Overclocked reactors | What the overclocked reactors spare goes to the guns: every ship of ours deals 8% more damage. |
+| Directives | Foundry worlds | 800 | 50 | 3 | Strip refineries; not Overclocked reactors (Core directive) | The reactors feed the foundries: Extraction Rigs bring in 15% more credits while the refinery stands, and every ship of ours is built 10% faster. |
+| Directives | Assembly lines | 900 | 50 | 4 | Foundry worlds | Hulls come off the line half-armed and are finished on the way out: every ship of ours is built another 15% faster. |
+| Command Hub | Fire-control mast | 700 | 45 | 1 | - | A fire-control mast on the hub: its batteries hit 25% harder while the mast stands. |
+| Command Hub | Strip refineries | 600 | 40 | 1 | - | A refinery module on the hub: Extraction Rigs bring in 25% more credits while it stands. |
+| Command Hub | Salvage cranes | 800 | 45 | 2 | Fire-control mast | A salvage crane on the hub: our ships near it repair 1.5% of their hull a second while it stands. |
+| Drone Wings | Overdriven thrusters | 350 | 25 | 1 | - | Talons fly 20% faster. |
+| Drone Wings | Hot-loaded cannons | 450 | 35 | 2 | Overdriven thrusters | Talon cannons and torpedoes deal 25% more damage. |
+| Drone Wings | Forward capacitors | 450 | 30 | 1 | - | Raptor guns deal 20% more damage. |
+| Drone Wings | Rapid cyclers | 450 | 30 | 1 | Forward capacitors | Raptor guns fire 15% faster. |
+| Drone Wings | Salvage wing | 300 | 25 | 1 | - | Fits out a salvage wing in the hub's hangar: unlocks the Patchwork repair fighter and its Field repair. |
+| Drone Wings | Shaped-charge warheads | 500 | 35 | 2 | Overdriven thrusters | Havoc torpedoes deal 25% more damage. |
+| Drone Wings | Strike boosters | 400 | 30 | 2 | Shaped-charge warheads | Havocs fly 20% faster. |
+| Hunter Packs | Salvage crews | 550 | 35 | 2 | - | Reclaimers repair 30% faster. |
+| Hunter Packs | Supercooled lance | 700 | 40 | 2 | - | Breaker guns fire 20% faster. |
+| Hunter Packs | Focusing array | 650 | 40 | 2 | Supercooled lance | Breaker guns reach 15% further. |
+| Hunter Packs | Shield breakers | 700 | 40 | 2 | Supercooled lance | Breaker guns tear into shields 30% harder; the hull underneath takes the same as before. |
+| Hunter Packs | Boom accelerators | 650 | 40 | 2 | - | Lancer guns deal 20% more damage. |
+| Hunter Packs | Bolted armour | 600 | 40 | 2 | Boom accelerators | Lancers get 25% more hull. |
+| Dominion Line | Siege capacitors | 900 | 50 | 3 | - | Harrow guns deal 20% more damage. |
+| Dominion Line | Flanking drives | 700 | 40 | 3 | Siege capacitors | Harrows fly 20% faster. |
+| Dominion Line | Battle network | 1100 | 55 | 4 | Siege capacitors | Tyrant guns reach 15% further. |
+| Dominion Line | Fire-control net | 1100 | 55 | 4 | Battle network | The Tyrant's fire-control tower links more of the fleet: its aura reaches 20% further and adds 5% more damage. |
+| Dominion Line | Assault hangars | 1200 | 60 | 4 | Siege capacitors | Dominators launch Talons faster and keep one more squadron out. |
+| Dominion Line | Overcharged batteries | 1200 | 60 | 4 | Assault hangars | Dominator guns fire 15% faster. |
+| Dominion Line | Hot-launch protocols | 800 | 45 | 3 | - | The yard crews are paid to ship hulls before they are done: the Dominion Shipworks can rush out the warship it is building once it is half done (Rush launch). |
+
+**Swarm**
+
+| Branch | Research | Credits | Seconds | Station level | Needs | What it does |
+| --- | --- | ---: | ---: | ---: | --- | --- |
+| Adaptations | Endless tide | 650 | 38 | 2 | not Apex strains (Brood path) | The hive breeds small and breeds often: every strike craft, gunship and Leech of ours hatches 20% faster and swims 10% faster. |
+| Adaptations | Feeding frenzy | 750 | 42 | 3 | Endless tide | Blood in the water: every strike craft, gunship and Leech of ours deals 15% more damage. |
+| Adaptations | Apex strains | 700 | 42 | 2 | not Endless tide (Brood path) | The hive breeds few and breeds them huge: every frigate, destroyer, cruiser and flagship of ours has 18% more hull, and it grows back 30% faster. |
+| Adaptations | Bone plating | 800 | 45 | 3 | Apex strains | Bone ridges over every big body, and spurs on them: our frigates, destroyers, cruisers and flagships have another 10% hull and deal 8% more damage. |
+| Adaptations | Corrosive strain | 750 | 42 | 3 | not Voracious feeders (Hive adaptation) | Every weapon organ secretes a film that eats energy fields: every ship of ours hits shields 20% harder, and deals 5% more damage. |
+| Adaptations | Dissolving enzymes | 850 | 48 | 4 | Corrosive strain | The glands refill before the last volley lands: every ship of ours fires 8% faster. |
+| Adaptations | Voracious feeders | 750 | 45 | 3 | Digestive organs; not Corrosive strain (Hive adaptation) | The hive eats first and fights after: Feeding Nodes bring in 20% more credits while the digestive organ stands, and every ship of ours hatches 10% faster. |
+| Adaptations | Hive bloom | 850 | 48 | 4 | Voracious feeders | The well-fed hive spreads: our Hive Nexus, nurseries, nodes and defense growths have 20% more hull, and it grows back 50% faster. |
+| Hive Nexus | Sensory stalks | 650 | 40 | 1 | - | A sensory stalk grows on the Hive Nexus: its spine batteries hit 25% harder while it stands. |
+| Hive Nexus | Digestive organs | 600 | 36 | 1 | - | A digestive organ on the Hive Nexus: Feeding Nodes bring in 25% more credits while it stands. |
+| Hive Nexus | Hive surge | 700 | 40 | 2 | Digestive organs | The Hive Nexus quickens every brood: all our ships hatch 10% faster. |
+| Hive Nexus | Regeneration pools | 750 | 40 | 2 | Digestive organs | A regeneration pool on the Hive Nexus: our ships near it regrow 2% of their hull a second while it stands. |
+| Hive Nexus | Rapid regrowth | 900 | 50 | 3 | Regeneration pools | Every living hull of ours, ships and structures alike, grows back 50% faster, and starts 30% sooner after a fight. |
+| Broodlings | Brood cycles | 350 | 25 | 1 | - | Stingers hatch 30% faster. |
+| Broodlings | Barbed spines | 450 | 32 | 2 | Brood cycles | Stinger barbs and stings deal 25% more damage. |
+| Broodlings | Thickened carapace | 400 | 28 | 1 | - | Ravagers grow 25% more hull. |
+| Broodlings | Twitch muscles | 450 | 28 | 1 | Thickened carapace | Ravager weapon organs fire 15% faster. |
+| Broodlings | Mender strain | 300 | 22 | 1 | - | Breeds healers in the Hive Nexus: unlocks the Mender and its Field repair. |
+| Broodlings | Caustic spores | 500 | 32 | 2 | Brood cycles | Brood spore sacs deal 25% more damage. |
+| Hunters | Engorged sacs | 550 | 36 | 2 | - | Leeches grow 30% more hull, so they live long enough to feed. |
+| Hunters | Deeper tendrils | 600 | 38 | 2 | Engorged sacs | Leech tendrils bite 30% harder, latch onto one more enemy at once, and pass on 20% more of what they drain. |
+| Hunters | Chitin layering | 550 | 36 | 2 | - | Harvesters grow 25% more hull. |
+| Hunters | Adaptive organs | 600 | 36 | 2 | Chitin layering | Harvester weapon organs adapt to their prey: 20% more damage. |
+| Hunters | Barbed lance | 650 | 38 | 2 | Chitin layering | Impaler lances grow hooked barbs that tear as they go in: 25% more damage. |
+| Hunters | Coiled sinews | 650 | 38 | 2 | Barbed lance | The sinews that drive the Impaler's lance coil tighter: it thrusts 20% faster. |
+| Titans | Acid glands | 800 | 42 | 3 | - | Devourer weapon organs deal 20% more damage. |
+| Titans | Engine sacs | 650 | 36 | 3 | Acid glands | Devourers swim 20% faster. |
+| Titans | Brood chambers | 1100 | 55 | 4 | Acid glands | Leviathans spawn Stingers faster and keep a second brood out. |
+| Titans | Ancient carapace | 1100 | 55 | 4 | Brood chambers | Leviathans grow 25% more hull. |
+| Titans | Endless brood | 1100 | 55 | 4 | Acid glands | Broodmothers hatch Stingers faster and keep one more brood out. |
+| Titans | Swollen wombs | 1100 | 55 | 4 | Endless brood | Broodmothers grow 20% more hull, and it grows back 50% faster. |
+| Titans | Premature birth | 750 | 40 | 3 | - | Warships are pushed out of the pit before they are fully grown: the Leviathan Spawning Pit can rush out the warship it is growing once it is half grown (Rush launch). |
+
+**In the sim.** `techBonus` adds a unit's own research and the doctrines that reach its class;
+`finishResearch` applies a finished doctrine to every unit of the class already out. `researchLock`
+refuses research that is given up, and since every order runs through the sim on every copy, a
+tampered client can't have both ways. The server refuses such an order before it is sent on
+(`order` in [`server/empires.ts`](server/empires.ts): the other way researched, queued, or ordered
+earlier in the same tick). There is no new state: a doctrine is one more id in
+a player's `techs`, so snapshots and battles saved before doctrines carry on (nothing is ruled out
+in them, and research queued under the old tree finishes). `PROTOCOL` is 9.
+
+**On the battlefield.** Research shows without drawing anything more
+([`render.ts`](src/apps/games/empires/render.ts) `UPGRADED`): a ship whose guns were upgraded fires
+longer, fatter bolts (a shot carries its shooter's damage research, `Shot.up`), and one made faster
+burns bigger engines.
+
+**The AI** ([`ai.ts`](src/apps/games/empires/ai.ts)) decides each fork once, `DOCTRINE_WAIT` seconds
+(at its pace) after the station level that opens it, by the battle's own dice (`pickDoctrine`): each
+way weighs what its class is worth to the admiral now on top of how much its profile and faction
+like that class, so a carrier fleet mostly takes the strike craft's doctrine and a defensive admiral
+its structures', but not always. What it decided is kept in its brain (and so in a snapshot) and
+bought before other research. It then leans its ship orders a little towards the class its doctrine
+reaches (`DOCTRINE_LEAN`). For the rest of the tree, research that opens the way to something worth
+more counts for a share of that (`AHEAD`), so a first step is not skipped for doing little itself.
+
+**The screen** ([`TechTree.tsx`](src/apps/games/empires/TechTree.tsx)): the two forks come first,
+each a line of its own with a fork at its head, gold wires to its two ways and the word "or" where
+they part until one is taken; then the station and the three ship branches, each a tree off its
+head, a tile saying which ship it is for. A tile that is given up is struck through with a barred
+mark ("Given up for ..."), and a way not yet taken says in its tooltip (on touch, in the detail
+bar) what choosing it gives up.
+
+**Balance.** `pnpm empires:tournament` reports, per faction, how often it led and, per doctrine, how
+many sides took it, when, and how those sides did. Over 576 AI games (every pairing of factions and profiles, Medium and Hard, four maps, two seeds, both sides), the factions led 54% (Republic), 46% (Confederacy) and 49% (Swarm) of their games before the rework and 51%, 46% and 52% after it. Every doctrine is taken: of a faction's sides, 45% take Starfighter Command and 32% Line of Battle, 58% Drone saturation and 21% the Siege directive, 50% Endless tide and 21% Apex strains, at about minute seven; the second forks at minutes 11 to 18. The sides that took a first doctrine led 39% and 54% (Republic), 45% and 51% (Confederacy) and 70% and 70% (Swarm) of their games: Starfighter Command is the one that lags among AI admirals, who take it when their fleet is still mostly strike craft.
+
+```sh
+pnpm check:empires-tech       # the tree as written, forks, class-wide research, the AI's doctrines, old battles
+pnpm empires:tournament 40 2  # AI against AI: factions and doctrines
+```
+
+### Conquest research
+
+Galactic conquest's research is [`conquestResearch.ts`](src/apps/games/empires/conquestResearch.ts)
+(the tree and the rules) and [`ConquestResearch.tsx`](src/apps/games/empires/ConquestResearch.tsx)
+(the button and the screen). It is paid from the campaign's credits when queued, researched one piece
+at a time over galaxy days (a queue of three, a full refund for what is cancelled), and kept on the
+side in the save (`Side.research`).
+
+**Four fields.** The fleet, industry, defence, and a fourth that is each faction's own (the
+Republic Charter, the Machine Directives, Evolution). The first three are the same research for
+every faction; the two doctrine forks are the faction's own from its skirmish tree, taken once for
+the whole campaign.
+
+**Planets matter.** Every kind of world belongs to one field (`FIELD_WORLDS`): gas giants, ice
+giants and storm giants to the fleet; city, volcanic, barren and desert worlds to industry; crystal,
+ice and tundra worlds to defence; jungle, ocean, swamp and toxic worlds to the faction's own. Each
+such world a side holds makes that field's research 12% faster, up to four of them, and a field's
+last step needs one held when it is started. The screen shows, per field, which kinds count, which
+of ours they are and the pace that makes.
+
+**What it gives.**
+
+- **In every battle** (`battleTechs`, handed to the battle as `FleetSide.techs`): the *refits* give a
+  whole branch of the skirmish tree already researched (strike craft, escorts, the line, the station's
+  own research with its fire-control array and docks); a doctrine gives that skirmish doctrine and
+  what is behind it; and a few pieces exist only here (`GC_BATTLE` in data.ts: hardened structures,
+  planetary batteries, and two of each faction's own). An auto-resolved battle counts the same
+  research on its paper strengths (`battleMods`).
+- **On the map** (`effectsOf`): income, how fast ships, yards, defense stations and Command Stations
+  are built, what yards and defense stations cost, and how fast research itself goes.
+- **Locks** (`unlock`): the battleship and the dreadnought, a defense station's third level, and
+  **Rush launch**, which is now the industry field's *Rushed construction* rather than something
+  every Capital Yard at a level 3 station can do from the start.
+
+The research every faction shares:
+
+| Field | Research | Credits | Days | Needs | What it does |
+| --- | --- | ---: | ---: | --- | --- |
+| Fleet | Strike craft refits | 900 | 6 | - | In every battle our strike craft and gunships fight with all their research done. |
+| Fleet | Escort refits | 1100 | 7 | - | In every battle our corvettes, frigates and destroyers fight with all their research done. |
+| Fleet | The faction's first doctrine fork, one way or the other | 1500 | 8 | Strike craft refits for the strike craft's way, Escort refits for the warships'; not the other way | In every battle that skirmish doctrine and what is behind it are already researched. |
+| Fleet | Battleship hulls | 1600 | 9 | Escort refits | Slips and crews for a second kind of flagship: the faction's battleship can be built (at a Capital Yard with its Capital slip). |
+| Fleet | Line refits | 1800 | 10 | Escort refits | In every battle our cruisers and flagships fight with all their research done. |
+| Fleet | Dreadnought hulls | 2600 | 12 | Battleship hulls; a gas giant, ice giant or storm giant held | The biggest hull there is: the faction's dreadnought can be built (at a Capital Yard with its Capital slip). |
+| Industry | Trade charters | 800 | 5 | - | Chartered convoys between our worlds: planets bring in 10% more. |
+| Industry | Prefabricated yards | 900 | 6 | - | Yards and expansions shipped in sections: they cost 20% less and go up 25% faster. |
+| Industry | Rushed construction | 700 | 5 | - | Yard crews trained to launch a warship before it is finished: a Capital Yard at a station of level 3 can Rush launch the ship it is building once it is half done. |
+| Industry | Sector economy | 1700 | 9 | Trade charters | Our worlds trade with each other as one market: planets bring in another 15%. |
+| Industry | Research institutes | 1400 | 8 | Trade charters | Laboratories on our richest worlds: all research goes 25% faster. |
+| Industry | Assembly lines | 1500 | 8 | Prefabricated yards | Every yard builds to one pattern: ships are built 15% faster. |
+| Industry | Orbital foundries | 2600 | 12 | Assembly lines; a city, volcanic, barren or desert world held | Foundries in orbit feed every slip: ships are built another 20% faster. |
+| Defence | Station engineering | 800 | 5 | - | Standard hull sections for every station: a Command Station and its levels go up 30% faster. |
+| Defence | Station refits | 1000 | 6 | - | In every battle our Command Stations fight with their own research done: the fire-control array on their guns and the repair docks for our ships. |
+| Defence | Orbital engineering | 1400 | 8 | Station engineering | Defense stations, their levels and their modules cost 20% less and go up 25% faster. |
+| Defence | Hardened structures | 1600 | 9 | Station refits | In every battle our stations, yards and defense stations have 20% more hull and 25% stronger shields, recharging 25% faster. |
+| Defence | Fortress stations | 1500 | 8 | Orbital engineering | A defense station can be raised to its third and highest level: four module slots. |
+| Defence | Planetary batteries | 2400 | 12 | Hardened structures; a crystal, ice or tundra world held | In every battle the guns of our stations and defense stations reach 12% further and fire 12% faster. |
+
+Each faction's own field (its last step is its second doctrine fork):
+
+**Republic**: Republic Charter
+
+| Research | Credits | Days | Needs | What it does |
+| --- | ---: | ---: | --- | --- |
+| Senate levies | 900 | 6 | - | Every world pays its share: planets bring in 8% more. |
+| Deflector academies | 1100 | 7 | - | In every battle our ships have 15% stronger shields, recharging 20% faster. |
+| War colleges | 1400 | 8 | Senate levies | Officers taught to think: all research goes 20% faster. |
+| Corps of engineers | 1400 | 8 | Deflector academies | Yards, expansions and defense stations cost 15% less. |
+| Fortress worlds | 2200 | 11 | War colleges; not Expeditionary fleet; a jungle, ocean, swamp or toxic world held | In every battle Fortress worlds and Citadel batteries are already researched. |
+| Expeditionary fleet | 2200 | 11 | Corps of engineers; not Fortress worlds; a jungle, ocean, swamp or toxic world held | In every battle Expeditionary fleet and Forward supply are already researched. |
+
+**Confederacy**: Machine Directives
+
+| Research | Credits | Days | Needs | What it does |
+| --- | ---: | ---: | --- | --- |
+| Automated foundries | 900 | 6 | - | Foundries that never stop: ships are built 10% faster. |
+| Networked targeting | 1100 | 7 | - | In every battle our ships deal 8% more damage. |
+| Salvage protocols | 1400 | 8 | Automated foundries | Nothing is wasted: yards, expansions and defense stations cost 20% less. |
+| Kill-chain relays | 1500 | 8 | Networked targeting | In every battle our ships' guns reach 6% further and fire 5% faster. |
+| Overclocked reactors | 2200 | 11 | Salvage protocols; not Foundry worlds; a jungle, ocean, swamp or toxic world held | In every battle Overclocked reactors and Surge capacitors are already researched. |
+| Foundry worlds | 2200 | 11 | Kill-chain relays; not Overclocked reactors; a jungle, ocean, swamp or toxic world held | In every battle Foundry worlds and Assembly lines are already researched. |
+
+**Swarm**: Evolution
+
+| Research | Credits | Days | Needs | What it does |
+| --- | ---: | ---: | --- | --- |
+| Spawning pools | 900 | 6 | - | Pools on every world of ours: ships hatch 12% faster. |
+| Adaptive carapace | 1100 | 7 | - | In every battle our ships have 10% more hull, and it grows back 30% faster. |
+| Consuming hunger | 1400 | 8 | Spawning pools | Every world is stripped a little deeper: planets bring in 12% more. |
+| Symbiotic hulls | 1500 | 8 | Adaptive carapace | In every battle our ships have another 5% hull, and it starts growing back 30% sooner after a fight. |
+| Corrosive strain | 2200 | 11 | Consuming hunger; not Voracious feeders; a jungle, ocean, swamp or toxic world held | In every battle Corrosive strain and Dissolving enzymes are already researched. |
+| Voracious feeders | 2200 | 11 | Symbiotic hulls; not Corrosive strain; a jungle, ocean, swamp or toxic world held | In every battle Voracious feeders and Hive bloom are already researched. |
+
+**Saves.** `Galaxy.v` is 6. A save from before research loads with, for every side, the research
+behind what its campaign already allowed (`LEGACY`: both flagship hulls, the third defense station
+level and Rush launch) and nothing else, so nothing a player or an AI had is taken away.
+
+**The AI** researches too (`pickResearch`, from `galaxyAi`): one piece at a time once it can pay for
+it with credits left for the fleet, the field it wants by how it plays (a defensive admiral its
+defence, an offensive one its fleet), cheaper research first, income early, a field more for each
+world of its kind it holds, and the flagship hulls once it has a Capital Yard. Its own dice settle
+near-ties and its forks, so a campaign researches the same from its seed and from a save.
+
+**The screen.** One **Research** button in the galaxy map's top bar: a bar fills while something is
+researched, a gold mark shows while nothing is and there are the credits to start something, and a
+toast says when a piece is done. It opens a full-screen panel over the map (the campaign carries on
+behind it) drawn with the skirmish tree's own tiles, wires and queue: a line per field, headed by
+what the field draws on from the map. It stays on the narrowest phones, where the shipyards button
+goes.
+
+```sh
+pnpm check:empires-gc-research   # research over campaign time, saves, old saves, the AI, and what a battle starts with
+```
+
+
 ## Empires At War rush launch
 
 A desperate measure for a base under attack. Once **Rushed construction** (the droids' **Hasty
@@ -8103,8 +8634,9 @@ a touch screen the button is held for 0.6 s (a ring fills round it) so a stray t
   research it by profile (Defensive as soon as it can pay, Balanced with credits to spare, Offensive
   only when rich) and rush only with their base under a real attack, or with the enemy's warships
   near home well outnumbering theirs.
-- Galactic conquest has no research yet and its planet battles start with empty yard queues, so it
-  doesn't come up there.
+- On the galaxy map, Rush launch comes with the industry field's *Rushed construction* (see
+  "Conquest research"; campaigns from before research keep it). A campaign battle starts with empty
+  yard queues, so the battle's own Rush launch doesn't come up there.
 
 ```sh
 pnpm check:empires-rush   # the gates, the ship as it launches, finishing it, cooldown and slowdown, save and restore, the AI
@@ -8208,6 +8740,67 @@ pnpm check:empires-mechanics   # 13-15: beacon vision on capture and loss, idle 
 pnpm check:empires             # also a battle with defense platforms on ore, frozen with them standing
 ```
 
+## Empires At War saving and loading
+
+A single-player skirmish can be saved and loaded. (A campaign saves itself into its slot, battles
+included, and a multiplayer battle belongs to the server: neither has Save or Load in its battle
+menu, and the quick keys do nothing there.)
+
+- **Save battle…** in the battle menu (Esc, or the menu button in the top bar, which is how a
+  touch screen gets there) saves the battle under a name. The name starts as the map and the
+  battle time. **Save as a new save** takes a free slot; **Save over** on any save in the list
+  replaces it, after asking, and keeps its name unless a new one was typed. There are 20 slots
+  (`SAVE_SLOTS`).
+- **Quicksave** (F6) and **Quickload** (F8) use one slot of their own beside the 20, named
+  Quicksave. Both keys can be rebound in Settings → Keybinds, under Game, and both are buttons in
+  the battle menu, so they need no keyboard. Quickload asks first. A quicksave says how it went in
+  a message, even with messages switched off.
+- **Load battle…** is in the skirmish lobby's header and in the battle menu. The list shows each
+  save's name, map, who fought whom (your side first), how long the battle had run and when it was
+  saved, newest first, with a × to delete it (asked once more). Loading from inside a battle asks
+  first, because the battle being played is given up for the loaded one.
+- A battle can be saved once it has started (not while the station is still being placed) and
+  until it is over.
+
+A save holds the lobby setup and the same snapshot a reload carries on from
+([`snapshot.ts`](src/apps/games/empires/snapshot.ts)): every ship with its damage and orders, the
+shots in flight, the AI admirals' plans, the camera, the selection, the control groups and the game
+speed. The world is frozen whole rather than field by field, so anything the simulation learns to
+keep is saved with it. A loaded battle goes on exactly as the one that was never saved would have.
+Once loaded it is this window's battle: it is kept for a reload every ten seconds like any other,
+and the save stays as it was until it is saved over.
+
+**Where saves are kept.** In this browser, on this device, the way campaigns are
+([`skirmishSaves.ts`](src/apps/games/empires/skirmishSaves.ts): `mvlos.empires.skirmishes` lists
+the slots, `mvlos.empires.skirmish.<id>` holds one). They do not follow the account to another
+device, and clearing the site's data removes them. The OS and `/play/empires` share them. A
+browser gives a site about five million characters, and a late battle is half a megabyte of text
+or more, so a slot is stored gzipped (`CompressionStream`), about thirteen times smaller: a
+28-minute battle with six admirals and 180 units alive (547 ships, counting every fighter) is
+592 K characters as text and 46 K stored, so all 21 slots at that size take under 1 M. A browser
+without `CompressionStream` stores the text as it is, and fits fewer.
+
+**When saving fails** the battle carries on untouched and the message says why: every slot in
+use, the browser's storage full (delete an older save), or the browser letting the game keep
+nothing at all (private mode, storage switched off). A slot is replaced in one go, so a save that
+does not fit leaves the one it was to replace as it was.
+
+**Versions.** A slot carries the save version (`SAVE_V`) and the world inside it its own
+(`snapshot.ts`). Loading checks a save before the battle being played is given up for it: a world
+from an earlier version is brought up to date where `restoreWorld` can, and otherwise the list
+says it was saved by an older version of the game and can't be carried on. A save from a newer
+version (a tab still on the old page) asks for a reload, and one that can't be read says so.
+
+```sh
+pnpm check:empires-saves   # save at 14 min, load into a fresh battle, 3 min more: hashes agree; slots, full and blocked storage, other versions
+```
+
+[`scripts/empires-saves.ts`](scripts/empires-saves.ts) saves a six-admiral battle through the
+game's own save path into a store in memory, loads it into a fresh world with fresh admirals, and
+runs both on (and a third loaded from a save without gzip), comparing state hashes every
+second. It prints the save's size, and takes the minutes before and after the save as arguments
+(`node scripts/empires-saves.ts 28 1` for a late battle).
+
 ## Empires At War control groups and credits for allies
 
 **Control groups** ([`groups.ts`](src/apps/games/empires/groups.ts)), as in classic RTS games:
@@ -8266,14 +8859,82 @@ pixels load as they were. Hold **Shift** while dragging to place a window freely
 tab) turns it off; it is on by default. Windows the phone layout pins in place (the tactical map on touch
 screens) don't take part.
 
+## Empires At War battle camera
+
+The battle camera is moved by the pan keys (WASD by default, and the arrow keys always), the screen
+edges (Settings → Controls), a middle-button drag, the wheel, and on a touch screen a one-finger
+drag and a pinch. How it moves under the hand is in
+[`camera.ts`](src/apps/games/empires/camera.ts), wired into the battle loop and pointer handlers in
+[`EmpiresAtWar.tsx`](src/apps/games/EmpiresAtWar.tsx):
+
+- **Keys and edges** build up to speed and run out again rather than switching on and off: the
+  speed closes 90% of the gap in about an eighth of a second when a key goes down (`PAN_ACCEL`) and
+  a sixth when it comes up (`PAN_BRAKE`). At the default scroll speed (900 px/s) a held key carries
+  on about 64 px after it is let go, and a quick tap still moves the view about 50 px, as it did.
+- **A drag let go while moving glides on** and settles: the speed of the pointer over its last 90 ms
+  carries the view on for speed ÷ 6 pixels after a finger (`GLIDE_TOUCH`) and speed ÷ 10 after the
+  middle mouse button (`GLIDE_MOUSE`), most of it in the first 0.4 s. A pointer that stopped before
+  it lifted leaves the view where it is. A press on the battlefield stops a glide dead, and the tap
+  that catches one is only that: it selects nothing and orders nothing.
+- **The map's edges give a little** instead of stopping hard: pulled past its limit, the view
+  follows less and less (never more than `BAND`, 64 px) and springs back in about a third of a
+  second when let go. The limits themselves are where they were.
+- **Zoom:** the wheel and the zoom keys ease towards their goal around the pointer (or the middle of
+  the screen), as before. A pinch is direct: the spot under the middle of the two fingers stays
+  under it, as they spread and as they move, so two fingers pan and zoom in one gesture.
+- **The game's own jumps** (the tactical map, look at selection, look at the last alert, select
+  station or yard, control group double taps, a clicked message) are immediate and land exactly:
+  they stop whatever the camera was doing.
+
+All of it runs on real frame time with exact exponentials, in screen pixels: it is the same at 60
+and at 240 frames a second, paused, and at any game speed. It never reaches the simulation. Only
+the player's input moves the camera this way: with no input and nothing gliding the camera isn't
+touched, and one set from outside (the dev console's `__ew.cam`, the performance scenes) stops any
+motion and stays exactly where it was put. A battle snapshot stores where the camera comes to rest,
+not a spot in the middle of a glide.
+
+*Camera glide* in the game's Settings (Gameplay tab, so a touch screen has it too) and in Settings →
+Apps → Games switches all of this off: the view then starts and stops dead and the edges are hard,
+as they used to be. The system's reduced-motion preference does the same.
+
+### The start of a battle
+
+A new battle opens close on your Command Station and pulls back to the playing view over a second
+and a half (`INTRO_S`, `openBattle` in `EmpiresAtWar.tsx`), with one message saying what it takes to
+win: *Battle stations! Destroy the enemy station to win.* (every enemy station, with more than one
+enemy; in a conquest fleet battle, the enemy's ships and structures). That message shows whatever
+the *Messages* setting says.
+
+- **Where it ends:** at the same zoom for every faction, by the size of the screen: 160 world units
+  (`OPEN_SPAN`) across 40 to 64 px (7% of the screen's shorter side), a little down and right of
+  the station as before. That shows a new Command Station 120 to 190 px wide (the Confederacy's,
+  which is taller, up to 285 px) with its first ships round it. It starts 2.6 times closer, centred
+  on the station.
+- **It is the camera only.** The battle runs from the first moment and nothing about the simulation
+  waits for it or knows of it, so in multiplayer everyone's battle is the same whatever their camera
+  does.
+- **Any input ends it at once.** A press, a finger or the wheel on the battlefield stops it exactly
+  where it is, so nothing moves under the pointer. Any other input (a key, a HUD button, a jump on
+  the tactical map, a pan key or the pointer at a scrolling edge) ends it and lets the zoom finish
+  the way a turn of the wheel does, in about a tenth of a second, so the view isn't left close up.
+  A modifier key on its own doesn't count.
+- **Which battles:** a skirmish when *Start battle* is pressed; a multiplayer battle and a conquest
+  fleet battle (which have no station to place) when they appear, from where their camera already
+  started. A fleet battle without a station of yours opens over the point your fleet jumps in at,
+  1.6 times closer, ending at the zoom it always had. A battle carried on from a snapshot, or
+  rejoined while it's under way, doesn't play it. A snapshot taken during it stores where it ends.
+- With the system's reduced-motion preference the view simply starts where the move would have
+  ended. *Camera glide* being off doesn't skip it.
+
 ## Empires At War on touch screens
 
 Phones and tablets play the whole game by touch ([`src/apps/games/empires/Touch.tsx`](src/apps/games/empires/Touch.tsx)),
 and mouse and keyboard play is unchanged: every touch path checks `pointerType === 'touch'` or the
 `(pointer: coarse)` media query. Settings hides Controls, Camera and Keybinds there: a finger drags
 the view and has no keys to bind.
-- **Gestures:** tap to select, drag to pan, pinch to zoom, and double-tap a ship for all of its
-  kind on screen.
+- **Gestures:** tap to select, drag to pan (let go while moving and the view glides on), pinch to
+  zoom and pan with two fingers, and double-tap a ship for all of its kind on screen (see *Empires
+  At War battle camera*).
 - **Action wheel:** a long press opens a radial wheel of context actions. In battle: move,
   attack-move, patrol, line, facing, attack, area attack, guard, rally, info. On the galaxy map:
   send fleet, add stop, shipyard, station, zoom.
@@ -8286,6 +8947,157 @@ On phone-sized screens the game opens in fullscreen:
 - the HUD and galaxy panels become bottom sheets, with the minimap behind a button;
 - the menus and lobby scroll and fit, with the lobby's launch bar always in view;
 - portrait shows a hint to turn the phone sideways.
+
+**The phone's unit card is compact:** the name, class, what it is doing, the hull and shield bars
+and what it can do (hardpoints, an engineer's yards, upgrades). Its description, role and traits
+are behind the ⓘ beside the name, which a tap opens and a second tap (or one anywhere else) closes;
+a mouse still reads it on hover. A ship with hardpoints keeps its schematic, whose guns are tapped
+to aim them. Build cards in the sheet lie on their side, so the whole name and the price fit its
+one row.
+
+**Choosing where to start** is one slim bar, not a dialog: the step (1/2, 2/2), what to do, and
+Start battle. With a mouse it sits under the top bar; on a touch screen or a phone it docks along
+the bottom, so the whole start area stays free to tap.
+
+**No key is named on a touch screen.** A phone has no keyboard and no right button, so nothing
+shown on one mentions them:
+- every `<kbd>` in the game is hidden under `(pointer: coarse)`;
+- text that names a key or a mouse button is written with `keyHint(key)` (" (H)", or nothing on
+  touch) or `byPointer(mouse, finger)` from [`Touch.tsx`](src/apps/games/empires/Touch.tsx), which
+  ask the same `(pointer: coarse)` question as `useCoarse` where no hook can run (a tooltip's
+  string, a message). New text that names a key must use them.
+- The galaxy map's and the orbit view's tips do too: a system's and a planet's say *tap*,
+  *double-tap* and *long-press to send the selected fleet* on a touch screen, and the cards'
+  *Click to …* lines say *Tap to …*.
+
+## Empires At War interface: type, motion and the result screen
+
+The interface is styled in [`empires.css`](src/apps/games/empires/empires.css) (and the `touch-*.css`,
+`codex.css`, `inventory.css` and `planetmap.css` files beside it), all under `.ew-root`.
+
+**Type.** Two faces, both served by the OS itself, so the game reads the same on every machine and
+at `/play/empires`: **Space Grotesk** (`--ew-body`) for everything that is read, **Orbitron**
+(`--ew-display`) for headings and the big figures. Nothing falls back to the system font on purpose,
+and no rule writes its own pixel size: sizes come from one scale of CSS variables on `.ew-root`.
+
+| Step | Size | For |
+| --- | --- | --- |
+| `--ew-fs-micro` | 10px | key hints, badges, the smallest card lines |
+| `--ew-fs-xs` | 11px | captions, small labels |
+| `--ew-fs-sm` | 12px | secondary text |
+| `--ew-fs-md` | 13px | body |
+| `--ew-fs-lg` | 15px | emphasised values, list titles |
+| `--ew-fs-xl` | 18px | panel and dialog titles |
+| `--ew-fs-2xl` | 22px | screen titles |
+| `--ew-fs-3xl` | 30px | the one headline on a screen |
+| `--ew-fs-hero` | 40 to 88px, by the screen's width | the verdict when a battle ends, and nothing else |
+
+- **Figures** are tabular everywhere (`font-variant-numeric: tabular-nums` on `.ew-root`), so
+  credits, timers and counts keep their column while they change. That is why sizes and faces are
+  set with the longhand properties: the `font` shorthand resets it. Orbitron has no tabular
+  figures, so the big top-bar figures can still shift by a pixel or two as their digits change.
+- **Symbols** written as text (⇧, arrows) fall back to the OS's JetBrains Mono, second in both
+  stacks, before whatever the machine has installed.
+- **Names are never cut.** The name of a ship, a building or a piece of research wraps onto a
+  second line or gets a wider box. A building's kind ("Bastion Outpost · Command Station") wraps
+  under its name, a tech-tree tile shows its whole title, and on a phone a build card lies on its
+  side (picture, then the whole name) because the sheet's row is too low for the desktop's square
+  card. An ellipsis is left for free text a player typed (lobby and save names) and for one-line
+  summaries whose full text is shown elsewhere (a map's blurb in the picker, an order line).
+- The ghosts the fleet inventory draws on `<body>` while dragging sit outside `.ew-root`, so the
+  type variables are declared for them too.
+- Text drawn on the battle canvas (`render.ts`) is not part of this scale.
+
+**Motion.** One vocabulary, declared at the end of `empires.css` ("Motion") and used by every rule
+that moves; no rule writes its own milliseconds.
+
+| Variable | Value | For |
+| --- | --- | --- |
+| `--ew-t-press` | 60 ms | a button going down |
+| `--ew-t-hover` | 110 ms | hover in and out, a press letting go |
+| `--ew-t-in` | 140 ms | panels, dialogs and menus arriving |
+| `--ew-t-out` | 90 ms | and leaving |
+| `--ew-t-tick` | 280 ms | a figure ticking, a card flashing |
+| `--ew-t-moment` | 520 ms | the one slow thing: the result screen arriving |
+| `--ew-ease-out`, `--ew-ease-in`, `--ew-ease` | | arriving, leaving, changing in place |
+
+- **Buttons** ease between their states, go down under a press (the `scale` property, so a button
+  placed with `transform` keeps its place) and show a ring to the keyboard (`:focus-visible`).
+  Menu buttons grow an accent bar; cards light their rim and their picture leans in.
+- **Dialogs** (`Modal`) fade their backdrop in and scale up out of it, and leave faster than they
+  came: closed from their own ✕ or backdrop they get `is-leaving` for 90 ms first. Menus and the
+  lobby rise into place.
+- **Measured things only fade.** Tooltips, popovers and the HUD's floating panels are measured to
+  keep them on the screen (`fit.ts`); a scale would be measured half-grown, so they never get one.
+- **A build card answers its click:** a wash of light and the queue badge popping when the order
+  is taken, a short shake when it is refused. **Credits and fleet size tick** when they change (the
+  credits only by 25 or more, so income trickling in doesn't keep them moving). **A tab's contents
+  settle in** rather than swapping in one frame.
+- **No React state drives any of it.** [`motion.ts`](src/apps/games/empires/motion.ts) writes a
+  class or a `data-` attribute straight onto the element (`kick`, `useTick`, `useLeave`), so the
+  HUD renders no more often than before. An animation restarts by alternating between two names
+  for the same keyframes, which needs no forced layout.
+- **What is animated:** transform, `scale`, opacity, and paint (colours, shadows) on hover. Never
+  a property that lays the page out again.
+- **Reduced motion:** under the OS's `prefers-reduced-motion` the same rules run with every
+  duration at 0 ms, so states still change and nothing travels.
+
+**The tech tree** ([`TechTree.tsx`](src/apps/games/empires/TechTree.tsx)) is drawn from one tile
+(`NodeTile`), whatever a tile stands for: a tech, a station level, a building's expansion, a
+defense station's level or module.
+
+- **A tile** is a picture in a round medallion, the whole name on as many lines as it takes, and
+  one line with price, time and where it stands. Every picture is a still of the thing itself (the
+  tech's own art, or the module or station cut from its model); there are no line icons.
+- **What it does is one step away.** With a mouse: the tooltip on hover, and a click queues it. On
+  a touch screen a tap opens the detail bar docked under the tree, with the description, why it
+  can't be had, the price and the button that queues or cancels it; a long press on a queued tile
+  still cancels it.
+- **Branches and forks.** The tree is a line per doctrine fork, then one for the station and one per
+  branch of ship classes (see "The skirmish tree"); a tile in a branch of several ships says which
+  ship it is for. A fork's two ways hang from a fork mark on gold wires with "or" where they part,
+  and a way given up is struck through under a barred mark: *given up* is a sixth state, with its
+  place in the legend.
+- **Every line is wired.** Research hangs off its prerequisites: what hangs from a tile takes the
+  rows right under it, so a fork's wires never cross another trunk's. A line whose tiles don't
+  depend on each other (a building's expansions, a defense station) hangs them from a rail out of
+  its head, and a defense station's levels are wired to each other besides. A wire takes the state
+  of the tile it leads to.
+- **States** are one pair of colours (`--tt-rim`, `--tt-fill`) that the tile's rim, its medallion
+  and the legend above the tree share: *available* (accent blue, "Research"), *too dear* (the same
+  rim, price in red), *queued* (dashed blue), *in progress* (green, a bar along the bottom and a
+  ring filling round the picture), *researched* (quiet green, a tick), *locked* (grey and dashed,
+  the picture dark, a lock).
+- **Narrow screens** (600 px and under) get a slimmer head, and a line without prerequisites
+  stacks its tiles under each other so a whole tile fits beside the head. The grid's tracks are
+  constants the wires are drawn from, so nothing is measured.
+- **Close and cancel crosses** all over the game are drawn in CSS rather than typed as ✕, which
+  neither of the game's faces has.
+
+**The result.** A battle ends on a screen of its own (`Result` in
+[`Menus.tsx`](src/apps/games/empires/Menus.tsx)), the same one for a skirmish, a campaign battle and
+a multiplayer battle, for two players or for teams.
+
+- **The HUD goes.** While it is up, everything the battle draws round the battlefield is hidden
+  in CSS (whatever comes before the result in the battle's root, the canvas excepted), and the
+  battlefield stays behind a wash.
+- **A banner:** a band in our faction's colour with its crest set into it, the faction's name and
+  the verdict in the one hero size of the type scale (`--ew-fs-hero`).
+- **Two moods.** Victory: gold light from above, the crest in full colour arriving large and
+  settling, the verdict in gold. Defeat: the battlefield turns grey and dark, the light is a red
+  glow from below, the crest and band go to steel and sink into place, the verdict is set tighter.
+- **Our own battle in five figures** (score leading, then kills, losses, built, earned), counting
+  up once from zero (`useCountUp` in `motion.ts`: one animation-frame loop that writes text, no
+  state; under reduced motion they simply stand).
+- **Everyone, by side:** our side first; with teams each side has its heading and the winning one
+  says so. A name wraps and is never struck through; a player who is out carries a "Defeated" tag.
+  A phone held upright keeps kills, losses and score.
+- **What next:** *Fight again* and *Back to the lobby* after a skirmish; *Back to the lobby* and
+  *Leave the lobby* online; *Return to the galaxy* after a campaign battle. No button has focus
+  when the screen arrives, so a key still held from the fight can't press one.
+- It arrives over `--ew-t-moment` (520 ms), the one slow thing in the motion vocabulary, in a
+  short sequence: wash, crest, verdict, figures, table, buttons. The buttons take a click from the
+  first frame.
 
 ## Empires At War multiplayer
 
@@ -8408,7 +9220,10 @@ with that reason instead. Install fonts, or set `FONTCONFIG_FILE` to a fontconfi
 font folder.
 
 **The scenes.** A skirmish with 200 and with 300 ships fighting (spawned through the sim in the
-middle of the map, the camera panning across); six admirals on a huge map (Velkar Core), 40 craft
+middle of the map, the camera panning across); the 300-ship fight again seen close up, at zoom 0.9
+and five seconds in, when weapon fire is drawn as bitmaps, big hulls are painted live and ships are
+breaking up and burning (`skirmish-close`, counts only: its burning hulls are not drawn pixel for
+pixel alike from run to run, so it has no snapshot); six admirals on a huge map (Velkar Core), 40 craft
 each sent at the middle, seen zoomed all the way out and then panning across the fight; a skirmish reloaded from the tab's resume snapshot
 with engineers selected, looked at in five window sizes with the unit card's contents scrolled into
 view (the battle screen must never scroll, and the panels laid out round each other must settle:
@@ -8420,7 +9235,10 @@ the desktop with a few apps open, left idle, then hidden.
 [`harness.js`](scripts/perf/harness.js) goes into every page first: from the moment a scene starts,
 `performance.now()`, `requestAnimationFrame` and the timers run on a clock the check steps by hand,
 a fixed 1/60 s a frame, and `Math.random` starts from a fixed seed. Loading waits in real time with
-the clock stopped. So every run draws the same frames, whatever the machine: the counts come out
+the clock stopped. A scene takes the clock only once the play page's game bar has hidden itself
+(`steppedClock`), with the cursor parked clear of it: the bar's 2.5 s would otherwise run out on the
+stepped clock at a frame that depends on how fast the menus went, a render that fell inside a
+measured window on some runs only. So every run draws the same frames, whatever the machine: the counts come out
 identical on a fast desktop and on CI's software rendering. Nothing of this is in the app; the
 scenes reach into the game through its modules and the dev-only `window.__ew`.
 

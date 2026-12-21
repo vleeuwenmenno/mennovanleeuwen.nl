@@ -3,7 +3,7 @@ import type { WinState } from '../../os/wm'
 import { DIFFICULTY, aidAllies, fleetThink, newBrain, profileOf, think, type Brain } from './empires/ai'
 import { BEACON_POP, BUILD_RADIUS, FACTIONS, MODULE, MODULES, SITE_UPGRADES, TECH, UNIT, WORKS_NAME, buildable, cleanDefense, defenseId, dims, isEngineer, isShip, placeType, worksOf, yardOf, yardsFor, type HardpointKind, type ModuleId, type OrbitalModId, type Tier } from './empires/data'
 import { DetailPanel, EconomyPanel, FieldIntel, Floating, Frame, GiftPanel, GroupBar, Icon, KeptInside, ReserveTray, SelChip, Tips, STANCE_INFO, SelectionPanel, TacticalMap, TopBar, fmt, nextStance, type Ally, type Command, type GroupEdit, type Hud, type IconName, type MapFilter, type Mode } from './empires/Hud'
-import { LongPress, SELPOP_KEEP, TouchBar, WheelHost, getTouchMods, isTouch, useCoarse, useTapAway, setTouchMod, shiftOf, useWheel, type WheelItem, type WheelRequest } from './empires/Touch'
+import { LongPress, SELPOP_KEEP, TouchBar, WheelHost, byPointer, getTouchMods, isTouch, keyHint, useCoarse, useTapAway, setTouchMod, shiftOf, useWheel, type WheelItem, type WheelRequest } from './empires/Touch'
 import { BattleMenu, HowToPlay, Lobby, MainMenu, Modal, Result, SettingsPanel, setupAreas, setupMap, slotName, type MenuScreen, type SettingsTab, type Setup, type Slot } from './empires/Menus'
 import { Conquest, type ConquestBattle } from './empires/Conquest'
 import { Multiplayer } from './empires/Multiplayer'
@@ -14,7 +14,10 @@ import { HASH_EVERY } from './empires/protocol'
 import { outdatedSnapshot, restoreBrain, restoreWorld, snapBrain, snapshotWorld, type BattleSnap } from './empires/snapshot'
 import { listSaves, loadSave, type Galaxy } from './empires/galaxy'
 import { loadSkirmish, mpActive, resumeGalaxy, saveSkirmish } from './empires/keep'
-import { actionFor, getSettings, groupKeyOf, keyName, modOf, setSettings, useAskedPanel, useSettings } from './empires/settings'
+import { LOAD_FAIL, QUICK, SAVE_FAIL, battleClock, listSkirmishes, loadSkirmishGame, saveSkirmishGame, type SkirmishSave } from './empires/skirmishSaves'
+import { SkirmishSaves } from './empires/SkirmishSaves'
+import { actionFor, getSettings, groupKeyOf, keyName, modOf, reducedMotion, setSettings, useAskedPanel, useSettings } from './empires/settings'
+import { BAND, GLIDE_MOUSE, GLIDE_TOUCH, INTRO_S, flingOf, halt, introAt, newMotion, settled, soft, stepPan, unsoft, type Limits, type Motion } from './empires/camera'
 import { DoublePress, addToGroup, groupInfo, members, setGroup as putGroup, type Groups } from './empires/groups'
 import { HP_NAME, hpName } from './empires/icons'
 import { Renderer, drawRank, relColor, type Camera, type View } from './empires/render'
@@ -39,6 +42,9 @@ import '../../fonts/orbitron.css'
 // enemy station. This file holds the screens, the input and the HUD; the battle runs in
 // empires/sim.ts and is drawn by empires/render.ts.
 
+/** What a battle's opening view is framed by, in world units (see openBattle): the width a
+ * Command Station was first written at, so the playing view is as wide as it always was. */
+const OPEN_SPAN = 160
 /** Closest the camera zooms in: near enough to read a frigate's guns and shield domes. */
 const MAX_ZOOM = 3
 
@@ -144,6 +150,15 @@ export function EmpiresAtWar({ win }: { win: WinState }) {
     }
   }, [screen])
 
+  /** A saved skirmish carries on: in this window from here on, kept for a reload like any other. */
+  const loadSkirmishSave = (save: SkirmishSave<Setup>) => {
+    const next = { setup: save.setup, snap: save.snap }
+    saveSkirmish(session, next)
+    setSkirmish(next)
+    setSetup(save.setup)
+    setRound((r) => r + 1)
+    setScreen('battle')
+  }
   if (screen === 'menu') {
     const saves = listSaves()
     return (
@@ -239,6 +254,7 @@ export function EmpiresAtWar({ win }: { win: WinState }) {
       <Lobby
         sound={sound.current}
         onBack={() => setScreen('menu')}
+        onLoad={loadSkirmishSave}
         onLaunch={(s) => {
           setSkirmish(null)
           setSetup(s)
@@ -254,6 +270,7 @@ export function EmpiresAtWar({ win }: { win: WinState }) {
       setup={setup}
       resume={skirmish?.snap}
       onSnap={(snap) => saveSkirmish(session, snap ? { setup, snap } : null)}
+      onLoadSave={loadSkirmishSave}
       sound={sound.current}
       onExit={() => {
         setSkirmish(null)
@@ -298,6 +315,11 @@ const TURN_BUFFER = 2
 /** `at`: where the message happened, for the camera to go to when it's clicked; `unit`: the ship or
  * structure it's about, followed to where it is now and selected (if it's still there and ours). */
 type Toast = { id: number; text: string; tone: 'good' | 'bad' | 'info'; t: number; at?: { x: number; y: number; unit?: number } }
+
+/** A drag on the battlefield: a box, an order's line, or (`pan`) the view itself, from the camera
+ * position `cx`, `cy`; `trail` is where a view drag has just been, for the glide when it's let go,
+ * and `caught` a finger that came down on a gliding view: it stops the glide and is no tap. */
+type Drag = { x0: number; y0: number; box: boolean; pan: boolean; moved: boolean; cx: number; cy: number; button: number; attack?: boolean; face?: boolean; area?: boolean; armed?: boolean; caught?: boolean; trail?: { t: number; x: number; y: number }[] }
 
 /** How long a message stays up, in ms. */
 const TOAST_MS = 4500
@@ -385,7 +407,7 @@ function snapshot(w: World, me: Owner, sel: Set<number>, groups: Groups): Hud {
   }
 }
 
-function Battle({ win, setup, conquest, online, resume, onSnap, sound, onExit, onAgain, onMenu, onOffline }: {
+function Battle({ win, setup, conquest, online, resume, onSnap, onLoadSave, sound, onExit, onAgain, onMenu, onOffline }: {
   win: WinState
   setup?: Setup
   conquest?: ConquestBattle
@@ -396,6 +418,9 @@ function Battle({ win, setup, conquest, online, resume, onSnap, sound, onExit, o
   resume?: BattleSnap | null
   /** Keeps the battle as it goes (null once it's over), so a reload of its window can resume it. */
   onSnap?: (s: BattleSnap | null) => void
+  /** A single-player skirmish can be saved and loaded (skirmishSaves.ts): a saved battle was picked
+   * to carry on with instead of this one. Left out for a campaign battle and in multiplayer. */
+  onLoadSave?: (save: SkirmishSave<Setup>) => void
   sound: EmpiresSound
   onExit: () => void
   onAgain: () => void
@@ -475,6 +500,10 @@ function Battle({ win, setup, conquest, online, resume, onSnap, sound, onExit, o
   // The camera starts on our station, or in a fleet battle where our fleet comes in.
   const st0 = w0.byId.get(w0.players[me].station) ?? w0.fleet?.entry[me] ?? { x: w0.w / 2, y: w0.h / 2 }
   const cam = useRef<Camera>(resumed.current && resume ? { ...resume.cam } : { x: st0.x, y: st0.y, zoom: 0.4 })
+  /** How the camera is moving under the player's hand (camera.ts): never part of the simulation. */
+  const motion = useRef<Motion>(newMotion())
+  /** The battle's opening move, while it plays: from close on our station out to the playing view. */
+  const intro = useRef<{ from: Camera; to: Camera; t: number } | null>(null)
   // Dev builds expose the battle for poking at from the console.
   if (import.meta.env.DEV) (window as unknown as { __ew: unknown }).__ew = { world: world.current, brains: brains.current, cam: cam.current }
   const selected = useRef(new Set<number>(resumed.current && resume ? resume.sel : []))
@@ -523,9 +552,9 @@ function Battle({ win, setup, conquest, online, resume, onSnap, sound, onExit, o
   const speed = useRef(resumed.current && resume ? resume.speed : 1)
   const paused = useRef(false)
   const lastAlarm = useRef<{ x: number; y: number; t: number } | null>(null)
-  const drag = useRef<{ x0: number; y0: number; box: boolean; pan: boolean; moved: boolean; cx: number; cy: number; button: number; attack?: boolean; face?: boolean; area?: boolean; armed?: boolean } | null>(null)
+  const drag = useRef<Drag | null>(null)
   const touches = useRef(new Map<number, { x: number; y: number }>())
-  const pinch = useRef<{ d: number; zoom: number } | null>(null)
+  const pinch = useRef<{ d: number; zoom: number; at: Pt } | null>(null)
   const lastClick = useRef({ t: 0, id: 0 })
   /** A line being drawn with the right button, in map units: ships spread along it on release. */
   const line = useRef<Pt[] | null>(null)
@@ -549,7 +578,7 @@ function Battle({ win, setup, conquest, online, resume, onSnap, sound, onExit, o
   const [ready, setReady] = useState(false)
   const [hud, setHud] = useState<Hud>(() => snapshot(world.current, me, selected.current, groups.current))
   const [toasts] = useState(() => new ToastStore())
-  const [ui, setUi] = useState({ paused: false, speed: speed.current, mode: 'normal' as Mode, draw: null as 'line' | 'face' | null, menu: false, panel: null as 'settings' | 'howto' | null, settingsTab: 'sound' as SettingsTab, tree: false, deploy: deploying.current, placed: placed.current, reserves: !!conquest, economy: false, players: false, gift: false })
+  const [ui, setUi] = useState({ paused: false, speed: speed.current, mode: 'normal' as Mode, draw: null as 'line' | 'face' | null, menu: false, panel: null as 'settings' | 'howto' | 'save' | 'load' | 'quickload' | null, settingsTab: 'sound' as SettingsTab, tree: false, deploy: deploying.current, placed: placed.current, reserves: !!conquest, economy: false, players: false, gift: false })
   /** Whether the game was paused before a menu opened (menus pause it, closing them restores that). */
   const pausedBefore = useRef(false)
   const uiRef = useRef(ui)
@@ -621,19 +650,42 @@ function Battle({ win, setup, conquest, online, resume, onSnap, sound, onExit, o
     const { vw, vh } = view()
     return Math.min(vw / world.current.w, vh / world.current.h) * 0.9
   }
-  const clampCam = () => {
-    const c = cam.current
+  /** How far the camera's centre may go at its zoom. It may run well past the map's edge, so ships
+   * in a corner can be brought clear of the HUD (more room at the bottom, where the panels are),
+   * zoomed out as well as in. A map smaller than the view sits in the middle. */
+  const limits = (c: Camera = cam.current): Limits => {
     const { vw, vh } = view()
     const w = world.current
-    c.zoom = Math.max(minZoom(), Math.min(MAX_ZOOM, c.zoom))
     const hw = vw / 2 / c.zoom
     const hh = vh / 2 / c.zoom
-    // The camera may run well past the map's edge, so ships in a corner can be brought clear of
-    // the HUD (more room at the bottom, where the panels are), zoomed out as well as in.
-    const fit = (v: number, lo: number, hi: number, mid: number) => (lo > hi ? mid : Math.max(lo, Math.min(hi, v)))
-    c.x = fit(c.x, hw - (vw * 0.35) / c.zoom, w.w - hw + (vw * 0.35) / c.zoom, w.w / 2)
-    c.y = fit(c.y, hh - (vh * 0.3) / c.zoom, w.h - hh + (vh * 0.5) / c.zoom, w.h / 2)
+    const x0 = hw - (vw * 0.35) / c.zoom
+    const x1 = w.w - hw + (vw * 0.35) / c.zoom
+    const y0 = hh - (vh * 0.3) / c.zoom
+    const y1 = w.h - hh + (vh * 0.5) / c.zoom
+    return { x0: x0 > x1 ? w.w / 2 : x0, x1: x0 > x1 ? w.w / 2 : x1, y0: y0 > y1 ? w.h / 2 : y0, y1: y0 > y1 ? w.h / 2 : y1 }
   }
+  /** Keeps the camera inside its limits. While the player has it pulled past an edge (camera.ts's
+   * rubber band) it is left that much room; the frame loop brings it back. */
+  const clampCam = () => {
+    const c = cam.current
+    c.zoom = Math.max(minZoom(), Math.min(MAX_ZOOM, c.zoom))
+    const l = limits(c)
+    const slack = motion.current.loose ? BAND / c.zoom : 0
+    c.x = Math.max(l.x0 - slack, Math.min(l.x1 + slack, c.x))
+    c.y = Math.max(l.y0 - slack, Math.min(l.y1 + slack, c.y))
+  }
+  /** The camera as the game last left it. A camera that has since been set from outside (the dev
+   * console, the performance scenes) is none of the smoothing's business: it stops and stays put. */
+  const camWas = useRef<Camera>({ ...cam.current })
+  const camMine = () => {
+    const c = cam.current
+    camWas.current.x = c.x
+    camWas.current.y = c.y
+    camWas.current.zoom = c.zoom
+  }
+  /** Inertia, glide and the rubber band: on unless switched off in Settings or by the system's
+   * reduced-motion preference. */
+  const smoothCam = () => settingsRef.current.cameraInertia && !reducedMotion()
   const where = (x: number, y: number) => {
     const { vw, vh } = view()
     const c = cam.current
@@ -942,10 +994,63 @@ function Battle({ win, setup, conquest, online, resume, onSnap, sound, onExit, o
     if (!online) select([world.current.nodes[node].site])
   }
 
+  /** What it takes to win, in a line, for the start of the battle. */
+  const objective = () => {
+    const w = world.current
+    if (w.fleet) return "Wipe out the enemy's ships and structures here to win."
+    return w.players.filter((p) => p.alive && p.team !== myTeam).length > 1 ? 'Destroy every enemy station to win.' : 'Destroy the enemy station to win.'
+  }
+  /**
+   * A new battle opens close on our station (or where our fleet jumps in) and pulls back to the
+   * playing view at `x`, `y` over a second and a half, with the objective in a message. It is the
+   * camera only: the battle itself runs from the first moment, the same for everyone. With reduced
+   * motion the view starts where the move would have ended.
+   */
+  const openBattle = (x: number, y: number) => {
+    const w = world.current
+    const { vw, vh } = view()
+    const st = w.byId.get(w.players[me].station)
+    // The playing view: the same stretch of space round the station on any screen and for every
+    // faction (OPEN_SPAN world units across 40 to 64 pixels, by the screen's size), which shows a
+    // new station 120 to 190 pixels wide or more with room for its first ships round it; without
+    // one, the zoom a fleet battle always opened at.
+    const to: Camera = { x, y, zoom: st ? Math.max(40, Math.min(64, Math.min(vw, vh) * 0.07)) / OPEN_SPAN : 0.4 }
+    to.zoom = Math.max(minZoom(), Math.min(MAX_ZOOM, to.zoom))
+    const l = limits(to)
+    to.x = Math.max(l.x0, Math.min(l.x1, to.x))
+    to.y = Math.max(l.y0, Math.min(l.y1, to.y))
+    halt(motion.current)
+    zoomGoal.current = null
+    // Said whatever the Messages setting: it is the one line that says what the battle is for.
+    toasts.push({ id: toastId.current++, text: `Battle stations! ${objective()}`, tone: 'good', t: performance.now() })
+    const from: Camera = { x: st?.x ?? x, y: st?.y ?? y, zoom: Math.min(MAX_ZOOM, to.zoom * (st ? 2.6 : 1.6)) }
+    intro.current = reducedMotion() ? null : { from, to, t: 0 }
+    Object.assign(cam.current, intro.current ? from : to)
+    clampCam()
+    camMine()
+  }
+  /** The player touched the battlefield during the opening: it stops where it is, and the view is theirs. */
+  const stopIntro = () => {
+    intro.current = null
+  }
+  /** Any other input during the opening (a key, a button, a jump on the map): it is over at once,
+   * and the zoom finishes the way a turn of the wheel does, in a tenth of a second or so. */
+  const skipIntro = () => {
+    const it = intro.current
+    if (!it) return
+    intro.current = null
+    const { vw, vh } = view()
+    zoomGoal.current = { z: it.to.zoom, sx: vw / 2, sy: vh / 2 }
+  }
+  /** The game's own jumps (the tactical map, look-at keys, groups, alerts) are immediate and exact:
+   * whatever the camera was doing under the player's hand stops. */
   const centerOn = (x: number, y: number) => {
+    skipIntro()
+    halt(motion.current)
     cam.current.x = x
     cam.current.y = y
     clampCam()
+    camMine()
   }
 
   // --- Hybrid bases --------------------------------------------------------------------------------
@@ -1452,6 +1557,10 @@ function Battle({ win, setup, conquest, online, resume, onSnap, sound, onExit, o
       const a = seats[me].area
       Object.assign(cam.current, { x: a.x + a.w / 2, y: a.y + a.h / 2, zoom: Math.min(c.clientWidth / a.w, (c.clientHeight - 240) / a.h) * 0.85 })
       clampCam()
+    } else if (!resumed.current && world.current.time < 1 && !(online && (online.net.sync || online.net.turns.length > 30))) {
+      // A battle with nothing to place (multiplayer, a conquest fleet battle) opens the same way,
+      // where its camera already starts. Not one carried on, or rejoined while it's under way.
+      openBattle(cam.current.x, cam.current.y)
     }
     const ro = new ResizeObserver(fit)
     ro.observe(c)
@@ -1480,6 +1589,7 @@ function Battle({ win, setup, conquest, online, resume, onSnap, sound, onExit, o
           world.current = back
           brains.current = sync.brains.map(restoreBrain)
           acc = 0
+          skipIntro()
           toast(sync.why === 'drift' ? "Your battle had drifted from everyone else's: it's been put right from the server." : 'Back in the battle.', 'info')
         }
       }
@@ -1524,19 +1634,45 @@ function Battle({ win, setup, conquest, online, resume, onSnap, sound, onExit, o
       const cm = cam.current
       const { vw, vh } = { vw: c.clientWidth, vh: c.clientHeight }
       const set = settingsRef.current
-      const pan = ((900 * set.cameraSpeed) / cm.zoom) * dt
+      const mo = motion.current
+      // Set from outside since the last frame: it stays exactly where it was put.
+      if (cm.x !== camWas.current.x || cm.y !== camWas.current.y || cm.zoom !== camWas.current.zoom) {
+        halt(mo)
+        intro.current = null
+      }
       const k = keys.current
-      if (k.has('arrowleft') || k.has(set.keys.panLeft)) cm.x -= pan
-      if (k.has('arrowright') || k.has(set.keys.panRight)) cm.x += pan
-      if (k.has('arrowup') || k.has(set.keys.panUp)) cm.y -= pan
-      if (k.has('arrowdown') || k.has(set.keys.panDown)) cm.y += pan
+      // What the keys and edges ask for, each way: -1, 0 or 1 (2 when a key and an edge agree, as before).
+      let ix = 0
+      let iy = 0
+      if (k.has('arrowleft') || k.has(set.keys.panLeft)) ix--
+      if (k.has('arrowright') || k.has(set.keys.panRight)) ix++
+      if (k.has('arrowup') || k.has(set.keys.panUp)) iy--
+      if (k.has('arrowdown') || k.has(set.keys.panDown)) iy++
       const edge = set.edgeScroll === 'always' || (set.edgeScroll === 'fullscreen' && !!root.current?.closest('.is-page-full'))
       if (edge && mouse.current.inside && !touchLast.current) {
         const e = 8
-        if (mouse.current.x < e) cm.x -= pan
-        if (mouse.current.x > vw - e) cm.x += pan
-        if (mouse.current.y < e) cm.y -= pan
-        if (mouse.current.y > vh - e) cm.y += pan
+        if (mouse.current.x < e) ix--
+        if (mouse.current.x > vw - e) ix++
+        if (mouse.current.y < e) iy--
+        if (mouse.current.y > vh - e) iy++
+      }
+      // The opening: a pan key held (or the pointer at an edge) ends it like any other input.
+      if (intro.current && (ix || iy)) skipIntro()
+      const it = intro.current
+      if (it) {
+        it.t += dt
+        Object.assign(cm, it.t >= INTRO_S ? it.to : introAt(it.from, it.to, it.t))
+        if (it.t >= INTRO_S) intro.current = null
+      }
+      const top = 900 * set.cameraSpeed
+      if (smoothCam()) {
+        // Speed builds and runs out, a drag let go glides on, and the map's edge gives a little
+        // (camera.ts). On real frame time: the same paused, sped up, and at any refresh rate.
+        stepPan(cm, mo, ix * top, iy * top, limits(cm), dt, !!drag.current?.pan || !!pinch.current)
+      } else {
+        halt(mo)
+        cm.x += (ix * top * dt) / cm.zoom
+        cm.y += (iy * top * dt) / cm.zoom
       }
       clampCam()
       const zg = zoomGoal.current
@@ -1551,6 +1687,7 @@ function Battle({ win, setup, conquest, online, resume, onSnap, sound, onExit, o
           zoomGoal.current = null
         }
       }
+      camMine()
 
       // Effects and sound.
       renderer.current.consume(events, w, me)
@@ -1564,8 +1701,10 @@ function Battle({ win, setup, conquest, online, resume, onSnap, sound, onExit, o
       for (const e of events) {
         if (e.k === 'fire') sound.fire(e.kind, where(e.x, e.y), w.players[e.owner].faction, e.light)
         else if (e.k === 'hit') sound.hit(e.shield, e.kind === 'turbo' || e.kind === 'missile', where(e.x, e.y), w.players[e.owner]?.faction)
-        else if (e.k === 'boom') sound.boom(e.size, where(e.x, e.y), w.players[e.owner]?.faction)
-        else if (e.k === 'shieldsDown') sound.shieldsDown(where(e.x, e.y))
+        else if (e.k === 'boom') {
+          sound.boom(e.size, where(e.x, e.y), w.players[e.owner]?.faction)
+          if (e.owner === me && (e.tier === 'frigate' || e.tier === 'cruiser' || e.tier === 'capital')) sound.shipLost()
+        } else if (e.k === 'shieldsDown') sound.shieldsDown(where(e.x, e.y))
         else if (e.k === 'launch') sound.launch(where(e.x, e.y), w.players[e.owner]?.faction)
         else if (e.k === 'ability' && e.owner !== me) sound.ability(e.id, where(e.x, e.y), w.players[e.owner]?.faction)
         else if (e.k === 'hpdown') {
@@ -1624,7 +1763,7 @@ function Battle({ win, setup, conquest, online, resume, onSnap, sound, onExit, o
         } else if (e.k === 'alarm' && e.owner === me) {
           sound.alarm(e.what.endsWith('station'))
           lastAlarm.current = { x: e.x, y: e.y, t: w.time }
-          toast(`${e.what} under attack! (Space to look)`, 'bad', { x: e.x, y: e.y })
+          toast(`${e.what} under attack!${byPointer(' (Space to look)', ' Tap to look.')}`, 'bad', { x: e.x, y: e.y })
         } else if (e.k === 'survey') {
           if (e.owner === myTeam && e.prev !== myTeam) {
             sound.surveyed()
@@ -1753,6 +1892,8 @@ function Battle({ win, setup, conquest, online, resume, onSnap, sound, onExit, o
       const k = e.key.length === 1 ? e.key.toLowerCase() : e.key.toLowerCase()
       const keymap = settingsRef.current.keys
       if ((uiRef.current.menu || uiRef.current.panel) && k !== 'escape') return
+      // Any key ends the opening (a modifier on its own, or the OS's Alt combinations, aside).
+      if (!e.repeat && !e.altKey && k !== 'shift' && k !== 'control' && k !== 'meta') skipIntro()
       if (deploying.current && k === 'enter') {
         beginBattle()
         return
@@ -1820,6 +1961,11 @@ function Battle({ win, setup, conquest, online, resume, onSnap, sound, onExit, o
         if (lastAlarm.current) centerOn(lastAlarm.current.x, lastAlarm.current.y)
       } else if (action === 'techTree') setTree(!uiRef.current.tree)
       else if (action === 'pause') togglePause()
+      else if (action === 'quickSave' || action === 'quickLoad') {
+        // Single-player skirmishes only; elsewhere the key does nothing (and stays the browser's).
+        if (!onLoadSave || conquest || online) return
+        if (!e.repeat) void (action === 'quickSave' ? savesRef.current.quickSave() : savesRef.current.askQuickLoad())
+      }
       else if (action === 'fogGrid') setSettings({ fogGrid: !settingsRef.current.fogGrid })
       else if (k === 'tab') setUi((u) => ({ ...u, players: !u.players }))
       else if (action === 'focus') {
@@ -1865,6 +2011,39 @@ function Battle({ win, setup, conquest, online, resume, onSnap, sound, onExit, o
     // Kept inside the limits, so turning the wheel back answers at once.
     zoomGoal.current = { z: Math.max(minZoom(), Math.min(MAX_ZOOM, from * f)), sx: sx ?? vw / 2, sy: sy ?? vh / 2 }
   }
+  /** The player's hand moves the view to a spot (a drag, a pinch). Past the map's edge it follows
+   * less and less, as a rubber band would, rather than stopping dead. */
+  const panTo = (x: number, y: number) => {
+    const c = cam.current
+    const m = motion.current
+    if (smoothCam()) {
+      const l = limits(c)
+      c.x = soft(x, l.x0, l.x1, c.zoom)
+      c.y = soft(y, l.y0, l.y1, c.zoom)
+      m.loose = m.loose || c.x !== x || c.y !== y
+    } else {
+      c.x = x
+      c.y = y
+    }
+    clampCam()
+    camMine()
+  }
+  /** A drag takes hold of the view: a glide stops under it, and it starts from where the view is
+   * (as the band would have it, if it's past an edge). */
+  const grabView = (p: Pt, button: number, caught: boolean): Drag => {
+    const c = cam.current
+    const l = limits(c)
+    return { x0: p.x, y0: p.y, box: false, pan: true, moved: false, cx: unsoft(c.x, l.x0, l.x1, c.zoom), cy: unsoft(c.y, l.y0, l.y1, c.zoom), button, caught }
+  }
+  /** A view drag let go while still moving: the view glides on and settles (camera.ts). */
+  const letGo = (d: Drag, now: number, touch: boolean) => {
+    if (!d.pan || !d.moved || !d.trail || !smoothCam()) return
+    const v = flingOf(d.trail, now)
+    const m = motion.current
+    m.gx = -v.x
+    m.gy = -v.y
+    m.gk = touch ? GLIDE_TOUCH : GLIDE_MOUSE
+  }
   const zoomBy = (f: number, sx?: number, sy?: number) => {
     const { vw, vh } = view()
     const px = sx ?? vw / 2
@@ -1895,12 +2074,19 @@ function Battle({ win, setup, conquest, online, resume, onSnap, sound, onExit, o
     dropIntel()
     const p = local(e)
     mouse.current = { ...p, inside: true }
+    // Any press on the battlefield stops a glide dead.
+    const mo = motion.current
+    const caught = mo.gx !== 0 || mo.gy !== 0
+    mo.gx = mo.gy = 0
     ;(e.target as Element).setPointerCapture(e.pointerId)
     if (e.pointerType === 'touch') {
       touches.current.set(e.pointerId, p)
       if (touches.current.size === 2) {
         const [a, b] = [...touches.current.values()]
-        pinch.current = { d: Math.hypot(a.x - b.x, a.y - b.y), zoom: cam.current.zoom }
+        // The spot under the middle of the two fingers stays under it, as they spread and as they move.
+        pinch.current = { d: Math.hypot(a.x - b.x, a.y - b.y), zoom: cam.current.zoom, at: toWorld((a.x + b.x) / 2, (a.y + b.y) / 2) }
+        halt(motion.current)
+        clampCam()
         drag.current = null
         line.current = null
         press.current.cancel()
@@ -1919,10 +2105,10 @@ function Battle({ win, setup, conquest, online, resume, onSnap, sound, onExit, o
         drag.current = { x0: p.x, y0: p.y, box: true, pan: false, moved: false, cx: 0, cy: 0, button: 0 }
         return
       }
-      drag.current = { x0: p.x, y0: p.y, box: false, pan: true, moved: false, cx: cam.current.x, cy: cam.current.y, button: 0 }
+      drag.current = grabView(p, 0, caught)
       // Held still: the action wheel, and the finger stops panning.
       const { clientX, clientY } = e
-      if (fresh)
+      if (fresh && !drag.current.caught)
         press.current.start(e, () => {
           drag.current = null
           fieldWheel(p.x, p.y, clientX, clientY)
@@ -1930,7 +2116,7 @@ function Battle({ win, setup, conquest, online, resume, onSnap, sound, onExit, o
       return
     }
     if (e.button === 1) {
-      drag.current = { x0: p.x, y0: p.y, box: false, pan: true, moved: false, cx: cam.current.x, cy: cam.current.y, button: 1 }
+      drag.current = grabView(p, 1, caught)
       e.preventDefault()
       return
     }
@@ -1994,9 +2180,11 @@ function Battle({ win, setup, conquest, online, resume, onSnap, sound, onExit, o
       if (pinch.current && touches.current.size === 2) {
         const [a, b] = [...touches.current.values()]
         const d = Math.hypot(a.x - b.x, a.y - b.y)
-        const target = (pinch.current.zoom * d) / Math.max(10, pinch.current.d)
+        const c = cam.current
+        const { vw, vh } = view()
         zoomGoal.current = null
-        zoomBy(target / cam.current.zoom, (a.x + b.x) / 2, (a.y + b.y) / 2)
+        c.zoom = Math.max(minZoom(), Math.min(MAX_ZOOM, (pinch.current.zoom * d) / Math.max(10, pinch.current.d)))
+        panTo(pinch.current.at.x - ((a.x + b.x) / 2 - vw / 2) / c.zoom, pinch.current.at.y - ((a.y + b.y) / 2 - vh / 2) / c.zoom)
         return
       }
     }
@@ -2012,9 +2200,11 @@ function Battle({ win, setup, conquest, online, resume, onSnap, sound, onExit, o
         else if (Math.hypot(q.x - last.x, q.y - last.y) * cam.current.zoom > 6) ln.push(q)
       }
       if (d.pan && d.moved) {
-        cam.current.x = d.cx - (p.x - d.x0) / cam.current.zoom
-        cam.current.y = d.cy - (p.y - d.y0) / cam.current.zoom
-        clampCam()
+        panTo(d.cx - (p.x - d.x0) / cam.current.zoom, d.cy - (p.y - d.y0) / cam.current.zoom)
+        // Where the pointer has just been, for the speed it is let go at.
+        const tr = (d.trail ??= [])
+        tr.push({ t: e.timeStamp, x: p.x, y: p.y })
+        while (tr.length > 2 && e.timeStamp - tr[0].t > 120) tr.shift()
       }
     }
     const h = pick(p.x, p.y)
@@ -2038,6 +2228,7 @@ function Battle({ win, setup, conquest, online, resume, onSnap, sound, onExit, o
       if (touches.current.size < 2) pinch.current = null
       drag.current = null
       press.current.cancel()
+      if (d) letGo(d, e.timeStamp, true)
       // A long press: the wheel has it.
       if (press.current.fired) {
         press.current.fired = false
@@ -2055,7 +2246,7 @@ function Battle({ win, setup, conquest, online, resume, onSnap, sound, onExit, o
         setTouchMod('box', false)
         if (d.moved) return boxSelect(d, p, add)
       }
-      if (d.moved) return
+      if (d.moved || d.caught) return
       if (deploying.current) return placeStart(p.x, p.y)
       // A tap.
       const { unit, node, hp: part } = pick(p.x, p.y)
@@ -2096,6 +2287,7 @@ function Battle({ win, setup, conquest, online, resume, onSnap, sound, onExit, o
       return
     }
     drag.current = null
+    if (d?.pan) letGo(d, e.timeStamp, false)
     if (d?.armed) {
       const ln = line.current
       line.current = null
@@ -2187,6 +2379,7 @@ function Battle({ win, setup, conquest, online, resume, onSnap, sound, onExit, o
   }
 
   const onWheel = (e: React.WheelEvent) => {
+    stopIntro()
     dropIntel()
     const p = local(e)
     // Lines or pages (some mice) rather than pixels: scale to about one notch's worth.
@@ -2366,8 +2559,7 @@ function Battle({ win, setup, conquest, online, resume, onSnap, sound, onExit, o
     setUi((u) => ({ ...u, deploy: false }))
     sound.menu(false)
     const st = world.current.byId.get(world.current.players[me].station)
-    if (st) centerOn(st.x + 250, st.y + 120)
-    toast('Battle stations!', 'good')
+    openBattle(st ? st.x + 250 : cam.current.x, st ? st.y + 120 : cam.current.y)
   }
 
   const togglePause = () => {
@@ -2378,12 +2570,14 @@ function Battle({ win, setup, conquest, online, resume, onSnap, sound, onExit, o
     setUi((u) => ({ ...u, paused: paused.current }))
   }
   // The battle menu and the settings panels pause the game while they're open.
-  const openMenu = (panel: 'settings' | 'keys' | 'howto' | null = null) => {
+  const openMenu = (panel: 'settings' | 'keys' | 'howto' | 'save' | 'load' | 'quickload' | null = null) => {
     if (panel) sound.click()
     else sound.menu(true)
+    // Outside the state update, which React may run twice (it does in development): the second
+    // run would take the pause the menu itself brings for the one from before.
+    if (!uiRef.current.menu && !uiRef.current.panel) pausedBefore.current = paused.current
+    paused.current = !online
     setUi((u) => {
-      if (!u.menu && !u.panel) pausedBefore.current = paused.current
-      paused.current = !online
       // Key bindings are a tab of Settings now; asking for them opens that tab.
       const settings = panel === 'settings' || panel === 'keys'
       return { ...u, paused: !online, menu: panel ? u.menu : true, panel: settings ? 'settings' : panel, settingsTab: panel === 'keys' ? 'keys' : panel === 'settings' ? 'sound' : u.settingsTab }
@@ -2412,22 +2606,78 @@ function Battle({ win, setup, conquest, online, resume, onSnap, sound, onExit, o
     speed.current = s
     setUi((u) => ({ ...u, speed: s }))
   }
-  /** The battle as it stands, for picking up after a reload: only once it's under way, and not
-   * once it's over or left. */
+  /** The camera for a snapshot: where it comes to rest, not somewhere in the middle of a glide. */
+  const restCam = () => (intro.current ? { ...intro.current.to } : settled(cam.current, motion.current, limits))
+  /** The battle frozen as it stands (snapshot.ts): what a reload carries on from, and what a save holds. */
+  const freeze = (): BattleSnap => ({
+    world: snapshotWorld(world.current),
+    brains: brains.current.map(snapBrain),
+    cam: restCam(),
+    sel: [...selected.current],
+    groups: [...groups.current.entries()],
+    speed: speed.current,
+  })
+  /** Keeps the battle for picking up after a reload: only once it's under way, and not once it's
+   * over or left. */
   const keep = () => {
     const w = world.current
     if (!onSnap || left.current || deploying.current || w.winner !== -1) return
-    onSnap({
-      world: snapshotWorld(w),
-      brains: brains.current.map(snapBrain),
-      cam: { ...cam.current },
-      sel: [...selected.current],
-      groups: [...groups.current.entries()],
-      speed: speed.current,
-    })
+    onSnap(freeze())
   }
   const keepRef = useRef(keep)
   keepRef.current = keep
+
+  // Saving and loading, in a single-player skirmish only (skirmishSaves.ts). A save that fails says
+  // why and changes nothing: the battle carries on either way.
+  const canSave = !!onLoadSave && !!setup && !conquest && !online
+  /** Why the battle can't be saved at this moment, or nothing. */
+  const cantSave = () => (deploying.current ? 'The battle can be saved once it has started.' : world.current.winner !== -1 ? 'The battle is over.' : undefined)
+  const [hasQuick, setHasQuick] = useState(() => canSave && listSkirmishes().some((s) => s.id === QUICK))
+  /** Saves the battle under `name`, over the slot `id` or into a new one: what went wrong, or null. */
+  const saveBattle = async (name: string, id?: string): Promise<string | null> => {
+    if (!canSave) return 'This battle can\'t be saved.'
+    const cant = cantSave()
+    if (cant) return cant
+    const w = world.current
+    const r = await saveSkirmishGame({ name, map: w.map.name, sides: w.players.map((p, i) => ({ faction: p.faction, team: p.team, ...(i === me ? { you: true } : {}) })), time: w.time }, setup, freeze(), id)
+    if (r.ok && r.info.id === QUICK) setHasQuick(true)
+    return r.ok ? null : SAVE_FAIL[r.why]
+  }
+  const saving = useRef(false)
+  const quickSave = async () => {
+    if (!canSave || saving.current) return
+    saving.current = true
+    const failed = await saveBattle('', QUICK)
+    saving.current = false
+    if (failed) sound.error()
+    // A save always says how it went, whatever the messages setting.
+    toasts.push({ id: toastId.current++, text: failed ?? `Quicksaved at ${battleClock(world.current.time)}`, tone: failed ? 'bad' : 'good', t: performance.now() })
+  }
+  /** The quickload key, or its button: asks first, as the battle being played is given up. */
+  const askQuickLoad = () => {
+    if (!canSave) return
+    if (!listSkirmishes().some((s) => s.id === QUICK)) {
+      setHasQuick(false)
+      sound.error()
+      toast('There is no quicksave to load yet', 'bad')
+      return
+    }
+    openMenu('quickload')
+  }
+  /** Out of this battle and into a saved one. */
+  const loadBattle = (save: SkirmishSave<Setup>) => {
+    left.current = true
+    onLoadSave?.(save)
+  }
+  const [quickNote, setQuickNote] = useState<string | null>(null)
+  const quickLoad = async () => {
+    const r = await loadSkirmishGame<Setup>(QUICK)
+    if (r.ok) return loadBattle(r.save)
+    sound.error()
+    setQuickNote(LOAD_FAIL[r.why])
+  }
+  const savesRef = useRef({ quickSave, askQuickLoad })
+  savesRef.current = { quickSave, askQuickLoad }
   /** The server lost the battle: carry it on here, an AI admiral taking every other player's fleet. */
   const goOffline = () => {
     if (!online || !onOffline) return
@@ -2440,7 +2690,7 @@ function Battle({ win, setup, conquest, online, resume, onSnap, sound, onExit, o
     onOffline({
       world: snapshotWorld(world.current),
       brains: all.map(snapBrain),
-      cam: { ...cam.current },
+      cam: restCam(),
       sel: [...selected.current],
       groups: [...groups.current.entries()],
       speed: 1,
@@ -2530,6 +2780,9 @@ function Battle({ win, setup, conquest, online, resume, onSnap, sound, onExit, o
   return (
     <div className={`ew-root ew-deck ew-battle ew-${myFaction}${mapOpen ? ' is-mapopen' : ''}`} ref={root} style={{ ['--ew-accent' as string]: fac.color }} onContextMenu={noMenu}
       onPointerDownCapture={(e) => {
+        // The opening is the player's to end: on the battlefield it stops where it is.
+        if (e.target === canvas.current) stopIntro()
+        else skipIntro()
         touchLast.current = isTouch(e)
         setTouchUi(isTouch(e))
       }}>
@@ -2798,15 +3051,21 @@ function Battle({ win, setup, conquest, online, resume, onSnap, sound, onExit, o
         </Floating>
 
         {ui.deploy && !ui.menu && !ui.panel && (
-          <div className="ew-pausebox ew-deploybox">
-            <Frame title="Choose your start">
-              <p>
-                {ui.placed
-                  ? `${Click} again to move your station, or start when you are ready.`
-                  : `${Click} inside your start area (the bright box) to place your station. Everyone else picks inside theirs.`}
-              </p>
+          // Docked along the bottom, clear of the start area it asks you to click in: step, what to
+          // do, and the button, in one bar.
+          <div className={`ew-deploybox ${ui.placed ? 'is-placed' : ''}`} role="group" aria-label="Choose your start">
+            <Frame>
+              <span className="ew-deploy-step" aria-hidden="true">{ui.placed ? 2 : 1}<small>/2</small></span>
+              <div className="ew-deploy-text">
+                <strong>{ui.placed ? 'Ready when you are' : 'Choose your start'}</strong>
+                <span>
+                  {ui.placed
+                    ? `${Click} again to move your station.`
+                    : `${Click} inside the bright box to place your station. Everyone else picks inside theirs.`}
+                </span>
+              </div>
               <button className="ew-go" onClick={beginBattle} disabled={!ui.placed}>
-                Start battle (Enter)
+                Start battle{!touchUi && <kbd>Enter</kbd>}
               </button>
             </Frame>
           </div>
@@ -2823,14 +3082,34 @@ function Battle({ win, setup, conquest, online, resume, onSnap, sound, onExit, o
             <Frame title="Paused">
               <p>The battle is on hold. You can still look around and give orders.</p>
               <button className="ew-go" onClick={togglePause}>
-                Resume ({keyName(settings.keys.pause)})
+                Resume{keyHint(keyName(settings.keys.pause))}
               </button>
             </Frame>
           </div>
         )}
         {ui.tree && hud.winner === -1 && <TechTree w={w} me={me} hud={hud} onResearch={research} onCancel={cancelResearch} onClose={() => setTree(false)} onExpand={expand} onCancelExpand={cancelExpand} />}
         {ui.menu && !ui.panel && hud.winner === -1 && (
-          <BattleMenu w={w} me={me} sound={sound} speed={ui.speed} onSpeed={setSpeed} onResume={closeMenu} onPanel={openMenu} onRestart={conquest || online ? undefined : onAgain} onExit={exit} campaign={!!conquest} online={!!online} />
+          <BattleMenu w={w} me={me} sound={sound} speed={ui.speed} onSpeed={setSpeed} onResume={closeMenu} onPanel={openMenu} onRestart={conquest || online ? undefined : onAgain} onExit={exit} campaign={!!conquest} online={!!online}
+            saves={canSave ? { cant: cantSave(), quick: hasQuick, onQuickSave: () => (closeMenu(), void quickSave()), onQuickLoad: askQuickLoad } : undefined} />
+        )}
+        {canSave && ui.panel === 'save' && (
+          <Modal title="Save battle" onClose={closeMenu} wide>
+            <SkirmishSaves sound={sound} onSave={saveBattle} suggest={`${sector}, ${battleClock(hud.time)}`} />
+          </Modal>
+        )}
+        {canSave && ui.panel === 'load' && (
+          <Modal title="Load battle" onClose={closeMenu} wide>
+            <SkirmishSaves sound={sound} onLoad={loadBattle} inBattle />
+          </Modal>
+        )}
+        {canSave && ui.panel === 'quickload' && (
+          <Modal title="Load the quicksave?" onClose={() => (setQuickNote(null), closeMenu())}>
+            <p>{quickNote ?? 'The battle goes back to where it was quicksaved. The battle as it is now is lost, unless it was saved.'}</p>
+            <div className="ew-menu-list is-row">
+              {!quickNote && <button className="ew-menu-btn is-primary" autoFocus onClick={() => void quickLoad()}>Load</button>}
+              <button className="ew-menu-btn" onClick={() => (setQuickNote(null), closeMenu())}>{quickNote ? 'Close' : 'Cancel'}</button>
+            </div>
+          </Modal>
         )}
         {ui.panel === 'settings' && (
           <Modal title="Settings" onClose={closeMenu} className="is-settings">

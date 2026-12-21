@@ -23,8 +23,10 @@
     min-height: 40px;
     justify-content: center;
   }
-  /* Key hints mean nothing without a keyboard. */
-  .ew-battle .ew-cmdbtn kbd {
+  /* Key hints mean nothing without a keyboard: no <kbd> shows on a touch screen, in the battle or
+     anywhere else in the game. (Hints inside sentences and tooltips are left out where the text
+     is written: Touch.tsx, keyHint and byPointer.) */
+  .ew-root kbd {
     display: none;
   }
   .ew-battle.ew-deck .ew-gchip {
@@ -286,7 +288,7 @@
   .ew-battle .ew-selpop-head button {
     min-height: 36px;
     padding: 4px 12px;
-    font-size: 12px;
+    font-size: var(--ew-fs-sm);
   }
 }
 
@@ -306,4 +308,160 @@
     min-height: 40px;
   }
 }
+}
+
+/* Build cards in the phone sheet. Its one row is 64px high, where the desktop card is an 84px
+   square: the square lost its price off the bottom and its name to an ellipsis. Here the card lies
+   on its side instead: the picture on the left, the whole name beside it on up to two lines, price
+   and time along the bottom, and the reinforcement price and the lock badge in the bottom right
+   corner, clear of the name. */
+@media (pointer: coarse), (max-width: 719px) {
+@container (max-width: 680px) {
+  .ew-battle .ew-detailfloat .ew-yard {
+    grid-auto-columns: 144px;
+  }
+  .ew-battle.ew-deck .ew-detailfloat .ew-yard .ew-shipcard:not(.ew-modcard):not(.ew-ghostcard) {
+    width: 144px;
+    height: 64px;
+    grid-template-columns: 30px 1fr;
+    grid-template-rows: 1fr auto;
+    justify-items: start;
+    gap: 2px 6px;
+    padding: 5px 6px 4px;
+  }
+  .ew-battle .ew-detailfloat .ew-yard .ew-shipcard:not(.ew-modcard) .ew-art,
+  .ew-battle .ew-detailfloat .ew-yard .ew-shipcard:not(.ew-modcard) img {
+    grid-area: 1 / 1;
+    align-self: end;
+    height: 26px;
+  }
+  .ew-battle .ew-detailfloat .ew-yard .ew-shipcard:not(.ew-modcard) strong {
+    grid-area: 1 / 2;
+    align-self: center;
+    text-align: left;
+  }
+  .ew-battle .ew-detailfloat .ew-yard .ew-shipcard:not(.ew-modcard) .ew-cost,
+  .ew-battle .ew-detailfloat .ew-yard .ew-shipcard:not(.ew-modcard) .ew-time {
+    grid-area: 2 / 1 / 3 / -1;
+    justify-self: start;
+  }
+  .ew-battle .ew-detailfloat .ew-yard .ew-shipcard:not(.ew-modcard) .ew-time {
+    margin-left: 50px;
+  }
+  .ew-battle.ew-deck .ew-detailfloat .ew-yard .ew-reservebtn.is-price,
+  .ew-battle .ew-detailfloat .ew-yard .ew-shipcard:not(.ew-modcard) .ew-lock {
+    top: auto;
+    left: auto;
+    right: 3px;
+    bottom: 3px;
+    transform: none;
+  }
+}
+}
+@media (pointer: coarse) and (max-height: 500px) {
+  .ew-battle .ew-detailfloat .ew-yard {
+    grid-auto-columns: 144px;
+  }
+  .ew-battle.ew-deck .ew-detailfloat .ew-yard .ew-shipcard:not(.ew-modcard):not(.ew-ghostcard) {
+    width: 144px;
+    height: 64px;
+    grid-template-columns: 30px 1fr;
+    grid-template-rows: 1fr auto;
+    justify-items: start;
+    gap: 2px 6px;
+    padding: 5px 6px 4px;
+  }
+  .ew-battle .ew-detailfloat .ew-yard .ew-shipcard:not(.ew-modcard) .ew-art,
+  .ew-battle .ew-detailfloat .ew-yard .ew-shipcard:not(.ew-modcard) img {
+    grid-area: 1 / 1;
+    align-self: end;
+    height: 26px;
+  }
+  .ew-battle .ew-detailfloat .ew-yard .ew-shipcard:not(.ew-modcard) strong {
+    grid-area: 1 / 2;
+    align-self: center;
+    text-align: left;
+  }
+  .ew-battle .ew-detailfloat .ew-yard .ew-shipcard:not(.ew-modcard) .ew-cost,
+  .ew-battle .ew-detailfloat .ew-yard .ew-shipcard:not(.ew-modcard) .ew-time {
+    grid-area: 2 / 1 / 3 / -1;
+    justify-self: start;
+  }
+  .ew-battle .ew-detailfloat .ew-yard .ew-shipcard:not(.ew-modcard) .ew-time {
+    margin-left: 50px;
+  }
+  .ew-battle.ew-deck .ew-detailfloat .ew-yard .ew-reservebtn.is-price,
+  .ew-battle .ew-detailfloat .ew-yard .ew-shipcard:not(.ew-modcard) .ew-lock {
+    top: auto;
+    left: auto;
+    right: 3px;
+    bottom: 3px;
+    transform: none;
+  }
+}
+
+/* Choosing where to start, on a touch screen or a phone: the bar goes along the bottom, where
+   thumbs are, leaving the whole start area free to tap. On a phone on its side it keeps clear of
+   the touch bar in the corner; on a narrow one its button goes under the text. */
+@media (pointer: coarse), (max-width: 719px) {
+  .ew-battle .ew-deploybox {
+    top: auto;
+    bottom: calc(8px + var(--sab, 0px));
+  }
+  .ew-root.ew-battle .ew-deploybox .ew-go {
+    min-height: 44px;
+  }
+}
+@media (pointer: coarse) and (max-height: 500px) {
+  .ew-battle .ew-deploybox {
+    max-width: calc(100% - 220px);
+  }
+}
+@media (pointer: coarse), (max-width: 719px) {
+@container (max-width: 680px) {
+  .ew-battle .ew-deploybox {
+    width: calc(100% - 16px);
+    max-width: none;
+    bottom: calc(66px + var(--sab, 0px));
+  }
+  .ew-battle .ew-deploybox .ew-frame-in {
+    flex-wrap: wrap;
+  }
+  .ew-root.ew-battle .ew-deploybox .ew-go {
+    flex: 1 1 100%;
+    justify-content: center;
+  }
+}
+}
+
+/* The unit card on a phone: name, bars and what it can do, nothing else. Its description, its
+   role and its traits are behind the ⓘ beside the name (a tap opens it: Hud.tsx, Tips), so one
+   squad no longer takes two fifths of a screen that is only 390px high. The picture shrinks with
+   it; a ship with hardpoints keeps its schematic, whose guns are tapped to aim them. */
+@media (pointer: coarse) and (max-height: 500px), (pointer: coarse) and (max-width: 719px) {
+  .ew-battle .ew-detail.is-unit .ew-fit-desc,
+  .ew-battle .ew-detail.is-unit .ew-fit-role,
+  .ew-battle .ew-detail.is-unit .ew-traits {
+    display: none;
+  }
+  .ew-battle .ew-detail.is-unit .ew-portrait {
+    width: 52px;
+    height: 52px;
+  }
+  .ew-battle .ew-detail.is-unit .ew-frame-in {
+    padding: 7px 10px 8px;
+    gap: 6px;
+  }
+  .ew-battle .ew-detail.is-unit .ew-detail-main {
+    gap: 5px;
+  }
+  /* A finger-sized ⓘ, since it is now the way to the description. */
+  .ew-battle .ew-detail .ew-infodot {
+    width: 26px;
+    height: 26px;
+    font-size: var(--ew-fs-lg);
+  }
+  .ew-battle .ew-tip {
+    max-width: min(440px, calc(100% - 16px));
+  }
 }

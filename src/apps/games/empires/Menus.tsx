@@ -12,10 +12,13 @@ import { empiresMapSort, empiresMix, empiresMusic, empiresMuted, empiresVolume, 
 import { performanceOverlayPref } from '../../../os/PerformanceOverlay'
 import { REINFORCE, SURCHARGE_MAX, cleanReinforce, newWorld, type Owner, type Reinforce, type World } from './sim'
 import { MAP_SCALE } from './scale'
+import { useCountUp, useLeave } from './motion'
 import { Codex } from './Codex'
 import { score } from './Scoreboard'
 import type { Bus, EmpiresSound, MusicScene } from './sound'
-import { TAP_SLOP, isTouch, useCoarse } from './Touch'
+import { TAP_SLOP, isTouch, keyHint, useCoarse } from './Touch'
+import { SkirmishSaves } from './SkirmishSaves'
+import type { SkirmishSave } from './skirmishSaves'
 import './touch-menus.css'
 
 // Everything outside a battle: the main menu, the skirmish lobby (map, players, teams), and the
@@ -219,10 +222,12 @@ export function OreDefenseOptions({ value, onChange }: { value: boolean; onChang
 
 /** A centred panel over a dimmed background; clicking outside closes it. */
 export function Modal({ title, onClose, children, wide, className = '' }: { title: string; onClose: () => void; children: ReactNode; wide?: boolean; className?: string }) {
+  // Closed from its own ✕ or backdrop it fades out first (motion.ts); Esc and its parent just remove it.
+  const { ref, leave } = useLeave<HTMLDivElement>(onClose)
   return (
-    <div className="ew-modal-back" onClick={onClose}>
+    <div className="ew-modal-back" ref={ref} onClick={leave}>
       <div className={`ew-modal ${wide ? 'is-wide' : ''} ${className}`} onClick={(e) => e.stopPropagation()}>
-        <Frame title={title} aside={<button className="ew-close" onClick={onClose} aria-label="Close">✕</button>}>
+        <Frame title={title} aside={<button className="ew-close" onClick={leave} aria-label="Close">✕</button>}>
           {children}
         </Frame>
       </div>
@@ -235,14 +240,18 @@ export function Modal({ title, onClose, children, wide, className = '' }: { titl
  * Resume, quick switches for sound, speed and the fog grid, settings and how to play, and
  * restarting or leaving, which each ask once more before they throw the battle away.
  */
-export function BattleMenu({ w, me, sound, speed, onSpeed, onResume, onPanel, onRestart, onExit, campaign = false, online = false }: {
+export function BattleMenu({ w, me, sound, speed, onSpeed, onResume, onPanel, onRestart, onExit, campaign = false, online = false, saves }: {
   w: World
   me: Owner
   sound: EmpiresSound
   speed: number
   onSpeed: (s: number) => void
   onResume: () => void
-  onPanel: (panel: 'settings' | 'howto') => void
+  onPanel: (panel: 'settings' | 'howto' | 'save' | 'load') => void
+  /** A single-player skirmish: it can be saved and loaded (left out in a campaign battle, which the
+   * campaign saves, and in multiplayer). `cant`: why it can't be saved right now. `quick`: whether
+   * there is a quicksave to load. */
+  saves?: { cant?: string; quick: boolean; onQuickSave: () => void; onQuickLoad: () => void }
   /** Left out in a campaign battle: it can't be fought again. */
   onRestart?: () => void
   onExit: () => void
@@ -290,10 +299,19 @@ export function BattleMenu({ w, me, sound, speed, onSpeed, onResume, onPanel, on
                 </button>
               ))}
             </div>}
-            <button className={`ew-bm-toggle ${s.fogGrid ? 'is-on' : ''}`} onClick={() => setSettings({ fogGrid: !s.fogGrid })} data-tip={`Fog of war grid (${keyName(s.keys.fogGrid)})`}>
+            <button className={`ew-bm-toggle ${s.fogGrid ? 'is-on' : ''}`} onClick={() => setSettings({ fogGrid: !s.fogGrid })} data-tip={`Fog of war grid${keyHint(keyName(s.keys.fogGrid))}`}>
               <Icon name="grid" size={16} /> Fog grid
             </button>
           </div>
+          {saves && (
+            <div className="ew-bm-saves">
+              <button className="ew-menu-btn" disabled={!!saves.cant} onClick={() => onPanel('save')} data-tip="Save this battle under a name, to load it again any time"><Icon name="yard" size={16} /> Save battle…</button>
+              <button className="ew-menu-btn" onClick={() => onPanel('load')} data-tip="Load a saved battle (asked once more first)"><Icon name="back" size={16} /> Load battle…</button>
+              <button className="ew-menu-btn" disabled={!!saves.cant} onClick={saves.onQuickSave} data-tip={`Save into the quicksave slot${keyHint(keyName(s.keys.quickSave))}`}><Icon name="yard" size={16} /> Quicksave</button>
+              <button className="ew-menu-btn" disabled={!saves.quick} onClick={saves.onQuickLoad} data-tip={saves.quick ? `Load the quicksave${keyHint(keyName(s.keys.quickLoad))}` : 'No quicksave yet'}><Icon name="back" size={16} /> Quickload</button>
+              {saves.cant && <p className="ew-muted ew-small">{saves.cant}</p>}
+            </div>
+          )}
           <div className="ew-bm-panels">
             <button className="ew-menu-btn" onClick={() => onPanel('settings')}><Icon name="gear" size={16} /> Settings</button>
             <button className="ew-menu-btn" onClick={() => onPanel('howto')}><Icon name="help" size={16} /> How to play</button>
@@ -302,10 +320,10 @@ export function BattleMenu({ w, me, sound, speed, onSpeed, onResume, onPanel, on
           {confirm ? (
             <div className="ew-bm-confirm" role="alertdialog" aria-label="Are you sure?">
               <span>
-                {confirm === 'restart' ? 'Restart this battle from the beginning? It can\'t be picked up again.'
+                {confirm === 'restart' ? `Restart this battle from the beginning? It can't be picked up again${saves ? ', unless you saved it' : ''}.`
                   : campaign ? 'Pull our fleet out of this battle? Every ship still here jumps back to the galaxy, and the enemy keeps the field.'
                   : online ? 'Leave this battle? An AI admiral takes over your fleet, and you can\'t come back to it.'
-                  : 'Leave this battle for the lobby? It can\'t be picked up again.'}
+                  : 'Leave this battle for the lobby? It can\'t be picked up again, unless you saved it.'}
               </span>
               <div>
                 <button className="ew-menu-btn is-danger" onClick={confirm === 'restart' ? onRestart : onExit}>{confirm === 'restart' ? 'Restart' : campaign ? 'Retreat' : 'Leave'}</button>
@@ -405,9 +423,13 @@ function SoundTest({ sound }: { sound: EmpiresSound }) {
   // Each faction's own set (sound.ts SET): its guns, hits and deaths, and its crews.
   const side = (f: FactionId): [string, [string, () => void][]][] => [
     [`${FACTIONS[f].name}: weapons and damage`, [
-      ['Fighter guns', () => sound.fire('laser', at, f, true)],
+      ['Fighter laser', () => sound.fire('laser', at, f, true)],
+      ['Light battery', () => sound.fire('turbo', at, f, true)],
+      ['Light point defence', () => sound.fire('flak', at, f, true)],
+      ['Light missiles', () => sound.fire('missile', at, f, true)],
+      ['Light ion', () => sound.fire('ion', at, f, true)],
       ['Laser cannon', () => sound.fire('laser', at, f)],
-      ['Heavy guns', () => sound.fire('turbo', at, f)],
+      ['Heavy battery', () => sound.fire('turbo', at, f)],
       ['Point defence', () => sound.fire('flak', at, f)],
       ['Torpedoes', () => sound.fire('missile', at, f)],
       ['Ion weapon', () => sound.fire('ion', at, f)],
@@ -418,9 +440,16 @@ function SoundTest({ sound }: { sound: EmpiresSound }) {
       ['Frigate explodes', () => sound.boom(130, at, f)],
       ['Capital explodes', () => sound.boom(380, at, f)],
       ['Fighters launch', () => sound.launch(at, f)],
+      ['Jump charge', () => sound.warp(at, 1.6, f)],
+      ['Ship arrives', () => sound.arrive(at, 130, f)],
+      ['Flagship arrives', () => sound.arrive(at, 380, f)],
+      ['Full broadside', () => sound.ability('broadside', at, f)],
+      ['Flak barrage', () => sound.ability('flakBarrage', at, f)],
     ]],
     [`${FACTIONS[f].name}: crew`, [
       ['Select fighter', () => sound.select(f, 'fighter')],
+      ['Select gunship', () => sound.select(f, 'gunship')],
+      ['Select frigate', () => sound.select(f, 'frigate')],
       ['Select cruiser', () => sound.select(f, 'cruiser')],
       ['Select flagship', () => sound.select(f, 'capital')],
       ['Select station', () => sound.select(f, 'station')],
@@ -434,6 +463,7 @@ function SoundTest({ sound }: { sound: EmpiresSound }) {
       ['Target hardpoint', () => sound.order('target', f)],
       ['Ship ready', () => sound.shipReady(f, 'frigate')],
       ['Flagship ready', () => sound.shipReady(f, 'capital')],
+      ['Field repair', () => sound.ability('fieldRepair', undefined, f)],
       ['Repair ability', () => sound.ability('repairSwarm', undefined, f)],
       ['Launch ability', () => sound.ability('launchSwarm', undefined, f)],
     ]],
@@ -450,9 +480,12 @@ function SoundTest({ sound }: { sound: EmpiresSound }) {
       ['Research started', () => sound.researchStarted()],
       ['Research done', () => sound.researchDone()],
       ['Station level up', () => sound.levelUp()],
+      ['Ship promoted', () => sound.promoted()],
+      ['Wreck salvaged', () => sound.salvaged()],
       ['Construction', () => sound.constructing()],
       ['Mine online', () => sound.structureDone('mine')],
       ['Defense online', () => sound.structureDone('defense')],
+      ['Yard online', () => sound.structureDone('yard')],
       ['Ore surveyed', () => sound.surveyed()],
       ['Day ends (conquest)', () => sound.payday()],
       ['Beacon taken', () => sound.capture(true)],
@@ -469,6 +502,7 @@ function SoundTest({ sound }: { sound: EmpiresSound }) {
     ['Alerts and interface', [
       ['Under attack', () => sound.alarm(false)],
       ['Station under attack', () => sound.alarm(true)],
+      ['Warship lost', () => sound.shipLost()],
       ['Ally eliminated', () => sound.eliminated(true)],
       ['Enemy eliminated', () => sound.eliminated(false)],
       ['Command armed', () => sound.arm()],
@@ -491,13 +525,13 @@ function SoundTest({ sound }: { sound: EmpiresSound }) {
     <div className="ew-soundtest">
       <section>
         <h5>Music</h5>
-        <p className="ew-muted ew-small">Six separate pieces — no shared bed. Skirmish flips to combat when the fight heats up; the galaxy map flips to alarm on a threat.</p>
+        <p className="ew-muted ew-small">Each location has its own theme. Combat and alarm layers join the current phrase.</p>
         <div className="ew-soundgrid">
           {([
             ['Menu', 'menu'],
             ['Lobby', 'lobby'],
             ['Skirmish (calm)', 'skirmish'],
-            ['Skirmish (combat)', 'skirmishCombat'],
+            ['Skirmish (combat + rumble)', 'skirmishCombat'],
             ['Galaxy map', 'galaxy'],
             ['Galaxy (alarm)', 'galaxyAlarm'],
             ['Stop', 'none'],
@@ -669,6 +703,14 @@ export function SettingsPanel({ sound, initial = 'sound' }: { sound: EmpiresSoun
             <div className="ew-row">
               <span>{coarse ? 'Weapon ranges of selected ships' : 'Show weapon ranges on hover'}</span>
               <Seg label="Weapon ranges" value={s.ranges} options={[[true, 'On'], [false, 'Off']]} onChange={(v) => set({ ranges: v })} />
+            </div>
+            <div className="ew-row">
+              <span data-tip="The view builds up and runs out its speed, glides on after a drag and gives a little at the map's edges. Off: it starts and stops dead.">Camera glide</span>
+              <Seg label="Camera glide" value={s.cameraInertia} options={[[true, 'On'], [false, 'Off']]} onChange={(v) => set({ cameraInertia: v })} />
+            </div>
+            <div className="ew-row">
+              <span>Screen shake and flash on big explosions</span>
+              <Seg label="Screen shake and flash" value={s.shake} options={[[true, 'On'], [false, 'Off']]} onChange={(v) => set({ shake: v })} />
             </div>
             <div className="ew-row">
               <span>Messages</span>
@@ -1144,7 +1186,7 @@ export function MapPreview({ map, slots, areas, active = -1, onArea, onPick, fin
         g.globalAlpha = 1
         if (big) {
           g.fillStyle = '#050813'
-          g.font = '700 12px system-ui'
+          g.font = '700 12px "Space Grotesk", system-ui'
           g.textAlign = 'center'
           g.textBaseline = 'middle'
           g.fillText(String(i + 1), x, y + 0.5)
@@ -1538,8 +1580,12 @@ export function GenControls({ rules, onChange, onReroll }: { rules: MapRules; on
   )
 }
 
-export function Lobby({ sound, onBack, onLaunch }: { sound: EmpiresSound; onBack: () => void; onLaunch: (s: Setup) => void }) {
+export function Lobby({ sound, onBack, onLaunch, onLoad }: { sound: EmpiresSound; onBack: () => void; onLaunch: (s: Setup) => void
+  /** A saved battle was picked to carry on with. */
+  onLoad: (save: SkirmishSave<Setup>) => void
+}) {
   const [setup, setSetup] = useState(lastSetup)
+  const [loading, setLoading] = useState(false)
   const factions = FACTION_IDS
   const [picker, setPicker] = useState(false)
   /** Whose start area a drag on the map redraws. */
@@ -1585,6 +1631,7 @@ export function Lobby({ sound, onBack, onLaunch }: { sound: EmpiresSound; onBack
         <header className="ew-lobby-head">
           <button onClick={() => (sound.click(), onBack())}>← Main menu</button>
           <h2>Skirmish</h2>
+          <button className="ew-lobby-load" onClick={() => (sound.click(), setLoading(true))} data-tip="Carry on with a battle you saved">Load battle…</button>
         </header>
         <div className="ew-room">
           <div className="ew-room-col is-main">
@@ -1749,6 +1796,11 @@ export function Lobby({ sound, onBack, onLaunch }: { sound: EmpiresSound; onBack
           onClose={() => setPicker(false)}
         />
       )}
+      {loading && (
+        <Modal title="Load battle" onClose={() => setLoading(false)} wide>
+          <SkirmishSaves sound={sound} onLoad={onLoad} />
+        </Modal>
+      )}
     </div>
   )
 }
@@ -1758,60 +1810,112 @@ export function Lobby({ sound, onBack, onLaunch }: { sound: EmpiresSound; onBack
 const fmt = (n: number) => Math.floor(n).toLocaleString('en-US')
 const clock = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`
 
+/**
+ * The end of a battle, as its own screen: the HUD goes (empires.css hides it while this is up) and
+ * the battlefield stays behind a wash in the mood of the result. A banner in our faction's colours
+ * with its crest and the verdict; our own figures, counting up; every player by side; and what to
+ * do next. The same screen ends a skirmish, a campaign battle and a multiplayer battle, for two
+ * players or for teams: only the closing line and the buttons differ.
+ */
 export function Result({ w, me, names, won, onAgain, onExit, campaign = false, online = false }: { w: World; me: Owner; names: string[]; won: boolean; onAgain: () => void; onExit: () => void; campaign?: boolean; online?: boolean }) {
-  const order = w.players.map((p, i) => ({ p, i })).sort((a, b) => (a.p.team === w.players[me].team ? 0 : 1) - (b.p.team === w.players[me].team ? 0 : 1))
+  const mine = w.players[me]
+  const fac = FACTIONS[mine.faction]
+  // Our side first, then each other side in turn.
+  const teams = [mine.team, ...w.players.map((p) => p.team).filter((t, i, all) => t !== mine.team && all.indexOf(t) === i)]
+  const sides = teams.map((team) => ({ team, players: w.players.map((p, i) => ({ p, i })).filter((x) => x.p.team === team) }))
+  const lone = sides.every((x) => x.players.length === 1)
+  const figures = useCountUp<HTMLDivElement>()
+  const hero: [string, number, string?][] = [
+    ['Score', score(w, me), 'is-score'],
+    ['Kills', mine.stats.killed],
+    ['Losses', mine.stats.lost],
+    ['Built', mine.stats.built],
+    ['Earned', mine.stats.earned],
+  ]
   return (
-    <div className="ew-modal-back">
-      <div className={`ew-modal ew-result ${won ? 'is-won' : 'is-lost'}`}>
-        <Frame title={won ? 'Victory' : 'Defeat'} aside={<span className="ew-muted ew-small">{clock(w.time)} · {w.map.name}</span>}>
+    <div className={`ew-outcome ${won ? 'is-won' : 'is-lost'}`} role="dialog" aria-label={won ? 'Victory' : 'Defeat'} style={{ ['--ew-accent' as string]: fac.color }}>
+      <div className="ew-outcome-in" ref={figures}>
+        <header className="ew-outcome-banner">
+          <span className="ew-outcome-crest"><img src={fac.emblem} alt="" /></span>
+          <small className="ew-outcome-faction">{fac.name}</small>
           <h2>{won ? 'Victory' : 'Defeat'}</h2>
-          <p className="ew-muted">
+          <p>
             {campaign ? (won ? 'The enemy is destroyed or driven off. Our survivors hold the orbit.' : 'Our fleet is gone from this battle. Ships that jumped out are back in the galaxy.')
               : won ? 'Every enemy station is destroyed.' : 'Our side has no stations left.'}
           </p>
+          <span className="ew-outcome-meta">{w.map.name} · {clock(w.time)}</span>
+        </header>
+
+        <dl className="ew-outcome-hero" aria-label="Your battle">
+          {hero.map(([label, n, cls]) => (
+            <div key={label} className={cls}>
+              <dd data-count={Math.floor(n)}>{fmt(n)}</dd>
+              <dt>{label}</dt>
+            </div>
+          ))}
+        </dl>
+
+        <div className="ew-outcome-table">
           <table>
             <thead>
               <tr>
-                <th />
-                <th>Built</th>
-                <th>Kills</th>
-                <th>Losses</th>
-                <th>Earned</th>
-                <th>Score</th>
+                <th scope="col">{lone ? 'Player' : 'Side and player'}</th>
+                <th scope="col">Built</th>
+                <th scope="col">Kills</th>
+                <th scope="col">Losses</th>
+                <th scope="col">Earned</th>
+                <th scope="col">Score</th>
               </tr>
             </thead>
-            <tbody>
-              {order.map(({ p, i }) => (
-                <tr key={i} className={p.alive ? '' : 'is-out'}>
-                  <td>
-                    <i className="ew-dot" style={{ background: relColor(w, me, i) }} />
-                    {names[i]}
-                  </td>
-                  <td>{p.stats.built}</td>
-                  <td>{p.stats.killed}</td>
-                  <td>{p.stats.lost}</td>
-                  <td>{fmt(p.stats.earned)}</td>
-                  <td>{fmt(score(w, i))}</td>
-                </tr>
-              ))}
-            </tbody>
+            {sides.map(({ team, players }) => {
+              const victors = (team === mine.team) === won && (team === mine.team || sides.length === 2)
+              return (
+                <tbody key={team} className={team === mine.team ? 'is-ours' : ''}>
+                  {!lone && (
+                    <tr className="ew-outcome-side">
+                      <th colSpan={6} scope="rowgroup">
+                        {team === mine.team ? 'Our side' : sides.length === 2 ? 'The enemy' : `Enemy side ${teams.indexOf(team)}`}
+                        {victors && <em>Victorious</em>}
+                      </th>
+                    </tr>
+                  )}
+                  {players.map(({ p, i }) => (
+                    <tr key={i} className={`${i === me ? 'is-me' : ''} ${p.alive ? '' : 'is-out'}`}>
+                      <th scope="row">
+                        <img src={FACTIONS[p.faction].emblem} alt="" />
+                        <i className="ew-dot" style={{ background: relColor(w, me, i) }} />
+                        <span>{names[i]}</span>
+                        {!p.alive && <em>Defeated</em>}
+                        {lone && victors && <em className="is-win">Victorious</em>}
+                      </th>
+                      <td>{fmt(p.stats.built)}</td>
+                      <td>{fmt(p.stats.killed)}</td>
+                      <td>{fmt(p.stats.lost)}</td>
+                      <td>{fmt(p.stats.earned)}</td>
+                      <td>{fmt(score(w, i))}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              )
+            })}
           </table>
-          <div className="ew-menu-list is-row">
-            {campaign ? (
-              <button className="ew-menu-btn is-primary" onClick={onExit}>Return to the galaxy</button>
-            ) : online ? (
-              <>
-                <button className="ew-menu-btn is-primary" onClick={onAgain}>Back to the lobby</button>
-                <button className="ew-menu-btn" onClick={onExit}>Leave the lobby</button>
-              </>
-            ) : (
-              <>
-                <button className="ew-menu-btn is-primary" onClick={onAgain}>Fight again</button>
-                <button className="ew-menu-btn" onClick={onExit}>Back to the lobby</button>
-              </>
-            )}
-          </div>
-        </Frame>
+        </div>
+
+        <div className="ew-outcome-next">
+          {campaign ? (
+            <button className="ew-menu-btn is-primary" onClick={onExit}>Return to the galaxy</button>
+          ) : online ? (
+            <>
+              <button className="ew-menu-btn is-primary" onClick={onAgain}>Back to the lobby</button>
+              <button className="ew-menu-btn" onClick={onExit}>Leave the lobby</button>
+            </>
+          ) : (
+            <>
+              <button className="ew-menu-btn is-primary" onClick={onAgain}>Fight again</button>
+              <button className="ew-menu-btn" onClick={onExit}>Back to the lobby</button>
+            </>
+          )}
+        </div>
       </div>
     </div>
   )

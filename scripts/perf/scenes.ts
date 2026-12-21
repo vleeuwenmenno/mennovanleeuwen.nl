@@ -117,6 +117,21 @@ const MENU = `[...document.querySelectorAll('.ew-menu-btn')].some((b) => b.textC
 
 // --- A skirmish battle ---
 
+/**
+ * Hands the page's clock to the check (`__perf.manual`), once the play page's game bar has put itself
+ * away. The bar hides 2.5 s after the page opens (useGameBar), which renders the whole page; taken
+ * over before that, what is left of its wait runs out on the stepped clock, at a frame that depends
+ * on how long the machine took over the menus: inside a measured window on one run and before it on
+ * the next, so the commits counted there differed from run to run. A cursor resting on the bar holds
+ * it open (the browser's cursor stays where the last scene left it), so with `park` it is first moved
+ * to the page's bottom left corner, where the menus have nothing.
+ */
+async function steppedClock(page: Page, seed: number, park = false) {
+  if (park) await page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 2, y: (await page.eval<number>(`window.innerHeight`)) - 2 })
+  await page.waitFor(`!document.querySelector('.games-play.is-bar')`)
+  await page.eval(`__perf.manual(${seed})`)
+}
+
 /** A skirmish from the main menu to its first frames: our station placed, the battle started, on
  * the stepped clock from launch (seeded with `seed`). Returns the canvas's box. */
 async function startSkirmish(page: Page, url: string, seed: number, setup?: object) {
@@ -130,7 +145,7 @@ async function startSkirmish(page: Page, url: string, seed: number, setup?: obje
   await page.waitFor(`!!document.querySelector('.ew-go')`)
   // From here the clock is ours: the battle starts on the stepped clock, its loop waiting for
   // the first stepped frame.
-  await page.eval(`__perf.manual(${seed})`)
+  await steppedClock(page, seed, true)
   await press(page, '.ew-go', 'Launch battle')
   // Its art loads on the stepped clock; the loop starts by sizing the canvas to the page.
   await settleUntil(page, `!!window.__ew && document.querySelector('canvas.ew-canvas')?.width === document.querySelector('canvas.ew-canvas')?.clientWidth && !!document.querySelector('.ew-deploybox')`)
@@ -150,11 +165,13 @@ async function startSkirmish(page: Page, url: string, seed: number, setup?: obje
 }
 
 /** Two fleets of `n` craft in all, spawned through the sim in the middle of the map, attack-moving
- * at each other; the camera pans across the fight. */
-function skirmish(n: number): Scene {
+ * at each other; the camera pans across the fight. `close`: the same fight seen close up (zoom
+ * 0.9, where weapon fire is drawn as bitmaps and big hulls are painted live) and later on, five
+ * seconds in, when ships are breaking up and burning: what the fleet-wide view doesn't measure. */
+function skirmish(n: number, close = false): Scene {
   return {
-    name: `skirmish-${n}`,
-    about: `Skirmish, ${n} ships fighting, camera panning`,
+    name: close ? 'skirmish-close' : `skirmish-${n}`,
+    about: close ? `Skirmish, ${n} ships fighting, seen close up, five seconds in` : `Skirmish, ${n} ships fighting, camera panning`,
     async run(page, url) {
       await startSkirmish(page, url, n)
       const spawned = await page.eval<number>(`(async () => {
@@ -188,19 +205,23 @@ function skirmish(n: number): Scene {
           const ids = w.units.filter((u) => !u.dead && u.owner === o && u.t.speed > 0 && !['station', 'mine', 'yard', 'defense'].includes(u.t.tier)).map((u) => u.id)
           sim.cmdMove(w, o, ids, cx, cy, true, false)
         }
-        Object.assign(__ew.cam, { x: cx - 300, y: cy, zoom: Math.max(0.08, Math.min(1, document.querySelector('canvas.ew-canvas').clientWidth / 3000)) })
+        Object.assign(__ew.cam, { x: cx - 300, y: cy, zoom: ${close ? '0.9' : `Math.max(0.08, Math.min(1, document.querySelector('canvas.ew-canvas').clientWidth / 3000))`} })
         return made
       })()`)
       // The fleets close in (and the bitmap caches fill), then a second of the fight is measured
       // while the camera pans across it.
-      await page.eval(`__perf.frames(150)`)
-      const fight = await measure(page, 60, `__ew.cam.x += 10`)
+      await page.eval(`__perf.frames(${close ? 300 : 150})`)
+      const fight = await measure(page, 60, close ? `__ew.cam.x += 4` : `__ew.cam.x += 10`)
       const after = await page.eval<{ mb: number; nodes: number; alive: number }>(`(async () => {
         const p = await import('/src/apps/games/empires/models/paint.ts')
         return { mb: p.cacheStats().mb, nodes: document.getElementsByTagName('*').length, alive: __ew.world.units.filter((u) => !u.dead).length }
       })()`)
       // The snapshot: the battlefield canvas, text left out.
       await page.eval(`__perf.noText = true; __perf.frames(1)`)
+      // The close-up fight has no snapshot: its simulation comes out the same on every run, but the
+      // burning and breaking hulls it is full of are not drawn pixel for pixel alike (about 1% of
+      // the picture differs between runs), so a snapshot of it passed on some runs only. Its counts
+      // are what it is for; skirmish-200 holds the picture of a fight.
       const shot = n === 200 ? await canvasShot(page, 'canvas.ew-canvas') : null
       if (spawned < n * 0.9) throw new Error(`Only ${spawned} of ${n} ships spawned`)
       return {
@@ -357,7 +378,7 @@ const skirmishResume: Scene = {
     // Back on real time until the battle is up again (its loading may wait on frames), then the
     // stepped clock.
     await page.waitFor(`!window.__stale && !!window.__ew && document.querySelector('canvas.ew-canvas')?.width === document.querySelector('canvas.ew-canvas')?.clientWidth && !!document.querySelector('.ew-detailfloat')`)
-    await page.eval(`__perf.manual(5)`)
+    await steppedClock(page, 5)
     await page.eval(`__perf.frames(30)`)
     if (await page.eval<boolean>(`!document.querySelector('.ew-engbuild')`)) throw new Error('The battle did not come back with its engineers selected')
     let frames = 0
@@ -415,11 +436,15 @@ async function openGalaxy(page: Page, url: string, which: 'start' | 'late') {
   await press(page, '.ew-menu-btn', 'Galactic conquest')
   await page.waitFor(`[...document.querySelectorAll('.ew-menu-btn')].some((b) => b.textContent.includes('Continue'))`)
   // The stepped clock from before the galaxy opens: it never runs on its own.
-  await page.eval(`__perf.manual(41)`)
+  await steppedClock(page, 41, true)
   await press(page, '.ew-menu-btn', 'Continue')
   await settleUntil(page, `!!document.querySelector('.ew-gview svg') && !!document.querySelector('.ew-timectl button')`)
   await page.eval(`(() => { const b = document.querySelector('.ew-timectl button'); if (b.getAttribute('aria-label') === 'Pause') b.click() })()`)
-  await page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 2, y: 2 })
+  // The cursor parked on the top bar's own lower edge: off the map (which scrolls at its edges and
+  // has tips), under the game bar and clear of the strip along the top that brings it back
+  // (.games-hot): a cursor there would show the bar again, one more render of the page.
+  const y = await page.eval<number>(`(document.querySelector('.games-top').getBoundingClientRect().height + document.querySelector('.ew-gview').getBoundingClientRect().top) / 2`)
+  await page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 2, y: Math.round(y) })
   await page.eval(`__perf.frames(90)`)
 }
 
@@ -596,7 +621,7 @@ const desktop: Scene = {
   },
 }
 
-export const SCENES: Scene[] = [skirmish(200), skirmish(300), skirmishHuge, skirmishResume, galaxy('start'), galaxy('late'), galaxyOrbit, desktop].map((s) => ({
+export const SCENES: Scene[] = [skirmish(200), skirmish(300), skirmish(300, true), skirmishHuge, skirmishResume, galaxy('start'), galaxy('late'), galaxyOrbit, desktop].map((s) => ({
   ...s,
   run: (page: Page, url: string) => ((current = s.name), s.run(page, url)),
 }))

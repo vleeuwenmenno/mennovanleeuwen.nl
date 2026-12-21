@@ -471,6 +471,9 @@ function EmpiresSettings() {
         <Row title="Show weapon ranges on hover" hint="Rings for each gun's reach and the sensors round the ship or station under the pointer; on a touch screen, round the selected ones">
           <Toggle on={s.ranges} onChange={(ranges) => setEmpires({ ranges })} label="Show weapon ranges on hover" />
         </Row>
+        <Row title="Screen shake and flash" hint="The view shakes and flashes when a big ship or a station blows up. Always off when your system asks for reduced motion">
+          <Toggle on={s.shake} onChange={(shake) => setEmpires({ shake })} label="Screen shake and flash" />
+        </Row>
         <Row title="Snap windows to dock points" hint="Dragging a window shows anchors (its default spot, the screen's corners and edges) and snaps it onto the one it is dropped near; Shift while dragging places it freely">
           <Toggle on={s.snapWindows} onChange={(snapWindows) => setEmpires({ snapWindows })} label="Snap windows to dock points" />
         </Row>
@@ -506,6 +509,9 @@ function EmpiresSettings() {
             <input type="range" min={0.4} max={2.5} step={0.1} value={s.cameraSpeed} onChange={(e) => setEmpires({ cameraSpeed: Number(e.target.value) })} aria-label="Camera scroll speed" />
             <output>{s.cameraSpeed.toFixed(1)}×</output>
           </span>
+        </Row>
+        <Row title="Camera glide" hint="The view eases in and out, glides on after a drag and gives a little at the map's edges">
+          <Toggle on={s.cameraInertia} onChange={(cameraInertia) => setEmpires({ cameraInertia })} label="Camera glide" />
         </Row>
         <Row title="Edge scrolling" hint="Moving the mouse to the edge of the screen" stack>
           <Seg

@@ -282,16 +282,47 @@ export const ORBITAL_FRAME = {
  */
 export type TechEffect = Partial<Record<'hull' | 'shield' | 'regen' | 'damage' | 'speed' | 'cooldown' | 'range' | 'build' | 'hangar' | 'repair' | 'mines' | 'shieldDamage' | 'aura' | 'auraRadius' | 'regrow' | 'regrowDelay' | 'drain' | 'drainHeal' | 'drainTargets' | 'shieldAura' | 'fleetBuild', number>>
 /**
+ * The classes a doctrine's research reaches (Tech `fleet`), every unit of the side in it at once:
+ * - strike: strike craft (every fighter-class craft: interceptors, bombers, repair craft, the
+ *   defense wing, engineers);
+ * - light: strike craft and the gunship class (gunships and support corvettes);
+ * - warship: frigates, destroyers, cruisers and flagships;
+ * - ships: everything that flies;
+ * - structures: the station, yards, mining and defense platforms, defense stations.
+ */
+export type FleetScope = 'strike' | 'light' | 'warship' | 'ships' | 'structures'
+/** The branches of a faction's tree: its doctrines, the station, and three groups of ship classes. */
+export type BranchId = 'doctrine' | 'command' | 'wing' | 'escort' | 'line'
+export const BRANCH_IDS: BranchId[] = ['doctrine', 'command', 'wing', 'escort', 'line']
+/**
  * `for` is the unit type it upgrades, or the station (which also covers the economy). `requires`
  * lists research that has to come first, on top of the station level: that is what makes it a
  * tree rather than a shopping list. `icon`: the research whose picture it borrows (public/games/
  * empires/tech/<id>.webp), while it has none of its own.
+ *
+ * Doctrines: `choice` names the fork it is one way out of (FactionData `choices`); research with
+ * the same `choice` rules each other out, and so does everything that needs one of them. `fleet`:
+ * what it changes for a whole class of our units (see FleetScope), on top of each unit's own
+ * research; `effect` is still for the `for` unit alone (the station's: mines, fleetBuild).
+ *
+ * `gc`: research that only Galactic conquest gives (conquestResearch.ts): it is in the TECH table so
+ * a battle applies it like any other, but it is in no faction's tree and can't be researched in a
+ * battle.
  */
-export type Tech = { id: string; faction: FactionId; for: string; name: string; blurb: string; cost: number; time: number; level: number; effect: TechEffect; requires?: string[]; icon?: string }
+export type Tech = { id: string; faction: FactionId; for: string; name: string; blurb: string; cost: number; time: number; level: number; effect: TechEffect; requires?: string[]; icon?: string; choice?: string; fleet?: { to: FleetScope; effect: TechEffect }; gc?: true }
 
 export const tech = (faction: FactionId, forId: string, id: string, name: string, blurb: string, cost: number, time: number, level: number, effect: TechEffect, requires?: string[]): Tech => ({
   id, faction, for: forId, name, blurb, cost, time, level, effect, requires,
 })
+/** A doctrine, or research behind one: research on the station that reaches a whole class of units
+ * (`fleet`). `icon` is always borrowed: doctrines have no pictures of their own yet. */
+export const doctrine = (faction: FactionId, forId: string, id: string, name: string, blurb: string, cost: number, time: number, level: number, icon: string, more: { choice?: string; requires?: string[]; effect?: TechEffect; fleet?: Tech['fleet'] }): Tech => ({
+  id, faction, for: forId, name, blurb, cost, time, level, icon, effect: more.effect ?? {}, ...(more.requires ? { requires: more.requires } : {}), ...(more.choice ? { choice: more.choice } : {}), ...(more.fleet ? { fleet: more.fleet } : {}),
+})
+/** A fork in a faction's tree: the doctrines with its id as their `choice`, of which one may be had. */
+export type TechChoice = { id: string; name: string; blurb: string }
+/** What a faction calls a branch of its tree, and what is in it. */
+export type TechBranch = { name: string; blurb: string }
 
 // --- A faction ------------------------------------------------------------------------------------
 
@@ -380,6 +411,10 @@ export type FactionData = {
   /** Its research; prerequisites always come earlier in the list, so the tree can be laid out in
    * one pass. */
   techs: Tech[]
+  /** The forks in its tree, in the order they open (see Tech `choice`). */
+  choices: TechChoice[]
+  /** What it calls the branches of its tree (see BranchId). */
+  branches: Record<BranchId, TechBranch>
   /** The research that allows a rush launch from its Capital Yard. */
   rushTech: string
   /** Its mining platform's point defence. */

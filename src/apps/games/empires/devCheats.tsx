@@ -1,7 +1,7 @@
 import { useEffect, useReducer, useRef, useState } from 'react'
 import { FACTIONS, LEVEL_UP, MAX_LEVEL, RUSH, TECH, UNIT, type FactionId } from './data'
 import { Floating } from './Hud'
-import { damage, shieldMax, spawn, spawnGroup, type Owner, type Unit, type World } from './sim'
+import { damage, ruledOut, shieldMax, spawn, spawnGroup, type Owner, type Unit, type World } from './sim'
 import type { Pt } from './maps'
 
 // Developer cheats for single-player Empires At War battles. DEV BUILDS ONLY: the one place that
@@ -97,16 +97,18 @@ function spawnAt(w: World, id: string, owner: Owner, x: number, y: number, n: nu
 }
 
 /** Orders for every tech of ours not yet researched, after the station levels, queued to finish at
- * once (the queue runs one at a time, so a prerequisite always comes before what needs it). */
+ * once (the queue runs one at a time, so a prerequisite always comes before what needs it). At a
+ * fork it takes the way listed first (the other is ruled out, as in play), and it leaves Galactic
+ * conquest's own research alone. */
 function researchAll(w: World, me: Owner) {
   const p = w.players[me]
   const quick = (id: string) => p.research.push({ id, left: 0.03, total: 0.03 })
   let level = p.level + p.research.filter((r) => r.id === LEVEL_UP).length
   while (level++ < MAX_LEVEL) quick(LEVEL_UP)
-  const todo = Object.keys(TECH).filter((id) => TECH[id].faction === p.faction && !p.techs.includes(id) && !p.research.some((r) => r.id === id))
+  const todo = Object.keys(TECH).filter((id) => TECH[id].faction === p.faction && !TECH[id].gc && !p.techs.includes(id) && !p.research.some((r) => r.id === id))
   const queued = new Set<string>()
   for (let guard = 0; todo.length && guard < 100; guard++) {
-    const next = todo.findIndex((id) => (TECH[id].requires ?? []).every((r) => p.techs.includes(r) || queued.has(r) || p.research.some((q) => q.id === r)))
+    const next = todo.findIndex((id) => !ruledOut(p, id) && (TECH[id].requires ?? []).every((r) => p.techs.includes(r) || queued.has(r) || p.research.some((q) => q.id === r)))
     if (next < 0) break
     const [id] = todo.splice(next, 1)
     queued.add(id)

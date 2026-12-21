@@ -94,7 +94,8 @@ function cleanArg(kind: Arg, v: unknown, w: World): unknown {
     case 'unit':
       return typeof v === 'string' && Object.hasOwn(UNIT, v) ? v : null
     case 'tech':
-      return typeof v === 'string' && (v === LEVEL_UP || Object.hasOwn(TECH, v)) ? v : null
+      // (Not Galactic conquest's own research: a campaign gives that, no order does.)
+      return typeof v === 'string' && (v === LEVEL_UP || (Object.hasOwn(TECH, v) && !TECH[v].gc)) ? v : null
     case 'upgrade':
       return typeof v === 'string' && SITE_UPGRADES.some((u) => u.id === v) ? (v as SiteUpgradeId) : null
     case 'angle':

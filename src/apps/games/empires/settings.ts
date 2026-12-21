@@ -6,7 +6,7 @@ import { useEffect, useRef, useSyncExternalStore } from 'react'
 export type Action =
   | 'panUp' | 'panDown' | 'panLeft' | 'panRight' | 'zoomIn' | 'zoomOut'
   | 'move' | 'attack' | 'stop' | 'patrol' | 'hold' | 'rally' | 'ability' | 'retreat' | 'guard'
-  | 'station' | 'yard' | 'cyard' | 'build' | 'idle' | 'focus' | 'alert' | 'techTree' | 'pause' | 'fogGrid'
+  | 'station' | 'yard' | 'cyard' | 'build' | 'idle' | 'focus' | 'alert' | 'techTree' | 'pause' | 'fogGrid' | 'quickSave' | 'quickLoad'
   | GroupAction
 
 /** Control groups 1 to 9 and 0: the key selects the group; with the set or add modifier
@@ -42,6 +42,8 @@ export const ACTIONS: { id: Action; label: string; group: string }[] = [
   { id: 'techTree', label: 'Tech tree', group: 'Game' },
   { id: 'fogGrid', label: 'Fog of war grid', group: 'Game' },
   { id: 'pause', label: 'Pause', group: 'Game' },
+  { id: 'quickSave', label: 'Quicksave (single-player skirmish)', group: 'Game' },
+  { id: 'quickLoad', label: 'Load the quicksave (single-player skirmish)', group: 'Game' },
   ...GROUP_ACTIONS.map((id) => ({ id, label: `Control group ${groupOf(id)}`, group: 'Control groups' })),
 ]
 
@@ -50,7 +52,7 @@ export const ACTIONS: { id: Action; label: string; group: string }[] = [
 export const DEFAULT_KEYS: Record<Action, string> = {
   panUp: 'w', panDown: 's', panLeft: 'a', panRight: 'd', zoomIn: '=', zoomOut: '-',
   move: 'm', attack: 'e', stop: 'q', patrol: 'r', hold: 'g', rally: 'y', ability: 'f', retreat: 'j', guard: 'v',
-  station: 'h', yard: 'u', cyard: 'o', build: 'b', idle: 'i', focus: 'c', alert: ' ', techTree: 'k', pause: 'p', fogGrid: 'f2',
+  station: 'h', yard: 'u', cyard: 'o', build: 'b', idle: 'i', focus: 'c', alert: ' ', techTree: 'k', pause: 'p', fogGrid: 'f2', quickSave: 'f6', quickLoad: 'f8',
   group1: '1', group2: '2', group3: '3', group4: '4', group5: '5', group6: '6', group7: '7', group8: '8', group9: '9', group0: '0',
 }
 
@@ -95,6 +97,10 @@ export type Settings = {
   cameraSpeed: number
   /** Scroll by moving the mouse to the screen edge: never, only when the game fills the page, or always. */
   edgeScroll: 'off' | 'fullscreen' | 'always'
+  /** The battle camera builds up and runs out its speed, glides on after a drag and gives a little
+   * at the map's edges (camera.ts). Off: it starts and stops dead, as it used to. The system's
+   * reduced-motion preference switches it off as well. */
+  cameraInertia: boolean
   /** Which ships show health bars. */
   bars: 'damaged' | 'always' | 'selected'
   /** Faint rings under ships in their side's colour. */
@@ -108,6 +114,9 @@ export type Settings = {
   /** Rings for each weapon's range (and the sensors) round the ship or structure under the pointer;
    * on a touch screen, round the selected ones. */
   ranges: boolean
+  /** The screen shakes and flashes when something big blows up. (Off for anyone whose system asks
+   * for less motion, whatever this says: see render.ts.) */
+  shake: boolean
   /** Galactic conquest's soft tick when a day ends (payday): it comes often, so it can be switched off. */
   daySound: boolean
   /** Dragging a window shows dock points (its default spot, the screen's corners and edges) and
@@ -120,7 +129,7 @@ export type Settings = {
 }
 
 const KEY = 'mvlos.empires.settings'
-const DEFAULTS: Settings = { cameraSpeed: 1, edgeScroll: 'fullscreen', bars: 'damaged', rings: true, toasts: true, fogGrid: false, lockedShips: true, ranges: true, daySound: true, snapWindows: true, keys: { ...DEFAULT_KEYS }, groupSet: 'ctrl', groupAdd: 'shift' }
+const DEFAULTS: Settings = { cameraSpeed: 1, edgeScroll: 'fullscreen', cameraInertia: true, bars: 'damaged', rings: true, toasts: true, fogGrid: false, lockedShips: true, ranges: true, shake: true, daySound: true, snapWindows: true, keys: { ...DEFAULT_KEYS }, groupSet: 'ctrl', groupAdd: 'shift' }
 
 function read(): Settings {
   try {
@@ -129,12 +138,14 @@ function read(): Settings {
     return {
       cameraSpeed: typeof v.cameraSpeed === 'number' ? Math.min(2.5, Math.max(0.4, v.cameraSpeed)) : DEFAULTS.cameraSpeed,
       edgeScroll: v.edgeScroll === 'off' || v.edgeScroll === 'always' ? v.edgeScroll : 'fullscreen',
+      cameraInertia: v.cameraInertia !== false,
       bars: v.bars === 'always' || v.bars === 'selected' ? v.bars : 'damaged',
       rings: v.rings !== false,
       toasts: v.toasts !== false,
       fogGrid: v.fogGrid === true,
       lockedShips: v.lockedShips !== false,
       ranges: v.ranges !== false,
+      shake: v.shake !== false,
       daySound: v.daySound !== false,
       snapWindows: v.snapWindows !== false,
       // A stored `swarmPreview` (from when the Swarm was still being made) is ignored.
@@ -227,3 +238,7 @@ export function useAskedPanel(open: (panel: AskedPanel) => void) {
     return () => void askListeners.delete(take)
   }, [])
 }
+
+const reducedMQ = typeof matchMedia === 'function' ? matchMedia('(prefers-reduced-motion: reduce)') : null
+/** The system asks for less motion: camera glides and opening moves are skipped. */
+export const reducedMotion = () => !!reducedMQ?.matches

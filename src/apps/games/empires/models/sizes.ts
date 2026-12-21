@@ -19,7 +19,8 @@ export const SIZE_CLASSES: Record<Tier, number> = {
   cruiser: 1.7,
   /** The flagships, the biggest and dearest ships. */
   capital: 2.5,
-  /** Stations and platforms stay as they are. */
+  /** Platforms stay as they are, and so does a Command Station here: it is built at its own size
+   * (STATION_SIZE), from its frame rather than by `sized`. */
   station: 1,
   mine: 1,
   defense: 1,
@@ -27,6 +28,16 @@ export const SIZE_CLASSES: Record<Tier, number> = {
    * as a flagship, so the biggest ship of each fits its berth. */
   yard: 1,
 }
+
+/**
+ * How much bigger a Command Station stands than its frame was first written for (the stage boxes
+ * and `perPx` in data/<faction>.ts): three times, so the thing a battle is fought over is the
+ * biggest structure on the map at every level, from wider than a cruiser is long at level 1 to
+ * longer than a Capital Yard at levels 3 and 4. data.ts stationType applies it, to the hull and to
+ * everything measured from the station's middle (stationReach), so a station type is always this
+ * size; battles saved before it are brought up to it when they load (snapshot.ts).
+ */
+export const STATION_SIZE = 3
 
 /** How much bigger a unit is than written: its class's, a yard's by what it builds. */
 export const sizeClass = (t: Pick<UnitType, 'tier' | 'id'>) => (t.tier === 'yard' ? SIZE_CLASSES[t.id.endsWith('cyard') ? 'capital' : 'frigate'] : SIZE_CLASSES[t.tier])
@@ -56,6 +67,15 @@ const radiusOf = (t: UnitType) => {
   const [w, h] = t.aspect >= 1 ? [t.size, t.size / t.aspect] : [t.size * t.aspect, t.size]
   return (w + h) * 0.25
 }
+
+/**
+ * How much further a Command Station's hull reaches from its middle than at the size its numbers
+ * were written for (0 for anything else): the radius its size (STATION_SIZE) added. What is
+ * measured from a station's middle grows by this, so it reaches as far past the hull as it did:
+ * its guns' range (a gun on the far side of a hull three times as wide would otherwise never bear),
+ * its sensors, its repair docks, and how far out its defense wing counts as at home.
+ */
+export const stationReach = (t: UnitType) => (t.tier === 'station' ? radiusOf(t) * (1 - 1 / STATION_SIZE) : 0)
 
 /**
  * A unit type at its size: `size` times its class (sizeClass), its handling from HANDLING, the
