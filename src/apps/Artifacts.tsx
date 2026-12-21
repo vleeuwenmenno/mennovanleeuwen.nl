@@ -61,6 +61,11 @@ export function Artifacts({ win, onBack }: { win: WinState; /** When shown insid
   // An installed artifact's own window (a launcher's `installed` prop) shows only its frame. Otherwise
   // the open artifact is ours; win.props.artifact only asks to open one (it is not written back).
   const installedId = win.props.installed ?? null
+  // Xed's Run (src/apps/xedRun.ts) opens that same window with `run`: a slim bar over the frame, and
+  // `version` for an older version (until a newer one is made: then it follows, as it always does).
+  const runMode = installedId !== null && win.props.run === '1'
+  const asked = installedId !== null && win.props.version ? Number(win.props.version) || null : null
+  const pin = useRef<number | null>(asked)
   const [openId, setOpenId] = useState<string | null>(installedId ?? win.props.artifact ?? null)
   useEffect(() => {
     setOpenId(installedId ?? win.props.artifact ?? null)
@@ -110,7 +115,7 @@ export function Artifacts({ win, onBack }: { win: WinState; /** When shown insid
       (d) => {
         if (!alive) return
         setDetail({ detail: d, loading: false, error: '' })
-        setVersion(d.currentVersion)
+        setVersion(installedId !== null && pin.current !== null && d.versionList.some((v) => v.version === pin.current) ? pin.current : d.currentVersion)
         noteArtifactVersion(d.id, d.currentVersion)
       },
       (e) => {
@@ -129,10 +134,23 @@ export function Artifacts({ win, onBack }: { win: WinState; /** When shown insid
   useEffect(() => {
     const off = onArtifactChange((c) => {
       const now = live.current
-      if (c.id === now.openId && !now.editing && c.version > now.current) setDetailTick((n) => n + 1)
+      if (c.id !== now.openId || now.editing || c.version <= now.current) return
+      pin.current = null
+      setDetailTick((n) => n + 1)
     })
     return () => void off()
   }, [])
+
+  // Run again (a new `t` from Xed): the version asked for, in a fresh frame even when it is the same one.
+  const [runTick, setRunTick] = useState(0)
+  const lastT = useRef(win.props.t)
+  useEffect(() => {
+    if (installedId === null || win.props.t === lastT.current) return
+    lastT.current = win.props.t
+    pin.current = asked
+    setRunTick((n) => n + 1)
+    setDetailTick((n) => n + 1)
+  }, [installedId, win.props.t, asked])
 
   const [render, setRender] = useState<RenderState>({ url: '', loading: false, error: '' })
   const [urlTick, setUrlTick] = useState(0)
@@ -155,6 +173,12 @@ export function Artifacts({ win, onBack }: { win: WinState; /** When shown insid
       alive = false
     }
   }, [openId, version, urlTick])
+
+  // The run window's title names the version on show (titleOf in src/os/apps.tsx).
+  const shownNow = runMode && detail.detail && version !== null ? String(version) : null
+  useEffect(() => {
+    if (shownNow !== null && win.props.shown !== shownNow) wm.setProps(win.pid, { shown: shownNow })
+  }, [shownNow, win.pid, win.props.shown, wm])
 
   const back = () => {
     setOpenId(null)
@@ -242,12 +266,41 @@ export function Artifacts({ win, onBack }: { win: WinState; /** When shown insid
           )}
         </div>
       )
+    const shown = version ?? d.currentVersion
+    const xed = runMode && win.props.xed ? wm.windows.find((w) => w.pid === Number(win.props.xed) && w.app === 'zed') : undefined
     return (
       <div className={`${rootClass} art-app`}>
+        {runMode && (
+          <div className="art-bar art-run-bar" role="toolbar" aria-label="Run">
+            {xed && (
+              <button type="button" className="art-btn art-bar-btn" onClick={() => wm.focus(xed.pid)} aria-label="Back to Xed" title="Back to Xed">
+                <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+                  <path d="M15 18l-6-6 6-6" />
+                </svg>
+                <span>Xed</span>
+              </button>
+            )}
+            <span className="art-run-version" title={shown === d.currentVersion ? `Version ${shown}, the current one: saving in Xed shows the new version here` : `Version ${shown}, an older one (the current is v${d.currentVersion})`}>
+              v{shown}
+              {shown !== d.currentVersion ? ' · older' : ''}
+            </span>
+            {/* The title is the window's (with the version): none here, to keep the bar slim. */}
+            <span className="art-run-space" />
+            <button type="button" className="art-btn art-bar-btn" onClick={reload} aria-label="Reload" title="Reload">
+              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+                <path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7" />
+              </svg>
+              {!mobile && <span>Reload</span>}
+            </button>
+            <button type="button" className="art-btn art-bar-btn" onClick={() => wm.open('artifacts', { artifact: d.id, t: String(Date.now()) })} title="Open in Artifacts: versions, share, edit">
+              {mobile ? 'Artifacts' : 'Open in Artifacts'}
+            </button>
+          </div>
+        )}
         {render.url ? (
           <div className="art-frame">
             <iframe
-              key={`${d.id}:${version ?? d.currentVersion}:${frameTick}`}
+              key={`${d.id}:${version ?? d.currentVersion}:${frameTick}:${runTick}`}
               src={render.url}
               sandbox={ARTIFACT_SANDBOX}
               allow=""

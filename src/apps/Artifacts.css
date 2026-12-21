@@ -51,3 +51,10 @@
 .art-head-actions { display: flex; gap: 6px; margin-right: auto; }
 .art-link { margin: 0; overflow-wrap: anywhere; user-select: text; }
 .art-frame > .art-editor { flex: 1; min-width: 0; }
+
+/* Xed's Run (src/apps/xedRun.ts): a slim bar over the frame. Back to Xed, the version, Reload, Open in Artifacts. */
+.art-run-bar { padding: 3px 6px; gap: 6px; }
+.art-run-bar .art-bar-btn { min-height: 26px; padding: 2px 8px; }
+.art-run-version { flex: none; padding: 2px 6px; border: 1px solid color-mix(in srgb, var(--accent) 50%, transparent); color: var(--accent); font-size: 11.5px; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.art-run-space { flex: 1; min-width: 0; }
+.artifacts.is-mobile .art-run-bar .art-bar-btn { min-height: 40px; }
