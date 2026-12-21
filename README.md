@@ -6749,8 +6749,8 @@ stored under it ([`session.ts`](src/apps/games/session.ts)) and removed when the
 startup, anything kept for a window that no longer exists is removed too.
 
 Save games stay until you delete them: Empires At War's Galactic conquest campaigns (they save into
-their slot as you play; load them from Galactic conquest → Load game), Gladiator's careers, high
-scores and settings. A campaign battle cut off by closing the window waits in the loaded campaign,
+their slot as you play; load them from Galactic conquest → Load game), its saved skirmishes (see
+"Empires At War saving and loading"), Gladiator's careers, high scores and settings. A campaign battle cut off by closing the window waits in the loaded campaign,
 to be fought again from the start.
 
 ### Direct links: games without MvL OS
@@ -8207,6 +8207,67 @@ pnpm check:empires-sk-defense   # the lobby's limit and Off, placement, levels a
 pnpm check:empires-mechanics   # 13-15: beacon vision on capture and loss, idle strike craft pace and response, the ore switch, old saves, the AI
 pnpm check:empires             # also a battle with defense platforms on ore, frozen with them standing
 ```
+
+## Empires At War saving and loading
+
+A single-player skirmish can be saved and loaded. (A campaign saves itself into its slot, battles
+included, and a multiplayer battle belongs to the server: neither has Save or Load in its battle
+menu, and the quick keys do nothing there.)
+
+- **Save battle…** in the battle menu (Esc, or the menu button in the top bar, which is how a
+  touch screen gets there) saves the battle under a name. The name starts as the map and the
+  battle time. **Save as a new save** takes a free slot; **Save over** on any save in the list
+  replaces it, after asking, and keeps its name unless a new one was typed. There are 20 slots
+  (`SAVE_SLOTS`).
+- **Quicksave** (F6) and **Quickload** (F8) use one slot of their own beside the 20, named
+  Quicksave. Both keys can be rebound in Settings → Keybinds, under Game, and both are buttons in
+  the battle menu, so they need no keyboard. Quickload asks first. A quicksave says how it went in
+  a message, even with messages switched off.
+- **Load battle…** is in the skirmish lobby's header and in the battle menu. The list shows each
+  save's name, map, who fought whom (your side first), how long the battle had run and when it was
+  saved, newest first, with a × to delete it (asked once more). Loading from inside a battle asks
+  first, because the battle being played is given up for the loaded one.
+- A battle can be saved once it has started (not while the station is still being placed) and
+  until it is over.
+
+A save holds the lobby setup and the same snapshot a reload carries on from
+([`snapshot.ts`](src/apps/games/empires/snapshot.ts)): every ship with its damage and orders, the
+shots in flight, the AI admirals' plans, the camera, the selection, the control groups and the game
+speed. The world is frozen whole rather than field by field, so anything the simulation learns to
+keep is saved with it. A loaded battle goes on exactly as the one that was never saved would have.
+Once loaded it is this window's battle: it is kept for a reload every ten seconds like any other,
+and the save stays as it was until it is saved over.
+
+**Where saves are kept.** In this browser, on this device, the way campaigns are
+([`skirmishSaves.ts`](src/apps/games/empires/skirmishSaves.ts): `mvlos.empires.skirmishes` lists
+the slots, `mvlos.empires.skirmish.<id>` holds one). They do not follow the account to another
+device, and clearing the site's data removes them. The OS and `/play/empires` share them. A
+browser gives a site about five million characters, and a late battle is half a megabyte of text
+or more, so a slot is stored gzipped (`CompressionStream`), about thirteen times smaller: a
+28-minute battle with six admirals and 180 units alive (547 ships, counting every fighter) is
+592 K characters as text and 46 K stored, so all 21 slots at that size take under 1 M. A browser
+without `CompressionStream` stores the text as it is, and fits fewer.
+
+**When saving fails** the battle carries on untouched and the message says why: every slot in
+use, the browser's storage full (delete an older save), or the browser letting the game keep
+nothing at all (private mode, storage switched off). A slot is replaced in one go, so a save that
+does not fit leaves the one it was to replace as it was.
+
+**Versions.** A slot carries the save version (`SAVE_V`) and the world inside it its own
+(`snapshot.ts`). Loading checks a save before the battle being played is given up for it: a world
+from an earlier version is brought up to date where `restoreWorld` can, and otherwise the list
+says it was saved by an older version of the game and can't be carried on. A save from a newer
+version (a tab still on the old page) asks for a reload, and one that can't be read says so.
+
+```sh
+pnpm check:empires-saves   # save at 14 min, load into a fresh battle, 3 min more: hashes agree; slots, full and blocked storage, other versions
+```
+
+[`scripts/empires-saves.ts`](scripts/empires-saves.ts) saves a six-admiral battle through the
+game's own save path into a store in memory, loads it into a fresh world with fresh admirals, and
+runs both on (and a third loaded from a save without gzip), comparing state hashes every
+second. It prints the save's size, and takes the minutes before and after the save as arguments
+(`node scripts/empires-saves.ts 28 1` for a late battle).
 
 ## Empires At War control groups and credits for allies
 

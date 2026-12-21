@@ -6,7 +6,7 @@ import { useEffect, useRef, useSyncExternalStore } from 'react'
 export type Action =
   | 'panUp' | 'panDown' | 'panLeft' | 'panRight' | 'zoomIn' | 'zoomOut'
   | 'move' | 'attack' | 'stop' | 'patrol' | 'hold' | 'rally' | 'ability' | 'retreat' | 'guard'
-  | 'station' | 'yard' | 'cyard' | 'build' | 'idle' | 'focus' | 'alert' | 'techTree' | 'pause' | 'fogGrid'
+  | 'station' | 'yard' | 'cyard' | 'build' | 'idle' | 'focus' | 'alert' | 'techTree' | 'pause' | 'fogGrid' | 'quickSave' | 'quickLoad'
   | GroupAction
 
 /** Control groups 1 to 9 and 0: the key selects the group; with the set or add modifier
@@ -42,6 +42,8 @@ export const ACTIONS: { id: Action; label: string; group: string }[] = [
   { id: 'techTree', label: 'Tech tree', group: 'Game' },
   { id: 'fogGrid', label: 'Fog of war grid', group: 'Game' },
   { id: 'pause', label: 'Pause', group: 'Game' },
+  { id: 'quickSave', label: 'Quicksave (single-player skirmish)', group: 'Game' },
+  { id: 'quickLoad', label: 'Load the quicksave (single-player skirmish)', group: 'Game' },
   ...GROUP_ACTIONS.map((id) => ({ id, label: `Control group ${groupOf(id)}`, group: 'Control groups' })),
 ]
 
@@ -50,7 +52,7 @@ export const ACTIONS: { id: Action; label: string; group: string }[] = [
 export const DEFAULT_KEYS: Record<Action, string> = {
   panUp: 'w', panDown: 's', panLeft: 'a', panRight: 'd', zoomIn: '=', zoomOut: '-',
   move: 'm', attack: 'e', stop: 'q', patrol: 'r', hold: 'g', rally: 'y', ability: 'f', retreat: 'j', guard: 'v',
-  station: 'h', yard: 'u', cyard: 'o', build: 'b', idle: 'i', focus: 'c', alert: ' ', techTree: 'k', pause: 'p', fogGrid: 'f2',
+  station: 'h', yard: 'u', cyard: 'o', build: 'b', idle: 'i', focus: 'c', alert: ' ', techTree: 'k', pause: 'p', fogGrid: 'f2', quickSave: 'f6', quickLoad: 'f8',
   group1: '1', group2: '2', group3: '3', group4: '4', group5: '5', group6: '6', group7: '7', group8: '8', group9: '9', group0: '0',
 }
 

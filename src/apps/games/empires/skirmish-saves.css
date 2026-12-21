@@ -1,0 +1,92 @@
+/* Saved skirmishes (SkirmishSaves.tsx): the list reuses the campaign saves' rows (.ew-saves,
+   .ew-save in empires.css); what is here is the new-save form, the note, and the narrow layout. */
+.ew-sksaves {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+}
+.ew-sksaves .ew-saves {
+  margin-bottom: 0;
+  max-height: min(52vh, 480px);
+  overscroll-behavior: contain;
+}
+.ew-sksave-new {
+  min-width: 0;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--ew-line);
+}
+.ew-sksave-new .ew-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.ew-deck .ew-sksave-new .ew-menu-btn {
+  justify-content: center;
+}
+/* The line under a save's name is the whole of what it is: it wraps rather than cutting off. */
+.ew-sksave .ew-save-info small {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.ew-sksave .ew-save-btns {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+.ew-sksave-note {
+  margin: 0;
+  padding: 7px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--ew-line);
+  background: var(--ew-bg-2);
+  font-size: var(--ew-fs-md);
+}
+.ew-sksave-note.is-good {
+  border-color: color-mix(in srgb, var(--ew-good) 45%, transparent);
+}
+.ew-sksave-note.is-bad {
+  border-color: color-mix(in srgb, var(--ew-bad) 55%, transparent);
+  color: var(--ew-bad);
+}
+.ew-sksave-foot {
+  margin: 0;
+}
+/* The battle menu's Save and Load, and the quick ones a keyboard has keys for. */
+.ew-bm-saves {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}
+.ew-deck .ew-bm-saves .ew-menu-btn {
+  justify-content: center;
+  gap: 7px;
+  padding: 9px 8px;
+  font-size: var(--ew-fs-sm);
+  letter-spacing: 0.06em;
+}
+.ew-bm-saves > p {
+  grid-column: 1 / -1;
+  margin: 0;
+}
+.ew-lobby-head .ew-lobby-load {
+  margin-left: auto;
+}
+
+/* A phone, or any narrow dialog: a save's buttons go under its text, full width, and the question
+   asked before deleting or replacing gets a line of its own. */
+@container (max-width: 560px) {
+  .ew-sksave {
+    grid-template-columns: 34px 1fr;
+  }
+  .ew-sksave .ew-save-btns {
+    grid-column: 1 / -1;
+  }
+  .ew-sksave .ew-save-btns > .ew-small {
+    flex: 1 1 100%;
+  }
+}
+/* A phone on its side: the list gets what height there is. */
+@media (max-height: 480px) {
+  .ew-sksaves .ew-saves {
+    max-height: none;
+  }
+}

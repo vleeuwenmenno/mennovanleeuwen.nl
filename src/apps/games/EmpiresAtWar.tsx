@@ -14,6 +14,8 @@ import { HASH_EVERY } from './empires/protocol'
 import { outdatedSnapshot, restoreBrain, restoreWorld, snapBrain, snapshotWorld, type BattleSnap } from './empires/snapshot'
 import { listSaves, loadSave, type Galaxy } from './empires/galaxy'
 import { loadSkirmish, mpActive, resumeGalaxy, saveSkirmish } from './empires/keep'
+import { LOAD_FAIL, QUICK, SAVE_FAIL, battleClock, listSkirmishes, loadSkirmishGame, saveSkirmishGame, type SkirmishSave } from './empires/skirmishSaves'
+import { SkirmishSaves } from './empires/SkirmishSaves'
 import { actionFor, getSettings, groupKeyOf, keyName, modOf, reducedMotion, setSettings, useAskedPanel, useSettings } from './empires/settings'
 import { BAND, GLIDE_MOUSE, GLIDE_TOUCH, INTRO_S, flingOf, halt, introAt, newMotion, settled, soft, stepPan, unsoft, type Limits, type Motion } from './empires/camera'
 import { DoublePress, addToGroup, groupInfo, members, setGroup as putGroup, type Groups } from './empires/groups'
@@ -145,6 +147,15 @@ export function EmpiresAtWar({ win }: { win: WinState }) {
     }
   }, [screen])
 
+  /** A saved skirmish carries on: in this window from here on, kept for a reload like any other. */
+  const loadSkirmishSave = (save: SkirmishSave<Setup>) => {
+    const next = { setup: save.setup, snap: save.snap }
+    saveSkirmish(session, next)
+    setSkirmish(next)
+    setSetup(save.setup)
+    setRound((r) => r + 1)
+    setScreen('battle')
+  }
   if (screen === 'menu') {
     const saves = listSaves()
     return (
@@ -240,6 +251,7 @@ export function EmpiresAtWar({ win }: { win: WinState }) {
       <Lobby
         sound={sound.current}
         onBack={() => setScreen('menu')}
+        onLoad={loadSkirmishSave}
         onLaunch={(s) => {
           setSkirmish(null)
           setSetup(s)
@@ -255,6 +267,7 @@ export function EmpiresAtWar({ win }: { win: WinState }) {
       setup={setup}
       resume={skirmish?.snap}
       onSnap={(snap) => saveSkirmish(session, snap ? { setup, snap } : null)}
+      onLoadSave={loadSkirmishSave}
       sound={sound.current}
       onExit={() => {
         setSkirmish(null)
@@ -391,7 +404,7 @@ function snapshot(w: World, me: Owner, sel: Set<number>, groups: Groups): Hud {
   }
 }
 
-function Battle({ win, setup, conquest, online, resume, onSnap, sound, onExit, onAgain, onMenu, onOffline }: {
+function Battle({ win, setup, conquest, online, resume, onSnap, onLoadSave, sound, onExit, onAgain, onMenu, onOffline }: {
   win: WinState
   setup?: Setup
   conquest?: ConquestBattle
@@ -402,6 +415,9 @@ function Battle({ win, setup, conquest, online, resume, onSnap, sound, onExit, o
   resume?: BattleSnap | null
   /** Keeps the battle as it goes (null once it's over), so a reload of its window can resume it. */
   onSnap?: (s: BattleSnap | null) => void
+  /** A single-player skirmish can be saved and loaded (skirmishSaves.ts): a saved battle was picked
+   * to carry on with instead of this one. Left out for a campaign battle and in multiplayer. */
+  onLoadSave?: (save: SkirmishSave<Setup>) => void
   sound: EmpiresSound
   onExit: () => void
   onAgain: () => void
@@ -559,7 +575,7 @@ function Battle({ win, setup, conquest, online, resume, onSnap, sound, onExit, o
   const [ready, setReady] = useState(false)
   const [hud, setHud] = useState<Hud>(() => snapshot(world.current, me, selected.current, groups.current))
   const [toasts] = useState(() => new ToastStore())
-  const [ui, setUi] = useState({ paused: false, speed: speed.current, mode: 'normal' as Mode, draw: null as 'line' | 'face' | null, menu: false, panel: null as 'settings' | 'howto' | null, settingsTab: 'sound' as SettingsTab, tree: false, deploy: deploying.current, placed: placed.current, reserves: !!conquest, economy: false, players: false, gift: false })
+  const [ui, setUi] = useState({ paused: false, speed: speed.current, mode: 'normal' as Mode, draw: null as 'line' | 'face' | null, menu: false, panel: null as 'settings' | 'howto' | 'save' | 'load' | 'quickload' | null, settingsTab: 'sound' as SettingsTab, tree: false, deploy: deploying.current, placed: placed.current, reserves: !!conquest, economy: false, players: false, gift: false })
   /** Whether the game was paused before a menu opened (menus pause it, closing them restores that). */
   const pausedBefore = useRef(false)
   const uiRef = useRef(ui)
@@ -1940,6 +1956,11 @@ function Battle({ win, setup, conquest, online, resume, onSnap, sound, onExit, o
         if (lastAlarm.current) centerOn(lastAlarm.current.x, lastAlarm.current.y)
       } else if (action === 'techTree') setTree(!uiRef.current.tree)
       else if (action === 'pause') togglePause()
+      else if (action === 'quickSave' || action === 'quickLoad') {
+        // Single-player skirmishes only; elsewhere the key does nothing (and stays the browser's).
+        if (!onLoadSave || conquest || online) return
+        if (!e.repeat) void (action === 'quickSave' ? savesRef.current.quickSave() : savesRef.current.askQuickLoad())
+      }
       else if (action === 'fogGrid') setSettings({ fogGrid: !settingsRef.current.fogGrid })
       else if (k === 'tab') setUi((u) => ({ ...u, players: !u.players }))
       else if (action === 'focus') {
@@ -2544,12 +2565,14 @@ function Battle({ win, setup, conquest, online, resume, onSnap, sound, onExit, o
     setUi((u) => ({ ...u, paused: paused.current }))
   }
   // The battle menu and the settings panels pause the game while they're open.
-  const openMenu = (panel: 'settings' | 'keys' | 'howto' | null = null) => {
+  const openMenu = (panel: 'settings' | 'keys' | 'howto' | 'save' | 'load' | 'quickload' | null = null) => {
     if (panel) sound.click()
     else sound.menu(true)
+    // Outside the state update, which React may run twice (it does in development): the second
+    // run would take the pause the menu itself brings for the one from before.
+    if (!uiRef.current.menu && !uiRef.current.panel) pausedBefore.current = paused.current
+    paused.current = !online
     setUi((u) => {
-      if (!u.menu && !u.panel) pausedBefore.current = paused.current
-      paused.current = !online
       // Key bindings are a tab of Settings now; asking for them opens that tab.
       const settings = panel === 'settings' || panel === 'keys'
       return { ...u, paused: !online, menu: panel ? u.menu : true, panel: settings ? 'settings' : panel, settingsTab: panel === 'keys' ? 'keys' : panel === 'settings' ? 'sound' : u.settingsTab }
@@ -2578,24 +2601,78 @@ function Battle({ win, setup, conquest, online, resume, onSnap, sound, onExit, o
     speed.current = s
     setUi((u) => ({ ...u, speed: s }))
   }
-  /** The battle as it stands, for picking up after a reload: only once it's under way, and not
-   * once it's over or left. */
   /** The camera for a snapshot: where it comes to rest, not somewhere in the middle of a glide. */
   const restCam = () => (intro.current ? { ...intro.current.to } : settled(cam.current, motion.current, limits))
+  /** The battle frozen as it stands (snapshot.ts): what a reload carries on from, and what a save holds. */
+  const freeze = (): BattleSnap => ({
+    world: snapshotWorld(world.current),
+    brains: brains.current.map(snapBrain),
+    cam: restCam(),
+    sel: [...selected.current],
+    groups: [...groups.current.entries()],
+    speed: speed.current,
+  })
+  /** Keeps the battle for picking up after a reload: only once it's under way, and not once it's
+   * over or left. */
   const keep = () => {
     const w = world.current
     if (!onSnap || left.current || deploying.current || w.winner !== -1) return
-    onSnap({
-      world: snapshotWorld(w),
-      brains: brains.current.map(snapBrain),
-      cam: restCam(),
-      sel: [...selected.current],
-      groups: [...groups.current.entries()],
-      speed: speed.current,
-    })
+    onSnap(freeze())
   }
   const keepRef = useRef(keep)
   keepRef.current = keep
+
+  // Saving and loading, in a single-player skirmish only (skirmishSaves.ts). A save that fails says
+  // why and changes nothing: the battle carries on either way.
+  const canSave = !!onLoadSave && !!setup && !conquest && !online
+  /** Why the battle can't be saved at this moment, or nothing. */
+  const cantSave = () => (deploying.current ? 'The battle can be saved once it has started.' : world.current.winner !== -1 ? 'The battle is over.' : undefined)
+  const [hasQuick, setHasQuick] = useState(() => canSave && listSkirmishes().some((s) => s.id === QUICK))
+  /** Saves the battle under `name`, over the slot `id` or into a new one: what went wrong, or null. */
+  const saveBattle = async (name: string, id?: string): Promise<string | null> => {
+    if (!canSave) return 'This battle can\'t be saved.'
+    const cant = cantSave()
+    if (cant) return cant
+    const w = world.current
+    const r = await saveSkirmishGame({ name, map: w.map.name, sides: w.players.map((p, i) => ({ faction: p.faction, team: p.team, ...(i === me ? { you: true } : {}) })), time: w.time }, setup, freeze(), id)
+    if (r.ok && r.info.id === QUICK) setHasQuick(true)
+    return r.ok ? null : SAVE_FAIL[r.why]
+  }
+  const saving = useRef(false)
+  const quickSave = async () => {
+    if (!canSave || saving.current) return
+    saving.current = true
+    const failed = await saveBattle('', QUICK)
+    saving.current = false
+    if (failed) sound.error()
+    // A save always says how it went, whatever the messages setting.
+    toasts.push({ id: toastId.current++, text: failed ?? `Quicksaved at ${battleClock(world.current.time)}`, tone: failed ? 'bad' : 'good', t: performance.now() })
+  }
+  /** The quickload key, or its button: asks first, as the battle being played is given up. */
+  const askQuickLoad = () => {
+    if (!canSave) return
+    if (!listSkirmishes().some((s) => s.id === QUICK)) {
+      setHasQuick(false)
+      sound.error()
+      toast('There is no quicksave to load yet', 'bad')
+      return
+    }
+    openMenu('quickload')
+  }
+  /** Out of this battle and into a saved one. */
+  const loadBattle = (save: SkirmishSave<Setup>) => {
+    left.current = true
+    onLoadSave?.(save)
+  }
+  const [quickNote, setQuickNote] = useState<string | null>(null)
+  const quickLoad = async () => {
+    const r = await loadSkirmishGame<Setup>(QUICK)
+    if (r.ok) return loadBattle(r.save)
+    sound.error()
+    setQuickNote(LOAD_FAIL[r.why])
+  }
+  const savesRef = useRef({ quickSave, askQuickLoad })
+  savesRef.current = { quickSave, askQuickLoad }
   /** The server lost the battle: carry it on here, an AI admiral taking every other player's fleet. */
   const goOffline = () => {
     if (!online || !onOffline) return
@@ -3007,7 +3084,27 @@ function Battle({ win, setup, conquest, online, resume, onSnap, sound, onExit, o
         )}
         {ui.tree && hud.winner === -1 && <TechTree w={w} me={me} hud={hud} onResearch={research} onCancel={cancelResearch} onClose={() => setTree(false)} onExpand={expand} onCancelExpand={cancelExpand} />}
         {ui.menu && !ui.panel && hud.winner === -1 && (
-          <BattleMenu w={w} me={me} sound={sound} speed={ui.speed} onSpeed={setSpeed} onResume={closeMenu} onPanel={openMenu} onRestart={conquest || online ? undefined : onAgain} onExit={exit} campaign={!!conquest} online={!!online} />
+          <BattleMenu w={w} me={me} sound={sound} speed={ui.speed} onSpeed={setSpeed} onResume={closeMenu} onPanel={openMenu} onRestart={conquest || online ? undefined : onAgain} onExit={exit} campaign={!!conquest} online={!!online}
+            saves={canSave ? { cant: cantSave(), quick: hasQuick, onQuickSave: () => (closeMenu(), void quickSave()), onQuickLoad: askQuickLoad } : undefined} />
+        )}
+        {canSave && ui.panel === 'save' && (
+          <Modal title="Save battle" onClose={closeMenu} wide>
+            <SkirmishSaves sound={sound} onSave={saveBattle} suggest={`${sector}, ${battleClock(hud.time)}`} />
+          </Modal>
+        )}
+        {canSave && ui.panel === 'load' && (
+          <Modal title="Load battle" onClose={closeMenu} wide>
+            <SkirmishSaves sound={sound} onLoad={loadBattle} inBattle />
+          </Modal>
+        )}
+        {canSave && ui.panel === 'quickload' && (
+          <Modal title="Load the quicksave?" onClose={() => (setQuickNote(null), closeMenu())}>
+            <p>{quickNote ?? 'The battle goes back to where it was quicksaved. The battle as it is now is lost, unless it was saved.'}</p>
+            <div className="ew-menu-list is-row">
+              {!quickNote && <button className="ew-menu-btn is-primary" autoFocus onClick={() => void quickLoad()}>Load</button>}
+              <button className="ew-menu-btn" onClick={() => (setQuickNote(null), closeMenu())}>{quickNote ? 'Close' : 'Cancel'}</button>
+            </div>
+          </Modal>
         )}
         {ui.panel === 'settings' && (
           <Modal title="Settings" onClose={closeMenu} className="is-settings">

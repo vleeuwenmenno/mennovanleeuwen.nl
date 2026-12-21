@@ -17,6 +17,8 @@ import { Codex } from './Codex'
 import { score } from './Scoreboard'
 import type { Bus, EmpiresSound, MusicScene } from './sound'
 import { TAP_SLOP, isTouch, keyHint, useCoarse } from './Touch'
+import { SkirmishSaves } from './SkirmishSaves'
+import type { SkirmishSave } from './skirmishSaves'
 import './touch-menus.css'
 
 // Everything outside a battle: the main menu, the skirmish lobby (map, players, teams), and the
@@ -238,14 +240,18 @@ export function Modal({ title, onClose, children, wide, className = '' }: { titl
  * Resume, quick switches for sound, speed and the fog grid, settings and how to play, and
  * restarting or leaving, which each ask once more before they throw the battle away.
  */
-export function BattleMenu({ w, me, sound, speed, onSpeed, onResume, onPanel, onRestart, onExit, campaign = false, online = false }: {
+export function BattleMenu({ w, me, sound, speed, onSpeed, onResume, onPanel, onRestart, onExit, campaign = false, online = false, saves }: {
   w: World
   me: Owner
   sound: EmpiresSound
   speed: number
   onSpeed: (s: number) => void
   onResume: () => void
-  onPanel: (panel: 'settings' | 'howto') => void
+  onPanel: (panel: 'settings' | 'howto' | 'save' | 'load') => void
+  /** A single-player skirmish: it can be saved and loaded (left out in a campaign battle, which the
+   * campaign saves, and in multiplayer). `cant`: why it can't be saved right now. `quick`: whether
+   * there is a quicksave to load. */
+  saves?: { cant?: string; quick: boolean; onQuickSave: () => void; onQuickLoad: () => void }
   /** Left out in a campaign battle: it can't be fought again. */
   onRestart?: () => void
   onExit: () => void
@@ -297,6 +303,15 @@ export function BattleMenu({ w, me, sound, speed, onSpeed, onResume, onPanel, on
               <Icon name="grid" size={16} /> Fog grid
             </button>
           </div>
+          {saves && (
+            <div className="ew-bm-saves">
+              <button className="ew-menu-btn" disabled={!!saves.cant} onClick={() => onPanel('save')} data-tip="Save this battle under a name, to load it again any time"><Icon name="yard" size={16} /> Save battle…</button>
+              <button className="ew-menu-btn" onClick={() => onPanel('load')} data-tip="Load a saved battle (asked once more first)"><Icon name="back" size={16} /> Load battle…</button>
+              <button className="ew-menu-btn" disabled={!!saves.cant} onClick={saves.onQuickSave} data-tip={`Save into the quicksave slot${keyHint(keyName(s.keys.quickSave))}`}><Icon name="yard" size={16} /> Quicksave</button>
+              <button className="ew-menu-btn" disabled={!saves.quick} onClick={saves.onQuickLoad} data-tip={saves.quick ? `Load the quicksave${keyHint(keyName(s.keys.quickLoad))}` : 'No quicksave yet'}><Icon name="back" size={16} /> Quickload</button>
+              {saves.cant && <p className="ew-muted ew-small">{saves.cant}</p>}
+            </div>
+          )}
           <div className="ew-bm-panels">
             <button className="ew-menu-btn" onClick={() => onPanel('settings')}><Icon name="gear" size={16} /> Settings</button>
             <button className="ew-menu-btn" onClick={() => onPanel('howto')}><Icon name="help" size={16} /> How to play</button>
@@ -305,10 +320,10 @@ export function BattleMenu({ w, me, sound, speed, onSpeed, onResume, onPanel, on
           {confirm ? (
             <div className="ew-bm-confirm" role="alertdialog" aria-label="Are you sure?">
               <span>
-                {confirm === 'restart' ? 'Restart this battle from the beginning? It can\'t be picked up again.'
+                {confirm === 'restart' ? `Restart this battle from the beginning? It can't be picked up again${saves ? ', unless you saved it' : ''}.`
                   : campaign ? 'Pull our fleet out of this battle? Every ship still here jumps back to the galaxy, and the enemy keeps the field.'
                   : online ? 'Leave this battle? An AI admiral takes over your fleet, and you can\'t come back to it.'
-                  : 'Leave this battle for the lobby? It can\'t be picked up again.'}
+                  : 'Leave this battle for the lobby? It can\'t be picked up again, unless you saved it.'}
               </span>
               <div>
                 <button className="ew-menu-btn is-danger" onClick={confirm === 'restart' ? onRestart : onExit}>{confirm === 'restart' ? 'Restart' : campaign ? 'Retreat' : 'Leave'}</button>
@@ -1565,8 +1580,12 @@ export function GenControls({ rules, onChange, onReroll }: { rules: MapRules; on
   )
 }
 
-export function Lobby({ sound, onBack, onLaunch }: { sound: EmpiresSound; onBack: () => void; onLaunch: (s: Setup) => void }) {
+export function Lobby({ sound, onBack, onLaunch, onLoad }: { sound: EmpiresSound; onBack: () => void; onLaunch: (s: Setup) => void
+  /** A saved battle was picked to carry on with. */
+  onLoad: (save: SkirmishSave<Setup>) => void
+}) {
   const [setup, setSetup] = useState(lastSetup)
+  const [loading, setLoading] = useState(false)
   const factions = FACTION_IDS
   const [picker, setPicker] = useState(false)
   /** Whose start area a drag on the map redraws. */
@@ -1612,6 +1631,7 @@ export function Lobby({ sound, onBack, onLaunch }: { sound: EmpiresSound; onBack
         <header className="ew-lobby-head">
           <button onClick={() => (sound.click(), onBack())}>← Main menu</button>
           <h2>Skirmish</h2>
+          <button className="ew-lobby-load" onClick={() => (sound.click(), setLoading(true))} data-tip="Carry on with a battle you saved">Load battle…</button>
         </header>
         <div className="ew-room">
           <div className="ew-room-col is-main">
@@ -1775,6 +1795,11 @@ export function Lobby({ sound, onBack, onLaunch }: { sound: EmpiresSound; onBack
           onPick={(id) => (id === GENERATED ? pickMap(generated, GENERATED) : pickMap(MAP[id] ?? MAPS[0]))}
           onClose={() => setPicker(false)}
         />
+      )}
+      {loading && (
+        <Modal title="Load battle" onClose={() => setLoading(false)} wide>
+          <SkirmishSaves sound={sound} onLoad={onLoad} />
+        </Modal>
       )}
     </div>
   )
