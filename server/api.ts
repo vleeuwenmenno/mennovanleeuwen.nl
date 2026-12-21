@@ -30,7 +30,8 @@ import { handleAgentTasksApi } from './agentTasks.ts'
 import { handleArtifactsApi } from './artifactApi.ts'
 import { chatProviderReady } from './agentChatGPT.ts'
 import { addMemory, allowSite, listSites, removeSite, agentsPrompt, messagePicture, messagePictureSource, gptPreview, answer, approve, retryTurn, rewind, branchThread, generateAnother, upscaleImage, inpaintImage, enqueue, override, editQueued, removeQueued, moveQueued, sendQueued, automaticModels, clientResult, claimClientCall, mentionTools, skillInfo, skillsInstall, skillsList, skillsRemove, createProject, deleteProject, followThread, listProjects, orderProjects, renameProject, updateMemory, contextOf, threadStats, createThread, listQuick, clearQuick, suggestTitle, regenerateTitle, deleteMemory, deleteThread, getThread, getMailReads, revokeMailReads, setMailReads, listMemories, listThreads, allModels, ollamaSource, removeOllamaKey, runTurn, setOllamaKey, testOllamaKey, stopThread, updateThread, listSubagents, messageSubagentAsUser, stopSubagentAsUser, watchSubagents } from './agents.ts'
-import { adminStats, adminUser, banUser, listUsers, removeUser, signOutUser, unbanUser, updateSettings } from './admin.ts'
+import { adminStats, adminUser, banUser, listUsers, removeUser, setPythonRunner, signOutUser, unbanUser, updateSettings } from './admin.ts'
+import { pythonAllowed, runnerHealth } from './agentPython.ts'
 import { accountMismatch, bindResponse, requireStillSignedIn, chooseRepoScope, authEnabled, currentUser, finishLogin, identitiesOf, signInProviders, startGithubLink, logout, registration, requireAdmin, requireUser, sessionKey, startLogin, uidCookieFix } from './auth.ts'
 import { addForge, listForges, removeForge } from './forges.ts'
 import { githubCommits } from './github.ts'
@@ -137,7 +138,7 @@ export async function handleApi(req: IncomingMessage, res: ServerResponse): Prom
         registration: authEnabled() ? (({ open, full }) => ({ open, full }))(registration()) : null,
         // Which sign-ins this server offers (GitHub, Google), and which the account has linked.
         signIn: signInProviders(),
-        user: user && { id: user.id, login: user.login, name: user.name, avatar: user.avatar, admin: user.admin, githubScopes: user.githubScopes, github: user.githubId !== null, identities: identitiesOf(user) },
+        user: user && { id: user.id, login: user.login, name: user.name, avatar: user.avatar, admin: user.admin, githubScopes: user.githubScopes, github: user.githubId !== null, identities: identitiesOf(user), python: pythonAllowed(user) },
         forges: user ? listForges(user) : [],
         googleEnabled: googleEnabled(),
         google: user ? googleAccount(user) : null,
@@ -227,6 +228,10 @@ export async function handleApi(req: IncomingMessage, res: ServerResponse): Prom
     if (path === '/api/admin/limits' && read) return requireAdmin(req), json(res, 200, { defaults: limitDefaults() }), true
     if (path === '/api/admin/limits' && method === 'PUT') return requireAdmin(req), json(res, 200, { defaults: setLimitDefaults(await readJson(req, 8192)) }), true
     if (path === '/api/admin/users' && read) return requireAdmin(req), json(res, 200, listUsers(url.searchParams.get('q'), url.searchParams.get('cursor'))), true
+    // The Python runner (server/agentPython.ts): whether it answers, and who may use it.
+    if (path === '/api/admin/runner' && read) return requireAdmin(req), json(res, 200, await runnerHealth()), true
+    const pythonTarget = /^\/api\/admin\/users\/(\d+)\/python$/.exec(path)
+    if (pythonTarget && method === 'PUT') return requireAdmin(req), json(res, 200, setPythonRunner(pythonTarget[1], await readJson(req, 1024))), true
     const adminTarget = /^\/api\/admin\/users\/(\d+)(\/ban|\/unban|\/signout|\/limits)?$/.exec(path)
     if (adminTarget) {
       const admin = requireAdmin(req)

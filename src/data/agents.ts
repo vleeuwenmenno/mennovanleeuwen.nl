@@ -91,10 +91,11 @@ export const compactionText = (c: Compaction | undefined) =>
 export const isCompact = (text: string) => /^\/compact(?:\s|$)/i.test(text.trim())
 
 /** What a thread may use, switched in the composer. */
-export type ToolGroup = 'web' | 'notes' | 'calendar' | 'mail' | 'code' | 'seafile' | 'seafile_write' | 'memory' | 'projects' | 'files' | 'terminal' | 'skills' | 'images' | 'gpt_images' | 'threads' | 'plugins' | 'artifacts'
+export type ToolGroup = 'web' | 'notes' | 'calendar' | 'mail' | 'code' | 'seafile' | 'seafile_write' | 'memory' | 'projects' | 'files' | 'terminal' | 'skills' | 'images' | 'gpt_images' | 'threads' | 'plugins' | 'artifacts' | 'python'
 /** `seafile`, `calendar` and `mail`: only with Seafile linked, a calendar connected, or a mail account linked. */
 export const ALWAYS_ON_TOOLS: ToolGroup[] = ['web', 'skills']
-export const TOOL_GROUPS: { id: ToolGroup; name: string; detail: string; seafile?: boolean; calendar?: boolean; mail?: boolean }[] = [
+/** `python`: only listed for accounts an admin gave the Python runner (the server hides the tool from everyone else). */
+export const TOOL_GROUPS: { id: ToolGroup; name: string; detail: string; seafile?: boolean; calendar?: boolean; mail?: boolean; python?: boolean }[] = [
   { id: 'threads', name: 'Past threads', detail: 'Look back through your earlier conversations, in every project; start and manage chat threads (starting or deleting one asks you first)' },
   { id: 'images', name: 'Images', detail: 'Generate and tune pictures, inspect output, and learn style profiles from feedback' },
   { id: 'gpt_images', name: 'GPT images', detail: 'Pictures and small icons for diagrams with OpenAI gpt-image, once set up in Settings → Agents → Images' },
@@ -109,6 +110,7 @@ export const TOOL_GROUPS: { id: ToolGroup; name: string; detail: string; seafile
   { id: 'files', name: 'Work folder', detail: "Read, search and edit files in the thread's work folder" },
   { id: 'terminal', name: 'Terminal', detail: 'Run msh commands and scripts in the work folder, from this app or the agents command' },
   { id: 'artifacts', name: 'Artifacts', detail: 'Build small web pages, games, charts and 3D scenes that run in a sandbox, in the Artifacts app' },
+  { id: 'python', name: 'Python', detail: 'Write and run Python scripts in a sandbox with no network, to make PDFs, Word and Excel files, charts and data; the files land in the Artifacts app', python: true },
   { id: 'plugins', name: 'Plugins', detail: 'Tools from the MCP servers you connected in Settings → Agents → Plugins; anything not marked read-only asks you first, every time' },
 ]
 /** How the Tools menu files the groups: one submenu each. Every group in TOOL_GROUPS is in exactly one. */
@@ -116,7 +118,7 @@ export const TOOL_CATEGORIES: { name: string; groups: ToolGroup[] }[] = [
   { name: 'Context', groups: ['threads', 'memory', 'projects'] },
   { name: 'Images', groups: ['images', 'gpt_images'] },
   { name: 'Personal', groups: ['notes', 'calendar', 'mail'] },
-  { name: 'Files & code', groups: ['code', 'seafile', 'seafile_write', 'files', 'terminal', 'artifacts'] },
+  { name: 'Files & code', groups: ['code', 'seafile', 'seafile_write', 'files', 'terminal', 'artifacts', 'python'] },
   { name: 'Plugins', groups: ['plugins'] },
 ]
 /** The groups a thread can switch: every one but the always-on ones. */
@@ -758,6 +760,7 @@ export function toolLabel(call: ToolCall, result?: string): string {
     case 'artifact_read': return s('path') ? `Read ${s('path')} of an artifact` : 'Looked at an artifact'
     case 'artifact_create': return `Made the artifact “${s('title') || 'Untitled'}”`
     case 'artifact_update': return 'Changed an artifact'
+    case 'python_run': return s('title') ? `Ran a Python script for “${s('title')}”` : 'Ran a Python script'
     case 'list_threads': return a.query ? `Looked for the thread “${s('query')}”` : 'Listed the threads'
     case 'create_thread': return `Started the thread “${s('title') || 'New thread'}”`
     case 'rename_thread': return `Renamed a thread to “${s('title')}”`

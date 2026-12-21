@@ -18,7 +18,7 @@ export type SeafileInfo = { url: string; username: string; name: string | null; 
 /** A sign-in linked to the account (Settings → Account): GitHub by its login, Google by its address. */
 export type Identity = { provider: 'github' | 'google'; label: string; linkedAt: number }
 /** `github`: whether GitHub is linked (an account made with Google may not have it). */
-export type AccountUser = { id: number; login: string; name: string | null; avatar: string | null; admin: boolean; githubScopes: string[]; github?: boolean; identities?: Identity[] }
+export type AccountUser = { id: number; login: string; name: string | null; avatar: string | null; admin: boolean; githubScopes: string[]; github?: boolean; identities?: Identity[]; /** The Python runner is on for this account (Settings → Users) and configured */ python?: boolean }
 /** Which sign-ins this server offers. */
 export type SignInProviders = { github: boolean; google: boolean }
 /** Whether a new GitHub account could sign up now (null: sign-in is off). */

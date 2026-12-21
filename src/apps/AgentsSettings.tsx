@@ -353,7 +353,7 @@ export function AgentsSettings({ layout = 'tabs', onSection }: { layout?: 'sideb
             options={(['quick', 'deep'] as Mode[]).map((m) => ({ value: m, label: MODE_LABEL[m] }))}
           />
         </li>
-        {TOOL_GROUPS.map((g) => {
+        {TOOL_GROUPS.filter((g) => !g.python || account.user?.python).map((g) => {
           const blocked = !!((g.seafile && !account.seafile) || (g.calendar && !hasCalendar(account)) || (g.mail && !mailAccounts?.length))
           const on = settings.tools.includes(g.id)
           const { hint, muted } = toolState(g, on, blocked)
