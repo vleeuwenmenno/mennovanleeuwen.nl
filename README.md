@@ -7933,7 +7933,10 @@ battle. It is only ever a nudge to where the frame is drawn: the camera the game
 the battle itself are untouched, and nothing is ever paused for it (a hit-stop would break
 multiplayer). **Settings → Gameplay → Screen shake and flash on big explosions** in the game (and
 Settings → Apps → Games → Empires At War in the OS) turns both off, and both are always off when the
-system asks for reduced motion (`prefers-reduced-motion`, as the rest of MvL OS goes by).
+system asks for reduced motion (`prefers-reduced-motion`, as the rest of MvL OS goes by). Both
+are checked when a frame is drawn too, so switching the setting off stops a shake and a flash that
+are under way at once, also in a paused battle (Settings pauses it). The fog of war is painted 16
+pixels past every edge of the screen (`FOG_PAD`), so the shifted picture stays fogged to its edges.
 
 ## Empires At War launching from the yards and reinforcements
 

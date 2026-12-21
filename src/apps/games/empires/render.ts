@@ -159,6 +159,9 @@ type Dying = { u: Unit; m: Model; st: HullState; x: number; y: number; rot: numb
 /** The most the renderer keeps queued at once, however much battle one frame brings (see
  * consume): staged blasts, hulls breaking up in view, and kills remembered for a second. */
 const QUEUE = { blasts: 160, dying: 12, kills: 300 }
+/** How far past the screen's edges the fog of war is painted (pixels, at least SHAKE.px rounded up
+ * to the fog's own 4 px cells): the picture shifts under a shake, and the fog with it. */
+const FOG_PAD = 16
 /** Seconds a dying hull takes to fade into its wreck after its last blast (the flash covers it). */
 const XFADE = 0.5
 /** Burning ships stop trailing new smoke once this many puffs are about: fewer the nearer it gets,
@@ -1124,6 +1127,12 @@ export class Renderer {
     ctx.fillRect(0, 0, vw, vh)
     // Shaken by a big explosion (see knock): the whole picture drawn a few pixels off, two sines
     // per axis so it rattles rather than swings. The camera itself stays where it is.
+    // (Switched off, in the game's settings or by the system asking for less motion, it stops at
+    // once, the flash too: Settings pauses the battle, and a paused battle would otherwise hold them.)
+    if ((this.trauma > 0 || this.flash.a > 0) && (!getSettings().shake || reducedMotion())) {
+      this.trauma = 0
+      this.flash.a = 0
+    }
     const shake = this.trauma * this.trauma * SHAKE.px
     const shx = shake ? shake * (Math.sin(this.clock * 83) * 0.6 + Math.sin(this.clock * 47 + 1.3) * 0.4) : 0
     const shy = shake ? shake * (Math.sin(this.clock * 71 + 2.1) * 0.6 + Math.sin(this.clock * 53 + 0.4) * 0.4) : 0
@@ -1909,9 +1918,10 @@ export class Renderer {
     ctx.restore()
 
     // Fog of war: dark everywhere except around our ships and structures and the beacons we hold.
+    // (Painted a little past every edge, FOG_PAD, so the shaken picture is fogged right up to them.)
     const fs = 4
-    const fw = Math.ceil(vw / fs)
-    const fh = Math.ceil(vh / fs)
+    const fw = Math.ceil((vw + FOG_PAD * 2) / fs)
+    const fh = Math.ceil((vh + FOG_PAD * 2) / fs)
     if (!fw || !fh) return
     if (this.fog.width !== fw || this.fog.height !== fh) {
       this.fog.width = fw
@@ -1925,13 +1935,13 @@ export class Renderer {
     f.globalCompositeOperation = 'destination-out'
     for (const e of eyesOf(w, w.players[view.me].team)) {
       const r = (e.r * z) / fs
-      const sx = ((e.x - cam.x) * z + vw / 2) / fs
-      const sy = ((e.y - cam.y) * z + vh / 2) / fs
+      const sx = ((e.x - cam.x) * z + vw / 2 + FOG_PAD) / fs
+      const sy = ((e.y - cam.y) * z + vh / 2 + FOG_PAD) / fs
       if (sx + r < 0 || sy + r < 0 || sx - r > fw || sy - r > fh) continue
       f.drawImage(this.disc, sx - r, sy - r, r * 2, r * 2)
     }
     ctx.imageSmoothingEnabled = true
-    ctx.drawImage(this.fog, shx, shy, fw * fs, fh * fs)
+    ctx.drawImage(this.fog, shx - FOG_PAD, shy - FOG_PAD, fw * fs, fh * fs)
     // The flash of the biggest explosions, over everything in the battle and under its labels.
     if (this.flash.a > 0) {
       ctx.globalCompositeOperation = 'lighter'
