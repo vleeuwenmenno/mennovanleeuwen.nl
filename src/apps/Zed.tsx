@@ -268,7 +268,7 @@ export function Zed({ win }: { win: WinState }) {
   const editor = useRef<HTMLDivElement>(null)
   const selectionRevision = useRef(0)
   const rootEl = useRef<HTMLDivElement>(null)
-  useEdgeSwipe(rootEl, { enabled: fit.left.as === 'sheet', open: layout.leftSheet, onOpen: () => layout.setOpen('left', true), onClose: () => layout.setOpen('left', false) })
+  useEdgeSwipe(rootEl, { pid: win.pid, enabled: fit.left.as === 'sheet', open: layout.leftSheet, onOpen: () => layout.setOpen('left', true), onClose: () => layout.setOpen('left', false) })
   const findInput = useRef<HTMLInputElement>(null)
 
   const reveal = (path: string) =>

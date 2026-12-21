@@ -10,6 +10,7 @@ import { notify } from '../../os/notify'
 import { startNotifyStream } from '../../os/notifyStream'
 import { REFUSED } from '../../os/Shell'
 import { SignInButtons } from '../../os/SignInButtons'
+import { initEdgeSwipe, setEdgeFallback } from '../../os/useEdgeSwipe'
 import { SoloWindowProvider, type AppId, type WinState } from '../../os/wm'
 import { Agents } from '../Agents'
 import { showAgentsSection } from '../AgentsSettings'
@@ -87,9 +88,22 @@ function useNoDocumentScroll() {
   }, [])
 }
 
+/**
+ * In the native apps a swipe in from the left edge opens the sidebar drawer on a phone (Agents.tsx);
+ * without one (a wider screen) it goes back a step, as the system's back swipe did (src/os/useEdgeSwipe.ts).
+ */
+function useEdgeBack() {
+  useEffect(() => {
+    initEdgeSwipe()
+    setEdgeFallback(() => history.back())
+    return () => setEdgeFallback(null)
+  }, [])
+}
+
 export function AgentsPage() {
   useSignInResult()
   useNoDocumentScroll()
+  useEdgeBack()
   const account = useAccount()
   useEffect(() => {
     document.title = 'Agents · MvL OS'

@@ -5,6 +5,7 @@ import { signIn, useAccount } from '../os/account'
 import { openContextMenu } from '../os/ContextMenu'
 import { useEmojiTyping } from '../os/emojiTyping'
 import { useIsMobile } from '../os/useIsMobile'
+import { useSideDrawer } from '../os/useEdgeSwipe'
 import { useSyncStatus } from '../os/synced'
 import { useWM, type WinState } from '../os/wm'
 import { closeStickies, noteMenu, openSticky, stickyOpen } from './Sticky'
@@ -81,6 +82,8 @@ export function Notebook({ win }: { win: WinState }) {
     setDetail(false)
     requestAnimationFrame(() => list.current?.querySelector<HTMLButtonElement>('.is-active')?.focus())
   }
+  // The native apps' swipe in from the left edge goes back to the list (src/os/useEdgeSwipe.ts).
+  useSideDrawer(win.pid, { enabled: mobile, open: !showingDetail, onOpen: back })
   const onDesktop = (id: string) => stickyOpen(wm, id)
   const trashCount = live.filter((n) => n.deleted).length
 

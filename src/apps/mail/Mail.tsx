@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent, type KeyboardEvent, type MouseEvent, type PointerEvent as RPointerEvent, type RefObject } from 'react'
+import { useSideDrawer } from '../../os/useEdgeSwipe'
 import { signIn, useAccount } from '../../os/account'
 import { openContextMenu, openMenuAt, type MenuItem } from '../../os/ContextMenu'
 import { ask } from '../../os/Dialogs'
@@ -96,6 +97,9 @@ export function Mail({ win }: { win: WinState }) {
   /** One thing at a time in the main area: narrow (mailboxes, list or conversation) or stacked (mailboxes with the list, or the conversation). */
   const single = narrow || stacked
   const [view, setView] = useState<View>('list')
+  // The native apps' swipe in from the left edge: from a conversation back to the list, from the list to
+  // the mailboxes (src/os/useEdgeSwipe.ts). A message being written stays.
+  useSideDrawer(win.pid, { enabled: single, open: view === 'compose' || (narrow ? view === 'boxes' : view !== 'thread'), onOpen: () => setView(view === 'thread' ? 'list' : 'boxes') })
   const [accountId, setAccountId] = useState<number | null>(() => (win.props.account ? Number(win.props.account) : null))
   const account = accounts?.find((a) => a.id === accountId) ?? accounts?.find((a) => a.id === prefs.defaultAccount) ?? accounts?.[0] ?? null
   const acc = account?.id ?? null

@@ -236,7 +236,9 @@ connection or raise `networkTimeout` in `gradle-wrapper.properties` locally.
 
 Capacitor SystemBars handles the on-device desktop's insets natively (see Full screen above);
 `adjustResize` supports keyboard resizing. Android Back first follows WebView
-history and otherwise returns to the chooser. It does not yet close desktop windows or
+history and otherwise returns to the chooser. A swipe in from the middle of the left edge is left to
+the page, which opens the focused window's side drawer (see *Swiping in from the left edge* under
+*Touch screens*). It does not yet close desktop windows or
 OS dialogs. The debug APK was smoke-tested on an Android 16 emulator (chooser, address checks,
 on-device desktop, Custom Tab, Disconnect, the plugin). Physical-device keyboard, rotation,
 cutout, Back/history and accessibility testing, and Android versions before 16, remain to be done.
@@ -282,15 +284,18 @@ styles); like ` MvLOSApp/` it grants nothing.
   desktop (Capacitor's staged web files and activity are left out of its APK). Edge to edge with the
   status and navigation bars kept; their insets, the cutout's and the keyboard's reach the page as
   `env(safe-area-inset-*)` and padding, so the composer sits right above the keyboard
-  (adjustResize behaviour). Back goes back within /agents and then leaves the app. Android 9 or
-  newer.
+  (adjustResize behaviour). Back goes back within /agents and then leaves the app; a swipe in from
+  the middle of the left edge opens the sidebar drawer instead (see *Swiping in from the left edge*
+  under *Touch screens*). Android 9 or newer.
 - **iOS** (`nl.mvlos.agents`): a small native Swift app in `mobile/ios` (UIKit and WKWebView, no
   Capacitor and no dependencies; for a remote page Capacitor would only add a bridge to disable).
   The keyboard accessory bar is removed (WebKit's content view gets a run-time subclass whose
   `inputAccessoryView` is nil), the web view adds no content insets of its own
   (`contentInsetAdjustmentBehavior = .never`; the page pads with `viewport-fit=cover`), and it ends
   right above the keyboard, with WebKit's own keyboard insets and scrolling switched off. The
-  status bar follows the page's colours, and swiping from the edge goes back. iOS 16 or newer.
+  status bar follows the page's colours. WebKit's back swipe is off: a swipe in from the left edge
+  opens the sidebar drawer on a phone, and goes back a step where there is none (an iPad's wider
+  layout); see *Swiping in from the left edge* under *Touch screens*. iOS 16 or newer.
 
 **Security model** (both platforms):
 
@@ -6564,6 +6569,43 @@ text size, so a typed character is 1ch wide there as everywhere in the terminal 
 cursor, which is drawn at 1ch steps, sits on the cell the caret is in (`--t-k` in
 [`src/styles.css`](src/styles.css), set by `Terminal.tsx`). Before, the 16px text was wider than the
 13px cursor steps and the cursor drifted over the typed letters.
+
+### Swiping in from the left edge
+
+Apps that put a sidebar away on a phone show it again with a swipe in from the left edge: Files'
+places and Zed's project panel in any browser (from a strip just inside the edge, clear of the
+phone's own back gesture), and the Agents page's thread drawer too. In a browser the very edge
+stays the browser's or the phone's Back.
+
+In the native apps (`mobile/`: MvL OS on-device and cloud, MvL Agents on Android and iOS) the edge
+belongs to the page, as in a native app ([`src/os/useEdgeSwipe.ts`](src/os/useEdgeSwipe.ts)): a
+swipe in from it opens the drawer of what is on screen. That is the focused window's (Files'
+places, Zed's project panel, the Calendar sidebar, Mail's mailboxes, or from a conversation its
+list, the Notebook's and a narrow Agents window's list) or the Agents page's thread drawer. A drawer
+that is already open stays open (swipe left to close Files', Zed's and the Agents page's).
+Where there is no drawer it is Back: the Agents page goes back a step, and in MvL OS an app window
+goes back in itself or leaves to the home screen, while on a home screen the pages' own swipe has
+it. A menu or dialog on top closes first, as with Back. A swipe that starts on a canvas (games,
+drawings) is left alone; anything else can opt out with `data-no-edge-swipe`. Apps register with `useSideDrawer(pid, …)`
+(or `useEdgeSwipe(ref, { pid, … })` for a drawer that also swipes closed).
+
+- **iOS (MvL Agents):** WebKit's back and forward swipe is switched off
+  (`allowsBackForwardNavigationGestures = false`), so the whole left edge reaches the page. Going
+  back is the drawer's and the page's own buttons, or the edge swipe where there is no drawer.
+- **Android:** gesture navigation's back swipe can't be taken over, only kept out of a part of the
+  edge: the app reserves one band of 200dp (Android's limit per edge) around the middle of the left
+  edge (`View.setSystemGestureExclusionRects`, `mobile/android/…/EdgeSwipe.java`). Swiping in there
+  opens the drawer; above and below it, and from the right edge, the system's back gesture works as
+  before, and so do 3-button and hardware Back. The band is reserved whatever the page shows (the
+  page tells the native side nothing), which is why the page does Back itself where it has no
+  drawer. Before Android 10 there is nothing to reserve and the system's Back stays.
+- **Plain browsers and the installed web app** are unchanged, apart from the Agents page's drawer
+  also opening from the strip inside the edge, as Files' and Zed's did.
+
+`pnpm check:edge-swipe` tries this at 390×844 with touch in headless Chromium, with and without a
+native app's user agent (Notebook back to its list, Files' drawer, Back from About, and the
+browser's edge left alone). The native sides (WebKit's swipe, Android's reserved band) need a
+device.
 
 ## Games
 

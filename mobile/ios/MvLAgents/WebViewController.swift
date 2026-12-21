@@ -36,7 +36,9 @@ final class WebViewController: UIViewController, WKNavigationDelegate, WKUIDeleg
         webView = AgentsWebView(frame: .zero, configuration: config)
         webView.navigationDelegate = self
         webView.uiDelegate = self
-        webView.allowsBackForwardNavigationGestures = true
+        // No back swipe of WebKit's: a swipe in from the left edge reaches the page, which opens its
+        // sidebar drawer like a native app, or goes back a step where it has none (src/os/useEdgeSwipe.ts).
+        webView.allowsBackForwardNavigationGestures = false
         // A preview would load other sites inside the app.
         webView.allowsLinkPreview = false
         webView.isOpaque = false

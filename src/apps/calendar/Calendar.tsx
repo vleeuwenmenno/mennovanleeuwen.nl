@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent } from 'react'
+import { useSideDrawer } from '../../os/useEdgeSwipe'
 import {
   createEvent,
   dayKey,
@@ -586,6 +587,8 @@ export function CalendarApp({ win }: { win: WinState }) {
   }
   /** On a narrow window the sidebar covers the calendar: going somewhere in the calendar goes back to it. */
   const toCalendar = () => narrow && mobileSide && setMobileSide(false)
+  // The native apps' swipe in from the left edge opens the narrow window's sidebar (src/os/useEdgeSwipe.ts).
+  useSideDrawer(win.pid, { enabled: narrow, open: mobileSide, onOpen: () => setSideOpen(true) })
   const onKey = (e: KeyboardEvent) => {
     if (editing || asking || e.metaKey || e.ctrlKey || e.altKey) return
     if (preview) return void (e.key === 'Escape' && (e.preventDefault(), closePreview(true)))

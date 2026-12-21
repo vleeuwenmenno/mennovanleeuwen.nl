@@ -26,7 +26,8 @@ import { HANDLE } from './identity'
 import { cvMode } from './cvMode'
 import { Dialogs, tell } from './Dialogs'
 import { FolderPicker } from './FolderPicker'
-import { initBackButton, setBackFocus } from './backButton'
+import { goBack, initBackButton, setBackFocus } from './backButton'
+import { initEdgeSwipe, setEdgeFallback } from './useEdgeSwipe'
 import { startActivityAlerts } from './activityAlerts'
 import { startAlerts, useAlerts } from './alerts'
 import { startStorageMove } from './storageMove'
@@ -817,6 +818,16 @@ export function Shell() {
   // The mouse's Back and Forward buttons (and the browser's Back) work in the focused window.
   useEffect(initBackButton, [])
   useEffect(() => setBackFocus(wm.focusedPid), [wm.focusedPid])
+  // The native apps' swipe in from the left edge (src/os/useEdgeSwipe.ts): the focused window's
+  // drawer, else Back in an app window on screen. On a home screen it is left to the pages' own swipe.
+  useEffect(() => {
+    initEdgeSwipe()
+    setEdgeFallback(() => {
+      const w = wmRef.current.windows.find((x) => x.pid === wmRef.current.focusedPid)
+      if (w && !NOTE_APPS.has(w.app) && !w.minimized && wmRef.current.shown(w)) goBack()
+    })
+    return () => setEdgeFallback(null)
+  }, [])
 
   // App shortcuts from the installed app's icon menu (manifest.webmanifest): /?open=terminal. A
   // system notification opens what it is about (/?open=agents&thread=<id>, /?open=tasks&task=<id>),
