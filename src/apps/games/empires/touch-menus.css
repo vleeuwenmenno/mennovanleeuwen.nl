@@ -15,7 +15,7 @@
     padding-bottom: 14px;
   }
   .ew-root.ew-menu:not(.ew-gsetup) .ew-logo {
-    font-size: 28px;
+    font-size: var(--ew-fs-3xl);
   }
   .ew-root.ew-menu:not(.ew-gsetup) .ew-tagline {
     display: none;
@@ -45,7 +45,7 @@
   .ew-root.ew-deck .ew-reinf .ew-seg button {
     min-height: 36px;
     padding: 6px 12px;
-    font-size: 13px;
+    font-size: var(--ew-fs-md);
   }
   .ew-root.ew-deck .ew-form .ew-row {
     flex-wrap: wrap;
@@ -69,7 +69,7 @@
   .ew-root.ew-deck .ew-set-tabs button {
     min-height: 40px;
     padding: 8px 14px;
-    font-size: 12px;
+    font-size: var(--ew-fs-sm);
   }
 
   /* A browser zooms the page into a box whose text is under 16px when it's focused. */
@@ -78,7 +78,7 @@
   .ew-root.ew-deck.ew-menu input:not([type='range']),
   .ew-root.ew-deck .ew-modal input:not([type='range']),
   .ew-root.ew-deck .ew-modal select {
-    font-size: 16px;
+    font-size: var(--ew-fs-xl);
   }
   .ew-root.ew-deck.ew-lobby select {
     min-height: 34px;
@@ -99,7 +99,7 @@
   .ew-root.ew-deck .ew-bm-mini {
     min-height: 36px;
     padding: 6px 12px;
-    font-size: 12.5px;
+    font-size: var(--ew-fs-md);
   }
   .ew-root.ew-deck .ew-bm-mini.is-x {
     min-width: 36px;
@@ -108,7 +108,7 @@
   .ew-root.ew-deck .ew-bm-star {
     width: 36px;
     height: 36px;
-    font-size: 18px;
+    font-size: var(--ew-fs-xl);
   }
   .ew-root.ew-deck .ew-bm-layout li {
     padding: 4px 6px;
@@ -126,7 +126,7 @@
   .ew-root.ew-deck .ew-chip {
     min-height: 32px;
     padding: 5px 12px;
-    font-size: 12.5px;
+    font-size: var(--ew-fs-md);
   }
   /* Renaming moves out of the way on narrow screens; a finger still needs it. */
   .ew-root.ew-deck.ew-lobby .ew-mp-me .ew-chip {
@@ -135,7 +135,7 @@
   .ew-root.ew-deck .ew-spawnno {
     width: 30px;
     height: 30px;
-    font-size: 14px;
+    font-size: var(--ew-fs-lg);
   }
   /* The players' number column fits the bigger number. */
   .ew-root.ew-deck .ew-room {
@@ -170,14 +170,14 @@
   .ew-root.ew-deck .ew-mappicker .ew-seg button {
     min-height: 36px;
     padding: 6px 12px;
-    font-size: 13px;
+    font-size: var(--ew-fs-md);
   }
 
   /* The tech tree's cancel buttons. */
   .ew-root.ew-deck .ew-tnode-x {
     padding: 0 10px;
     line-height: 28px;
-    font-size: 13px;
+    font-size: var(--ew-fs-md);
   }
 }
 
@@ -195,7 +195,7 @@
   }
   .ew-root.ew-deck.ew-lobby .ew-lobby-head h2 {
     min-width: 0;
-    font-size: 16px;
+    font-size: var(--ew-fs-xl);
     overflow-wrap: anywhere;
   }
   .ew-root.ew-deck.ew-lobby .ew-mp-me .ew-chip {
@@ -220,7 +220,7 @@
   .ew-root .ew-result td,
   .ew-root .ew-result th {
     padding-right: 7px;
-    font-size: 12px;
+    font-size: var(--ew-fs-sm);
   }
   .ew-root.ew-deck .ew-result .ew-menu-list.is-row {
     flex-direction: column;

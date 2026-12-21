@@ -8251,6 +8251,150 @@ On phone-sized screens the game opens in fullscreen:
 - the menus and lobby scroll and fit, with the lobby's launch bar always in view;
 - portrait shows a hint to turn the phone sideways.
 
+**The phone's unit card is compact:** the name, class, what it is doing, the hull and shield bars
+and what it can do (hardpoints, an engineer's yards, upgrades). Its description, role and traits
+are behind the ⓘ beside the name, which a tap opens and a second tap (or one anywhere else) closes;
+a mouse still reads it on hover. A ship with hardpoints keeps its schematic, whose guns are tapped
+to aim them. Build cards in the sheet lie on their side, so the whole name and the price fit its
+one row.
+
+**Choosing where to start** is one slim bar, not a dialog: the step (1/2, 2/2), what to do, and
+Start battle. With a mouse it sits under the top bar; on a touch screen or a phone it docks along
+the bottom, so the whole start area stays free to tap.
+
+**No key is named on a touch screen.** A phone has no keyboard and no right button, so nothing
+shown on one mentions them:
+- every `<kbd>` in the game is hidden under `(pointer: coarse)`;
+- text that names a key or a mouse button is written with `keyHint(key)` (" (H)", or nothing on
+  touch) or `byPointer(mouse, finger)` from [`Touch.tsx`](src/apps/games/empires/Touch.tsx), which
+  ask the same `(pointer: coarse)` question as `useCoarse` where no hook can run (a tooltip's
+  string, a message). New text that names a key must use them.
+- Still to do: some tooltips of the galaxy map and the planet view say "right-click"; they go
+  with those screens' redesign.
+
+## Empires At War interface: type, motion and the result screen
+
+The interface is styled in [`empires.css`](src/apps/games/empires/empires.css) (and the `touch-*.css`,
+`codex.css`, `inventory.css` and `planetmap.css` files beside it), all under `.ew-root`.
+
+**Type.** Two faces, both served by the OS itself, so the game reads the same on every machine and
+at `/play/empires`: **Space Grotesk** (`--ew-body`) for everything that is read, **Orbitron**
+(`--ew-display`) for headings and the big figures. Nothing falls back to the system font on purpose,
+and no rule writes its own pixel size: sizes come from one scale of CSS variables on `.ew-root`.
+
+| Step | Size | For |
+| --- | --- | --- |
+| `--ew-fs-micro` | 10px | key hints, badges, the smallest card lines |
+| `--ew-fs-xs` | 11px | captions, small labels |
+| `--ew-fs-sm` | 12px | secondary text |
+| `--ew-fs-md` | 13px | body |
+| `--ew-fs-lg` | 15px | emphasised values, list titles |
+| `--ew-fs-xl` | 18px | panel and dialog titles |
+| `--ew-fs-2xl` | 22px | screen titles |
+| `--ew-fs-3xl` | 30px | the one headline on a screen |
+| `--ew-fs-hero` | 40 to 88px, by the screen's width | the verdict when a battle ends, and nothing else |
+
+- **Figures** are tabular everywhere (`font-variant-numeric: tabular-nums` on `.ew-root`), so
+  credits, timers and counts keep their column while they change. That is why sizes and faces are
+  set with the longhand properties: the `font` shorthand resets it. Orbitron has no tabular
+  figures, so the big top-bar figures can still shift by a pixel or two as their digits change.
+- **Symbols** written as text (⇧, arrows) fall back to the OS's JetBrains Mono, second in both
+  stacks, before whatever the machine has installed.
+- **Names are never cut.** The name of a ship, a building or a piece of research wraps onto a
+  second line or gets a wider box. A building's kind ("Bastion Outpost · Command Station") wraps
+  under its name, a tech-tree tile shows its whole title, and on a phone a build card lies on its
+  side (picture, then the whole name) because the sheet's row is too low for the desktop's square
+  card. An ellipsis is left for free text a player typed (lobby and save names) and for one-line
+  summaries whose full text is shown elsewhere (a map's blurb in the picker, an order line).
+- The ghosts the fleet inventory draws on `<body>` while dragging sit outside `.ew-root`, so the
+  type variables are declared for them too.
+- Text drawn on the battle canvas (`render.ts`) is not part of this scale.
+
+**Motion.** One vocabulary, declared at the end of `empires.css` ("Motion") and used by every rule
+that moves; no rule writes its own milliseconds.
+
+| Variable | Value | For |
+| --- | --- | --- |
+| `--ew-t-press` | 60 ms | a button going down |
+| `--ew-t-hover` | 110 ms | hover in and out, a press letting go |
+| `--ew-t-in` | 140 ms | panels, dialogs and menus arriving |
+| `--ew-t-out` | 90 ms | and leaving |
+| `--ew-t-tick` | 280 ms | a figure ticking, a card flashing |
+| `--ew-t-moment` | 520 ms | the one slow thing: the result screen arriving |
+| `--ew-ease-out`, `--ew-ease-in`, `--ew-ease` | | arriving, leaving, changing in place |
+
+- **Buttons** ease between their states, go down under a press (the `scale` property, so a button
+  placed with `transform` keeps its place) and show a ring to the keyboard (`:focus-visible`).
+  Menu buttons grow an accent bar; cards light their rim and their picture leans in.
+- **Dialogs** (`Modal`) fade their backdrop in and scale up out of it, and leave faster than they
+  came: closed from their own ✕ or backdrop they get `is-leaving` for 90 ms first. Menus and the
+  lobby rise into place.
+- **Measured things only fade.** Tooltips, popovers and the HUD's floating panels are measured to
+  keep them on the screen (`fit.ts`); a scale would be measured half-grown, so they never get one.
+- **A build card answers its click:** a wash of light and the queue badge popping when the order
+  is taken, a short shake when it is refused. **Credits and fleet size tick** when they change (the
+  credits only by 25 or more, so income trickling in doesn't keep them moving). **A tab's contents
+  settle in** rather than swapping in one frame.
+- **No React state drives any of it.** [`motion.ts`](src/apps/games/empires/motion.ts) writes a
+  class or a `data-` attribute straight onto the element (`kick`, `useTick`, `useLeave`), so the
+  HUD renders no more often than before. An animation restarts by alternating between two names
+  for the same keyframes, which needs no forced layout.
+- **What is animated:** transform, `scale`, opacity, and paint (colours, shadows) on hover. Never
+  a property that lays the page out again.
+- **Reduced motion:** under the OS's `prefers-reduced-motion` the same rules run with every
+  duration at 0 ms, so states still change and nothing travels.
+
+**The tech tree** ([`TechTree.tsx`](src/apps/games/empires/TechTree.tsx)) is drawn from one tile
+(`NodeTile`), whatever a tile stands for: a tech, a station level, a building's expansion, a
+defense station's level or module.
+
+- **A tile** is a picture in a round medallion, the whole name on as many lines as it takes, and
+  one line with price, time and where it stands. Every picture is a still of the thing itself (the
+  tech's own art, or the module or station cut from its model); there are no line icons.
+- **What it does is one step away.** With a mouse: the tooltip on hover, and a click queues it. On
+  a touch screen a tap opens the detail bar docked under the tree, with the description, why it
+  can't be had, the price and the button that queues or cancels it; a long press on a queued tile
+  still cancels it.
+- **Every line is wired.** Research hangs off its prerequisites as before. A line whose tiles don't
+  depend on each other (a building's expansions, a defense station) hangs them from a rail out of
+  its head, and a defense station's levels are wired to each other besides. A wire takes the state
+  of the tile it leads to.
+- **States** are one pair of colours (`--tt-rim`, `--tt-fill`) that the tile's rim, its medallion
+  and the legend above the tree share: *available* (accent blue, "Research"), *too dear* (the same
+  rim, price in red), *queued* (dashed blue), *in progress* (green, a bar along the bottom and a
+  ring filling round the picture), *researched* (quiet green, a tick), *locked* (grey and dashed,
+  the picture dark, a lock).
+- **Narrow screens** (600 px and under) get a slimmer head, and a line without prerequisites
+  stacks its tiles under each other so a whole tile fits beside the head. The grid's tracks are
+  constants the wires are drawn from, so nothing is measured.
+- **Close and cancel crosses** all over the game are drawn in CSS rather than typed as ✕, which
+  neither of the game's faces has.
+
+**The result.** A battle ends on a screen of its own (`Result` in
+[`Menus.tsx`](src/apps/games/empires/Menus.tsx)), the same one for a skirmish, a campaign battle and
+a multiplayer battle, for two players or for teams.
+
+- **The HUD goes.** While it is up, everything the battle draws round the battlefield is hidden
+  in CSS (whatever comes before the result in the battle's root, the canvas excepted), and the
+  battlefield stays behind a wash.
+- **A banner:** a band in our faction's colour with its crest set into it, the faction's name and
+  the verdict in the one hero size of the type scale (`--ew-fs-hero`).
+- **Two moods.** Victory: gold light from above, the crest in full colour arriving large and
+  settling, the verdict in gold. Defeat: the battlefield turns grey and dark, the light is a red
+  glow from below, the crest and band go to steel and sink into place, the verdict is set tighter.
+- **Our own battle in five figures** (score leading, then kills, losses, built, earned), counting
+  up once from zero (`useCountUp` in `motion.ts`: one animation-frame loop that writes text, no
+  state; under reduced motion they simply stand).
+- **Everyone, by side:** our side first; with teams each side has its heading and the winning one
+  says so. A name wraps and is never struck through; a player who is out carries a "Defeated" tag.
+  A phone held upright keeps kills, losses and score.
+- **What next:** *Fight again* and *Back to the lobby* after a skirmish; *Back to the lobby* and
+  *Leave the lobby* online; *Return to the galaxy* after a campaign battle. No button has focus
+  when the screen arrives, so a key still held from the fight can't press one.
+- It arrives over `--ew-t-moment` (520 ms), the one slow thing in the motion vocabulary, in a
+  short sequence: wash, crest, verdict, figures, table, buttons. The buttons take a click from the
+  first frame.
+
 ## Empires At War multiplayer
 
 The arcade's space RTS has online skirmishes: Main menu → Multiplayer → Skirmish. Anyone can play,

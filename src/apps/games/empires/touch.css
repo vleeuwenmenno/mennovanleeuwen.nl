@@ -34,7 +34,7 @@
   border-radius: 99px;
   background: rgba(8, 14, 28, 0.9);
   border: 1px solid var(--ew-line, rgba(120, 160, 220, 0.35));
-  font-size: 12px;
+  font-size: var(--ew-fs-sm);
   color: var(--ew-text, #dfe8f5);
 }
 .ew-root .ew-wheel-mid {
@@ -46,7 +46,7 @@
   transform: translate(-50%, -50%);
   border-radius: 50%;
   padding: 0;
-  font-size: 20px;
+  font-size: var(--ew-fs-2xl);
   line-height: 1;
 }
 .ew-root .ew-wheel-item {
@@ -59,7 +59,7 @@
   align-items: center;
   justify-content: center;
   gap: 2px;
-  font-size: 10.5px;
+  font-size: var(--ew-fs-xs);
   line-height: 1.1;
   text-align: center;
   background: var(--ew-bg-2, #101a2c);
@@ -110,12 +110,12 @@
   align-items: center;
   justify-content: center;
   gap: 4px;
-  font-size: 16px;
+  font-size: var(--ew-fs-xl);
   border-radius: 10px;
   background: rgba(8, 14, 28, 0.85);
 }
 .ew-root .ew-touchbar button span {
-  font-size: 11px;
+  font-size: var(--ew-fs-xs);
 }
 .ew-root .ew-touchbar button.is-on {
   background: color-mix(in srgb, var(--ew-active, #6cb4ff) 35%, transparent);
@@ -143,21 +143,21 @@
   }
   .ew-root .ew-selchip-main b {
     font-family: var(--ew-display);
-    font-size: 15px;
+    font-size: var(--ew-fs-lg);
   }
   .ew-root .ew-selchip-label {
     max-width: 150px;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-    font-size: 13px;
+    font-size: var(--ew-fs-md);
     font-weight: 600;
   }
   .ew-root .ew-selchip-x {
     min-width: 40px;
     min-height: 44px;
     padding: 0;
-    font-size: 14px;
+    font-size: var(--ew-fs-lg);
     color: #ffc4be;
     border-color: rgba(255, 106, 94, 0.5);
   }

@@ -32,6 +32,16 @@ export function buzz(ms = 12) {
 /** Whether the main pointer is a finger: for layout choices made in components. */
 export const useCoarse = () => useMediaQuery('(pointer: coarse)')
 
+// The same question outside a component, for text put together where no hook can run (a tooltip's
+// string, a message): is the main pointer a finger? A touch screen has no keys and no right
+// button, so nothing shown on one may name them.
+const coarseMQ = typeof matchMedia === 'function' ? matchMedia('(pointer: coarse)') : null
+export const coarseNow = () => !!coarseMQ?.matches
+/** A key hint for the end of a label or a tooltip's line, " (H)": nothing on a touch screen. */
+export const keyHint = (key: string) => (coarseNow() ? '' : ` (${key})`)
+/** One wording for a mouse and keyboard, another for a finger. */
+export const byPointer = (mouse: string, finger: string) => (coarseNow() ? finger : mouse)
+
 /**
  * A long press: `start` on pointerdown, `move` on pointermove, `cancel` on pointerup or when a
  * second finger lands. `fire` runs once the finger has stayed put long enough; `fired` then tells
@@ -73,7 +83,7 @@ export class LongPress {
  * the long-press tooltip from showing as well.
  */
 /** Tooltip line for anything queued that a right-click (long-press on touch) calls off. */
-export const CANCEL_TIP = 'Right-click to cancel (full refund). Long-press on touch.'
+export const CANCEL_TIP = byPointer('Right-click to cancel (full refund).', 'Long-press to cancel (full refund).')
 
 export function useCancelPress() {
   const lp = useRef(new LongPress())

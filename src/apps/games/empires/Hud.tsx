@@ -14,7 +14,8 @@ import { modelFor, typeOfSprite } from './models/index.ts'
 import { moduleThumbnail, thumbnail } from './models/paint.ts'
 import { keyName, modName, useSettings, type Action } from './settings'
 import { freeGroup, type GroupInfo } from './groups'
-import { CANCEL_TIP, LongPress, isTouch, shiftOf, useCancelPress, useCoarse, useLongPressWheel } from './Touch'
+import { kick, useTick } from './motion'
+import { CANCEL_TIP, LongPress, byPointer, isTouch, keyHint, shiftOf, useCancelPress, useCoarse, useLongPressWheel } from './Touch'
 import { oreGuns, cantFortify, defenseCap, defensesOf, fortJobLock, fortLock, fortWork, FIELD_DAMAGE, cantReinforce, shipPrice, yardOffer, cantExpand, expUp, moduleLock, moduleRebuildCost, cantConstruct, cantRush, rushRules, rushShare, siteRefund, dpsVs, cantUpgradeSite, mineOutput, siteUpgradeNext, REFUND_DELAY, REPAIR_FIRE, REPAIR_TIME, RETREAT_REFUND, canRetreat, cantRepair, repairCost, repairSlowed, retreatRefund, RANKS, RANK_BONUS, SHIELD_REBOOT, STANCES, building, cantBuild, fromHangar, cantResearch, cantSite, escorts, escortsOf, mendTarget, wingState, researchCost, researchLock, shieldFull, shieldMax, techBonus, type EarnSource, type LedgerEntry, type OreNode, type Owner, type SpendKind, type ResearchItem, type Stance, type Unit, type World } from './sim'
 
 // The battle HUD, framed like a ship's command deck: a top bar with the faction, credits, fleet,
@@ -203,12 +204,23 @@ export function Tips({ live }: { live?: (id: number) => Unit | undefined } = {})
     const press = new LongPress()
     let shown = 0
     const down = (e: PointerEvent) => {
+      const open = cur
       hide()
       clearTimeout(shown)
       if (!isTouch(e)) return
       const under = document.elementFromPoint(e.clientX, e.clientY)
       const t = under && root.contains(under) ? under.closest('[data-tip],[data-tip-unit],[data-longpress]') : null
       if (!t || t.hasAttribute('data-longpress')) return
+      // An ⓘ is there to be read: a tap opens it at once, and a second tap (or one anywhere else)
+      // closes it. On a phone the unit card keeps its description there.
+      if (t.classList.contains('ew-infodot')) {
+        if (t === open) return
+        cur = t
+        place()
+        live = window.setInterval(place, 250)
+        shown = window.setTimeout(hide, 20000)
+        return
+      }
       press.start(e, () => {
         cur = t
         place()
@@ -217,6 +229,8 @@ export function Tips({ live }: { live?: (id: number) => Unit | undefined } = {})
       })
     }
     const touchMove = (e: PointerEvent) => void (isTouch(e) && press.move(e))
+    // A finger "leaves" the moment it lifts: its tip stays until the next touch, as said above.
+    const leave = (e: PointerEvent) => void (isTouch(e) || hide())
     const touchUp = () => press.cancel()
     // The tap that ends a long press on a button must not also press it.
     const swallow = (e: MouseEvent) => {
@@ -230,7 +244,7 @@ export function Tips({ live }: { live?: (id: number) => Unit | undefined } = {})
     root.addEventListener('pointerup', touchUp)
     root.addEventListener('pointercancel', touchUp)
     root.addEventListener('click', swallow, true)
-    root.addEventListener('pointerleave', hide)
+    root.addEventListener('pointerleave', leave)
     root.addEventListener('pointerdown', down)
     root.addEventListener('wheel', hide, { passive: true })
     return () => {
@@ -242,7 +256,7 @@ export function Tips({ live }: { live?: (id: number) => Unit | undefined } = {})
       root.removeEventListener('pointerup', touchUp)
       root.removeEventListener('pointercancel', touchUp)
       root.removeEventListener('click', swallow, true)
-      root.removeEventListener('pointerleave', hide)
+      root.removeEventListener('pointerleave', leave)
       root.removeEventListener('pointerdown', down)
       root.removeEventListener('wheel', hide)
     }
@@ -397,8 +411,8 @@ function RetreatIcon({ ships, onRetreat }: { ships: Unit[]; onRetreat: (ids: num
       className={`ew-retreaticon ${charging.length ? 'is-on' : ''}`}
       onClick={() => onRetreat(able.map((u) => u.id))}
       data-tip={all
-        ? `Jumping out in ${left} s. Click (${keyName(keys.retreat)}) to call it off.`
-        : `Hyperspace retreat (${keyName(keys.retreat)}): charges for a few seconds while holding still and firing, then jumps out and frees its fleet space; +${fmt(refund)} credits follow ${REFUND_DELAY} s later (up to ${Math.round(RETREAT_REFUND * 100)}% of the cost, less when damaged).`}
+        ? `Jumping out in ${left} s. Click${keyHint(keyName(keys.retreat))} to call it off.`
+        : `Hyperspace retreat${keyHint(keyName(keys.retreat))}: charges for a few seconds while holding still and firing, then jumps out and frees its fleet space; +${fmt(refund)} credits follow ${REFUND_DELAY} s later (up to ${Math.round(RETREAT_REFUND * 100)}% of the cost, less when damaged).`}
       aria-label="Hyperspace retreat"
     >
       <Icon name="jump" size={15} />
@@ -463,9 +477,9 @@ function FocusInfo({ w, u, pick, onClear, quiet = false }: { w: World; u: Unit; 
           <button className="ew-focus-x" onClick={() => onClear(u.id)} data-tip="Let every gun choose its own targets again">×</button>
         </span>
       ) : (
-        <span className="ew-muted">Guns choose their own targets. Right-click an enemy to focus them{picked ? '' : '; click one gun first to aim just that one'}.</span>
+        <span className="ew-muted">Guns choose their own targets. {byPointer('Right-click', 'Long-press')} an enemy to focus them{picked ? '' : byPointer('; click one gun first to aim just that one', '; tap one gun first to aim just that one')}.</span>
       )}
-      {picked && <span className="ew-focus-pick">{hpName(picked, u.t.faction)} picked: right-click an enemy to aim it.</span>}
+      {picked && <span className="ew-focus-pick">{hpName(picked, u.t.faction)} picked: {byPointer('right-click', 'long-press')} an enemy to aim it.</span>}
     </div>
   )
 }
@@ -596,12 +610,15 @@ export function TopBar({ hud, faction, sector, ui, onPause, onSpeed, onMenu, onS
   const q = hud.queue[0]
   const r = hud.research[0]
   const { keys } = useSettings()
+  // The credits tick on a purchase or a windfall (not on income trickling in), the fleet on a ship.
+  const creditsRef = useTick<HTMLElement>(Math.floor(hud.credits), 25)
+  const popRef = useTick<HTMLElement>(hud.pop)
   return (
     <div className="ew-top">
       <FactionButton hud={hud} faction={faction} sector={sector} onReserves={onReserves} />
       <button className="ew-top-cell ew-creditcell" onClick={onEconomy} data-tip="Credits and income per minute.\nClick for the economy: where it comes from, where it went, and recent purchases.">
         <span className="ew-gold"><Icon name="credits" size={20} /></span>
-        <b className="ew-big">{fmt(hud.credits)}</b>
+        <b className="ew-big" ref={creditsRef}>{fmt(hud.credits)}</b>
         <small className="ew-good">+{fmt(hud.income * 60)} / min</small>
       </button>
       {onGift && (
@@ -611,7 +628,7 @@ export function TopBar({ hud, faction, sector, ui, onPause, onSpeed, onMenu, onS
       )}
       <div className={`ew-top-cell ${hud.pop >= hud.popCap ? 'is-full' : ''}`} data-tip={`Fleet size / capacity: ${BASE_POP} to start with, +${POP_PER_LEVEL} per station level above 1${hud.level > 1 ? ` (+${(hud.level - 1) * POP_PER_LEVEL})` : ''}, and +${BEACON_POP} per beacon our team holds (${hud.beacons} held: +${hud.beacons * BEACON_POP}). Capture beacons and upgrade the station for more.`}>
         <Icon name="fleet" size={20} />
-        <b className="ew-big">{hud.pop}</b>
+        <b className="ew-big" ref={popRef}>{hud.pop}</b>
         <small>/ {hud.popCap}</small>
       </div>
       <div className="ew-top-cell ew-hide-narrow" data-tip={`Mining platforms, and beacons held. Each beacon our team holds: +${BEACON_POP} fleet capacity, +${fmt(BEACON_INCOME * 60)} credits a minute, and vision ${BEACON_SENSOR} round it.`}>
@@ -636,7 +653,7 @@ export function TopBar({ hud, faction, sector, ui, onPause, onSpeed, onMenu, onS
           const name = UNIT[y.unit].name
           return (
             <button key={y.id} className={`ew-top-cell ew-jobbtn ew-yardbtn ${yq || !y.built ? 'is-busy' : ''}`} onClick={() => onYard(y.id)} aria-label={name}
-              data-tip={!y.built ? `${name}: under construction, ${Math.round(y.progress * 100)}%.\nClick to select it (${keyName(keys.yard)}).` : yq ? `${name}: ${UNIT[yq.unit].name}, ${Math.ceil(yq.left)} s left${y.queue.length > 1 ? `, ${y.queue.length - 1} more queued` : ''}.\nClick to select it (${keyName(keys.yard)}).` : `${name} idle.\nClick to select it and build ${y.unit.endsWith('cyard') ? 'cruisers' : 'frigates'} (${keyName(y.unit.endsWith('cyard') ? keys.cyard : keys.yard)}).`}>
+              data-tip={!y.built ? `${name}: under construction, ${Math.round(y.progress * 100)}%.\nClick to select it${keyHint(keyName(keys.yard))}.` : yq ? `${name}: ${UNIT[yq.unit].name}, ${Math.ceil(yq.left)} s left${y.queue.length > 1 ? `, ${y.queue.length - 1} more queued` : ''}.\nClick to select it${keyHint(keyName(keys.yard))}.` : `${name} idle.\nClick to select it and build ${y.unit.endsWith('cyard') ? 'cruisers' : 'frigates'}${keyHint(keyName(y.unit.endsWith('cyard') ? keys.cyard : keys.yard))}.`}>
               <Icon name="slip" size={18} />
               {y.queue.length > 0 && <em>{y.queue.length}</em>}
               {!y.built ? <i style={{ transform: `scaleX(${y.progress})` }} /> : yq && <i style={{ transform: `scaleX(${1 - yq.left / yq.total})` }} />}
@@ -644,7 +661,7 @@ export function TopBar({ hud, faction, sector, ui, onPause, onSpeed, onMenu, onS
           )
         })}
         <button className={`ew-top-cell ew-jobbtn ${r ? 'is-busy' : ''}`} onClick={onTechTree} aria-label="Tech tree"
-          data-tip={r ? `Research: ${researchName(r.id, hud.level, hud.faction)}, ${Math.ceil(r.left)} s left${hud.research.length > 1 ? `, ${hud.research.length - 1} more queued` : ''}.\nClick for the tech tree (${keyName(keys.techTree)}).` : `Research idle.\nClick for the tech tree (${keyName(keys.techTree)}).`}>
+          data-tip={r ? `Research: ${researchName(r.id, hud.level, hud.faction)}, ${Math.ceil(r.left)} s left${hud.research.length > 1 ? `, ${hud.research.length - 1} more queued` : ''}.\nClick for the tech tree${keyHint(keyName(keys.techTree))}.` : `Research idle.\nClick for the tech tree${keyHint(keyName(keys.techTree))}.`}>
           <Icon name="tree" size={18} />
           {hud.research.length > 0 && <em>{hud.research.length}</em>}
           {r && <i style={{ transform: `scaleX(${1 - r.left / r.total})` }} />}
@@ -652,7 +669,7 @@ export function TopBar({ hud, faction, sector, ui, onPause, onSpeed, onMenu, onS
         {/* Time: pause and play, the battle clock, and the speed, which cycles 1x, 2x, 3x. */}
         <div className={`ew-top-cell ew-timectl ${ui.paused ? 'is-paused' : ''} ${onPause ? '' : 'is-clockonly'}`} role="group" aria-label="Time">
           {onPause && (
-            <button onClick={onPause} data-tip={`${ui.paused ? 'Resume' : 'Pause'} (${keyName(keys.pause)})`} aria-label={ui.paused ? 'Resume' : 'Pause'}>
+            <button onClick={onPause} data-tip={`${ui.paused ? 'Resume' : 'Pause'}${keyHint(keyName(keys.pause))}`} aria-label={ui.paused ? 'Resume' : 'Pause'}>
               <Icon name={ui.paused ? 'play' : 'pause'} size={16} />
             </button>
           )}
@@ -674,7 +691,7 @@ export function TopBar({ hud, faction, sector, ui, onPause, onSpeed, onMenu, onS
             <Icon name="radar" size={18} />
           </button>
         )}
-        <button className="ew-top-cell ew-top-btn" onClick={onMenu} data-tip="Battle menu: settings, keybinds, restart (Esc)" aria-label="Menu">
+        <button className="ew-top-cell ew-top-btn" onClick={onMenu} data-tip={byPointer('Battle menu: settings, keybinds, restart (Esc)', 'Battle menu: settings, restart')} aria-label="Menu">
           <Icon name="menu" size={18} />
         </button>
       </div>
@@ -849,12 +866,12 @@ export function TacticalMap({ canvas, sides, filter, onFilter, onStation, onAler
       <div className="ew-mapbody">
         <div className="ew-maptools">
           <button onClick={onStation} data-tip="Select the station (H)" aria-label="Station"><Icon name="target" size={17} /></button>
-          <button onClick={onAlert} data-tip="Jump to the last alert (Space)" aria-label="Last alert"><Icon name="radar" size={17} /></button>
+          <button onClick={onAlert} data-tip={`Jump to the last alert${keyHint('Space')}`} aria-label="Last alert"><Icon name="radar" size={17} /></button>
           <button className="ew-badged" onClick={onIdle} data-tip={`Select idle ships (I): ${idle} idle`} aria-label="Idle ships">
             <Icon name="idle" size={17} />
             {idle > 0 && <em>{idle}</em>}
           </button>
-          <button onClick={onArmy} data-tip="Select every warship (Ctrl+A)" aria-label="All ships"><Icon name="army" size={17} /></button>
+          <button onClick={onArmy} data-tip={`Select every warship${keyHint('Ctrl+A')}`} aria-label="All ships"><Icon name="army" size={17} /></button>
           <FogGridButton on={fogGrid} onToggle={onFogGrid} />
         </div>
         <canvas ref={canvas} className="ew-mini" onPointerDown={onPointer} onPointerMove={(e) => e.buttons === 1 && onPointer(e)} onPointerUp={onPointerEnd} onPointerCancel={onPointerEnd} />
@@ -875,7 +892,7 @@ function FogGridButton({ on, onToggle }: { on: boolean; onToggle: () => void }) 
   const { keys } = useSettings()
   return (
     <button className={on ? 'is-on' : ''} onClick={onToggle} aria-pressed={on} aria-label="Fog of war grid"
-      data-tip={`Fog of war grid (${keyName(keys.fogGrid)}): shows, cell by cell, where your fleet's sight ends.`}>
+      data-tip={`Fog of war grid${keyHint(keyName(keys.fogGrid))}: shows, cell by cell, where your fleet's sight ends.`}>
       <Icon name="grid" size={17} />
     </button>
   )
@@ -982,6 +999,15 @@ export function techState(w: World, me: Owner, hud: Hud, id: string): { status: 
   return { status, why: lock ?? why, slot, progress: r ? 1 - r.left / r.total : 0, left: r ? r.left : 0 }
 }
 
+/** A defense station's module on its own, as a picture (the whole station with it fitted, when the
+ * model can't show it apart): for the tech tree. */
+export function defenseModArt(f: FactionId, id: OrbitalModId) {
+  const t = defenseType(f, 1, [id])
+  const m = modelFor(t)
+  if (!m) return ''
+  return moduleThumbnail(m, 0, THUMB_PX) || thumbnail(m, THUMB_PX).url
+}
+
 /** A research icon in a ring that fills as the research runs. */
 export function TechIcon({ id, size = 40, progress = 0, status }: { id: string; size?: number; progress?: number; status?: TechStatus }) {
   return (
@@ -1031,7 +1057,7 @@ function TechTreeButton({ hud, onOpen }: { hud: Hud; onOpen: () => void }) {
   const r = hud.research[0]
   const { keys } = useSettings()
   return (
-    <button className={`ew-treebtn ${r ? 'is-busy' : ''}`} onClick={onOpen} data-tip={`Open the tech tree to research upgrades (${keyName(keys.techTree)})`}>
+    <button className={`ew-treebtn ${r ? 'is-busy' : ''}`} onClick={onOpen} data-tip={`Open the tech tree to research upgrades${keyHint(keyName(keys.techTree))}`}>
       {r ? <TechIcon id={r.id} size={30} progress={1 - r.left / r.total} status="busy" /> : <Icon name="tree" size={22} />}
       <span>
         <strong>Tech tree</strong>
@@ -1144,7 +1170,7 @@ function SideName({ w, me, u, sub, info }: { w: World; me: Owner; u: Unit; sub: 
 }
 
 /** What a structure's guns do and how to aim them: for the ⓘ. */
-const GUNS_TIP = 'Guns choose their own targets. Right-click an enemy to focus every gun on it (long-press on touch); click one gun on the picture first to aim just that one.'
+const GUNS_TIP = byPointer('Guns choose their own targets. Right-click an enemy to focus every gun on it; click one gun on the picture first to aim just that one.', 'Guns choose their own targets. Long-press an enemy to focus every gun on it; tap one gun on the picture first to aim just that one.')
 
 /** A ghost card in the shipyard's grid where a page has nothing to build here: what it would show,
  * where it is built instead, and a way there. */
@@ -1392,12 +1418,16 @@ export function ShipCard({ t, who, why, whyReserve, level, queued, onBuild, onUn
     <button
       {...press}
       className={`ew-shipcard ${locked ? 'is-locked' : cardWhy ? 'is-off' : ''}`}
-      onClick={(e) => onBuild(t.id, shiftOf(e) ? 5 : 1, toInventory)}
+      onClick={(e) => {
+        // The card answers the click itself: a flash for an order taken, a shake for one refused.
+        kick(e.currentTarget, locked || cardWhy ? 'no' : 'ok')
+        onBuild(t.id, shiftOf(e) ? 5 : 1, toInventory)
+      }}
       onContextMenu={(e) => {
         e.preventDefault()
         onUnqueue(t.id)
       }}
-      {...unitTip(t, who, `${locked ? lockText : how}${locked ? '' : ' Shift-click for five, right-click to remove one.'}${!locked && cardWhy ? `\n${cardWhy}` : ''}`)}
+      {...unitTip(t, who, `${locked ? lockText : how}${locked ? '' : byPointer(' Shift-click for five, right-click to remove one.', ' Long-press for five, or to remove one.')}${!locked && cardWhy ? `\n${cardWhy}` : ''}`)}
     >
       <ShipArt t={t} />
       <strong>{t.name}</strong>
@@ -1421,7 +1451,7 @@ export function ShipCard({ t, who, why, whyReserve, level, queued, onBuild, onUn
             e.preventDefault()
             onUnqueue(t.id)
           }}
-          data-tip={`Call in reinforcement: ${t.name} for ${reinf.price} credits (${t.cost} + ${reinf.pct}%). It is built as usual, then waits in hyperspace (the fleet inventory) until you drag it onto any spot your fleet can see. Shift-click for five, right-click to remove one.${whyReserve ? `\n\n${whyReserve}` : ''}`}
+          data-tip={`Call in reinforcement: ${t.name} for ${reinf.price} credits (${t.cost} + ${reinf.pct}%). It is built as usual, then waits in hyperspace (the fleet inventory) until you drag it onto any spot your fleet can see. ${byPointer('Shift-click for five, right-click to remove one.', 'Long-press the card for five, or to remove one.')}${whyReserve ? `\n\n${whyReserve}` : ''}`}
           aria-label={`Call in reinforcement: ${t.name}, ${reinf.price} credits`}
         >
           <Icon name="jump" size={10} />
@@ -1439,7 +1469,7 @@ export function ShipCard({ t, who, why, whyReserve, level, queued, onBuild, onUn
       <button
         className={`ew-reservebtn ${why ? 'is-off' : ''}`}
         onClick={(e) => onBuild(t.id, shiftOf(e) ? 5 : 1, false)}
-        data-tip={`Build a ${t.name} that jumps in beside ${where} as soon as it's done, instead of going to the fleet inventory. Shift-click for five.${why ? `\n\n${why}` : ''}`}
+        data-tip={`Build a ${t.name} that jumps in beside ${where} as soon as it's done, instead of going to the fleet inventory.${byPointer(' Shift-click for five.', '')}${why ? `\n\n${why}` : ''}`}
         aria-label={`Build a ${t.name} that jumps in at ${where}`}
       >
         <Icon name="jump" size={13} />
@@ -1488,7 +1518,7 @@ export function BuildQueue({ queue, onCancel, max = MAX_QUEUE, campaign = false,
               e.preventDefault()
               onCancel(i)
             }}
-            data-tip={`${name}, ${where}${i === 0 ? `: ${Math.round(done * 100)}%, ${Math.ceil(q.left)} s left` : `: waiting (${i + 1} in the queue)`}.\nClick or right-click to cancel (full refund).`}>
+            data-tip={`${name}, ${where}${i === 0 ? `: ${Math.round(done * 100)}%, ${Math.ceil(q.left)} s left` : `: waiting (${i + 1} in the queue)`}.\n${byPointer('Click or right-click', 'Tap')} to cancel (full refund).`}>
             <span className="ew-holo-beam" />
             <span className="ew-holo-ship">
               <img className="is-dim" src={art(sprite)} alt="" draggable={false} />
@@ -1749,7 +1779,7 @@ export function Floating({ id, title, at, onClose, aside, onMove, bare, classNam
       ) : (
         <section className="ew-frame">
           <div className="ew-frame-in">
-            <header className="ew-frame-head ew-float-head" data-tip="Drag any empty part to move it; double-click to put it back">
+            <header className="ew-frame-head ew-float-head" data-tip={byPointer('Drag any empty part to move it; double-click to put it back', 'Drag any empty part to move it; double-tap to put it back')}>
               <h4>{title}</h4>
               {aside}
               {onClose && <button className="ew-close" onClick={onClose} aria-label={`Close the ${(title ?? 'panel').toLowerCase()}`}>×</button>}
@@ -2322,7 +2352,7 @@ function BaseTabs({ w, me, cur, onSelect, onRuin }: { w: World; me: Owner; cur: 
   return (
     <div className={`ew-basetabs ${many ? 'is-compact' : ''}`} role="tablist" aria-label="Station and yards">
       {st && (
-        <button role="tab" aria-selected={cur === st.id} className={cur === st.id ? 'is-on' : ''} onClick={() => onSelect(st.id)} data-tip={`Command Station: strike craft, gunships and engineers, and its expansions (${keyName(keys.station)})`}>
+        <button role="tab" aria-selected={cur === st.id} className={cur === st.id ? 'is-on' : ''} onClick={() => onSelect(st.id)} data-tip={`Command Station: strike craft, gunships and engineers, and its expansions${keyHint(keyName(keys.station))}`}>
           <ShipArt t={st.t} />
           <span>Command</span>
         </button>
@@ -2332,7 +2362,7 @@ function BaseTabs({ w, me, cur, onSelect, onRuin }: { w: World; me: Owner; cur: 
         const up = building(y)
         return (
           <button key={y.id} role="tab" aria-selected={cur === y.id} className={`${cur === y.id ? 'is-on' : ''} ${up ? 'is-site' : ''}`} onClick={() => onSelect(y.id)}
-            data-tip={`${y.t.name}: ${cap ? 'cruisers and flagships' : 'frigates and corvettes'}, and its expansions (${keyName(cap ? keys.cyard : keys.yard)})${up ? `\nUnder construction: ${Math.round((1 - y.building / y.t.build) * 100)}%` : ''}`}>
+            data-tip={`${y.t.name}: ${cap ? 'cruisers and flagships' : 'frigates and corvettes'}, and its expansions${keyHint(keyName(cap ? keys.cyard : keys.yard))}${up ? `\nUnder construction: ${Math.round((1 - y.building / y.t.build) * 100)}%` : ''}`}>
             <ShipArt t={y.t} className={up ? 'is-site' : ''} />
             <span>{cap ? 'Capital' : 'Frigate'}</span>
             {up && <em>{Math.round((1 - y.building / y.t.build) * 100)}%</em>}
@@ -2432,7 +2462,7 @@ export function EngineerBuild({ w, me, crew, onPlace, onSelect }: { w: World; me
   const coarse = useCoarse()
   if (!crew.length || !w.hybrid) return null
   const faction = crew[0].t.faction
-  const hint = coarse ? 'Tap a card, then a spot in the build ring' : `Click a card (${keyName(keys.build)}), then a spot in the build ring`
+  const hint = coarse ? 'Tap a card, then a spot in the build ring' : `Click a card${keyHint(keyName(keys.build))}, then a spot in the build ring`
   return (
     <section className="ew-engbuild" aria-label="Build">
       <header>
@@ -2489,8 +2519,8 @@ export function ExpansionCards({ w, me, u, onExpand, onCancel }: { w: World; me:
                 : s.status === 'queued' ? `Queued #${s.slot + 1}`
                   : null
         const what = s.status === 'built' ? 'It stands: its feature works.'
-          : s.status === 'lost' ? `Shot off: its feature is down. Engineers weld it back for ${moduleRebuildCost(m.id)} credits (right-click the building with them), or send a repair crew.`
-            : s.status === 'busy' || s.status === 'queued' ? `Right-click to cancel (full refund: ${MODULE[m.id].cost} credits). Long-press on touch.`
+          : s.status === 'lost' ? `Shot off: its feature is down. Engineers weld it back for ${moduleRebuildCost(m.id)} credits (${byPointer('right-click', 'long-press')} the building with them), or send a repair crew.`
+            : s.status === 'busy' || s.status === 'queued' ? `${byPointer('Right-click', 'Long-press')} to cancel (full refund: ${MODULE[m.id].cost} credits).`
               : s.status === 'ready' ? 'Click to build it.'
                 : s.why ?? ''
         return (
@@ -2548,7 +2578,7 @@ function SiteBox({ w, me, y, what, onCancelSite }: { w: World; me: Owner; y: Uni
       <button className="ew-repair" onClick={() => onCancelSite(y.id)} data-tip={y.site!.started ? 'Call it off: work has started, so only part of the price comes back.' : 'Call it off before work starts: the full price comes back.'}>
         <Icon name="stop" size={13} /> Cancel <Icon name="credits" size={12} /> +{siteRefund(y)}
       </button>
-      {cantConstruct(w, me, y) === null && !crews && !coming && <small className="ew-muted">Select engineers and right-click it (long-press on touch).</small>}
+      {cantConstruct(w, me, y) === null && !crews && !coming && <small className="ew-muted">Select engineers and {byPointer('right-click', 'long-press')} it.</small>}
     </div>
   )
 }
@@ -2845,7 +2875,7 @@ function GroupChip({ g, onGroup, onEdit, canAssign }: { g: GroupInfo; onGroup: (
   )
   return (
     <button className="ew-gchip" {...press} onClick={() => onGroup(g.key)} aria-label={`Group ${g.key}: ${g.count}`}
-      data-tip={`Group ${g.key}: ${g.count} ${g.count === 1 ? 'unit' : 'units'}. Click to select it (${key}), double-click to look at it.\n${modName(groupSet)}+${key} sets it to the selection, ${modName(groupAdd)}+${key} adds the selection.`}>
+      data-tip={`Group ${g.key}: ${g.count} ${g.count === 1 ? 'unit' : 'units'}. ${byPointer(`Click to select it (${key}), double-click to look at it.\n${modName(groupSet)}+${key} sets it to the selection, ${modName(groupAdd)}+${key} adds the selection.`, 'Tap to select it, tap again to look at it. Long-press to set it again, add to it or clear it.')}`}>
       <b>{g.key}</b>
       {g.sprite && <img src={unitArt(g.sprite)} alt="" />}
       <small>{g.count}</small>
@@ -2907,7 +2937,7 @@ export function SelectionPanel({ w, sel, me, mode, onCommand, onPick }: {
           const u = g[0]
           const hull = g.reduce((s, x) => s + x.hull, 0) / g.reduce((s, x) => s + x.hullMax, 0)
           return (
-            <button key={u.id} className={`ew-seltile ${u.owner === me ? '' : 'is-enemy'}`} onClick={(e) => onPick(u.id, shiftOf(e))} {...unitTip(u.t, ownerTag(w, me, u.owner), `${g.length > 1 ? `${g.length} selected. ` : ''}Click to select only this, Shift-click to drop it.`, g.length === 1 ? u : undefined)}>
+            <button key={u.id} className={`ew-seltile ${u.owner === me ? '' : 'is-enemy'}`} onClick={(e) => onPick(u.id, shiftOf(e))} {...unitTip(u.t, ownerTag(w, me, u.owner), `${g.length > 1 ? `${g.length} selected. ` : ''}${byPointer('Click to select only this, Shift-click to drop it.', 'Tap to select only this; with Shift on, a tap drops it.')}`, g.length === 1 ? u : undefined)}>
               <img src={art(u.t.sprite)} alt="" />
               {g.length > 1 && <em>{g.length}</em>}
               <Bar value={hull} max={1} kind="hull" />
@@ -2934,7 +2964,7 @@ export function SelectionPanel({ w, sel, me, mode, onCommand, onPick }: {
         })}
         {/* The third row: the ships' ability, a hyperspace retreat, and guard. */}
         <button className="ew-cmdbtn ew-abilitybtn" disabled={!ready.length} onClick={() => onCommand('ability')}
-          data-tip={ab ? `${ab.name}: ${ab.blurb} (${keyName(keys.ability)})` : 'Ability: none of the selected ships has one'}>
+          data-tip={ab ? `${ab.name}: ${ab.blurb}${keyHint(keyName(keys.ability))}` : 'Ability: none of the selected ships has one'}>
           <Icon name="ability" size={20} />
           <span>
             {!ab ? 'Ability' : withAb.length > 1 && new Set(withAb.map((u) => u.t.ability)).size > 1 ? 'Abilities' : ab.name}
@@ -2952,8 +2982,8 @@ export function SelectionPanel({ w, sel, me, mode, onCommand, onPick }: {
               data-tip={!retreaters.length
                 ? 'Hyperspace retreat: for gunships and bigger (fighters and bombers have no drive)'
                 : all
-                  ? `Charging hyperspace drives: jumping out in ${left} s. Click (${keyName(keys.retreat)}) to call it off.`
-                  : `Hyperspace retreat (${keyName(keys.retreat)}): the drive charges for a few seconds while the ship holds still and keeps firing, then it jumps out, freeing its fleet space; ${REFUND_DELAY} s later up to ${Math.round(RETREAT_REFUND * 100)}% of its cost comes back, less the more damaged it was. Destroyed before it jumps, it's simply lost.`}>
+                  ? `Charging hyperspace drives: jumping out in ${left} s. Click${keyHint(keyName(keys.retreat))} to call it off.`
+                  : `Hyperspace retreat${keyHint(keyName(keys.retreat))}: the drive charges for a few seconds while the ship holds still and keeps firing, then it jumps out, freeing its fleet space; ${REFUND_DELAY} s later up to ${Math.round(RETREAT_REFUND * 100)}% of its cost comes back, less the more damaged it was. Destroyed before it jumps, it's simply lost.`}>
               <Icon name="jump" size={20} />
               <span>{all ? `Jumping · ${left}s` : retreaters.length ? `Retreat +${fmt(refund)}` : 'Retreat'}</span>
               <kbd>{keyName(keys.retreat)}</kbd>
@@ -2961,7 +2991,7 @@ export function SelectionPanel({ w, sel, me, mode, onCommand, onPick }: {
           )
         })()}
         <button className={`ew-cmdbtn ${mode === 'guard' ? 'is-on' : ''}`} disabled={!ships.length} onClick={() => onCommand('guard')}
-          data-tip={`Guard (${keyName(keys.guard)}): click one of our ships or structures; the selected ships stay with it and fight off whatever comes near. A ship two classes bigger they escort: they fly over its hull, move with it, and repair ships mend it first.`}>
+          data-tip={`Guard${keyHint(keyName(keys.guard))}: click one of our ships or structures; the selected ships stay with it and fight off whatever comes near. A ship two classes bigger they escort: they fly over its hull, move with it, and repair ships mend it first.`}>
           <Icon name="hold" size={20} />
           <span>Guard</span>
           <kbd>{keyName(keys.guard)}</kbd>

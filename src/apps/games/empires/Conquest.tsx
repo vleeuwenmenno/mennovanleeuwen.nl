@@ -25,7 +25,7 @@ import { LayoutSection, Modal, SettingsPanel } from './Menus'
 import { actionFor, getSettings, keyName, useSettings, type Action } from './settings'
 import type { FleetSide, World } from './sim'
 import type { EmpiresSound } from './sound'
-import { LongPress, SELPOP_KEEP, TAP_SLOP, TouchBar, WheelHost, getTouchMods, isTouch, setTouchMod, shiftOf, useCoarse, useLongPressWheel, useTapAway, useWheel, type WheelItem, type WheelRequest } from './Touch'
+import { LongPress, SELPOP_KEEP, TAP_SLOP, TouchBar, WheelHost, coarseNow, getTouchMods, keyHint, isTouch, setTouchMod, shiftOf, useCoarse, useLongPressWheel, useTapAway, useWheel, type WheelItem, type WheelRequest } from './Touch'
 import { OrbitView, PlanetDefense, orbitThings, type OrbitThing } from './Orbit'
 import './touch-conquest.css'
 
@@ -2901,7 +2901,7 @@ function GalaxyMap({ g, session, sound, onExit, onAbandon, onEnd, onLoad, onBatt
             </button>
             {/* Time: pause and play, the week, and the speed, which cycles 1x, 2x, 4x. */}
             <div className={`ew-top-cell ew-timectl ${paused ? 'is-paused' : ''}`} role="group" aria-label="Time">
-              <button onClick={() => setPaused(!paused)} data-tip={`${paused ? 'Resume' : 'Pause'} (${keyName(getSettings().keys.pause)} or Space)`} aria-label={paused ? 'Resume' : 'Pause'}>
+              <button onClick={() => setPaused(!paused)} data-tip={`${paused ? 'Resume' : 'Pause'}${keyHint(`${keyName(getSettings().keys.pause)} or Space`)}`} aria-label={paused ? 'Resume' : 'Pause'}>
                 <Icon name={paused ? 'play' : 'pause'} size={16} />
               </button>
               <WeekClock g={g} />
@@ -2909,7 +2909,7 @@ function GalaxyMap({ g, session, sound, onExit, onAbandon, onEnd, onLoad, onBatt
                 {speed}×
               </button>
             </div>
-            <button className="ew-top-cell ew-top-btn" onClick={() => setMenu('menu')} data-tip="Campaign menu: save, settings, window layout (Esc)" aria-label="Menu">
+            <button className="ew-top-cell ew-top-btn" onClick={() => setMenu('menu')} data-tip={`Campaign menu: save, settings, window layout${keyHint('Esc')}`} aria-label="Menu">
               <Icon name="menu" size={18} />
             </button>
           </div>
@@ -3015,15 +3015,15 @@ function GalaxyMap({ g, session, sound, onExit, onAbandon, onEnd, onLoad, onBatt
           {orbitP && (
             <div className="ew-orbithint" onPointerDown={(e) => e.stopPropagation()}>
               <span><b>Orbit view</b> · {orbitP.name}{orbitP.owner === ME ? (compact ? ': tap a structure for its orders, drag it on the battle map to place it' : ': click a structure for its orders, drag it on the battle map to place it, R to turn it') : ''}</span>
-              <button onClick={() => (sound.click(), leaveOrbit(true))} data-tip="Back out to the system (Esc)">{compact ? 'Leave' : 'Leave · Esc'}</button>
+              <button onClick={() => (sound.click(), leaveOrbit(true))} data-tip={`Back out to the system${keyHint('Esc')}`}>{compact || coarseNow() ? 'Leave' : 'Leave · Esc'}</button>
             </div>
           )}
           {dropShow && <DropPreview view={view} size={size} show={dropShow} />}
           {box && <div className="ew-gbox" style={{ left: Math.min(box.x0, box.x1), top: Math.min(box.y0, box.y1), width: Math.abs(box.x1 - box.x0), height: Math.abs(box.y1 - box.y0) }} />}
           <div className="ew-gzoom">
-            <button onClick={() => zoomBy(2)} data-tip={`Zoom in (${keyName(getSettings().keys.zoomIn)} or the wheel)`}>+</button>
-            <button onClick={() => zoomBy(0.5)} data-tip={`Zoom out (${keyName(getSettings().keys.zoomOut)} or the wheel)`}>−</button>
-            <button onClick={flyOut} data-tip="The whole galaxy (Esc)"><Icon name="radar" size={14} /></button>
+            <button onClick={() => zoomBy(2)} data-tip={`Zoom in${keyHint(`${keyName(getSettings().keys.zoomIn)} or the wheel`)}`}>+</button>
+            <button onClick={() => zoomBy(0.5)} data-tip={`Zoom out${keyHint(`${keyName(getSettings().keys.zoomOut)} or the wheel`)}`}>−</button>
+            <button onClick={flyOut} data-tip={`The whole galaxy${keyHint('Esc')}`}><Icon name="radar" size={14} /></button>
             {/* Phones and short screens: the galaxy map, hidden there until asked for. */}
             <button className={`ew-gmapbtn ${mapOpen ? 'is-on' : ''}`} onClick={() => (sound.click(), setMapOpen(!mapOpen), mapOpen || setFleetsOpen(false))} aria-pressed={mapOpen} aria-label="Galaxy map" data-tip="Show or hide the galaxy map">
               <Icon name="grid" size={14} />
@@ -4186,7 +4186,7 @@ const FLEET_COMMANDS: { id: GCommand; label: string; icon: IconName; key?: Actio
   { id: 'fallback', label: 'Fall back', icon: 'jump', key: 'retreat', tip: 'Each fleet flies to the nearest of our planets with a station.' },
   { id: 'look', label: 'Look', icon: 'target', key: 'focus', tip: 'Show them on the map.' },
   { id: 'idle', label: 'Next idle', icon: 'idle', key: 'idle', tip: 'Select the next fleet of ours waiting in orbit with nothing to do.' },
-  { id: 'all', label: 'All fleets', icon: 'army', tip: 'Select every fleet of ours (Ctrl+A).' },
+  { id: 'all', label: 'All fleets', icon: 'army', tip: `Select every fleet of ours${keyHint('Ctrl+A')}.` },
   { id: 'drop', label: 'Drop stop', icon: 'back', tip: 'Take back the last stop queued with Shift (Backspace).' },
 ]
 const PLANET_COMMANDS: typeof FLEET_COMMANDS = [
@@ -4194,7 +4194,7 @@ const PLANET_COMMANDS: typeof FLEET_COMMANDS = [
   { id: 'upgrade', label: 'Upgrade stations', icon: 'yard', tip: 'Build or upgrade the station at each of these planets of ours that can, while the credits last.' },
   { id: 'yards', label: 'Shipyards', icon: 'clock', tip: 'Show our shipyards, one after another: the one finishing soonest first.' },
   { id: 'idle', label: 'Next idle', icon: 'idle', key: 'idle', tip: 'Select the next fleet of ours waiting in orbit with nothing to do.' },
-  { id: 'all', label: 'All fleets', icon: 'army', tip: 'Select every fleet of ours (Ctrl+A).' },
+  { id: 'all', label: 'All fleets', icon: 'army', tip: `Select every fleet of ours${keyHint('Ctrl+A')}.` },
   { id: 'economy', label: 'Economy', icon: 'credits', tip: 'Our income, planet by planet.' },
 ]
 

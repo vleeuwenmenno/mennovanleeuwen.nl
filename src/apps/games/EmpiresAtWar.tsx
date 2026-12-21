@@ -3,7 +3,7 @@ import type { WinState } from '../../os/wm'
 import { DIFFICULTY, aidAllies, fleetThink, newBrain, profileOf, think, type Brain } from './empires/ai'
 import { BEACON_POP, BUILD_RADIUS, FACTIONS, MODULE, MODULES, SITE_UPGRADES, TECH, UNIT, WORKS_NAME, buildable, cleanDefense, defenseId, dims, isEngineer, isShip, placeType, worksOf, yardOf, yardsFor, type HardpointKind, type ModuleId, type OrbitalModId, type Tier } from './empires/data'
 import { DetailPanel, EconomyPanel, FieldIntel, Floating, Frame, GiftPanel, GroupBar, Icon, KeptInside, ReserveTray, SelChip, Tips, STANCE_INFO, SelectionPanel, TacticalMap, TopBar, fmt, nextStance, type Ally, type Command, type GroupEdit, type Hud, type IconName, type MapFilter, type Mode } from './empires/Hud'
-import { LongPress, SELPOP_KEEP, TouchBar, WheelHost, getTouchMods, isTouch, useCoarse, useTapAway, setTouchMod, shiftOf, useWheel, type WheelItem, type WheelRequest } from './empires/Touch'
+import { LongPress, SELPOP_KEEP, TouchBar, WheelHost, byPointer, getTouchMods, isTouch, keyHint, useCoarse, useTapAway, setTouchMod, shiftOf, useWheel, type WheelItem, type WheelRequest } from './empires/Touch'
 import { BattleMenu, HowToPlay, Lobby, MainMenu, Modal, Result, SettingsPanel, setupAreas, setupMap, slotName, type MenuScreen, type SettingsTab, type Setup, type Slot } from './empires/Menus'
 import { Conquest, type ConquestBattle } from './empires/Conquest'
 import { Multiplayer } from './empires/Multiplayer'
@@ -1742,7 +1742,7 @@ function Battle({ win, setup, conquest, online, resume, onSnap, sound, onExit, o
         } else if (e.k === 'alarm' && e.owner === me) {
           sound.alarm(e.what.endsWith('station'))
           lastAlarm.current = { x: e.x, y: e.y, t: w.time }
-          toast(`${e.what} under attack! (Space to look)`, 'bad', { x: e.x, y: e.y })
+          toast(`${e.what} under attack!${byPointer(' (Space to look)', ' Tap to look.')}`, 'bad', { x: e.x, y: e.y })
         } else if (e.k === 'survey') {
           if (e.owner === myTeam && e.prev !== myTeam) {
             sound.surveyed()
@@ -2969,15 +2969,21 @@ function Battle({ win, setup, conquest, online, resume, onSnap, sound, onExit, o
         </Floating>
 
         {ui.deploy && !ui.menu && !ui.panel && (
-          <div className="ew-pausebox ew-deploybox">
-            <Frame title="Choose your start">
-              <p>
-                {ui.placed
-                  ? `${Click} again to move your station, or start when you are ready.`
-                  : `${Click} inside your start area (the bright box) to place your station. Everyone else picks inside theirs.`}
-              </p>
+          // Docked along the bottom, clear of the start area it asks you to click in: step, what to
+          // do, and the button, in one bar.
+          <div className={`ew-deploybox ${ui.placed ? 'is-placed' : ''}`} role="group" aria-label="Choose your start">
+            <Frame>
+              <span className="ew-deploy-step" aria-hidden="true">{ui.placed ? 2 : 1}<small>/2</small></span>
+              <div className="ew-deploy-text">
+                <strong>{ui.placed ? 'Ready when you are' : 'Choose your start'}</strong>
+                <span>
+                  {ui.placed
+                    ? `${Click} again to move your station.`
+                    : `${Click} inside the bright box to place your station. Everyone else picks inside theirs.`}
+                </span>
+              </div>
               <button className="ew-go" onClick={beginBattle} disabled={!ui.placed}>
-                Start battle (Enter)
+                Start battle{!touchUi && <kbd>Enter</kbd>}
               </button>
             </Frame>
           </div>
@@ -2994,7 +3000,7 @@ function Battle({ win, setup, conquest, online, resume, onSnap, sound, onExit, o
             <Frame title="Paused">
               <p>The battle is on hold. You can still look around and give orders.</p>
               <button className="ew-go" onClick={togglePause}>
-                Resume ({keyName(settings.keys.pause)})
+                Resume{keyHint(keyName(settings.keys.pause))}
               </button>
             </Frame>
           </div>

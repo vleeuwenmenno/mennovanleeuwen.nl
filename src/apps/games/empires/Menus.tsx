@@ -12,10 +12,11 @@ import { empiresMapSort, empiresMix, empiresMusic, empiresMuted, empiresVolume, 
 import { performanceOverlayPref } from '../../../os/PerformanceOverlay'
 import { REINFORCE, SURCHARGE_MAX, cleanReinforce, newWorld, type Owner, type Reinforce, type World } from './sim'
 import { MAP_SCALE } from './scale'
+import { useCountUp, useLeave } from './motion'
 import { Codex } from './Codex'
 import { score } from './Scoreboard'
 import type { Bus, EmpiresSound, MusicScene } from './sound'
-import { TAP_SLOP, isTouch, useCoarse } from './Touch'
+import { TAP_SLOP, isTouch, keyHint, useCoarse } from './Touch'
 import './touch-menus.css'
 
 // Everything outside a battle: the main menu, the skirmish lobby (map, players, teams), and the
@@ -219,10 +220,12 @@ export function OreDefenseOptions({ value, onChange }: { value: boolean; onChang
 
 /** A centred panel over a dimmed background; clicking outside closes it. */
 export function Modal({ title, onClose, children, wide, className = '' }: { title: string; onClose: () => void; children: ReactNode; wide?: boolean; className?: string }) {
+  // Closed from its own ✕ or backdrop it fades out first (motion.ts); Esc and its parent just remove it.
+  const { ref, leave } = useLeave<HTMLDivElement>(onClose)
   return (
-    <div className="ew-modal-back" onClick={onClose}>
+    <div className="ew-modal-back" ref={ref} onClick={leave}>
       <div className={`ew-modal ${wide ? 'is-wide' : ''} ${className}`} onClick={(e) => e.stopPropagation()}>
-        <Frame title={title} aside={<button className="ew-close" onClick={onClose} aria-label="Close">✕</button>}>
+        <Frame title={title} aside={<button className="ew-close" onClick={leave} aria-label="Close">✕</button>}>
           {children}
         </Frame>
       </div>
@@ -290,7 +293,7 @@ export function BattleMenu({ w, me, sound, speed, onSpeed, onResume, onPanel, on
                 </button>
               ))}
             </div>}
-            <button className={`ew-bm-toggle ${s.fogGrid ? 'is-on' : ''}`} onClick={() => setSettings({ fogGrid: !s.fogGrid })} data-tip={`Fog of war grid (${keyName(s.keys.fogGrid)})`}>
+            <button className={`ew-bm-toggle ${s.fogGrid ? 'is-on' : ''}`} onClick={() => setSettings({ fogGrid: !s.fogGrid })} data-tip={`Fog of war grid${keyHint(keyName(s.keys.fogGrid))}`}>
               <Icon name="grid" size={16} /> Fog grid
             </button>
           </div>
@@ -1164,7 +1167,7 @@ export function MapPreview({ map, slots, areas, active = -1, onArea, onPick, fin
         g.globalAlpha = 1
         if (big) {
           g.fillStyle = '#050813'
-          g.font = '700 12px system-ui'
+          g.font = '700 12px "Space Grotesk", system-ui'
           g.textAlign = 'center'
           g.textBaseline = 'middle'
           g.fillText(String(i + 1), x, y + 0.5)
@@ -1778,60 +1781,112 @@ export function Lobby({ sound, onBack, onLaunch }: { sound: EmpiresSound; onBack
 const fmt = (n: number) => Math.floor(n).toLocaleString('en-US')
 const clock = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`
 
+/**
+ * The end of a battle, as its own screen: the HUD goes (empires.css hides it while this is up) and
+ * the battlefield stays behind a wash in the mood of the result. A banner in our faction's colours
+ * with its crest and the verdict; our own figures, counting up; every player by side; and what to
+ * do next. The same screen ends a skirmish, a campaign battle and a multiplayer battle, for two
+ * players or for teams: only the closing line and the buttons differ.
+ */
 export function Result({ w, me, names, won, onAgain, onExit, campaign = false, online = false }: { w: World; me: Owner; names: string[]; won: boolean; onAgain: () => void; onExit: () => void; campaign?: boolean; online?: boolean }) {
-  const order = w.players.map((p, i) => ({ p, i })).sort((a, b) => (a.p.team === w.players[me].team ? 0 : 1) - (b.p.team === w.players[me].team ? 0 : 1))
+  const mine = w.players[me]
+  const fac = FACTIONS[mine.faction]
+  // Our side first, then each other side in turn.
+  const teams = [mine.team, ...w.players.map((p) => p.team).filter((t, i, all) => t !== mine.team && all.indexOf(t) === i)]
+  const sides = teams.map((team) => ({ team, players: w.players.map((p, i) => ({ p, i })).filter((x) => x.p.team === team) }))
+  const lone = sides.every((x) => x.players.length === 1)
+  const figures = useCountUp<HTMLDivElement>()
+  const hero: [string, number, string?][] = [
+    ['Score', score(w, me), 'is-score'],
+    ['Kills', mine.stats.killed],
+    ['Losses', mine.stats.lost],
+    ['Built', mine.stats.built],
+    ['Earned', mine.stats.earned],
+  ]
   return (
-    <div className="ew-modal-back">
-      <div className={`ew-modal ew-result ${won ? 'is-won' : 'is-lost'}`}>
-        <Frame title={won ? 'Victory' : 'Defeat'} aside={<span className="ew-muted ew-small">{clock(w.time)} · {w.map.name}</span>}>
+    <div className={`ew-outcome ${won ? 'is-won' : 'is-lost'}`} role="dialog" aria-label={won ? 'Victory' : 'Defeat'} style={{ ['--ew-accent' as string]: fac.color }}>
+      <div className="ew-outcome-in" ref={figures}>
+        <header className="ew-outcome-banner">
+          <span className="ew-outcome-crest"><img src={fac.emblem} alt="" /></span>
+          <small className="ew-outcome-faction">{fac.name}</small>
           <h2>{won ? 'Victory' : 'Defeat'}</h2>
-          <p className="ew-muted">
+          <p>
             {campaign ? (won ? 'The enemy is destroyed or driven off. Our survivors hold the orbit.' : 'Our fleet is gone from this battle. Ships that jumped out are back in the galaxy.')
               : won ? 'Every enemy station is destroyed.' : 'Our side has no stations left.'}
           </p>
+          <span className="ew-outcome-meta">{w.map.name} · {clock(w.time)}</span>
+        </header>
+
+        <dl className="ew-outcome-hero" aria-label="Your battle">
+          {hero.map(([label, n, cls]) => (
+            <div key={label} className={cls}>
+              <dd data-count={Math.floor(n)}>{fmt(n)}</dd>
+              <dt>{label}</dt>
+            </div>
+          ))}
+        </dl>
+
+        <div className="ew-outcome-table">
           <table>
             <thead>
               <tr>
-                <th />
-                <th>Built</th>
-                <th>Kills</th>
-                <th>Losses</th>
-                <th>Earned</th>
-                <th>Score</th>
+                <th scope="col">{lone ? 'Player' : 'Side and player'}</th>
+                <th scope="col">Built</th>
+                <th scope="col">Kills</th>
+                <th scope="col">Losses</th>
+                <th scope="col">Earned</th>
+                <th scope="col">Score</th>
               </tr>
             </thead>
-            <tbody>
-              {order.map(({ p, i }) => (
-                <tr key={i} className={p.alive ? '' : 'is-out'}>
-                  <td>
-                    <i className="ew-dot" style={{ background: relColor(w, me, i) }} />
-                    {names[i]}
-                  </td>
-                  <td>{p.stats.built}</td>
-                  <td>{p.stats.killed}</td>
-                  <td>{p.stats.lost}</td>
-                  <td>{fmt(p.stats.earned)}</td>
-                  <td>{fmt(score(w, i))}</td>
-                </tr>
-              ))}
-            </tbody>
+            {sides.map(({ team, players }) => {
+              const victors = (team === mine.team) === won && (team === mine.team || sides.length === 2)
+              return (
+                <tbody key={team} className={team === mine.team ? 'is-ours' : ''}>
+                  {!lone && (
+                    <tr className="ew-outcome-side">
+                      <th colSpan={6} scope="rowgroup">
+                        {team === mine.team ? 'Our side' : sides.length === 2 ? 'The enemy' : `Enemy side ${teams.indexOf(team)}`}
+                        {victors && <em>Victorious</em>}
+                      </th>
+                    </tr>
+                  )}
+                  {players.map(({ p, i }) => (
+                    <tr key={i} className={`${i === me ? 'is-me' : ''} ${p.alive ? '' : 'is-out'}`}>
+                      <th scope="row">
+                        <img src={FACTIONS[p.faction].emblem} alt="" />
+                        <i className="ew-dot" style={{ background: relColor(w, me, i) }} />
+                        <span>{names[i]}</span>
+                        {!p.alive && <em>Defeated</em>}
+                        {lone && victors && <em className="is-win">Victorious</em>}
+                      </th>
+                      <td>{fmt(p.stats.built)}</td>
+                      <td>{fmt(p.stats.killed)}</td>
+                      <td>{fmt(p.stats.lost)}</td>
+                      <td>{fmt(p.stats.earned)}</td>
+                      <td>{fmt(score(w, i))}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              )
+            })}
           </table>
-          <div className="ew-menu-list is-row">
-            {campaign ? (
-              <button className="ew-menu-btn is-primary" onClick={onExit}>Return to the galaxy</button>
-            ) : online ? (
-              <>
-                <button className="ew-menu-btn is-primary" onClick={onAgain}>Back to the lobby</button>
-                <button className="ew-menu-btn" onClick={onExit}>Leave the lobby</button>
-              </>
-            ) : (
-              <>
-                <button className="ew-menu-btn is-primary" onClick={onAgain}>Fight again</button>
-                <button className="ew-menu-btn" onClick={onExit}>Back to the lobby</button>
-              </>
-            )}
-          </div>
-        </Frame>
+        </div>
+
+        <div className="ew-outcome-next">
+          {campaign ? (
+            <button className="ew-menu-btn is-primary" onClick={onExit}>Return to the galaxy</button>
+          ) : online ? (
+            <>
+              <button className="ew-menu-btn is-primary" onClick={onAgain}>Back to the lobby</button>
+              <button className="ew-menu-btn" onClick={onExit}>Leave the lobby</button>
+            </>
+          ) : (
+            <>
+              <button className="ew-menu-btn is-primary" onClick={onAgain}>Fight again</button>
+              <button className="ew-menu-btn" onClick={onExit}>Back to the lobby</button>
+            </>
+          )}
+        </div>
       </div>
     </div>
   )
