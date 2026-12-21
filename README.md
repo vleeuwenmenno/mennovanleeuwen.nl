@@ -3312,7 +3312,7 @@ The **Tools** menu lists five categories (Context, Images, Personal, Files & cod
 full description and parameters cost tokens on every model call, which is slow prefill on a local
 model and eats its window. So rarely used or heavy tools are *deferred*: every plugin (MCP) tool,
 and the built-ins in `DEFERRED_TOOLS` (video, image masks, profiles and learnings, `model_details`,
-Seafile changes other than writing a file, background tasks, managing threads and projects, note ↔
+Seafile changes other than writing a file, background task changes (`list_tasks` is always sent), managing threads and projects, note ↔
 event links, dictation words). The system prompt lists them instead, one line each (name and first
 sentence, under a heading per kind or plugin), and the always-sent `load_tools` tool loads them by
 name or keyword: it answers their full description and parameters, and from the next model call on
@@ -3595,6 +3595,18 @@ wait for you (!). The terminal's `agents` command has the same as `/tasks`.
 card shows the task as the server checked it (schedule, instruction, condition, where reports go,
 the policy in plain words, the model) and **Change before allowing…** opens it in the editor; what
 you save is checked again.
+
+*Asking an agent about them.* `list_tasks` lets an agent in a chat thread see your tasks ("do we
+have any daily tasks?"): only your own, read only, so it never asks, and it is there in Plan mode
+too (`listTasksCall` in [`server/agentTasks.ts`](server/agentTasks.ts)). By default it lists the
+open ones (what the Tasks list calls Scheduled, paused ones included; `status` `past` or `all` for
+the rest), at most 50, each with its id, title, state (the list's badge, `taskState`), schedule in
+words (with the cron line, the mail filter, the task's zone), next run, last run and how it went,
+where it reports and its model; times are in your zone. `task` (an id or exact title) shows one
+task in full: its instruction, conditions, state note, what it may do and its last few runs (5 by
+default, at most 20). The other task tools point to it for ids. It is offered wherever the task
+tools are (a thread with some tool group on), and always sent rather than loaded on demand. It is
+never in a subagent (its job is scoped; the parent thread can list them) nor in a task run.
 
 *Made in a thread.* A task made in a thread (the agent's `create_task`, or New task while a thread
 is open) starts with that thread's tools: a snapshot taken then, not live. Each tool the thread has

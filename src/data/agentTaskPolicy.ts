@@ -83,6 +83,10 @@ export const TASK_TOOLS: Record<string, TaskTool> = {
   seafile_move: { group: 'seafile_write', class: 'write', label: 'Move or copy in Seafile', default: 'block' },
   seafile_delete: { group: 'seafile_write', class: 'write', label: 'Delete in Seafile', default: 'block' },
   // The Python runner (server/agentPython.ts): chat threads only, for the accounts an admin switched it on for.
+  artifact_list: { group: 'chat', class: 'private', label: 'List your artifacts', default: 'block', unavailable: 'Not in task runs (yet): artifacts are made in chat threads' },
+  artifact_read: { group: 'chat', class: 'private', label: 'Read an artifact', default: 'block', unavailable: 'Not in task runs (yet): artifacts are made in chat threads' },
+  artifact_create: { group: 'chat', class: 'lasting', label: 'Make an artifact', default: 'block', unavailable: 'Not in task runs (yet): artifacts are made in chat threads' },
+  artifact_update: { group: 'chat', class: 'write', label: 'Change an artifact (a new version)', default: 'block', unavailable: 'Not in task runs (yet): artifacts are made in chat threads' },
   python_run: { group: 'chat', class: 'lasting', label: 'Run a Python script in the sandbox', default: 'block', unavailable: 'Not in task runs (yet): Python scripts run only in chat threads' },
   save_generated_image: { group: 'seafile_write', class: 'write', label: 'Save a generated picture to Seafile', default: 'block', unavailable: NO_IMAGES },
   remember: { group: 'memory', class: 'lasting', label: 'Remember facts', default: 'block' },
@@ -130,6 +134,8 @@ export const TASK_TOOLS: Record<string, TaskTool> = {
   update_task: { group: 'tasks', class: 'lasting', label: 'Change a task', default: 'block', unavailable: 'Tasks never change tasks' },
   cancel_task: { group: 'tasks', class: 'lasting', label: 'Cancel a task', default: 'block', unavailable: 'Tasks never cancel tasks' },
   run_task_now: { group: 'tasks', class: 'lasting', label: 'Run a task now', default: 'block', unavailable: 'Tasks never run tasks' },
+  // Read only, but a run keeps to its own job: the account's other tasks are none of its business.
+  list_tasks: { group: 'tasks', class: 'read', label: 'List your tasks', default: 'block', unavailable: 'Tasks never look at other tasks' },
   spawn_agent: { group: 'chat', class: 'internal', label: 'Start a subagent', default: 'block', unavailable: NO_SUBAGENTS },
   message_agent: { group: 'chat', class: 'internal', label: 'Message a subagent', default: 'block', unavailable: NO_SUBAGENTS },
   list_agents: { group: 'chat', class: 'internal', label: 'List subagents', default: 'block', unavailable: NO_SUBAGENTS },
