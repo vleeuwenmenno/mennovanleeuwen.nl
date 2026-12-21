@@ -1715,7 +1715,12 @@ export class Renderer {
     // faint shadow on the hull it's over.
     const myTeam = w.players[view.me].team
     // The shots just fired, by who fired them: their turrets are still recoiling (see aim).
-    for (const list of this.fresh.values()) list.length = 0
+    // (A unit that fired nothing last frame is dropped from the list, so it holds who is firing now,
+    // not everyone who ever did.)
+    for (const [id, list] of this.fresh) {
+      if (list.length) list.length = 0
+      else this.fresh.delete(id)
+    }
     for (const s of w.shots) {
       if (s.age >= FIRE.recoil) continue
       let list = this.fresh.get(s.from)
@@ -2148,8 +2153,12 @@ export class Renderer {
    * the squadron's hull and shields added up.
    */
   private drawMarks(ctx: CanvasRenderingContext2D, z: number) {
-    for (const q of this.squads.values()) {
-      if (q.seen !== this.frame) continue
+    for (const [id, q] of this.squads) {
+      // Not drawn this frame (gone, out of sight, or the camera came closer): forgotten.
+      if (q.seen !== this.frame) {
+        this.squads.delete(id)
+        continue
+      }
       // Scattered (a wing spread round its station, a squadron in a dogfight): each its own mark.
       if (q.us.length < 2 || Math.max(q.x1 - q.x0, q.y1 - q.y0) * z > MARK.squadPx) {
         for (let i = 0; i < q.us.length; i++) {
