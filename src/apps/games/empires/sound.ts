@@ -682,7 +682,7 @@ const forgeLance: Recipe = (sr, r) => {
   const bp = new Svf()
   const f0 = 170 * (0.92 + r() * 0.16)
   return render(sr, 0.75, (t) => {
-    const whine = w.sin(glide(320, 1500, t, 0.14), sr) * (t < 0.15 ? Math.min(1, t / 0.12) * 0.35 : 0) * ad(t - 0.15, 0, 0.01)
+    const whine = w.sin(glide(320, 1500, t, 0.14), sr) * ad(t, .12, .023) * .35
     const d = t - 0.13
     const wob = 1 + 0.35 * Math.sin(TAU * 21 * t)
     const tone = d < 0 ? 0 : lp.run(o1.saw(glide(f0, 46, d, 0.45), sr) + o2.sqr(glide(f0, 46, d, 0.45) * 1.01, sr) * 0.5, glide(1300, 220, d, 0.4), 1.4, sr).low * wob * ad(d, 0.004, 0.2)
@@ -776,7 +776,7 @@ const acidHiss: Recipe = (sr, r) => {
       const d = t - at
       if (d >= 0 && d < 0.002) fizz += noise() * g * (1 - d / 0.002)
     }
-    const hiss = bp.run(noise(), glide(4800, 1700, t, 0.3), 0.5, sr).band * ad(t, 0.01, 0.12)
+    const hiss = bp.run(noise(), glide(3200, 980, t, 0.3), 0.5, sr).band * ad(t, 0.01, 0.12)
     const v = hiss * 1.3 + fizz * 0.6
     return soft(v - hp.run(v, 500, 0.8, sr).low)
   })
@@ -1251,10 +1251,65 @@ const abilitySound = (id: AbilityId, set: SoundSet = 'republic'): Recipe => (sr,
 const UI_LEVEL = 0.5
 
 /** Each set's guns, by weapon kind; `light` is a strike craft's (and gunship's) guns. */
-const GUNS: Record<SoundSet, Record<WeaponKind | 'light', Recipe>> = {
+const CORES: Record<SoundSet, Record<WeaponKind | 'light', Recipe>> = {
   republic: { light: fighterBlaster(false), laser: blaster(false), turbo: turbolaser, flak, missile, ion: ionShot },
   forge: { light: forgePew, laser: forgeBolt, turbo: forgeCannon, flak: forgeFlak, missile, ion: forgeLance },
   hive: { light: swarmSpit, laser: swarmPulse, turbo: sporeThud, flak: sporeBurst, missile: acidHiss, ion: nervePulse },
+}
+
+// Only the core discharge is shared across mounts. A light gun vents
+// quickly. A heavy mounting throws a second, delayed recoil into the hull.
+const mounts = {
+  laser: { hz: 285, decay: .045, gain: .43, max: 3 },
+  flak: { hz: 182, decay: .038, gain: .39, max: 3 },
+  turbo: { hz: 91, decay: .175, gain: .61, max: 2 },
+  missile: { hz: 151, decay: .091, gain: .49, max: 2 },
+  ion: { hz: 128, decay: .132, gain: .51, max: 2 },
+}
+
+function gun(set: SoundSet, kind: WeaponKind, light: boolean): Recipe {
+  const core = CORES[set][light && kind === 'laser' ? 'light' : kind]
+  return (sr, r) => {
+    const body = core(sr, r)
+    const mount = mounts[kind]
+    const pitch = mount.hz * (light ? 1.65 : 1) * (.9 + r() * .2)
+    const decay = mount.decay * (light ? .57 : 1) * (.87 + r() * .26)
+    const recoil = (.021 + r() * .038) * (light ? .48 : 1)
+    const tube = new Osc()
+    const overtone = new Osc(r())
+    const air = new Svf()
+    const edge = new Svf()
+    const shell = new Svf()
+    const bite = .48 + r() * .28
+    const len = Math.max(body.length / sr * (light ? .82 : 1), decay * 4.8 + recoil)
+    return render(sr, len, (t, i) => {
+      const knock = ad(t, .001, decay)
+      const back = ad(t - recoil, .002, decay * .58)
+      const burst = ad(t, .0005, .006) + back * (set === 'forge' ? .85 : .29)
+      const hertz = pitch * (1 + .83 * Math.exp(-t * 99))
+      const slam = tube.sin(hertz, sr) * knock
+      const grit = edge.run(noise(), pitch * 7 + 790, .68, sr).band * burst
+      let tail: number
+      if (set === 'forge') {
+        // Breech lock. The frame carries an inharmonic resonance after the bolt.
+        tail = overtone.sin(pitch * 2.71, sr) * back + shell.run(grit, pitch * 4, .11, sr).band * .55
+      } else if (set === 'hive') {
+        const throat = shell.run(noise(), pitch * (3 + 4 * knock), .36, sr).band
+        tail = throat * knock + bubble(t, recoil, pitch * 1.56, decay * .39)
+      } else {
+        const field = overtone.sin(pitch * (1.49 + knock), sr)
+        tail = field * back + shell.run(grit, pitch * 5, .18, sr).band * .34
+      }
+      // Exhaust blooms after ejection. Ion leaves pulsing corona, flak a
+      // second cloud of fragments. Cut treble as the plume dissipates.
+      const plume = air.run(noise(), 470 + knock * 1700, .66, sr).band
+      if (kind === 'missile') tail += plume * ad(t - recoil, .027, decay) * 1.6
+      if (kind === 'ion') tail += plume * knock * (.5 + .5 * Math.sin(TAU * t * 32))
+      if (kind === 'flak') tail += plume * back * 1.3
+      const source = (body[i] ?? 0) * (light ? Math.exp(-t / (decay * 3)) : 1)
+      return soft(source * 1.18 + grit * bite + slam * .48 + tail * .41)
+    })
+  }
 }
 
 // --- Engine ---------------------------------------------------------------------------------------------
@@ -1282,6 +1337,7 @@ export class EmpiresSound {
   private buses: Partial<Record<Bus, GainNode>> = {}
   private verb: GainNode | null = null
   private bank = new Map<string, AudioBuffer[]>()
+  private previous = new Map<string, number>()
   private recent = new Map<string, number[]>()
   private fadeReply: (() => void) | null = null
   private musicDir: MusicDirector | null = null
@@ -1380,19 +1436,32 @@ export class EmpiresSound {
     empiresMix.patch({ [bus]: v })
   }
 
-  /** The takes of a sound, rendered the first time it's needed. */
-  private takes(name: string, recipe: Recipe, count = 3) {
-    let list = this.bank.get(name)
-    if (!list) {
-      const ctx = this.ctx!
-      list = Array.from({ length: count }, () => {
-        const data = recipe(ctx.sampleRate, Math.random)
-        const b = ctx.createBuffer(1, data.length, ctx.sampleRate)
-        b.getChannelData(0).set(data)
-        return b
-      })
-      this.bank.set(name, list)
+  /** Render one take at a time. 24 kHz leaves an octave above the
+   * treble shelf and halves the mono bank on a 48 kHz device. */
+  private take(name: string, recipe: Recipe) {
+    const ctx = this.ctx!
+    const sr = Math.min(24000, ctx.sampleRate)
+    const data = recipe(sr, Math.random)
+    // Asymmetric saturated sweeps can bias a whole volley. Block DC and
+    // trim dense takes without turning quiet tails up to match transients.
+    const pole = Math.exp(-TAU * 25 / sr)
+    let low = 0
+    let peak = 0
+    let energy = 0
+    for (let i = 0; i < data.length; i++) {
+      low += (1 - pole) * (data[i] - low)
+      const x = (data[i] - low) * Math.min(1, (data.length - 1 - i) / (.006 * sr))
+      data[i] = x
+      peak = Math.max(peak, Math.abs(x))
+      energy += x * x
     }
+    const trim = 1 / Math.max(1, peak / .92, Math.sqrt(energy / data.length) / .205)
+    for (let i = 0; i < data.length; i++) data[i] *= trim
+    const b = ctx.createBuffer(1, data.length, sr)
+    b.getChannelData(0).set(data)
+    const list = this.bank.get(name) ?? []
+    list.push(b)
+    this.bank.set(name, list)
     return list
   }
 
@@ -1415,9 +1484,13 @@ export class EmpiresSound {
   /** Play one take: panned, and further away, quieter, darker and wetter. */
   private play(name: string, recipe: Recipe, o: { bus?: Bus; gain?: number; where?: Where; rate?: number; verb?: number; takes?: number } = {}) {
     const ctx = this.ctx!
-    const list = this.takes(name, recipe, o.takes)
+    const cached = this.bank.get(name)
+    const list = !cached || cached.length < (o.takes ?? 3) ? this.take(name, recipe) : cached
     const src = ctx.createBufferSource()
-    src.buffer = list[Math.floor(Math.random() * list.length)]
+    const last = this.previous.get(name)
+    const pick = last === undefined ? 0 : (last + 1 + Math.floor(Math.random() * (list.length - 1))) % list.length
+    this.previous.set(name, pick)
+    src.buffer = list[pick]
     src.playbackRate.value = (o.rate ?? 1) * (0.97 + Math.random() * 0.06)
     const g = ctx.createGain()
     const near = o.where ? o.where.gain : 1
@@ -1451,12 +1524,19 @@ export class EmpiresSound {
     }
   }
 
-  /** Render the battle's sounds ahead of time (a few ms each, the big explosions ~80 ms), a little
+  /** Render the battle's sounds ahead of time, a little
    * at a time so the page stays responsive, instead of hitching the first time each one plays. */
   async warm(faction: FactionId) {
     if (!this.ctx) return
     // Every set's guns (a battle can have all three sides in it), then the rest.
-    const guns = (Object.keys(GUNS) as SoundSet[]).flatMap((set) => (Object.keys(GUNS[set]) as (WeaponKind | 'light')[]).map((k): [string, Recipe, number] => [`${k}-${set}`, GUNS[set][k], k === 'missile' || k === 'ion' ? 3 : 4]))
+    const guns: [string, Recipe, number][] = []
+    for (const set of Object.keys(CORES) as SoundSet[]) {
+      for (const kind of Object.keys(mounts) as WeaponKind[]) {
+        for (const light of [false, true]) {
+          guns.push([`${light ? 'light-' : ''}${kind}-${set}`, gun(set, kind, light), light || kind === 'laser' ? 4 : 3])
+        }
+      }
+    }
     const hive = SET[faction] === 'hive'
     const jobs: [string, Recipe, number][] = [
       ...guns,
@@ -1473,31 +1553,40 @@ export class EmpiresSound {
       ...(['fighter', 'gunship', 'frigate', 'cruiser', 'capital', 'station'] as Tier[]).map((t): [string, Recipe, number] => [`sel-${faction}-${t}`, ack('select', faction, t), 4]),
       ...(['move', 'attack', 'attackMove'] as OrderKind[]).map((k): [string, Recipe, number] => [`ord-${k}-${faction}-frigate`, ack(k, faction, 'frigate'), 4]),
     ]
-    for (const [name, recipe, n] of jobs) {
-      if (!this.ctx) return
-      this.takes(name, recipe, n)
-      await new Promise((r) => setTimeout(r, 0))
+    // First pass covers every event before spending time on variations.
+    // Yield on a time budget instead of delaying each tiny click separately.
+    let start = performance.now()
+    for (let pass = 0; pass < 4; pass++) {
+      for (const [name, recipe, n] of jobs) {
+        if (!this.ctx) return
+        if (pass >= n || (this.bank.get(name)?.length ?? 0) > pass) continue
+        this.take(name, recipe)
+        if (performance.now() - start > 5) {
+          await new Promise((r) => setTimeout(r, 0))
+          start = performance.now()
+        }
+      }
     }
   }
 
   // --- Battle ------------------------------------------------------------------------------------------
 
   /** `light`: a fighter's guns, smaller and quieter than a warship's. Each faction's guns sound its
-   * own (see GUNS); the rate limits are per kind of gun, whoever fires it. */
+   * own (see CORES); the rate limits are per kind of gun, whoever fires it. */
   fire(kind: WeaponKind, where: Where, faction: FactionId, light = false) {
     if (!this.ready()) return
     this.feel(kind === 'turbo' ? 0.4 : light ? 0.05 : 0.1, where)
     if (where.gain < 0.03) return
     const set = SET[faction]
-    const play = (k: WeaponKind | 'light', o: { gain: number; verb?: number; rate?: number; takes?: number }) => this.play(`${k}-${set}`, GUNS[set][k], { where, ...o })
-    if (kind === 'laser' && light) {
-      // Dry: reverb would draw the snap out into a whoosh.
-      if (this.allow('pew', 4)) play('light', { gain: 0.32, verb: 0.08, takes: 4 })
-    } else if (kind === 'laser' && this.allow('laser', 3)) play('laser', { gain: 0.5, takes: 4 })
-    else if (kind === 'turbo' && this.allow('turbo', 3, 0.1)) play('turbo', { gain: set === 'republic' ? 0.8 : 0.7, rate: FACTIONS[faction].sound.turbo, takes: 4 })
-    else if (kind === 'flak' && this.allow('flak', 3)) play('flak', { gain: 0.55, takes: 4 })
-    else if (kind === 'missile' && this.allow('missile', 2, 0.15)) play('missile', { gain: set === 'hive' ? 0.45 : 0.6, takes: 3 })
-    else if (kind === 'ion' && this.allow('ion', 2, 0.15)) play('ion', { gain: 0.55, takes: 3 })
+    const mount = mounts[kind]
+    if (!this.allow(light ? 'light-' + kind : kind, light ? 3 : mount.max, kind === 'laser' ? .08 : .12)) return
+    this.play(`${light ? 'light-' : ''}${kind}-${set}`, gun(set, kind, light), {
+      where,
+      gain: mount.gain * (light ? .67 : 1),
+      verb: light ? .07 : .21,
+      rate: (kind === 'turbo' ? FACTIONS[faction].sound.turbo : 1) * (light && kind !== 'laser' ? 1.21 : 1),
+      takes: light || kind === 'laser' ? 4 : 3,
+    })
   }
 
   /** A shot landing; `faction`: whose ship it hit (a living hull thuds wetly instead of crunching). */

@@ -6899,7 +6899,7 @@ ships (spit, wet pulses, spore thuds, acid hisses, chitters, and the groans of i
 also thud wetly when hit and tear rather than shear when they die). Each faction's crews answer in
 their own voice (`VOICE`): the Republic's filtered radio tones over breathy formants, the Confederacy's command net (a relay
 clack, then bit-crushed data-burst tones, with a servo whine under its big ships), the Swarm's
-chitter. Order rhythms and ship registers distinguish replies. Sprung switches, overlapping chimes and paired warning tones mark interface actions, progress and attacks. FactionInfo `sound.turbo` still tunes the heavy guns' pitch. Settings → Sound test plays every faction's set.
+chitter. Order rhythms and ship registers distinguish replies. Sprung switches, overlapping chimes and paired warning tones mark interface actions, progress and attacks. Each weapon has light and heavy mounts with different recoil, venting and faction-specific tails. Consecutive shots alternate takes. FactionInfo `sound.turbo` still tunes the heavy guns' pitch. Settings → Sound test plays every faction's set.
 
 **Music** ([`music.ts`](src/apps/games/empires/music.ts)): six synthesised arrangements — menu fanfare, lobby arpeggios, calm skirmish underscore, skirmish combat (war drums), galactic map, and galaxy alarm. Each develops over 32 bars with a contrasting bridge and reprise. Locations crossfade. Combat heat and galaxy threats bring in drums and horn parts without restarting the phrase. Original motifs, not film themes. Sound test auditions every piece.
 

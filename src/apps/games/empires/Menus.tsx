@@ -406,6 +406,10 @@ function SoundTest({ sound }: { sound: EmpiresSound }) {
   const side = (f: FactionId): [string, [string, () => void][]][] => [
     [`${FACTIONS[f].name}: weapons and damage`, [
       ['Fighter guns', () => sound.fire('laser', at, f, true)],
+      ['Light battery', () => sound.fire('turbo', at, f, true)],
+      ['Light point defence', () => sound.fire('flak', at, f, true)],
+      ['Light missiles', () => sound.fire('missile', at, f, true)],
+      ['Light ion', () => sound.fire('ion', at, f, true)],
       ['Laser cannon', () => sound.fire('laser', at, f)],
       ['Heavy guns', () => sound.fire('turbo', at, f)],
       ['Point defence', () => sound.fire('flak', at, f)],
