@@ -8189,8 +8189,8 @@ and no rule writes its own pixel size: sizes come from one scale of CSS variable
   credits, timers and counts keep their column while they change. That is why sizes and faces are
   set with the longhand properties: the `font` shorthand resets it. Orbitron has no tabular
   figures, so the big top-bar figures can still shift by a pixel or two as their digits change.
-- **Symbols** written as text (✕ ⇧ ▢, arrows) come from the OS's JetBrains Mono, second in both
-  stacks, not from whatever the machine has installed.
+- **Symbols** written as text (⇧, arrows) fall back to the OS's JetBrains Mono, second in both
+  stacks, before whatever the machine has installed.
 - **Labels are never cut.** A name wraps onto a second line or gets a wider box; an ellipsis is
   only for free text a player typed (lobby and save names) and for one-line status lines whose full
   text is a tap or a hover away. A building's kind ("Bastion Outpost · Command Station") wraps under
@@ -8232,6 +8232,32 @@ that moves; no rule writes its own milliseconds.
   a property that lays the page out again.
 - **Reduced motion:** under the OS's `prefers-reduced-motion` the same rules run with every
   duration at 0 ms, so states still change and nothing travels.
+
+**The tech tree** ([`TechTree.tsx`](src/apps/games/empires/TechTree.tsx)) is drawn from one tile
+(`NodeTile`), whatever a tile stands for: a tech, a station level, a building's expansion, a
+defense station's level or module.
+
+- **A tile** is a picture in a round medallion, the whole name on as many lines as it takes, and
+  one line with price, time and where it stands. Every picture is a still of the thing itself (the
+  tech's own art, or the module or station cut from its model); there are no line icons.
+- **What it does is one step away.** With a mouse: the tooltip on hover, and a click queues it. On
+  a touch screen a tap opens the detail bar docked under the tree, with the description, why it
+  can't be had, the price and the button that queues or cancels it; a long press on a queued tile
+  still cancels it.
+- **Every line is wired.** Research hangs off its prerequisites as before. A line whose tiles don't
+  depend on each other (a building's expansions, a defense station) hangs them from a rail out of
+  its head, and a defense station's levels are wired to each other besides. A wire takes the state
+  of the tile it leads to.
+- **States** are one pair of colours (`--tt-rim`, `--tt-fill`) that the tile's rim, its medallion
+  and the legend above the tree share: *available* (accent blue, "Research"), *too dear* (the same
+  rim, price in red), *queued* (dashed blue), *in progress* (green, a bar along the bottom and a
+  ring filling round the picture), *researched* (quiet green, a tick), *locked* (grey and dashed,
+  the picture dark, a lock).
+- **Narrow screens** (600 px and under) get a slimmer head, and a line without prerequisites
+  stacks its tiles under each other so a whole tile fits beside the head. The grid's tracks are
+  constants the wires are drawn from, so nothing is measured.
+- **Close and cancel crosses** all over the game are drawn in CSS rather than typed as ✕, which
+  neither of the game's faces has.
 
 ## Empires At War multiplayer
 

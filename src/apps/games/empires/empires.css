@@ -338,6 +338,41 @@
   line-height: 20px;
   color: var(--ew-muted);
 }
+/* The cross of a close or cancel button is drawn, not typed: ✕ is in neither of the game's faces,
+   so as a letter it came from whatever the machine had (and from nothing at all where it had
+   none). The letter stays in the markup for the copy-paste and the screen reader's sake, at no
+   size; with no font size the line's baseline is its middle, so the drawn cross sits half below it. */
+.ew-root .ew-close,
+.ew-root .ew-tnode-x,
+.ew-root .ew-selchip-x,
+.ew-root .ew-inv-x,
+.ew-root .ew-cx-x {
+  font-size: 0 !important;
+}
+.ew-root .ew-close::before,
+.ew-root .ew-tnode-x::before,
+.ew-root .ew-selchip-x::before,
+.ew-root .ew-inv-x::before,
+.ew-root .ew-cx-x::before {
+  content: '';
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  vertical-align: -5px;
+  background:
+    linear-gradient(45deg, transparent calc(50% - 0.9px), currentColor calc(50% - 0.9px) calc(50% + 0.9px), transparent calc(50% + 0.9px)),
+    linear-gradient(-45deg, transparent calc(50% - 0.9px), currentColor calc(50% - 0.9px) calc(50% + 0.9px), transparent calc(50% + 0.9px));
+}
+.ew-root .ew-tnode-x::before {
+  width: 8px;
+  height: 8px;
+  vertical-align: -4px;
+}
+.ew-root .ew-selchip-x::before {
+  width: 14px;
+  height: 14px;
+  vertical-align: -7px;
+}
 .ew-form {
   display: flex;
   flex-direction: column;
@@ -2743,8 +2778,9 @@ span.ew-teamtag {
 }
 
 /* --- Tech tree: a big panel over the battle, which keeps running behind it. --- */
+/* Wide enough for a line's head and four tiles side by side. */
 .ew-modal.is-tree {
-  width: min(1010px, 100%);
+  width: min(1150px, 100%);
 }
 .ew-modal.is-tree > .ew-frame,
 .ew-modal.is-tree .ew-frame-in {
@@ -2810,9 +2846,8 @@ span.ew-teamtag {
 .ew-tt-slot strong {
   font-size: var(--ew-fs-xs);
   font-weight: 600;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  line-height: 1.15;
+  overflow-wrap: anywhere;
 }
 .ew-tt-slot small {
   font-size: var(--ew-fs-xs);
@@ -2824,9 +2859,11 @@ span.ew-teamtag {
 .ew-tt-slot > i {
   position: absolute;
   left: 0;
+  right: 0;
   bottom: 0;
   height: 2px;
   background: var(--ew-good);
+  transform-origin: 0 50%;
 }
 .ew-tt-credits {
   margin-left: auto;
@@ -2839,8 +2876,40 @@ span.ew-teamtag {
   color: var(--ew-gold);
 }
 .ew-tt-hint {
-  margin: 0;
   flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 16px;
+}
+.ew-tt-hint p {
+  margin: 0;
+}
+/* What a tile's rim means, each word behind a dot in its tile's own colours. */
+.ew-tt-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: var(--ew-fs-xs);
+  color: var(--ew-muted);
+}
+.ew-tt-legend li {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+}
+.ew-tt-legend li::before {
+  content: '';
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  border: 1.5px solid var(--tt-rim);
+  background: var(--tt-fill);
 }
 .ew-tt-scroll {
   flex: 1;
@@ -2877,6 +2946,7 @@ span.ew-teamtag {
   fill: none;
   stroke-width: 2;
   stroke-linejoin: round;
+  stroke-linecap: round;
 }
 .ew-tt-wires .is-open {
   stroke: rgba(110, 165, 255, 0.8);
@@ -2902,7 +2972,7 @@ span.ew-teamtag {
 }
 .ew-tt-head img {
   width: 100%;
-  height: 58px;
+  height: 46px;
   object-fit: contain;
   filter: drop-shadow(0 2px 4px rgba(0, 0, 0, 0.6));
 }
@@ -2917,13 +2987,63 @@ span.ew-teamtag {
 }
 .ew-tt-head small {
   font-size: var(--ew-fs-xs);
+  line-height: 1.2;
   color: var(--ew-muted);
+}
+/* A narrow screen's slimmer head (TechTree.tsx, NARROW). */
+@container (max-width: 600px) {
+  .ew-tt-head img {
+    height: 38px;
+  }
+  .is-station .ew-tt-head img {
+    height: 56px;
+  }
+  .ew-tt-head strong,
+  .ew-tt-head small {
+    overflow-wrap: anywhere;
+  }
 }
 .ew-tt-head.is-locked img {
   filter: grayscale(1) brightness(0.45);
 }
 .ew-tt-head.is-locked small {
   color: var(--ew-gold);
+}
+
+/* A tile. Its state is one pair of colours, --tt-rim and --tt-fill, that the border, the medallion
+   and the legend's dot all draw with:
+     ready    available now: the accent blue, and the word "Research"
+     poor     available but too dear: the same rim, its price in red
+     queued   waiting its turn: a dashed blue rim
+     busy     in progress: green, a bar along the bottom and a ring round the picture filling
+     done     researched: a quiet green, a tick on the picture
+     locked   out of reach: grey and dashed, the picture dark, a lock on it */
+.ew-tnode,
+.ew-tt-legend li,
+.ew-tt-info {
+  --tt-rim: rgba(110, 165, 255, 0.75);
+  --tt-fill: rgba(40, 70, 130, 0.55);
+}
+.ew-tnode.is-busy,
+.ew-tt-legend .is-busy,
+.ew-tt-info.is-busy {
+  --tt-rim: var(--ew-good);
+  --tt-fill: color-mix(in srgb, var(--ew-good) 30%, transparent);
+}
+.ew-tnode.is-done,
+.ew-tt-legend .is-done,
+.ew-tt-info.is-done {
+  --tt-rim: color-mix(in srgb, var(--ew-good) 55%, transparent);
+  --tt-fill: color-mix(in srgb, var(--ew-good) 55%, transparent);
+}
+.ew-tnode.is-locked,
+.ew-tt-legend .is-locked,
+.ew-tt-info.is-locked {
+  --tt-rim: rgba(140, 155, 180, 0.4);
+  --tt-fill: transparent;
+}
+.ew-tt-legend .is-locked::before {
+  border-style: dashed;
 }
 .ew-tnode {
   position: relative;
@@ -2937,13 +3057,46 @@ span.ew-teamtag {
   display: flex;
   align-items: center;
   gap: 9px;
-  padding: 6px 9px 6px 7px;
+  padding: 6px 9px 6px 8px;
   overflow: hidden;
   text-align: left;
+  border-color: var(--tt-rim);
   background: linear-gradient(180deg, rgba(26, 40, 74, 0.96), rgba(12, 18, 36, 0.96));
 }
-.ew-deck .ew-tnode-main:hover:not(:disabled) {
+.ew-deck .ew-tnode-main:hover {
   background: linear-gradient(180deg, rgba(40, 62, 110, 0.98), rgba(16, 24, 48, 0.98));
+}
+.ew-deck .ew-tnode-main[aria-disabled='true'] {
+  cursor: default;
+}
+.ew-tt-medal {
+  width: 46px;
+  height: 46px;
+}
+.ew-tt-medal.ew-techicon {
+  box-shadow: inset 0 0 0 1.5px var(--tt-rim);
+}
+/* The mark in the medallion's corner: a tick once it is researched, a lock while it is out of reach. */
+.ew-tt-mark {
+  position: absolute;
+  right: -3px;
+  bottom: -3px;
+  width: 17px;
+  height: 17px;
+  padding: 2.5px;
+  border-radius: 50%;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  color: #06140c;
+  background: var(--ew-good);
+}
+.is-locked > .ew-tt-mark {
+  color: var(--ew-gold);
+  background: rgb(14, 18, 30);
+  box-shadow: 0 0 0 1px rgba(242, 193, 74, 0.5);
 }
 .ew-tnode-text {
   flex: 1;
@@ -2951,33 +3104,38 @@ span.ew-teamtag {
   align-self: stretch;
   display: flex;
   flex-direction: column;
+  justify-content: center;
   gap: 2px;
 }
+.ew-tnode-over {
+  font-family: var(--ew-display);
+  font-size: var(--ew-fs-micro);
+  line-height: 1.1;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--ew-gold);
+}
+/* The whole name, on as many lines as it takes: never cut. */
 .ew-tnode-text strong {
   font-size: var(--ew-fs-sm);
   font-weight: 600;
+  line-height: 1.2;
   color: #eef3fb;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  padding-right: 12px;
+  text-wrap: balance;
+  overflow-wrap: anywhere;
 }
-.ew-tnode-text small {
-  font-size: var(--ew-fs-xs);
-  line-height: 1.3;
-  color: #9fb0ca;
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
+.ew-tnode:has(.ew-tnode-x) .ew-tnode-text strong {
+  padding-right: 14px;
 }
 .ew-tnode-foot {
-  margin-top: auto;
   display: flex;
   align-items: center;
-  gap: 8px;
+  flex-wrap: wrap;
+  gap: 0 8px;
   min-width: 0;
+  margin-top: 2px;
   font-size: var(--ew-fs-xs);
+  line-height: 1.25;
 }
 .ew-tnode-foot em {
   margin-left: auto;
@@ -2989,16 +3147,17 @@ span.ew-teamtag {
 .ew-tnode-foot em.is-why {
   margin-left: 0;
   font-weight: 500;
+  white-space: normal;
   color: var(--ew-gold);
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 .ew-tnode-bar {
   position: absolute;
   left: 0;
+  right: 0;
   bottom: 0;
-  height: 2px;
+  height: 3px;
   background: var(--ew-good);
+  transform-origin: 0 50%;
 }
 .ew-deck .ew-tnode-x {
   position: absolute;
@@ -3010,38 +3169,128 @@ span.ew-teamtag {
   font-size: var(--ew-fs-micro);
   color: var(--ew-muted);
 }
-.ew-tnode.is-level .ew-tnode-main {
-  border-color: rgba(242, 193, 74, 0.35);
+.ew-deck .ew-tnode.is-level .ew-tnode-main {
+  background: linear-gradient(180deg, rgba(58, 48, 26, 0.6), rgba(12, 18, 36, 0.96) 70%);
 }
 .ew-deck .ew-tnode.is-done .ew-tnode-main {
-  opacity: 1;
-  border-color: rgba(125, 255, 160, 0.45);
-  background: linear-gradient(180deg, rgba(30, 80, 50, 0.5), rgba(12, 30, 24, 0.9));
+  background: linear-gradient(180deg, rgba(24, 60, 42, 0.5), rgba(12, 26, 24, 0.9));
 }
 .ew-tnode.is-done .ew-tnode-foot em {
+  margin-left: 0;
   color: var(--ew-good);
 }
 .ew-deck .ew-tnode.is-busy .ew-tnode-main {
-  border-color: var(--ew-good);
-  box-shadow: 0 0 12px rgba(125, 255, 160, 0.2);
+  box-shadow: 0 0 14px color-mix(in srgb, var(--ew-good) 28%, transparent);
 }
 .ew-tnode.is-busy .ew-tnode-foot em {
-  color: #fff;
+  color: var(--ew-good);
 }
 .ew-deck .ew-tnode.is-queued .ew-tnode-main {
-  border-color: #8fbaff;
+  border-style: dashed;
 }
 .ew-tnode.is-queued .ew-tnode-foot em {
   color: #b9d3ff;
 }
-.ew-tnode.is-poor .ew-tnode-main {
-  opacity: 0.75;
-}
+.ew-tnode.is-poor .ew-cost,
 .ew-tnode.is-poor .ew-tnode-foot em {
   color: var(--ew-bad);
 }
-.ew-tnode.is-locked .ew-tnode-main {
-  opacity: 0.6;
+.ew-deck .ew-tnode.is-locked .ew-tnode-main {
+  border-style: dashed;
+  background: rgba(12, 16, 28, 0.8);
+}
+.ew-tnode.is-locked .ew-tnode-text strong {
+  color: #97a4ba;
+}
+.ew-tnode.is-locked .ew-tt-medal img {
+  filter: grayscale(1) brightness(0.45);
+}
+/* Touch: the tile whose details are open under the tree. */
+.ew-deck .ew-tnode.is-sel .ew-tnode-main {
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--ew-accent) 80%, #fff);
+}
+
+/* Touch: the open tile's details, docked under the tree: what it does, why it can't be had, its
+   price and the button that queues it. */
+.ew-tt-infoslot {
+  flex: none;
+}
+.ew-tt-infoslot:empty {
+  display: none;
+}
+.ew-tt-info {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border: 1px solid var(--tt-rim);
+  border-radius: 6px;
+  background: rgba(8, 13, 28, 0.96);
+  animation: ew-settle-in var(--ew-t-in) var(--ew-ease-out);
+}
+.ew-tt-info-text {
+  flex: 1 1 0;
+  min-width: 0;
+}
+.ew-tt-info-text strong {
+  font-size: var(--ew-fs-md);
+  color: #eef3fb;
+}
+.ew-tt-info-text p {
+  margin: 2px 0 0;
+  font-size: var(--ew-fs-sm);
+  line-height: 1.35;
+  color: #b6c4da;
+}
+.ew-tt-info-text p.is-why {
+  color: var(--ew-gold);
+}
+.ew-tt-info-act {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.ew-tt-info-act em {
+  font-style: normal;
+  font-weight: 600;
+  color: var(--ew-muted);
+}
+.ew-tt-info-price {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 1px;
+}
+.ew-root.ew-deck .ew-tt-info-act button {
+  min-height: 40px;
+  padding: 6px 14px;
+}
+.ew-deck .ew-tt-info-cancel {
+  color: #ffc4be;
+  border-color: rgba(255, 106, 94, 0.45);
+}
+/* A phone on its side has no height to spare: the tree's instructions go (the legend stays). */
+@media (pointer: coarse) and (max-height: 500px) {
+  .ew-tt-hint p {
+    display: none;
+  }
+}
+/* A narrow screen: the description takes the bar's width, price and button go under it; a long
+   one scrolls inside the bar rather than pushing the tree out of sight. */
+@container (max-width: 600px) {
+  .ew-tt-info {
+    flex-wrap: wrap;
+    max-height: 42cqh;
+    overflow-y: auto;
+  }
+  .ew-tt-info-text {
+    flex-basis: calc(100% - 60px);
+  }
+  .ew-tt-info-act {
+    flex: 1 1 100%;
+    justify-content: flex-end;
+  }
 }
 
 /* Selected units and the command grid. */
@@ -8448,7 +8697,8 @@ span.ew-teamtag {
 
 /* A card answering its click (motion.ts, kick): a wash of light when the order is taken, the
    queue badge popping with it, and a short shake when it is refused. */
-.ew-shipcard::after {
+.ew-shipcard::after,
+.ew-tnode-main::after {
   content: '';
   position: absolute;
   inset: 0;
@@ -8457,10 +8707,12 @@ span.ew-teamtag {
   opacity: 0;
   pointer-events: none;
 }
-.ew-shipcard[data-kick='ok1']::after {
+.ew-shipcard[data-kick='ok1']::after,
+.ew-tnode-main[data-kick='ok1']::after {
   animation: ew-flash-a var(--ew-t-tick) var(--ew-ease-out);
 }
-.ew-shipcard[data-kick='ok2']::after {
+.ew-shipcard[data-kick='ok2']::after,
+.ew-tnode-main[data-kick='ok2']::after {
   animation: ew-flash-b var(--ew-t-tick) var(--ew-ease-out);
 }
 .ew-shipcard[data-kick='ok1'] .ew-qbadge {
@@ -8469,10 +8721,12 @@ span.ew-teamtag {
 .ew-shipcard[data-kick='ok2'] .ew-qbadge {
   animation: ew-badge-b var(--ew-t-tick) var(--ew-ease-out);
 }
-.ew-shipcard[data-kick='no1'] {
+.ew-shipcard[data-kick='no1'],
+.ew-tnode-main[data-kick='no1'] {
   animation: ew-deny-a var(--ew-t-tick) var(--ew-ease);
 }
-.ew-shipcard[data-kick='no2'] {
+.ew-shipcard[data-kick='no2'],
+.ew-tnode-main[data-kick='no2'] {
   animation: ew-deny-b var(--ew-t-tick) var(--ew-ease);
 }
 @keyframes ew-flash-a {

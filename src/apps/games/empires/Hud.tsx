@@ -986,6 +986,15 @@ export function techState(w: World, me: Owner, hud: Hud, id: string): { status: 
   return { status, why: lock ?? why, slot, progress: r ? 1 - r.left / r.total : 0, left: r ? r.left : 0 }
 }
 
+/** A defense station's module on its own, as a picture (the whole station with it fitted, when the
+ * model can't show it apart): for the tech tree. */
+export function defenseModArt(f: FactionId, id: OrbitalModId) {
+  const t = defenseType(f, 1, [id])
+  const m = modelFor(t)
+  if (!m) return ''
+  return moduleThumbnail(m, 0, THUMB_PX) || thumbnail(m, THUMB_PX).url
+}
+
 /** A research icon in a ring that fills as the research runs. */
 export function TechIcon({ id, size = 40, progress = 0, status }: { id: string; size?: number; progress?: number; status?: TechStatus }) {
   return (
