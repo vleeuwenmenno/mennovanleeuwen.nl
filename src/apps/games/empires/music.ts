@@ -1,15 +1,3 @@
-// Empires At War music: six separate synthesised pieces, no shared bed.
-//
-//   menu            — title fanfare (bright, melodic)
-//   lobby           — prep / waiting (plucked arpeggios, no drums)
-//   skirmish        — calm space battle underscore (sparse, high)
-//   skirmishCombat  — full engagement (war drums + brass, different piece)
-//   galaxy          — galactic conquest map (mysterious, slow)
-//   galaxyAlarm     — GC under threat (urgent pulse, different from combat)
-//
-// Hard cuts between pieces. Skirmish↔combat flips on combat heat; galaxy↔alarm
-// from conquest threat calls. Original motifs — not film themes.
-
 export type MusicScene =
   | 'menu'
   | 'lobby'
@@ -21,9 +9,38 @@ export type MusicScene =
 
 const semi = (n: number) => Math.pow(2, n / 12)
 
+type Scene = Exclude<MusicScene, 'none'>
+type Instrument = 'bow' | 'horn' | 'felt' | 'bass'
+const family = (s: Scene) => s === 'skirmishCombat' ? 'skirmish' : s === 'galaxyAlarm' ? 'galaxy' : s
+
+// Bass and three inner voices in MIDI, one bar per voicing. Keep common
+// tones in place over moving bass lines. The bridge opens into a new key.
+const chords = {
+  d: [38, 53, 57, 64], bFlat: [34, 53, 57, 62], c: [36, 52, 55, 62], g: [43, 53, 58, 62],
+  f: [41, 52, 57, 60], a: [33, 52, 55, 61], e: [40, 55, 59, 62], b: [35, 54, 57, 62],
+  G: [43, 55, 59, 64], C: [36, 55, 59, 64], am: [33, 55, 60, 64], B: [35, 54, 57, 63],
+  ef: [39, 55, 58, 62], dmA: [33, 53, 57, 62], sus: [33, 52, 55, 62], D: [38, 54, 57, 64],
+}
+const { d, bFlat, c, g, f, a, e, b, G, C, am, B, ef, dmA, sus, D } = chords
+const scores = {
+  menu: { bpm: 96, verse: [d,bFlat,f,c,g,d,sus,a], bridge: [ef,g,d,dmA,bFlat,c,sus,D] },
+  lobby: { bpm: 82, verse: [G,b,C,D,e,C,am,D], bridge: [am,e,G,D,C,am,b,B] },
+  skirmish: { bpm: 88, verse: [d,dmA,bFlat,g,ef,c,sus,a], bridge: [g,ef,bFlat,c,d,f,g,a] },
+  galaxy: { bpm: 70, verse: [e,C,b,am,G,D,C,B], bridge: [am,c,G,b,C,am,e,B] },
+}
+
+// [sixteenth, MIDI pitch, length in sixteenths]. Leave room after the
+// syncopated call. Its answer contracts and climbs before the cadence.
+const title: [number, number, number][][] = [
+  [[2,57,3],[5,64,2],[8,65,7]], [[3,62,4],[9,57,5]],
+  [[0,60,6],[7,64,2],[10,69,5]], [[0,67,9]],
+  [[2,58,3],[5,65,2],[8,67,4],[13,65,2]], [[0,64,4],[5,62,8]],
+  [[0,57,3],[4,64,3],[8,67,7]], [[0,64,5],[6,61,7]],
+]
+
 type Piece = {
   stop: (fade: number) => void
-  /** 16th-note step; return false to skip scheduling this frame's remaining work. */
+  /** Sixteenth-note step on the audio clock. */
   step: (step: number, at: number) => void
   bpm: number
 }
@@ -44,7 +61,7 @@ export class MusicDirector {
   private stepN = 0
   private disposed = false
   private noise: AudioBuffer
-  private last = 0
+  private waves: Record<Instrument, PeriodicWave>
 
   constructor(ctx: AudioContext, musicBus: GainNode) {
     this.ctx = ctx
@@ -53,7 +70,28 @@ export class MusicDirector {
     this.master = ctx.createGain()
     this.master.gain.value = 1
     this.duck.connect(this.master).connect(musicBus)
-    const n = Math.ceil(ctx.sampleRate * 0.05)
+    // Two dark reflections, shared across scene changes. The dry ensemble
+    // already spans the stereo field so keep the returns well below it.
+    for (const [time, pan] of [[0.119, -0.75], [0.193, 0.75]]) {
+      const delay = ctx.createDelay()
+      delay.delayTime.value = time
+      const filter = ctx.createBiquadFilter()
+      filter.frequency.value = 2300
+      const side = ctx.createStereoPanner()
+      side.pan.value = pan
+      const level = ctx.createGain()
+      level.gain.value = 0.16
+      this.duck.connect(delay).connect(filter).connect(side).connect(level).connect(this.master)
+    }
+    const wave = (...partials: number[]) =>
+      ctx.createPeriodicWave(new Float32Array(partials.length + 1), Float32Array.of(0, ...partials))
+    this.waves = {
+      bow: wave(1, .53, .34, .18, .24, .08, .11, .13, .04, .06, .04),
+      horn: wave(.68, 1, .68, .47, .28, .22, .08, .04),
+      felt: wave(1, .44, .12, .18, .035, .08),
+      bass: wave(1, .49, .19, .12, .04),
+    }
+    const n = Math.ceil(ctx.sampleRate * 0.38)
     this.noise = ctx.createBuffer(1, n, ctx.sampleRate)
     const d = this.noise.getChannelData(0)
     for (let i = 0; i < n; i++) d[i] = Math.random() * 2 - 1
@@ -187,6 +225,14 @@ export class MusicDirector {
       return
     }
     const prev = this.piece
+    // Battle and map variations share tempo, harmony and sustained parts.
+    // Change the orchestration at the next unscheduled subdivision. Notes
+    // already sounding finish naturally, even on a mid-phrase reversal.
+    if (prev && scene !== 'none' && this.scene !== 'none' && family(scene) === family(this.scene)) {
+      this.scene = scene
+      this.kick()
+      return
+    }
     this.piece = null
     const fade = scene === 'none' ? 0.9 : 1.4
     // Crossfade: old piece keeps playing while it dies; new piece fades in under it.
@@ -203,35 +249,14 @@ export class MusicDirector {
     this.scheduleAhead()
   }
 
-  private build(scene: Exclude<MusicScene, 'none'>): Piece {
-    switch (scene) {
-      case 'menu':
-        return this.menuPiece()
-      case 'lobby':
-        return this.lobbyPiece()
-      case 'skirmish':
-        return this.skirmishPiece()
-      case 'skirmishCombat':
-        return this.skirmishCombatPiece()
-      case 'galaxy':
-        return this.galaxyPiece()
-      case 'galaxyAlarm':
-        return this.galaxyAlarmPiece()
-    }
-  }
-
   private startLoop() {
     if (this.raf || this.disposed) return
-    this.last = performance.now()
     const loop = (now: number) => {
       this.raf = 0
       if (this.disposed || this.scene === 'none') return
-      const dt = Math.min(0.1, Math.max(0, (now - this.last) / 1000))
-      this.last = now
       if (this.base === 'galaxy' && this.scene === 'galaxyAlarm' && now >= this.alarmUntil) this.play('galaxy')
       this.scheduleAhead()
-      void dt
-      this.raf = requestAnimationFrame(loop)
+      if (!this.raf) this.raf = requestAnimationFrame(loop)
     }
     this.raf = requestAnimationFrame(loop)
   }
@@ -248,7 +273,6 @@ export class MusicDirector {
     const now = this.ctx.currentTime
     if (this.next < now - 0.05) {
       this.next = now + 0.02
-      this.stepN = 0
     }
     const horizon = now + 0.3
     while (this.next < horizon) {
@@ -258,352 +282,152 @@ export class MusicDirector {
     }
   }
 
-  // --- Voices (one-shots into the current piece bus) ------------------------------------------------------
-
-  private tone(at: number, freq: number, dur: number, type: OscillatorType, bus: GainNode, gain: number, attack = 0.02) {
+  /** A small ensemble. Each desk has a fixed seat and separate bow attacks.
+   * Pitch settles before the filter opens, then the upper partials die first. */
+  private note(bus: AudioNode, at: number, midi: number, len: number, voice: Instrument, level: number, detune = 0) {
     const ctx = this.ctx
-    const o = ctx.createOscillator()
-    o.type = type
-    o.frequency.value = freq
-    const g = ctx.createGain()
-    g.gain.setValueAtTime(0.0001, at)
-    g.gain.linearRampToValueAtTime(gain, at + attack)
-    g.gain.exponentialRampToValueAtTime(0.0001, at + dur)
-    o.connect(g).connect(bus)
-    o.start(at)
-    o.stop(at + dur + 0.02)
+    const osc = ctx.createOscillator()
+    osc.setPeriodicWave(this.waves[voice])
+    const hz = 440 * semi(midi - 69)
+    osc.frequency.value = hz
+    const pluck = voice === 'felt'
+    const attack = Math.min(len * .3, { felt: .005, horn: .068, bow: .42, bass: .046 }[voice])
+    osc.detune.setValueAtTime(detune - (pluck ? -6 : 13), at)
+    osc.detune.linearRampToValueAtTime(detune, at + attack)
+    osc.detune.linearRampToValueAtTime(detune * .45, at + len)
+    const filter = ctx.createBiquadFilter()
+    filter.Q.value = -3
+    const bright = hz * (voice === 'bow' ? 4 : 7)
+    filter.frequency.setValueAtTime(hz * 1.6, at)
+    filter.frequency.exponentialRampToValueAtTime(bright, at + attack)
+    filter.frequency.exponentialRampToValueAtTime(hz * 1.25, at + len)
+    const amp = ctx.createGain()
+    const g = amp.gain
+    g.setValueAtTime(0, at)
+    g.linearRampToValueAtTime(level, at + attack)
+    if (!pluck) g.linearRampToValueAtTime(level * .78, at + len * .78)
+    const end = at + len + (pluck ? .36 : voice === 'bow' ? .7 : .16)
+    g.exponentialRampToValueAtTime(.0001, end)
+    osc.connect(filter).connect(amp).connect(bus)
+    osc.start(at)
+    osc.stop(end + .01)
   }
 
-  private brass(at: number, freq: number, dur: number, bus: GainNode, gain: number) {
+  /** Two membrane modes and the filtered sound of the stick or snare wires. */
+  private drum(bus: AudioNode, at: number, hz: number, level: number) {
     const ctx = this.ctx
-    const merge = ctx.createGain()
-    const g = ctx.createGain()
-    g.gain.setValueAtTime(0.0001, at)
-    g.gain.linearRampToValueAtTime(gain, at + 0.025)
-    g.gain.linearRampToValueAtTime(gain * 0.7, at + dur * 0.5)
-    g.gain.exponentialRampToValueAtTime(0.0001, at + dur)
-    const f = ctx.createBiquadFilter()
-    f.type = 'lowpass'
-    f.frequency.setValueAtTime(1200, at)
-    f.frequency.linearRampToValueAtTime(3600, at + Math.min(0.15, dur * 0.3))
-    f.frequency.linearRampToValueAtTime(1400, at + dur)
-    for (const det of [1, 1.008]) {
-      const o = ctx.createOscillator()
-      o.type = 'sawtooth'
-      o.frequency.value = freq * det
-      o.connect(merge)
-      o.start(at)
-      o.stop(at + dur + 0.03)
+    const snare = hz > 140
+    const len = snare ? .26 : .73
+    for (const ratio of [1, 1.59]) {
+      const osc = ctx.createOscillator()
+      osc.frequency.setValueAtTime(hz * ratio * 2.3, at)
+      osc.frequency.exponentialRampToValueAtTime(hz * ratio, at + .036)
+      osc.frequency.linearRampToValueAtTime(hz * ratio * .93, at + len)
+      const g = ctx.createGain()
+      g.gain.setValueAtTime(0, at)
+      g.gain.linearRampToValueAtTime(level / (ratio * ratio), at + .002)
+      g.gain.exponentialRampToValueAtTime(.0001, at + len / ratio)
+      osc.connect(g).connect(bus)
+      osc.start(at)
+      osc.stop(at + len / ratio)
     }
-    merge.connect(f).connect(g).connect(bus)
-  }
-
-  private timp(at: number, bus: GainNode, gain: number, dur = 0.45) {
-    const ctx = this.ctx
-    const o = ctx.createOscillator()
-    o.type = 'sine'
-    o.frequency.setValueAtTime(160, at)
-    o.frequency.exponentialRampToValueAtTime(90, at + 0.18)
+    const stick = ctx.createBufferSource()
+    stick.buffer = this.noise
+    const skin = ctx.createBiquadFilter()
+    skin.type = 'bandpass'
+    skin.frequency.value = snare ? 2450 : 930
     const g = ctx.createGain()
-    g.gain.setValueAtTime(0.0001, at)
-    g.gain.exponentialRampToValueAtTime(Math.max(0.001, gain), at + 0.003)
-    g.gain.exponentialRampToValueAtTime(0.0001, at + dur)
-    o.connect(g).connect(bus)
-    o.start(at)
-    o.stop(at + dur + 0.02)
-    const n = ctx.createBufferSource()
-    n.buffer = this.noise
-    const ng = ctx.createGain()
-    ng.gain.setValueAtTime(gain * 0.5, at)
-    ng.gain.exponentialRampToValueAtTime(0.0001, at + 0.03)
-    const lp = ctx.createBiquadFilter()
-    lp.type = 'lowpass'
-    lp.frequency.value = 1100
-    n.connect(ng).connect(lp).connect(bus)
-    n.start(at)
-    n.stop(at + 0.04)
+    g.gain.setValueAtTime(0, at)
+    g.gain.linearRampToValueAtTime(level * (snare ? 2 : .8), at + .001)
+    g.gain.exponentialRampToValueAtTime(.0001, at + (snare ? .27 : .08))
+    stick.connect(skin).connect(g).connect(bus)
+    stick.start(at, Math.random() * .08)
   }
 
-  private snare(at: number, bus: GainNode, gain: number) {
-    const ctx = this.ctx
-    const n = ctx.createBufferSource()
-    n.buffer = this.noise
-    const hp = ctx.createBiquadFilter()
-    hp.type = 'highpass'
-    hp.frequency.value = 1800
-    const g = ctx.createGain()
-    g.gain.setValueAtTime(gain, at)
-    g.gain.exponentialRampToValueAtTime(0.0001, at + 0.08)
-    n.connect(hp).connect(g).connect(bus)
-    n.start(at)
-    n.stop(at + 0.09)
-  }
-
-  private pluck(at: number, freq: number, bus: GainNode, gain: number) {
-    // Short decaying triangle — reads as a plucked string on phone speakers.
-    this.tone(at, freq, 0.55, 'triangle', bus, gain, 0.004)
-    this.tone(at, freq * 2, 0.25, 'sine', bus, gain * 0.25, 0.004)
-  }
-
-  private bell(at: number, freq: number, bus: GainNode, gain: number) {
-    this.tone(at, freq, 1.4, 'sine', bus, gain, 0.01)
-    this.tone(at, freq * 2.76, 0.9, 'sine', bus, gain * 0.35, 0.01)
-    this.tone(at, freq * 5.4, 0.5, 'sine', bus, gain * 0.12, 0.01)
-  }
-
-  private makeOut(level: number) {
-    const g = this.ctx.createGain()
-    g.gain.value = 0.0001
-    g.connect(this.duck)
+  private build(scene: Scene): Piece {
+    const name = family(scene)
+    const { bpm, verse, bridge } = scores[name]
+    const unit = 15 / bpm
+    const out = this.ctx.createGain()
+    out.connect(this.duck)
     const t = this.ctx.currentTime
-    // ~1s fade-in so calm↔combat overlaps cleanly with the outgoing piece.
-    g.gain.linearRampToValueAtTime(level, t + 1.0)
-    return g
-  }
-
-  private stopOut(g: GainNode, fade: number, nodes: AudioNode[]) {
-    const t = this.ctx.currentTime
-    g.gain.cancelScheduledValues(t)
-    g.gain.setValueAtTime(Math.max(0.0001, g.gain.value), t)
-    g.gain.linearRampToValueAtTime(0.0001, t + Math.max(0.05, fade))
-    setTimeout(() => {
-      for (const n of nodes) {
-        try {
-          ;(n as OscillatorNode).stop?.()
-        } catch {
-          /* ignore */
-        }
-        try {
-          n.disconnect()
-        } catch {
-          /* ignore */
-        }
-      }
-      try {
-        g.disconnect()
-      } catch {
-        /* ignore */
-      }
-    }, fade * 1000 + 80)
-  }
-
-  // --- Menu: bright title fanfare (A minor, melodic fifths) -----------------------------------------------
-
-  private menuPiece(): Piece {
-    const out = this.makeOut(0.85)
-    const bpm = 104
-    // Sustained soft chord under the fanfare — mid register, not a sub drone.
-    const held: OscillatorNode[] = []
-    for (const [fr, type, g0] of [
-      [220, 'triangle', 0.08],
-      [330, 'triangle', 0.06],
-      [440, 'sine', 0.05],
-    ] as const) {
-      const o = this.ctx.createOscillator()
-      o.type = type
-      o.frequency.value = fr
-      const g = this.ctx.createGain()
-      g.gain.value = g0
-      o.connect(g).connect(out)
-      o.start()
-      held.push(o)
-    }
-    return {
-      bpm,
-      stop: (fade) => this.stopOut(out, fade, held),
-      step: (step, at) => {
-        const s = step % 16
-        const bar = Math.floor(step / 16)
-        if (s === 0) this.timp(at, out, 0.45)
-        if (s === 8) this.timp(at, out, 0.28)
-        if (s === 4 || s === 12) this.snare(at, out, 0.12)
-        // Melodic call every two bars — clear tune, not a pad.
-        if (s === 0 && bar % 2 === 0) {
-          const notes = [0, 7, 12, 7, 8, 5, 3, 0]
-          notes.forEach((n, i) => this.brass(at + i * 0.18, 220 * semi(n), 0.28, out, 0.2))
-        }
-        if (s === 0 && bar % 4 === 1) {
-          this.brass(at, 220 * semi(15), 0.5, out, 0.16)
-          this.brass(at + 0.35, 220 * semi(19), 0.7, out, 0.14)
-        }
-      },
-    }
-  }
-
-  // --- Lobby: plucked D-dorian arpeggios, no drums --------------------------------------------------------
-
-  private lobbyPiece(): Piece {
-    const out = this.makeOut(0.7)
-    const bpm = 78
-    // D dorian degrees relative to D3=146.8
-    const D = 146.83
-    const scale = [0, 2, 3, 5, 7, 9, 10, 12]
-    return {
-      bpm,
-      stop: (fade) => this.stopOut(out, fade, []),
-      step: (step, at) => {
-        const s = step % 16
-        const bar = Math.floor(step / 16)
-        // Walking arpeggio on even 16ths — completely different texture from the menu.
-        if (s % 2 === 0) {
-          const chord = [0, 3, 5, 7][(Math.floor(step / 2) + bar) % 4]
-          const deg = scale[(chord + (s === 0 ? 0 : s === 4 ? 2 : s === 8 ? 4 : 3)) % scale.length]
-          this.pluck(at, D * semi(deg + (s === 0 ? 12 : 0)), out, s === 0 ? 0.22 : 0.12)
-        }
-        // Soft bass on 1 of every bar.
-        if (s === 0) this.tone(at, D * semi(bar % 2 === 0 ? 0 : -2), 0.9, 'sine', out, 0.14, 0.04)
-      },
-    }
-  }
-
-  // --- Skirmish calm: warm pad with slow chords — no melody lines ----------------------------------------
-
-  private skirmishPiece(): Piece {
-    const out = this.makeOut(0.68)
-    const bpm = 66
-    const held: OscillatorNode[] = []
-    const root = 110 // A2
-    // Am → F → Dm → Em — slow harmony only, nothing that walks up and down.
-    const prog = [0, -4, -7, -2]
-    const pad = this.ctx.createBiquadFilter()
-    pad.type = 'lowpass'
-    pad.frequency.value = 560
-    pad.Q.value = 0.5
-    pad.connect(out)
-    const voices = [0, 7, 12].map((semiOff, i) => {
-      const o = this.ctx.createOscillator()
-      o.type = i === 2 ? 'triangle' : 'sine'
-      o.frequency.value = root * semi(semiOff)
-      const g = this.ctx.createGain()
-      g.gain.value = i === 0 ? 0.14 : i === 1 ? 0.1 : 0.05
-      o.connect(g).connect(pad)
-      o.start()
-      held.push(o)
-      return o
+    out.gain.setValueAtTime(0, t)
+    out.gain.linearRampToValueAtTime(1.15, t + .75)
+    const seats = [-.63, -.26, 0, .31, .68].map((pan) => {
+      const seat = this.ctx.createStereoPanner()
+      seat.pan.value = pan
+      seat.connect(out)
+      return seat
     })
-    const lfo = this.ctx.createOscillator()
-    lfo.frequency.value = 0.035
-    const lg = this.ctx.createGain()
-    lg.gain.value = 70
-    lfo.connect(lg).connect(pad.frequency)
-    lfo.start()
-    held.push(lfo)
     return {
       bpm,
-      stop: (fade) => this.stopOut(out, fade, held),
+      stop: (fade) => {
+        const now = this.ctx.currentTime
+        const level = out.gain.value
+        out.gain.cancelScheduledValues(now)
+        out.gain.setValueAtTime(level, now)
+        out.gain.linearRampToValueAtTime(0, now + fade)
+        setTimeout(() => out.disconnect(), fade * 1000 + 80)
+      },
       step: (step, at) => {
+        const bar = Math.floor(step / 16) % 32
+        const section = Math.floor(bar / 8)
+        const i = bar % 8
         const s = step % 16
-        const bar = Math.floor(step / 16)
-        const chord = prog[Math.floor(bar / 2) % prog.length]
-        // Glide the whole chord on the change — held tones, not a tune.
-        if (s === 0 && bar % 2 === 0) {
-          for (const [i, off] of [0, 7, 12].entries()) {
-            voices[i].frequency.cancelScheduledValues(at)
-            voices[i].frequency.setValueAtTime(voices[i].frequency.value, at)
-            voices[i].frequency.linearRampToValueAtTime(root * semi(chord + off), at + 1.6)
+        const chord = (section === 2 ? bridge : verse)[i]
+        const [root, low, mid, top] = chord
+        const combat = this.scene === 'skirmishCombat'
+        const alarm = this.scene === 'galaxyAlarm'
+        const strength = [.86, 1, .75, 1.08][section] * (i === 7 ? .8 : 1)
+        const play = (seat: number, pitch: number, length: number, voice: Instrument, gain: number, cents = 0) =>
+          this.note(seats[seat], at + seat * .003, pitch, length * unit, voice, gain * strength, cents)
+        if (!s) {
+          play(2, root, 15, 'bass', .071)
+          for (let k = 1; k <= 3; k++) {
+            play(k - 1, chord[k], 16, 'bow', .034, -4 - k)
+            play(k + 1, chord[k], 15, 'bow', .03, 3 + k)
           }
-          // One soft brass swell on the new chord (sustained, same notes).
-          this.brass(at, root * semi(chord + 7), 2.4, out, 0.045)
         }
-        // Very soft heartbeat so it isn't a flat hum — no pitch motion.
-        if (s === 0) this.tone(at, root * semi(chord), 0.85, 'sine', out, 0.055, 0.08)
-        if (s === 8) this.tone(at, root * semi(chord), 0.7, 'sine', out, 0.035, 0.08)
-      },
-    }
-  }
-
-  // --- Skirmish combat: different piece — war drums, dark brass, E-rooted ---------------------------------
-
-  private skirmishCombatPiece(): Piece {
-    const out = this.makeOut(1)
-    const bpm = 128
-    const E = 164.81
-    const held: OscillatorNode[] = []
-    // Dark fifth bed — only while fighting, torn down when calm returns.
-    for (const [fr, g0] of [
-      [E, 0.12],
-      [E * semi(7), 0.09],
-      [E * 0.5, 0.1],
-    ] as const) {
-      const o = this.ctx.createOscillator()
-      o.type = 'sawtooth'
-      o.frequency.value = fr
-      const g = this.ctx.createGain()
-      g.gain.value = g0
-      const f = this.ctx.createBiquadFilter()
-      f.type = 'lowpass'
-      f.frequency.value = 900
-      o.connect(g).connect(f).connect(out)
-      o.start()
-      held.push(o)
-    }
-    return {
-      bpm,
-      stop: (fade) => this.stopOut(out, fade, held),
-      step: (step, at) => {
-        const s = step % 16
-        const bar = Math.floor(step / 16)
-        // Driving drums — every beat.
-        if (s % 4 === 0) this.timp(at, out, 0.55)
-        if (s === 4 || s === 12) this.snare(at, out, 0.28)
-        if (s === 6 || s === 14) this.snare(at, out, 0.14)
-        if (s === 2 || s === 10) this.timp(at, out, 0.28, 0.28)
-        // Aggressive brass cells — not the menu motif.
-        if (s === 0) {
-          this.brass(at, E * semi(12), 0.35, out, 0.22)
-          this.brass(at + 0.2, E * semi(15), 0.3, out, 0.18)
-          this.brass(at + 0.4, E * semi(12), 0.45, out, 0.2)
+        // In the bridge the inner voice takes over the melody. Bring the
+        // main theme back with a high, displaced answer in the last eight.
+        if (name === 'menu' && section !== 2) {
+          for (const [start, pitch, len] of title[i]) {
+            if (s !== start) continue
+            play(1, pitch, len, 'horn', .084, -3)
+            play(3, pitch - 12, len, 'horn', .058, 5)
+          }
         }
-        if (s === 8) this.brass(at, E * semi(8), 0.4, out, 0.16)
-        if (s === 0 && bar % 4 === 2) {
-          this.brass(at, E * semi(19), 0.25, out, 0.2)
-          this.brass(at + 0.22, E * semi(24), 0.55, out, 0.18)
+        if ((section === 2 || section === 3) && (s === 3 || s === 10)) {
+          play(4, (s === 3 ? mid : top) + 12, 6, 'bow', .04, 4)
         }
-      },
-    }
-  }
-
-  // --- Galaxy map: mysterious slow bells ------------------------------------------------------------------
-
-  private galaxyPiece(): Piece {
-    const out = this.makeOut(0.6)
-    const bpm = 58
-    const root = 196
-    return {
-      bpm,
-      stop: (fade) => this.stopOut(out, fade, []),
-      step: (step, at) => {
-        const s = step % 32
-        const bar = Math.floor(step / 32)
-        // Wide, cold intervals — political map, not a battle.
-        if (s === 0) this.bell(at, root * semi(bar % 4 === 0 ? 0 : bar % 4 === 1 ? 7 : bar % 4 === 2 ? 3 : 10), out, 0.16)
-        if (s === 12) this.bell(at, root * semi(15), out, 0.08)
-        if (s === 20) this.tone(at, root * semi(-5), 2.5, 'sine', out, 0.07, 0.5)
-        if (s === 0 && bar % 2 === 1) this.pluck(at, root * semi(12), out, 0.06)
-      },
-    }
-  }
-
-  // --- Galaxy alarm: urgent rising pulse — panic, not martial combat --------------------------------------
-
-  private galaxyAlarmPiece(): Piece {
-    const out = this.makeOut(0.95)
-    const bpm = 144
-    const root = 233.08 // Bb
-    return {
-      bpm,
-      stop: (fade) => this.stopOut(out, fade, []),
-      step: (step, at) => {
-        const s = step % 8
-        // Fast heartbeat pulse — clearly different from skirmish war drums.
-        if (s === 0 || s === 3) this.tone(at, root, 0.12, 'square', out, 0.12, 0.005)
-        if (s === 0) this.timp(at, out, 0.35, 0.3)
-        if (s === 4) this.snare(at, out, 0.2)
-        // Rising three-note panic figure every half-bar.
-        if (s === 0 || s === 4) {
-          this.brass(at, root * semi(12), 0.15, out, 0.18)
-          this.brass(at + 0.12, root * semi(15), 0.15, out, 0.16)
-          this.brass(at + 0.24, root * semi(19), 0.28, out, 0.2)
+        if (name === 'lobby' || (name === 'menu' && section > 0)) {
+          const index = [0, 3, 6, 8, 10, 14].indexOf(s)
+          if (index >= 0 && (i !== 7 || s < 10)) {
+            const line = i % 2 ? [mid, top, low + 12, mid, low, top] : [low, mid, top, mid + 12, low + 12, top]
+            play(index % 2 ? 3 : 1, line[index], 5, 'felt', name === 'lobby' ? .105 : .051)
+          }
+        }
+        if (name === 'galaxy' && (s === 0 || s === 9 || (i % 2 && s === 12))) {
+          const pitch = (s === 0 ? top : s === 9 ? low : mid) + 12
+          play(s ? 0 : 4, pitch, 11, 'felt', s ? .055 : .09)
+          play(s ? 4 : 0, pitch + 19, 4, 'felt', .015, 11)
+        }
+        if (alarm && [0, 3, 6, 8, 11, 14].includes(s)) {
+          play(1, (s % 8 === 3 ? mid : low) - 12, 2, 'horn', .09)
+          if (s % 8 === 0) this.drum(seats[2], at, 92, .125)
+        }
+        if (name === 'skirmish' && !combat && (s === 6 || (i % 2 && s === 12))) {
+          play(s === 6 ? 0 : 4, s === 6 ? top : mid, 10, 'felt', .064)
+        }
+        if (combat || (name === 'menu' && section !== 2)) {
+          if (s === 0 || s === 10 || (combat && (s === 3 || s === 6))) {
+            this.drum(seats[2], at, s ? 83 : 59, s ? .125 : .205)
+            if (combat) play(1, s === 6 ? mid - 12 : root + 12, s ? 2 : 3, 'horn', .084)
+          }
+          if (s === 12 || (combat && s === 4) || (i % 4 === 3 && s >= 14)) {
+            this.drum(seats[3], at, 178 + s, s >= 14 ? .045 : .077)
+          }
+          if (combat && s === 8 && i % 2 === 0) play(3, top, 7, 'horn', .065)
         }
       },
     }

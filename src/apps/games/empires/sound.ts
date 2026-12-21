@@ -13,7 +13,7 @@ export type { MusicScene }
 // quieter and muffled; everything gets a touch of a long, soft reverb.
 //
 // Music (music.ts): six separate pieces (menu, lobby, skirmish, skirmish combat, galaxy, galaxy
-// alarm) with hard cuts — no shared bed. Combat heat and GC threats flip the in-game variants.
+// alarm). Combat heat and GC threats change the orchestration in time with the score.
 //
 // Each faction has a set of its own (see SET): the Republic's clone crews answer over a squelchy
 // radio with clean military beeps, and its guns are the films' blasters and turbolasers; the
