@@ -137,6 +137,72 @@
         "kind": "time"
       }
     },
+    "skirmish-close": {
+      "canvas draw calls / frame": {
+        "baseline": 7476.72,
+        "budget": 8599,
+        "kind": "count"
+      },
+      "canvas drawImage / frame": {
+        "baseline": 2368.95,
+        "budget": 2725,
+        "kind": "count"
+      },
+      "canvas fill+stroke / frame": {
+        "baseline": 3666.85,
+        "budget": 4217,
+        "kind": "count"
+      },
+      "canvas save+restore / frame": {
+        "baseline": 2333.4,
+        "budget": 2684,
+        "kind": "count"
+      },
+      "canvas gradients / frame": {
+        "baseline": 1.47,
+        "budget": 4,
+        "kind": "count"
+      },
+      "canvas filters+shadows / frame": {
+        "baseline": 0,
+        "budget": 0,
+        "kind": "strict"
+      },
+      "canvas pixel reads / frame": {
+        "baseline": 0,
+        "budget": 2,
+        "kind": "count"
+      },
+      "offscreen draw calls / frame": {
+        "baseline": 522.78,
+        "budget": 602,
+        "kind": "count"
+      },
+      "new canvases / sim s": {
+        "baseline": 226,
+        "budget": 260,
+        "kind": "count"
+      },
+      "bitmap cache MB": {
+        "baseline": 51.05,
+        "budget": 59,
+        "kind": "count"
+      },
+      "React commits / sim s": {
+        "baseline": 8,
+        "budget": 10,
+        "kind": "count"
+      },
+      "DOM nodes": {
+        "baseline": 249,
+        "budget": 287,
+        "kind": "count"
+      },
+      "main thread ms / frame": {
+        "budget": 83,
+        "kind": "time"
+      }
+    },
     "skirmish-huge": {
       "canvas draw calls / frame": {
         "baseline": 3189.95,

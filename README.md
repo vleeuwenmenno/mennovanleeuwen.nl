@@ -7756,8 +7756,8 @@ brood chambers) drawn in [`swarm/mounts.ts`](src/apps/games/empires/models/swarm
   show broken. All of it follows from the battle's own state.
 - **Death and wrecks** ([`fx.ts`](src/apps/games/empires/models/fx.ts)): fighters, gunships
   and structures burst into fragments that fade (a station's and a platform's slabs tumble slowly
-  and linger); flecks of debris are only drawn for a unit that died out of sight. Frigates,
-  cruisers and flagships leave the battle's wreck as before (`leaveWreck`, salvage, decay are
+  and linger), with a few shards of their own plating. Frigates,
+  cruisers and flagships break up in view first (see "Empires At War battle effects") and leave the battle's wreck as before (`leaveWreck`, salvage, decay are
   unchanged), and the hull lies there
   in one scorched piece, broken in half or in several pieces drifting slowly apart, until the wreck
   is salvaged or drifts off. Which one is picked from the wreck's id and the map's seed with
@@ -7808,7 +7808,7 @@ restart.)
   barbette. The gunships keep their shape with a calmer surface (`calm`). Cruisers break into three
   chunks, the flagships into four, the Gyre's ring into segments round its core.
 - **Bolts**: slim and long (`BOLTS` in render.ts), so they read as streaks of light next to the
-  big hulls.
+  big hulls (how they are drawn: "Empires At War battle effects").
 
 A move order never ends on top of a station or platform: the spot is moved out to the first place
 clear of its hull (`offRocks` in sim.ts), so a big hull arrives instead of being pushed back for
@@ -7868,6 +7868,104 @@ sound is on.
 ```sh
 pnpm check:empires-models   # every unit has a model that builds, its mounts match the hardpoints, parts come off soundly, breaks are deterministic and weighted, small craft and structures burst into real fragments
 ```
+
+## Empires At War battle effects
+
+What moves and reacts in a battle is drawn by [`render.ts`](src/apps/games/empires/render.ts), with
+its bitmaps and shapes in [`battlefx.ts`](src/apps/games/empires/battlefx.ts). All of it is on
+screen only: the battle (sim.ts) knows nothing of it and is never held up for it, and what an effect
+picks at random never comes from the battle's own random numbers (a break-up is laid out from the
+spot the ship died on, so every player sees the same one). Nothing of it is saved: a battle
+restored mid-fight simply starts with no effects running.
+
+**Explosions.**
+
+- **Smoke** is a soft, lumpy puff painted once per colour (`smokePuff`, three shapes), drawn turned
+  and growing, under the fire: it blooms as its fire dies, swells fast and then slowly, drifts off
+  and thins out. Each side's smoke is its palette's; the Swarm's is a violet mist. Burning ships and
+  parts flying off trail it too, less the more smoke is already about (`TRAIL_SMOKE` in render.ts,
+  `TRAIL_PUFFS` in fx.ts), and explosions throw less of theirs as the count nears `SMOKE_MAX` (never
+  under a quarter), so a fleet battle's smoke costs about the same to draw as a duel's. A puff under
+  2.5 pixels isn't drawn.
+- **Shock waves** thin out and fade as they spread (the stroke's width and alpha both fall), and
+  only a ship's last blast throws one.
+- **Debris** is shards of plating (`SHARDS`) in the dead ship's own hull colours (`wreckageOf`),
+  tumbling off and shrinking away; each colour's shards are one path and one fill.
+- **Breaking up.** Strike craft and gunships go in one blast. A frigate, cruiser or flagship (or a
+  structure) goes in a chain of blasts that walks along its hull from one end, then a last, biggest
+  one in its middle: more blasts, bigger and slower, the bigger the ship (about a second for a
+  frigate, three for a flagship; `breakUp`). A warship that was in view keeps its hull through it
+  (`Dying`): as it died, jolting with each blast, burnt black partway, small fires breaking out
+  along it, and shedding the parts its wreck will be missing one blast at a time (the models' own
+  detachable parts, `flyPart`). After the last blast the hull fades into the wreck, which holds
+  together until then (`ModelFx.hold`) and only then starts to drift apart; the wreck's salvage
+  ring and credits fade in with it. Salvage itself is the battle's and starts when it always did.
+- **The Swarm tears wetly.** A living ship bursts in its own ichor (green and violet, no white-hot
+  fire), throws wet drops instead of plating, leaves mist instead of smoke and a soft, warbling
+  ring instead of a shock wave; and the pieces of its wreck stay joined for a few seconds by
+  strands that stretch, thin and snap (`drawStrands` in fx.ts).
+
+**Weapon fire** (`FIRE` in render.ts holds the sizes and thresholds).
+
+- **Bolts** keep their side's colour (`FactionInfo.bolt`; flak its amber, missiles their warm
+  exhaust, ion its pale blue). A bolt whose glow is at least 8 pixels thick on screen is a glow
+  bitmap (`boltSprite`: a soft glow swelling from a thin tail to a bright head, a white core along
+  it), painted once per colour and placed with one `setTransform`. Smaller than that the softness
+  can't be seen, so bolts are tapered slivers gathered by colour: one path and one fill per colour
+  and one for all the white cores, never shorter than 10 pixels or thinner than 1.3, so a fleet
+  fight seen from far off is still streaks in each side's colour. A fight with 200 ships draws its
+  shots in a handful of calls rather than two strokes each. A frame draws at most 90 bolts as
+  bitmaps (`FIRE.maxSprites`): over that, the thickness asked for rises frame by frame until it
+  fits, so the thinnest bolts turn to slivers first, and it eases back as the fight thins out.
+- **Muzzle flashes** for every gun: while a shot is young (`FIRE.muzzle`), a burst at the point it
+  left from, thrown the way it went (`muzzleSprite`), sized by the weapon. They are drawn off the
+  battle's own shots, so nothing is kept for them; at most 48 a frame (`FIRE.maxFlashes`), the
+  smallest guns' going first, the same way.
+- **Recoil**: a turret that turns is thrown back along its aim for a moment by its own shot
+  (`drawMounts`' `kick`). The battle doesn't say which gun fired, so it is the gun a young shot of
+  that ship left from.
+- **Hull hits** leave a hot spot that cools in half a second, stuck to the hull it hit (`scorch`),
+  with the sparks they always threw (all sparks of one colour are one path and one stroke); a
+  light gun's only once it is more than a speck, and at most 64 at once.
+- **Shield hits** light the shield's cells: a patch of hexagons just inside its edge where it was
+  struck, spreading a ring further as it fades, with that stretch of the edge and a ripple out from
+  the impact (`drawShields`). All of one side's struck shields at one stage of fading are a single
+  path and stroke. (The flat arc and the tinted disc over the whole ship are gone.)
+
+**Selection** (`MARK` in render.ts).
+
+- **Brackets, not circles.** A selected unit has four corner brackets round the box its hull fills
+  as it is turned, the hovered one a fainter, thinner set. All brackets of one colour are one path
+  and one stroke, drawn over the ships. (A circle of a flagship's radius ran off the screen.)
+- **Hardpoint markers** (the icon discs with each part's health round them) show on the one ship
+  that is selected, on the ship under the pointer, and on a selected ship among others once the
+  camera is at zoom 0.9 or closer or the ship itself is at least 45% of the view's longer side long
+  on screen (`MARK.hpFill`), and as before only on hulls big enough on screen to read them. So a
+  fleet selected from afar is hulls and brackets, and a ship being inspected still shows every part
+  and which are down. On a touch screen (no pointer) that means a flagship that fills much of the
+  phone shows its parts with the rest of the fleet selected; for a smaller ship, tap it or zoom in.
+- **Squadrons share their marks.** Below zoom 0.9, strike craft that fly together (a squadron, or
+  a station's defense wing) and are within 110 pixels of each other get one bracket round them
+  and one bar: the squadron's hull and shields added up. Spread further apart (a wing round its
+  station, a dogfight), each keeps its own. On a touch screen, where the selection shows its weapon
+  ranges, a squadron shows one set of rings, not one per craft, wherever its craft come in the
+  selection.
+- Health and shield bars are otherwise as they were (`View.bars`): the selected and hovered units,
+  and those hit lately or all, by the setting.
+
+**The screen answers big explosions.** A ship's last blast knocks the view (`knock` in render.ts):
+trauma from 0 to 1, by the ship's size (a frigate a nudge, a flagship or a station the full jolt)
+and by how near the middle of the view it went off, nothing from one well off screen. The picture is
+then drawn a few pixels off (at most `SHAKE.px`, by the square of the trauma, which drains in well
+under a second), and for flagships and stations a brief flash of light is added over the whole
+battle. It is only ever a nudge to where the frame is drawn: the camera the game reads, clicks and
+the battle itself are untouched, and nothing is ever paused for it (a hit-stop would break
+multiplayer). **Settings → Gameplay → Screen shake and flash on big explosions** in the game (and
+Settings → Apps → Games → Empires At War in the OS) turns both off, and both are always off when the
+system asks for reduced motion (`prefers-reduced-motion`, as the rest of MvL OS goes by). Both
+are checked when a frame is drawn too, so switching the setting off stops a shake and a flash that
+are under way at once, also in a paused battle (Settings pauses it). The fog of war is painted 16
+pixels past every edge of the screen (`FOG_PAD`), so the shifted picture stays fogged to its edges.
 
 ## Empires At War launching from the yards and reinforcements
 
@@ -7942,7 +8040,12 @@ untouched. The style is picked from the ship's faction (`WARP_STYLE` in
 and its branch in `WarpFx` and in `JUMPS` in [`sound.ts`](src/apps/games/empires/sound.ts).
 
 - **Republic: hyperspace.** Light gathers where the ship will be, with turning rings and streaks
-  reaching back; it streaks in, stretched long, and snaps to a stop. A retreating ship gathers
+  reaching back; then it comes in the way it leaves, mirrored: from far back along its heading,
+  stretched long, braking hard into place. One curve runs through it (`arriveK` in render.ts): the
+  first 0.55 s (`ARRIVE`) are a streak of light before the battle has the ship, and when it drops
+  out (a flash, one thin ripple, sparks thrown forward) the ship itself is still a little
+  stretched and short of its mark, and eases onto it over the next 0.42 s (`SETTLE`). The battle
+  has the ship at its mark from the moment it arrives; only the drawing eases. A retreating ship gathers
   light and tightening rings, then streaks away ahead. Drawn in
   [`render.ts`](src/apps/games/empires/render.ts) (`drawWarps`, `drawCharge`, `drawDeparts`).
 - **Swarm: wormholes.** While the jump charges, a wormhole tears open behind the drop point: a
@@ -8516,7 +8619,9 @@ with that reason instead. Install fonts, or set `FONTCONFIG_FILE` to a fontconfi
 font folder.
 
 **The scenes.** A skirmish with 200 and with 300 ships fighting (spawned through the sim in the
-middle of the map, the camera panning across); six admirals on a huge map (Velkar Core), 40 craft
+middle of the map, the camera panning across); the 300-ship fight again seen close up, at zoom 0.9
+and five seconds in, when weapon fire is drawn as bitmaps, big hulls are painted live and ships are
+breaking up and burning (`skirmish-close`); six admirals on a huge map (Velkar Core), 40 craft
 each sent at the middle, seen zoomed all the way out and then panning across the fight; a skirmish reloaded from the tab's resume snapshot
 with engineers selected, looked at in five window sizes with the unit card's contents scrolled into
 view (the battle screen must never scroll, and the panels laid out round each other must settle:

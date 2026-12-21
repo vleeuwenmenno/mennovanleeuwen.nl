@@ -694,6 +694,10 @@ export function SettingsPanel({ sound, initial = 'sound' }: { sound: EmpiresSoun
               <Seg label="Camera glide" value={s.cameraInertia} options={[[true, 'On'], [false, 'Off']]} onChange={(v) => set({ cameraInertia: v })} />
             </div>
             <div className="ew-row">
+              <span>Screen shake and flash on big explosions</span>
+              <Seg label="Screen shake and flash" value={s.shake} options={[[true, 'On'], [false, 'Off']]} onChange={(v) => set({ shake: v })} />
+            </div>
+            <div className="ew-row">
               <span>Messages</span>
               <Seg label="Messages" value={s.toasts} options={[[true, 'All'], [false, 'Alerts only']]} onChange={(v) => set({ toasts: v })} />
             </div>

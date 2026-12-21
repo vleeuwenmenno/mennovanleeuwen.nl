@@ -471,6 +471,9 @@ function EmpiresSettings() {
         <Row title="Show weapon ranges on hover" hint="Rings for each gun's reach and the sensors round the ship or station under the pointer; on a touch screen, round the selected ones">
           <Toggle on={s.ranges} onChange={(ranges) => setEmpires({ ranges })} label="Show weapon ranges on hover" />
         </Row>
+        <Row title="Screen shake and flash" hint="The view shakes and flashes when a big ship or a station blows up. Always off when your system asks for reduced motion">
+          <Toggle on={s.shake} onChange={(shake) => setEmpires({ shake })} label="Screen shake and flash" />
+        </Row>
         <Row title="Snap windows to dock points" hint="Dragging a window shows anchors (its default spot, the screen's corners and edges) and snaps it onto the one it is dropped near; Shift while dragging places it freely">
           <Toggle on={s.snapWindows} onChange={(snapWindows) => setEmpires({ snapWindows })} label="Snap windows to dock points" />
         </Row>
