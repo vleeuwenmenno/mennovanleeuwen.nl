@@ -29,7 +29,7 @@ import { setSttAdmin, sttAdminView, testStt } from './stt.ts'
 import { handleAgentTasksApi } from './agentTasks.ts'
 import { handleArtifactsApi } from './artifactApi.ts'
 import { chatProviderReady } from './agentChatGPT.ts'
-import { addMemory, allowSite, listSites, removeSite, agentsPrompt, messagePicture, messagePictureSource, gptPreview, answer, approve, retryTurn, rewind, branchThread, generateAnother, upscaleImage, inpaintImage, enqueue, override, editQueued, removeQueued, moveQueued, sendQueued, automaticModels, clientResult, claimClientCall, mentionTools, skillInfo, skillsInstall, skillsList, skillsRemove, createProject, deleteProject, followThread, listProjects, orderProjects, renameProject, updateMemory, contextOf, threadStats, createThread, listQuick, clearQuick, suggestTitle, regenerateTitle, deleteMemory, deleteThread, getThread, getMailReads, revokeMailReads, setMailReads, listMemories, listThreads, allModels, ollamaSource, removeOllamaKey, runTurn, setOllamaKey, testOllamaKey, stopThread, updateThread, listSubagents, messageSubagentAsUser, stopSubagentAsUser, watchSubagents } from './agents.ts'
+import { addMemory, allowSite, listSites, removeSite, agentsPrompt, messagePicture, messagePictureSource, messagePagePicture, messagePagePictureSource, gptPreview, answer, approve, retryTurn, rewind, branchThread, generateAnother, upscaleImage, inpaintImage, enqueue, override, editQueued, removeQueued, moveQueued, sendQueued, automaticModels, clientResult, claimClientCall, mentionTools, skillInfo, skillsInstall, skillsList, skillsRemove, createProject, deleteProject, followThread, listProjects, orderProjects, renameProject, updateMemory, contextOf, threadStats, createThread, listQuick, clearQuick, suggestTitle, regenerateTitle, deleteMemory, deleteThread, getThread, getMailReads, revokeMailReads, setMailReads, listMemories, listThreads, allModels, ollamaSource, removeOllamaKey, runTurn, setOllamaKey, testOllamaKey, stopThread, updateThread, listSubagents, messageSubagentAsUser, stopSubagentAsUser, watchSubagents } from './agents.ts'
 import { adminStats, adminUser, banUser, listUsers, removeUser, setPythonRunner, signOutUser, unbanUser, updateSettings } from './admin.ts'
 import { pythonAllowed, runnerHealth } from './agentPython.ts'
 import { accountMismatch, bindResponse, requireStillSignedIn, chooseRepoScope, authEnabled, currentUser, finishLogin, identitiesOf, signInProviders, startGithubLink, logout, registration, requireAdmin, requireUser, sessionKey, startLogin, uidCookieFix } from './auth.ts'
@@ -434,6 +434,18 @@ export async function handleApi(req: IncomingMessage, res: ServerResponse): Prom
     if (agentPicturePreview && read) {
       const user = requireUser(req)
       return await servePreview(res, user, head, messagePictureSource(user, agentPicturePreview[1], agentPicturePreview[2], agentPicturePreview[3]), Number(agentPicturePreview[4])), true
+    }
+    // A page picture of a PDF sent with one of your messages (server/agentPdf.ts), and its preview.
+    const pagePreview = /^\/api\/agents\/threads\/([0-9a-f-]{36})\/messages\/(\d{1,15})\/attachments\/(\d{1,2})\/pages\/(\d{1,5})\/preview\/(\d{1,4})$/.exec(path)
+    if (pagePreview && read) {
+      const user = requireUser(req)
+      return await servePreview(res, user, head, messagePagePictureSource(user, pagePreview[1], pagePreview[2], pagePreview[3], pagePreview[4]), Number(pagePreview[5])), true
+    }
+    const pagePicture = /^\/api\/agents\/threads\/([0-9a-f-]{36})\/messages\/(\d{1,15})\/attachments\/(\d{1,2})\/pages\/(\d{1,5})$/.exec(path)
+    if (pagePicture && read) {
+      const p = messagePagePicture(requireUser(req), pagePicture[1], pagePicture[2], pagePicture[3], pagePicture[4])
+      res.writeHead(200, { 'Content-Type': p.type, 'Content-Length': String(p.body.length), 'Cache-Control': 'private, no-store', ...SECURITY, ...UNTRUSTED }).end(head ? undefined : p.body)
+      return true
     }
     const agentPicture = /^\/api\/agents\/threads\/([0-9a-f-]{36})\/messages\/(\d{1,15})\/attachments\/(\d{1,2})$/.exec(path)
     if (agentPicture && read) {

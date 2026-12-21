@@ -158,7 +158,8 @@ export function imageSource(user: User, id: unknown): ImageSource {
     if (!row) throw new HttpError(404, 'No such source image')
     bytes = stillSource(Buffer.from(row.body)); name = row.name; url = `/api/agents/images/${id}`
   } else {
-    const match = /^attachment:([1-9][0-9]{0,14}):([0-9])$/.exec(id)
+    // attachment:<message>:<n>, or :p<page> after it for a page picture of a PDF (server/agentPdf.ts).
+    const match = /^attachment:([1-9][0-9]{0,14}):([0-9])(?::p([1-9][0-9]{0,4}))?$/.exec(id)
     if (!match) throw new HttpError(400, 'Choose source_image_id from list_image_attachments or list_generated_images; URLs, paths and image data are not accepted')
     type AttachmentRow = { message_id: number; thread_id: string; attachments: string | null }
     const db = database()
@@ -166,11 +167,13 @@ export function imageSource(user: User, id: unknown): ImageSource {
       ?? db.prepare(`SELECT m.id AS message_id, m.thread_id, m.attachments FROM agent_image_source_aliases a
         JOIN agent_messages m ON m.id = a.message_id JOIN agent_threads t ON t.id = m.thread_id
         WHERE a.source_id = ? AND m.role = 'user' AND t.user_id = ? ORDER BY m.id LIMIT 1`).get(id, user.id) as AttachmentRow | undefined
-    const attachment = row?.attachments ? JSON.parse(row.attachments)[Number(match[2])] : null
+    const stored = row?.attachments ? JSON.parse(row.attachments)[Number(match[2])] : null
+    const page = match[3] && stored?.kind === 'text' && Array.isArray(stored.pdf?.pictures) ? stored.pdf.pictures.find((p: { page: number }) => p.page === Number(match[3])) : null
+    const attachment = match[3] ? (page ? { kind: 'image', data: page.data, name: `${String(stored.name).replace(/\.pdf$/i, '')} page ${match[3]}` } : null) : stored
     if (!attachment || attachment.kind !== 'image' || typeof attachment.data !== 'string') throw new HttpError(404, 'No such source image')
     if (attachment.data.length > Math.ceil(MAX_BYTES * 4 / 3) + 4) throw new HttpError(413, 'Source image must be at most 8 MiB')
     bytes = stillSource(Buffer.from(attachment.data, 'base64')); name = String(attachment.name).slice(0, 200)
-    url = `/api/agents/threads/${row!.thread_id}/messages/${row!.message_id}/attachments/${match[2]}`
+    url = `/api/agents/threads/${row!.thread_id}/messages/${row!.message_id}/attachments/${match[2]}${match[3] ? `/pages/${match[3]}` : ''}`
   }
   return { id, name, url, bytes, ...sourceRaster(bytes, UUID.test(id) ? 20 * 1024 * 1024 : MAX_BYTES) }
 }

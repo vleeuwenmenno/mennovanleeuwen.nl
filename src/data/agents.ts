@@ -60,8 +60,14 @@ export type Project = { id: number; name: string; sort: number; createdAt: numbe
 export type ToolCall = { name: string; arguments: Record<string, unknown> }
 /** A file sent with a message: text files as text, pictures as base64 (for models that can see). */
 /** `ref`: a picture gpt_image made, as the agent can draw from it again (gpt:<id>). */
-export type Attachment = { name: string; source: string; kind: 'text' | 'image'; mime: string; size: number; text?: string; data?: string; ref?: string }
-export type AttachmentInfo = Omit<Attachment, 'text' | 'data'>
+/**
+ * `pdf`: a PDF's page pictures (data/pdfRead.ts), with its text in `text` (kind 'text'): the pages
+ * whose content is not all in the text (a scan, a chart, a photo). `pages` is how many it has.
+ */
+export type Attachment = { name: string; source: string; kind: 'text' | 'image'; mime: string; size: number; text?: string; data?: string; ref?: string; pdf?: PdfAttachment }
+export type PdfAttachment = { pages: number; pictures: { page: number; mime: string; data: string; width: number; height: number }[]; unpictured?: number[] }
+/** As the server lists a sent file: a PDF says its page count and which pages were pictured (their bytes load on their own, pdfPageUrl). */
+export type AttachmentInfo = Omit<Attachment, 'text' | 'data' | 'pdf'> & { pdf?: { pages: number; pictured: number[]; transcribed?: number; failed?: number } }
 /**
  * `checked` (tool results): why it ran without asking, such as a web read Auto's check cleared.
  * Role 'compact': a compaction, its content the summary the model gets in place of everything
@@ -939,21 +945,23 @@ const base64 = (buf: ArrayBuffer) => {
 }
 
 /** A file (from this computer or fetched from Seafile) as an attachment: text, or a picture. */
-export async function toAttachment(blob: Blob, name: string, source: string): Promise<Attachment> {
+export async function toAttachment(blob: Blob, name: string, source: string, onProgress?: (note: string) => void): Promise<Attachment> {
   const mime = blob.type || ''
-  // PDFs go in as their text, read here with pdf.js (loaded only now), page by page.
+  // PDFs go in as their text, read here with pdf.js (loaded only now), page by page, with a
+  // picture of each page whose text does not carry it (a scan, a chart): data/pdfRead.ts.
   if (mime === 'application/pdf' || /\.pdf$/i.test(name)) {
     if (blob.size > 40 * 1024 * 1024) throw new Error(`${name} is over 40 MB`)
-    const { pdfText } = await import('./pdfjs')
+    const { readPdf } = await import('./pdfjs')
     let read
     try {
-      read = await pdfText(await blob.arrayBuffer())
+      read = await readPdf(await blob.arrayBuffer(), onProgress && ((p) => onProgress(p.phase === 'reading' ? `${name}: page ${p.done} of ${p.total}` : `${name}: picturing ${Math.min(p.done + 1, p.total)} of ${p.total}`)))
     } catch (e) {
       throw new Error(`${name}: ${(e as Error).message}`)
     }
     const note = read.read < read.pages ? `\n\n[only the first ${read.read} of ${read.pages} pages were read]` : ''
     const text = read.text.length > 390_000 ? `${read.text.slice(0, 390_000)}\n\n[the rest of the PDF was left out: it is too long]` : read.text + note
-    return { name, source, kind: 'text', mime: 'application/pdf', size: blob.size, text }
+    const pdf: PdfAttachment = { pages: read.pages, pictures: read.pictures, ...(read.unpictured.length ? { unpictured: read.unpictured } : {}) }
+    return { name, source, kind: 'text', mime: 'application/pdf', size: blob.size, text, ...(read.pictures.length || read.unpictured.length ? { pdf } : {}) }
   }
   // A camera raw goes as its embedded preview, a HEIC as a JPEG where the browser can decode it, and
   // a multi-picture JPEG (iPhone gain or depth maps) as its primary picture (data/stillPicture.ts).
@@ -982,9 +990,11 @@ export function textAttachment(text: string, name: string): Attachment {
 
 /** Where a picture sent with a message loads from (server/agents.ts messagePicture): `index` among the message's attachments. */
 export const pictureUrl = (thread: string, message: number, index: number) => `/api/agents/threads/${thread}/messages/${message}/attachments/${index}`
+/** Where the picture of page `page` of a PDF sent with a message loads from (server/agents.ts pdfPagePicture). */
+export const pdfPageUrl = (thread: string, message: number, index: number, page: number) => `${pictureUrl(thread, message, index)}/pages/${page}`
 
-/** The account's own stored pictures: generated images and pictures kept with messages. */
-const OWN_PICTURE = /^\/api\/agents\/(?:images\/[0-9a-f-]{36}|threads\/[0-9a-f-]{36}\/messages\/\d{1,15}\/attachments\/\d{1,2})$/
+/** The account's own stored pictures: generated images, pictures kept with messages and their PDFs' page pictures. */
+const OWN_PICTURE = /^\/api\/agents\/(?:images\/[0-9a-f-]{36}|threads\/[0-9a-f-]{36}\/messages\/\d{1,15}\/attachments\/\d{1,2}(?:\/pages\/\d{1,5})?)$/
 /**
  * A small preview of one of those pictures (server/imagePreview.ts) for thumbnails and inline
  * display, 384 or 768 pixels on its longer side; anything else (a data: URL in the message box,

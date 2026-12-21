@@ -5,7 +5,7 @@ import { UpscaleDialog } from './AgentsUpscale'
 import type { GeneratedImage, UpscaleImageInput, RefineImageInput, MaskedEditInput } from '../data/agentImages'
 import { imageProgressFraction, imageProgressLabel, type ImageProgress } from '../data/imageModels'
 import { createPortal } from 'react-dom'
-import { fileSize, pictureUrl, previewSrcSet, previewUrl, type AgentMessage, type Attachment, type AttachmentInfo } from '../data/agents'
+import { fileSize, pdfPageUrl, pictureUrl, previewSrcSet, previewUrl, type AgentMessage, type Attachment, type AttachmentInfo } from '../data/agents'
 import { useWM } from '../os/wm'
 import { openContextMenu, type MenuItem } from '../os/ContextMenu'
 import { imageFileName } from '../data/agentImageFiles'
@@ -36,8 +36,31 @@ export function memoryPicture(f: Attachment): Picture | null {
 }
 
 /** A sent message's pictures, from the server: they load (and open in Preview) whenever the thread is open. */
-export const sentPicture = (thread: string, m: AgentMessage) => (f: AttachmentInfo, i: number): Picture | null =>
+export const sentPicture = (thread: string, m: AgentMessage) => (f: Attachment | AttachmentInfo, i: number): Picture | null =>
   f.kind === 'image' ? { name: f.name, src: pictureUrl(thread, m.id, i), size: f.size, source: f.source, preview: true } : null
+
+/** What a PDF attachment says about its pages, from the message box (its pictures in memory) or a sent message (the server's list). */
+export function pdfPages(f: Attachment | AttachmentInfo): { pages: number; pictured: number[]; transcribed: number; failed: number } | null {
+  const pdf = f.pdf
+  if (!pdf) return null
+  return 'pictures' in pdf ? { pages: pdf.pages, pictured: pdf.pictures.map((p) => p.page), transcribed: 0, failed: 0 } : { pages: pdf.pages, pictured: pdf.pictured, transcribed: pdf.transcribed ?? 0, failed: pdf.failed ?? 0 }
+}
+
+const pageName = (f: { name: string }, page: number) => `${f.name.replace(/\.pdf$/i, '')}, page ${page}`
+const pageDataUrls = new WeakMap<object, string>()
+/** The page pictures of a PDF in the message box, as data: addresses made once each. */
+export function memoryPages(f: Attachment | AttachmentInfo): Picture[] {
+  const pdf = f.pdf
+  if (!pdf || !('pictures' in pdf)) return []
+  return pdf.pictures.map((p) => {
+    let src = pageDataUrls.get(p)
+    if (!src) pageDataUrls.set(p, (src = `data:${p.mime};base64,${p.data}`))
+    return { name: pageName(f, p.page), src, size: Math.floor((p.data.length * 3) / 4), source: f.name, preview: false, width: p.width, height: p.height }
+  })
+}
+/** The page pictures of a PDF sent with a message, from the server. */
+export const sentPages = (thread: string, m: AgentMessage) => (f: Attachment | AttachmentInfo, i: number): Picture[] =>
+  (pdfPages(f)?.pictured ?? []).map((page) => ({ name: pageName(f, page), src: pdfPageUrl(thread, m.id, i, page), size: 0, source: f.name, preview: true }))
 
 /**
  * The pictures a plugin's tool (an MCP server's, a screenshot say) returned, under its call: the
@@ -55,8 +78,11 @@ export function ToolPictures({ threadId, result }: { threadId: string | null; re
  * A message's files: pictures as thumbnails, everything else (and a picture that cannot be shown)
  * as a chip with its name. In the message box (`onRemove`) chips show the size and an ×.
  */
-export function AttachedFiles({ files, pictureOf, onRemove, sent = false, more }: { files: (Attachment | AttachmentInfo)[]; pictureOf: (f: Attachment | AttachmentInfo, i: number) => Picture | null; onRemove?: (i: number) => void; sent?: boolean; /** Chips after the files ("Reading 2…") */ more?: ReactNode }) {
+export function AttachedFiles({ files, pictureOf, pagesOf = memoryPages, onRemove, sent = false, more }: { files: (Attachment | AttachmentInfo)[]; pictureOf: (f: Attachment | AttachmentInfo, i: number) => Picture | null; /** A PDF's page pictures, for its Pages button */ pagesOf?: (f: Attachment | AttachmentInfo, i: number) => Picture[]; onRemove?: (i: number) => void; sent?: boolean; /** Chips after the files ("Reading 2…") */ more?: ReactNode }) {
   const [broken, setBroken] = useState<ReadonlySet<string>>(new Set())
+  // A PDF's page pictures, open in the full view: which file, and the chip it opened from.
+  const [pagesOpen, setPagesOpen] = useState<{ i: number; anchor: HTMLElement } | null>(null)
+  const openPages = pagesOpen ? pagesOf(files[pagesOpen.i], pagesOpen.i) : []
   const shown = files.map((f, i) => ({ f, i, picture: broken.has(`${i}:${f.name}`) ? null : pictureOf(f, i) }))
   const pictures = shown.filter((s) => s.picture)
   const chips = shown.filter((s) => !s.picture)
@@ -67,8 +93,9 @@ export function AttachedFiles({ files, pictureOf, onRemove, sent = false, more }
         <ul className={`agt-files ${sent ? 'is-sent' : ''}`}>
           {chips.map(({ f, i }) => (
             <li key={`${f.name}-${i}`} title={f.source}>
-              <span aria-hidden>{f.kind === 'image' || f.source === 'Image-to-image source' ? '🖼' : '📄'}</span> {f.source === 'Image-to-image source' ? <span style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis' }}>{f.name}</span> : f.name}
+              <span aria-hidden>{f.kind === 'image' || f.source === 'Image-to-image source' ? '🖼' : '📄'}</span> {f.source === 'Image-to-image source' || pdfPages(f) ? <span style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis' }}>{f.name}</span> : f.name}
               {!sent && f.source !== 'Image-to-image source' && <span className="muted">{fileSize(f.size)}</span>}
+              <PdfChip f={f} onPages={(anchor) => setPagesOpen({ i, anchor })} />
               {onRemove && (
                 <button type="button" style={f.source === 'Image-to-image source' ? { flexShrink: 0 } : undefined} onClick={() => onRemove(i)} aria-label={`Remove ${f.name}`}>
                   ×
@@ -78,6 +105,26 @@ export function AttachedFiles({ files, pictureOf, onRemove, sent = false, more }
           ))}
           {more}
         </ul>
+      )}
+      {pagesOpen && openPages.length > 0 && <Lightbox pictures={openPages} start={0} anchor={pagesOpen.anchor} onClose={() => setPagesOpen(null)} />}
+    </>
+  )
+}
+
+/** A PDF chip's pages: how many it has and how many were pictured (and read for a model that cannot see), and a button to view them. */
+function PdfChip({ f, onPages }: { f: Attachment | AttachmentInfo; onPages: (anchor: HTMLElement) => void }) {
+  const pdf = pdfPages(f)
+  if (!pdf) return null
+  const n = pdf.pictured.length
+  const parts = [`${pdf.pages} ${pdf.pages === 1 ? 'page' : 'pages'}`, n ? `${n} pictured` : '', pdf.transcribed ? `${pdf.transcribed} read` : '', pdf.failed ? `${pdf.failed} could not be read` : '']
+  const title = [`Pictured pages: ${pdf.pictured.join(', ') || 'none'}`, pdf.transcribed ? `${pdf.transcribed} read for a model that cannot see pictures` : '', pdf.failed ? `${pdf.failed} could not be read for a model that cannot see pictures` : ''].filter(Boolean).join('. ')
+  return (
+    <>
+      <span className={`muted agt-file-pdf ${pdf.failed ? 'is-failed' : ''}`} title={title}>{parts.filter(Boolean).join(' · ')}</span>
+      {n > 0 && (
+        <button type="button" className="agt-file-pages" onClick={(e) => onPages(e.currentTarget.closest('ul') ?? e.currentTarget)} aria-label={`View the ${n} pictured ${n === 1 ? 'page' : 'pages'} of ${f.name}`} title="View the pictured pages">
+          Pages
+        </button>
       )}
     </>
   )
@@ -171,8 +218,7 @@ export function Lightbox({ pictures, start, anchor, onClose, actions = [] }: { p
         <span className="agt-lightbox-name" title={picture.source ? `${picture.name}, from ${picture.source}` : picture.name}>
           {picture.name}
           <span className="muted">
-            {' '}
-            · {fileSize(picture.size)}
+            {picture.size > 0 ? ` · ${fileSize(picture.size)}` : ''}
             {many ? ` · ${at + 1} of ${pictures.length}` : ''}
           </span>
         </span>

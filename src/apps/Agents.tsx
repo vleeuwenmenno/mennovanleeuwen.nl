@@ -136,7 +136,7 @@ import { ProvidersSettings } from './AgentsProviders'
 import { leaveLabel, openAgentsSettings, settingsWhere } from './agentsTarget'
 import { AlwaysChips, showProjectSkills } from './AgentsSkillRules'
 import { openShareDialog } from './AgentsShare'
-import { AttachedFiles, memoryPicture, sentPicture, ImageCard, Thumbnails, ToolPictures } from './AgentsImages'
+import { AttachedFiles, memoryPicture, sentPages, sentPicture, ImageCard, Thumbnails, ToolPictures } from './AgentsImages'
 import { ACTION, ActionRow, MoreButton, tidy } from './AgentsActions'
 import { WebFetchRecovery, READ_FAILED, askPageText, type PastePage } from './AgentsWebRecovery'
 import { failedWebRead, appendToDraft, pageTextParts } from '../data/agentWebRecovery'
@@ -1032,6 +1032,8 @@ export function Conversation({ embedded, id, draftProject, projects, listThread,
   const latestFiles = useRef(files)
   latestFiles.current = files
   const [reading, setReading] = useState(0)
+  // Where reading a big file is (a PDF's pages, then its page pictures), beside "Reading 1…".
+  const [readingNote, setReadingNote] = useState<string | null>(null)
   const settingsNow = useAgentSettings()
   const [draftTools, setDraftTools] = useState<ToolGroup[]>(settingsNow.tools)
   const account = useAccount()
@@ -2250,6 +2252,7 @@ export function Conversation({ embedded, id, draftProject, projects, listThread,
     setReading((n) => n + jobs.length)
     const done = await Promise.allSettled(jobs)
     setReading((n) => n - jobs.length)
+    setReadingNote(null)
     const ok = done.flatMap((r) => (r.status === 'fulfilled' ? [r.value] : []))
     const failed = done.flatMap((r) => (r.status === 'rejected' ? [(r.reason as Error).message] : []))
     setFiles((f) => [...f, ...ok].slice(0, 10))
@@ -2262,7 +2265,7 @@ export function Conversation({ embedded, id, draftProject, projects, listThread,
       paths.map(async (p) => {
         const at = parseSf(p)
         const name = (at ? at.p : p).split('/').pop() || 'file'
-        return toAttachment(await readBytes(p), name, at ? `Seafile: ${libraryName(at.repo)} ${at.p}` : `Files: ${p}`)
+        return toAttachment(await readBytes(p), name, at ? `Seafile: ${libraryName(at.repo)} ${at.p}` : `Files: ${p}`, setReadingNote)
       }),
     )
   // A drop on the composer: files attach like the button and paste do, a launcher is typed in as
@@ -2289,7 +2292,7 @@ export function Conversation({ embedded, id, draftProject, projects, listThread,
     if (folders) notify({ title: folders > 1 ? 'Folders cannot be attached' : 'A folder cannot be attached', body: 'Attach the files inside it, or zip the folder first.', transient: true })
     input.current?.focus()
   }
-  const fromComputer = (list: FileList | File[]) => addFiles(() => [...list].map((f) => toAttachment(f, f.name, 'This computer')))
+  const fromComputer = (list: FileList | File[]) => addFiles(() => [...list].map((f) => toAttachment(f, f.name, 'This computer', setReadingNote)))
   const attachMenu = (e: React.MouseEvent) =>
     openMenuAt(e.currentTarget, [
       ...(account.seafile ? [{ label: 'From Files (Seafile)…', onSelect: () => void pickFiles({ title: 'Attach files' }).then((p) => void (p?.length && fromPaths(p))) }] : []),
@@ -2488,7 +2491,7 @@ export function Conversation({ embedded, id, draftProject, projects, listThread,
           }}
         >
           {(files.length > 0 || reading > 0) && (
-            <AttachedFiles files={files} pictureOf={(f) => memoryPicture(f as Attachment)} onRemove={(i) => setFiles((list) => list.filter((_, j) => j !== i))} more={reading > 0 && <li className="muted">Reading {reading}…</li>} />
+            <AttachedFiles files={files} pictureOf={(f) => memoryPicture(f as Attachment)} onRemove={(i) => setFiles((list) => list.filter((_, j) => j !== i))} more={reading > 0 && <li className="muted" title={readingNote ?? undefined}>Reading {reading}…{readingNote ? ` ${readingNote}` : ''}</li>} />
           )}
           {emoji.popup}
           {showSuggestions && (() => {
@@ -2735,7 +2738,7 @@ function Messages({ threadId, messages, pending, answering, approvals, onDecide,
                 <MarkdownPreview text={m.content} breaks />
               </div>
             )}
-            {!!m.attachments?.length && <AttachedFiles files={m.attachments} pictureOf={threadId ? sentPicture(threadId, m) : () => null} sent />}
+            {!!m.attachments?.length && <AttachedFiles files={m.attachments} pictureOf={threadId ? sentPicture(threadId, m) : () => null} pagesOf={threadId ? sentPages(threadId, m) : () => []} sent />}
           </div>
           {row(m, 'Your message', [
             ...(imagesOn && threadId ? (m.attachments ?? []).flatMap((f, i) => f.kind === 'image' ? [{ label: `Edit image: ${f.name}`, disabled: answering, onSelect: () => onEditImage(f.name, `attachment:${m.id}:${i}`) },
