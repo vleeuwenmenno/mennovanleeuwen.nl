@@ -6904,7 +6904,9 @@ switches and overlapping chimes mark actions and progress. Two metal knocks warn
 Stations repeat the call over a pressure release. Losing a frigate, cruiser or capital ship triggers
 a falling cascade, limited to once every 2.4 seconds. A blocked command snaps back like a latch.
 
-Each weapon has light and heavy mounts with different recoil, venting and faction-specific tails.
+Each weapon excites a pair of resonant chambers. Republic guns ring like struck wire, Confederacy
+breeches slide shut and Swarm membranes flex. Light mounts vent quickly. Heavy mounts carry more
+pressure and wider stereo reflections. The direct sound stays centred in the stereo image before panning.
 Consecutive shots alternate takes. FactionInfo `sound.turbo` still tunes the heavy guns' pitch.
 Shield hits ripple, hulls resonate and larger explosions break into secondary blasts. Each side
 has its own jump charge and arrival. Battle heat brings up distant stereo rumble. The mixer
