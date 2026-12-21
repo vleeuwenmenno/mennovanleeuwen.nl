@@ -8633,7 +8633,10 @@ the desktop with a few apps open, left idle, then hidden.
 [`harness.js`](scripts/perf/harness.js) goes into every page first: from the moment a scene starts,
 `performance.now()`, `requestAnimationFrame` and the timers run on a clock the check steps by hand,
 a fixed 1/60 s a frame, and `Math.random` starts from a fixed seed. Loading waits in real time with
-the clock stopped. So every run draws the same frames, whatever the machine: the counts come out
+the clock stopped. A scene takes the clock only once the play page's game bar has hidden itself
+(`steppedClock`), with the cursor parked clear of it: the bar's 2.5 s would otherwise run out on the
+stepped clock at a frame that depends on how fast the menus went, a render that fell inside a
+measured window on some runs only. So every run draws the same frames, whatever the machine: the counts come out
 identical on a fast desktop and on CI's software rendering. Nothing of this is in the app; the
 scenes reach into the game through its modules and the dev-only `window.__ew`.
 
