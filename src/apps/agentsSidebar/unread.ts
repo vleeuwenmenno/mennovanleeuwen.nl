@@ -1,50 +1,57 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect } from 'react'
 import type { Thread } from '../../data/agents'
-import { accountStorage } from '../../os/accountSpace'
+import { synced } from '../../os/synced'
 
-// Which threads have an answer that was not looked at yet. The server keeps no such thing, so each
-// browser remembers when it last showed each thread; anything older than the first time this
-// browser ran Agents counts as read, or every thread would start out unread.
+// Which threads have an answer that was not looked at yet: when each thread was last shown, kept
+// with the account (synced) so a thread read on one device is read on the others too. Anything
+// older than `since`, the first time Agents ran for this account (or browser, signed out), counts
+// as read, or every thread would start out unread. Two devices' copies merge: per thread the later
+// time wins, and `since` is the earlier of the two.
 
-const KEY = 'mvlos.agents.seen'
 type Seen = { since: number; at: Record<string, number> }
 const KEEP = 400
 
-function read(): Seen {
-  try {
-    const v = JSON.parse(accountStorage.get(KEY) ?? 'null') as Partial<Seen> | null
-    if (v && typeof v.since === 'number' && v.at && typeof v.at === 'object') return { since: v.since, at: v.at }
-  } catch {
-    /* start over */
-  }
-  return { since: Date.now(), at: {} }
+function trim(at: Record<string, number>) {
+  const ids = Object.keys(at)
+  if (ids.length > KEEP) for (const id of ids.sort((a, b) => at[a] - at[b]).slice(0, ids.length - KEEP)) delete at[id]
+  return at
 }
-function write(s: Seen) {
-  try {
-    accountStorage.set(KEY, JSON.stringify(s))
-  } catch {
-    /* not remembered */
-  }
+
+export function normalizeSeen(v: unknown): Seen {
+  const s = (v && typeof v === 'object' ? v : {}) as Partial<Seen>
+  const at: Record<string, number> = {}
+  if (s.at && typeof s.at === 'object') for (const [id, t] of Object.entries(s.at)) if (typeof t === 'number' && Number.isFinite(t)) at[id] = t
+  return { since: typeof s.since === 'number' && Number.isFinite(s.since) ? s.since : 0, at: trim(at) }
+}
+
+export function mergeSeen(local: Seen, remote: Seen): Seen {
+  const at = { ...remote.at }
+  for (const [id, t] of Object.entries(local.at)) if (t > (at[id] ?? 0)) at[id] = t
+  const since = local.since && remote.since ? Math.min(local.since, remote.since) : local.since || remote.since
+  return { since, at: trim(at) }
+}
+
+// `legacyKey`: what this browser remembered before read state followed the account.
+const store = synced<Seen>('agents-seen', { since: 0, at: {} }, { legacyKey: 'mvlos.agents.seen', normalize: normalizeSeen, merge: mergeSeen, mergeTabs: true })
+
+/** What is remembered now (for checks). */
+export const seenState = () => store.get()
+/** Marks a thread shown as of `at`, its `updatedAt`. */
+export function markSeen(id: string, at: number) {
+  if ((store.get().at[id] ?? 0) >= at) return
+  store.set((prev) => ({ since: prev.since, at: trim({ ...prev.at, [id]: Math.max(at, prev.at[id] ?? 0) }) }))
 }
 
 /** `watching`: the thread on screen now, which counts as seen as it changes. */
 export function useUnread(threads: Thread[], watching: string | null) {
-  const [seen, setSeen] = useState<Seen>(() => {
-    const s = read()
-    write(s)
-    return s
-  })
+  // The first run starts the clock; until then (`since` 0) nothing is unread.
+  useEffect(() => {
+    if (!store.get().since) store.set((s) => (s.since ? s : { ...s, since: Date.now() }))
+  }, [])
+  const seen = store.use()
   useEffect(() => {
     const t = watching ? threads.find((x) => x.id === watching) : undefined
-    if (!t || (seen.at[t.id] ?? 0) >= t.updatedAt) return
-    setSeen((prev) => {
-      const at = { ...prev.at, [t.id]: t.updatedAt }
-      const ids = Object.keys(at)
-      if (ids.length > KEEP) for (const id of ids.sort((a, b) => at[a] - at[b]).slice(0, ids.length - KEEP)) delete at[id]
-      const next = { since: prev.since, at }
-      write(next)
-      return next
-    })
+    if (t) markSeen(t.id, t.updatedAt)
   }, [threads, watching, seen])
-  return useCallback((t: Thread) => !t.archived && !t.running && t.id !== watching && t.updatedAt > Math.max(seen.since, seen.at[t.id] ?? 0), [seen, watching])
+  return useCallback((t: Thread) => !!seen.since && !t.archived && !t.running && t.id !== watching && t.updatedAt > Math.max(seen.since, seen.at[t.id] ?? 0), [seen, watching])
 }

@@ -3397,8 +3397,9 @@ filter chips (All, Running, Unread, Stopped when something stopped, and one per
 project when there are at most four), a Running now section on top, sticky headers and a foot of icon
 buttons. Detailed and Focus start a thread from the + on the Threads header, so the list keeps the
 room. Compact, Detailed and Focus mark running threads, new answers and threads that stopped on an
-error; "new" is this browser's own memory of when it last showed each thread
-([`src/apps/agentsSidebar/unread.ts`](src/apps/agentsSidebar/unread.ts)), not synced. Each style is
+error; "new" comes from when each thread was last shown, kept with the account so a thread read on
+one device is read on the others (synced as `agents-seen`, merged per thread; see
+[`src/apps/agentsSidebar/unread.ts`](src/apps/agentsSidebar/unread.ts)). Each style is
 a component and a CSS file of its own in [`src/apps/agentsSidebar/`](src/apps/agentsSidebar/), built
 from shared parts (`shared.tsx`) and one model (`model.ts`); the choice lives in `SIDEBAR_STYLES`
 (`src/data/agents.ts`), so a style that is not kept goes by deleting its two files, its line in
