@@ -21,7 +21,7 @@ import { DROID } from './data/droid.ts'
 import { ORBITAL_FRAME, reach, type AbilityId, type Ability, type BaseModule, type Berth, type FactionData, type FactionId, type FactionInfo, type Hardpoint, type Layout, type ModuleId, type OrbitalModId, type OrbitalModule, type OrbitalPlan, type StationPlan, type Tech, type Tier, type UnitType, type Weapon, type WeaponKind, type Works } from './data/kit.ts'
 import { REPUBLIC } from './data/republic.ts'
 import { SWARM } from './data/swarm.ts'
-import { sized } from './models/sizes.ts'
+import { STATION_SIZE, sized } from './models/sizes.ts'
 import { SPEED_SCALE, mapDist } from './scale.ts'
 
 export type {
@@ -286,6 +286,9 @@ export const stageName = (f: FactionId, level: number) => {
   return st[Math.max(1, Math.min(st.length, level)) - 1].name
 }
 
+/** How far a Command Station sees, as written (stretched like every sensor, see scale.ts); on top
+ * stationType adds what its size put on the hull (models/sizes.ts stationReach). */
+const STATION_SENSOR = 1600
 const stationCache = new Map<string, UnitType>()
 /** A station as it stands at `level` with `techs` researched: its stage's look, size and hull, and
  * the modules built so far. The same id at every stage, so research and orders still find it. */
@@ -303,17 +306,22 @@ export function stationType(faction: FactionId, level: number, techs: readonly s
   const w = x1 - x0
   const h = y1 - y0
   const long = Math.max(w, h)
+  // Built at STATION_SIZE times the frame's own scale. Its guns and sensors, written for the hull
+  // as it was, reach as far past the bigger one as they did: each by as much as the hull's radius
+  // grew (stationReach works the same number out from the finished type).
+  const grow = (w + h) * 0.25 * plan.perPx * (STATION_SIZE - 1)
   const t: UnitType = {
-    id: plan.id, faction, tier: 'station', name: plan.name, blurb: plan.blurb, sprite: `${faction}-station-${lv}`, aspect: w / h, size: long * plan.perPx,
-    hull: st.hull, shield: st.shield, regen: plan.regen, speed: 0, turn: 0, pop: 0, cost: 0, build: 0, level: 0, squad: 1, sensor: 1600,
+    id: plan.id, faction, tier: 'station', name: plan.name, blurb: plan.blurb, sprite: `${faction}-station-${lv}`, aspect: w / h, size: long * plan.perPx * STATION_SIZE,
+    hull: st.hull, shield: st.shield, regen: plan.regen, speed: 0, turn: 0, pop: 0, cost: 0, build: 0, level: 0, squad: 1, sensor: STATION_SENSOR,
     weapons: [],
-    hardpoints: mods.map((m) => ({ kind: m.kind, art: m.art, key: m.key, hp: m.hp, weapon: m.weapon, x: ((m.x - x0) / w) * 10, y: ((m.y - y0) / h) * 10, s: m.s / long })),
+    hardpoints: mods.map((m) => ({ kind: m.kind, art: m.art, key: m.key, hp: m.hp, weapon: m.weapon && { ...m.weapon, range: Math.round(m.weapon.range + grow) }, x: ((m.x - x0) / w) * 10, y: ((m.y - y0) / h) * 10, s: m.s / long })),
     engines: [],
     // A station that launches its own strike craft, or whose hull grows back, from a level on.
     ...(plan.carrier && lv >= plan.carrier.level ? { carrier: { unit: plan.carrier.unit, every: plan.carrier.every, max: plan.carrier.max } } : {}),
     ...(plan.regrow && lv >= plan.regrow.level ? { regrow: { rate: plan.regrow.rate, delay: plan.regrow.delay } } : {}),
   }
   const tough = finish(t)
+  tough.sensor += Math.round(grow)
   // (Already toughened, so they go on after.)
   if (xs.length) tough.hardpoints = [...tough.hardpoints, ...xs.map((m) => moduleHardpoint(m, STATION_SOCKETS[m.socket], m.s))]
   stationCache.set(id, tough)

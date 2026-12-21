@@ -47,7 +47,8 @@ const run = (w: World, secs: number, until?: () => boolean) => {
   return false
 }
 const st = (w: World, o = 0) => w.byId.get(w.players[o].station)!
-/** A spot for a yard: out from the station away from the map's middle, the first that fits. */
+/** A spot for a yard: out from the station away from the map's middle, the first that fits
+ * whichever way the yard is turned (the checks below turn it). */
 const spotFor = (w: World, o = 0) => {
   const s = st(w, o)
   const away = Math.atan2(s.y - w.h / 2, s.x - w.w / 2)
@@ -55,7 +56,7 @@ const spotFor = (w: World, o = 0) => {
     for (const off of [0, 0.5, -0.5, 1, -1, 1.5, -1.5, 2, -2, 2.6, -2.6, 3.1]) {
       const x = s.x + Math.cos(away + off) * d
       const y = s.y + Math.sin(away + off) * d
-      if (!placement(w, o, yardOf(w.players[o].faction).id, x, y).why) return { x, y }
+      if ([undefined, 0, 0.5, 1, Math.PI / 2, 2, Math.PI].every((a) => !placement(w, o, yardOf(w.players[o].faction).id, x, y, a).why)) return { x, y }
     }
   throw new Error('no spot for a yard')
 }
@@ -236,13 +237,9 @@ const buildTime = (squads: number) => {
     const e = engineers(w, 0, 2)
     cmdPlace(w, 0, ids(e), RY, spot.x, spot.y)
     const e1 = engineers(w, 1)
-    const s1 = st(w, 1)
-    const away = Math.atan2(s1.y - w.h / 2, s1.x - w.w / 2)
-    for (let d = 500; d < BUILD_RADIUS; d += 100) {
-      const x = s1.x + Math.cos(away) * d
-      const y = s1.y + Math.sin(away) * d
-      if (cmdPlace(w, 1, ids(e1), 'd-yard', x, y) === null) break
-    }
+    // (Round the station where there is room: straight behind it the map's edge is too near.)
+    const s1 = spotFor(w, 1)
+    cmdPlace(w, 1, ids(e1), 'd-yard', s1.x, s1.y)
   }
   run(a, 8)
   run(b, 8)

@@ -1,6 +1,7 @@
-import { defenseId, defenseType, orbitalPick, ABILITIES, BUILD_RADIUS, moduleFits, LEVEL_UP, MAX_LEVEL, MODULE, REBUILD, RUSH_TECH, worksOf, type ModuleId, type Works, SURVEY_RADIUS, TECH, TECHS, UNIT, UPGRADES, buildable, builtAt, isEngineer, isShip, prefixOf, unitOf, yardOf, type FactionId, type Tech, type Tier, type UnitType } from './data.ts'
+import { stationType, defenseId, defenseType, orbitalPick, ABILITIES, BUILD_RADIUS, moduleFits, LEVEL_UP, MAX_LEVEL, MODULE, REBUILD, RUSH_TECH, worksOf, type ModuleId, type Works, SURVEY_RADIUS, TECH, TECHS, UNIT, UPGRADES, buildable, builtAt, isEngineer, isShip, prefixOf, unitOf, yardOf, type FactionId, type Tech, type Tier, type UnitType } from './data.ts'
 import { inside } from './maps.ts'
 import { mapDist, rangeDist } from './scale.ts'
+import { stationReach } from './models/sizes.ts'
 import {
   allQueued, building, canRetreat, cantBuild, cantExpand, cantRush, cmdExpand, cmdRush, moduleRebuildCost, cantMend, cantRepair, cantResearch, REPAIR_TIME, REPAIR_FIRE, cantSite, cantUpgradeSite, cmdUpgradeSite, cmdAbility, cmdAttack, cmdBuild, cmdConstruct, cmdDeploy, cmdGuard, cmdMove, cmdPlace, cmdRally, cmdRepair, cmdResearch, cmdRetreat, cmdSite, cmdGive,
   oreGuns, cantFortify, cmdFortFit, cmdFortUp, defenseCap, defensesOf, fortWork, canSee, cantReinforce, dpsVs, fleet, shipPrice, speedOf, foes, moduleUp, near, placement, radius, rand, researchLock, sees, shieldMax, type Owner, type Unit, type World,
@@ -792,7 +793,9 @@ export function think(w: World, b: Brain, dt: number) {
   // not too far out), so the fleet waiting there holds it: beacons pay and raise the fleet limit.
   const aim = enemySt ?? { x: w.w / 2, y: w.h / 2 }
   const ad = M.hypot(aim.x - st.x, aim.y - st.y) || 1
-  const front = clearSpot(w, st, st.x + ((aim.x - st.x) / ad) * mapDist(560), st.y + ((aim.y - st.y) / ad) * mapDist(560))
+  // (As far out from the hull as it grows to as it was from the station as first written.)
+  const out = mapDist(560) + stationReach(stationType(w.players[o].faction, MAX_LEVEL, []))
+  const front = clearSpot(w, st, st.x + ((aim.x - st.x) / ad) * out, st.y + ((aim.y - st.y) / ad) * out)
   // (Out in the middle only while its fleet is a match for what it has seen of the enemy's.)
   const mainNow = value(fleet(w, o).filter((u) => !u.parent && !worker(u) && !b.scouts.has(u.id) && !b.raid.includes(u.id)))
   const seenNow = Object.values(b.foes).reduce((sum, v) => sum + v, 0)

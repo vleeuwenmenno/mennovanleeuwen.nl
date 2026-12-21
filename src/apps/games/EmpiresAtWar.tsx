@@ -42,6 +42,9 @@ import '../../fonts/orbitron.css'
 // enemy station. This file holds the screens, the input and the HUD; the battle runs in
 // empires/sim.ts and is drawn by empires/render.ts.
 
+/** What a battle's opening view is framed by, in world units (see openBattle): the width a
+ * Command Station was first written at, so the playing view is as wide as it always was. */
+const OPEN_SPAN = 160
 /** Closest the camera zooms in: near enough to read a frigate's guns and shield domes. */
 const MAX_ZOOM = 3
 
@@ -1007,9 +1010,11 @@ function Battle({ win, setup, conquest, online, resume, onSnap, onLoadSave, soun
     const w = world.current
     const { vw, vh } = view()
     const st = w.byId.get(w.players[me].station)
-    // The playing view: the station a readable size on any screen (a phone's start area, framed
-    // whole, left it a few pixels across); without one, the zoom a fleet battle always opened at.
-    const to: Camera = { x, y, zoom: st ? Math.max(40, Math.min(64, Math.min(vw, vh) * 0.07)) / st.t.size : 0.4 }
+    // The playing view: the same stretch of space round the station on any screen and for every
+    // faction (OPEN_SPAN world units across 40 to 64 pixels, by the screen's size), which shows a
+    // new station 120 to 190 pixels wide or more with room for its first ships round it; without
+    // one, the zoom a fleet battle always opened at.
+    const to: Camera = { x, y, zoom: st ? Math.max(40, Math.min(64, Math.min(vw, vh) * 0.07)) / OPEN_SPAN : 0.4 }
     to.zoom = Math.max(minZoom(), Math.min(MAX_ZOOM, to.zoom))
     const l = limits(to)
     to.x = Math.max(l.x0, Math.min(l.x1, to.x))

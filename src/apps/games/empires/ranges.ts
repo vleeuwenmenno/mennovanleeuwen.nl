@@ -5,7 +5,7 @@ import { dims, isShip, type UnitType, type WeaponKind } from './data.ts'
 //
 // A gun on a hardpoint fires from the hardpoint itself (sim.ts `shoot`: `from = hpPos(u, g.hp)`),
 // out to its range times the ship's range bonus; a target counts as in reach once its centre is
-// within that plus half its own radius, an allowance for the target's size that the rings leave out.
+// within that plus an allowance for the target's size (sim.ts hitPad: half its radius) that the rings leave out.
 // So a module's ring is centred on the module, at its plain range. Weapons built into the hull
 // (strike craft, gunships) fire from the centre.
 //

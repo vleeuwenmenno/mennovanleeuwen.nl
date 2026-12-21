@@ -224,9 +224,11 @@ const throughput = (slip: boolean) => {
 {
   const w = fresh(2)
   const s = st(w)
-  const sight0 = sensorOf(s)
   fit(w, s, 'sensorArray')
   const s2 = st(w)
+  // (Against the station's own sensors as it stands now: fitting the array brings its type up to
+  // its level, and a bigger station's sensors reach further.)
+  const sight0 = s2.t.sensor
   const sight1 = sensorOf(s2)
   check('the Sensor array: the station sees half as far again', near(sight1 / sight0, MODULE_FX.sensor, 1e-6), `${Math.round(sight0)} -> ${Math.round(sight1)}`)
   check('past the edge of the build radius', sight1 > BUILD_RADIUS, `${Math.round(sight1)} against ${Math.round(BUILD_RADIUS)}`)
