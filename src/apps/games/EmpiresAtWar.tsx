@@ -2568,9 +2568,11 @@ function Battle({ win, setup, conquest, online, resume, onSnap, onLoadSave, soun
   const openMenu = (panel: 'settings' | 'keys' | 'howto' | 'save' | 'load' | 'quickload' | null = null) => {
     if (panel) sound.click()
     else sound.menu(true)
+    // Outside the state update, which React may run twice (it does in development): the second
+    // run would take the pause the menu itself brings for the one from before.
+    if (!uiRef.current.menu && !uiRef.current.panel) pausedBefore.current = paused.current
+    paused.current = !online
     setUi((u) => {
-      if (!u.menu && !u.panel) pausedBefore.current = paused.current
-      paused.current = !online
       // Key bindings are a tab of Settings now; asking for them opens that tab.
       const settings = panel === 'settings' || panel === 'keys'
       return { ...u, paused: !online, menu: panel ? u.menu : true, panel: settings ? 'settings' : panel, settingsTab: panel === 'keys' ? 'keys' : panel === 'settings' ? 'sound' : u.settingsTab }
@@ -2599,8 +2601,6 @@ function Battle({ win, setup, conquest, online, resume, onSnap, onLoadSave, soun
     speed.current = s
     setUi((u) => ({ ...u, speed: s }))
   }
-  /** The battle as it stands, for picking up after a reload: only once it's under way, and not
-   * once it's over or left. */
   /** The camera for a snapshot: where it comes to rest, not somewhere in the middle of a glide. */
   const restCam = () => (intro.current ? { ...intro.current.to } : settled(cam.current, motion.current, limits))
   /** The battle frozen as it stands (snapshot.ts): what a reload carries on from, and what a save holds. */
@@ -2612,6 +2612,8 @@ function Battle({ win, setup, conquest, online, resume, onSnap, onLoadSave, soun
     groups: [...groups.current.entries()],
     speed: speed.current,
   })
+  /** Keeps the battle for picking up after a reload: only once it's under way, and not once it's
+   * over or left. */
   const keep = () => {
     const w = world.current
     if (!onSnap || left.current || deploying.current || w.winner !== -1) return

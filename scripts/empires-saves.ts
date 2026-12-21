@@ -183,6 +183,10 @@ const smallSnap = snapOf(small)
   const kept = await loadSkirmishGame<typeof setup>(first.info.id, s)
   if (big.ok || big.why !== 'full') fail('a save too big for the store was not refused as full')
   if (!kept.ok || kept.save.snap.world !== smallSnap.world || listSkirmishes(s)[0].name !== 'Fits') fail('a failed save over a slot damaged the save that was there')
+  // Filled to the last character, so that not even a one-character write fits: still "full".
+  s.setItem('pad', 'x'.repeat(s.quota - s.used() - 3))
+  const brim = await saveSkirmishGame(metaOf(small, 'Brim'), setup, smallSnap, undefined, s)
+  if (brim.ok || brim.why !== 'full') fail('a store filled to the last character was not reported as full')
   // A store that takes nothing, and no store at all.
   const blocked = await saveSkirmishGame(metaOf(small, 'Blocked'), setup, smallSnap, undefined, new MemStore(0))
   if (blocked.ok || blocked.why !== 'blocked') fail('a store that takes nothing was not reported as blocked')

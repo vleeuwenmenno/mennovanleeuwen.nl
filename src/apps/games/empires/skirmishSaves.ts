@@ -150,15 +150,22 @@ export const SAVE_FAIL: Record<SaveFail, string> = {
   blocked: 'Could not save: this browser doesn\'t let the game keep anything (private mode, or storage switched off). The battle carries on.',
 }
 
-/** Whether the store takes anything at all: tells a full one from one that is blocked. */
-function writable(store: SaveStore): boolean {
+/** A store that refused a save: full, or one that keeps nothing at all? One that takes a small
+ * write, or already holds something (a store filled to the last character takes not even that),
+ * is full. */
+function whyNot(store: SaveStore): SaveFail {
   const k = 'mvlos.empires.skirmish-probe'
   try {
     store.setItem(k, '1')
     store.removeItem(k)
-    return true
+    return 'full'
   } catch {
-    return false
+    // Not even that.
+  }
+  try {
+    return ((store as Partial<Storage>).length ?? 0) > 0 || store.getItem(INDEX) !== null ? 'full' : 'blocked'
+  } catch {
+    return 'blocked'
   }
 }
 
@@ -176,7 +183,7 @@ export async function saveSkirmishGame<S>(meta: SaveMeta, setup: S, snap: Battle
   try {
     store.setItem(SLOT(slot), text)
   } catch {
-    return { ok: false, why: writable(store) ? 'full' : 'blocked' }
+    return { ok: false, why: whyNot(store) }
   }
   try {
     store.setItem(INDEX, JSON.stringify([info, ...readIndex(store).filter((x) => x.id !== slot)]))
