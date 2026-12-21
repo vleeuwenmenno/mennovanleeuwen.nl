@@ -5824,9 +5824,121 @@ span.ew-teamtag {
   width: 100%;
   height: 100%;
 }
+/* The hyperlanes, as routes on a chart: a soft band with a line down it. Open space a faint dotted
+   line; inside our space a solid line in our colour; inside theirs a dashed one in theirs; across
+   the front a bright broken line over a red band. */
 .ew-glane {
-  stroke: rgba(140, 180, 240, 0.28);
+  fill: none;
+  stroke: rgba(150, 185, 240, 0.34);
+  stroke-width: 1.3;
+  stroke-dasharray: 1.5 5;
+  stroke-linecap: round;
+}
+.ew-glane.is-band {
+  stroke-dasharray: none;
+  stroke-width: 7;
+  stroke-opacity: 0.07;
+}
+.ew-glane.is-ours {
+  stroke-width: 1.8;
+  stroke-dasharray: none;
+  stroke-opacity: 0.8;
+}
+.ew-glane.is-ours.is-band {
+  stroke-width: 8;
+  stroke-opacity: 0.16;
+}
+.ew-glane.is-theirs {
+  stroke-width: 1.6;
+  stroke-dasharray: 7 5;
+  stroke-linecap: butt;
+  stroke-opacity: 0.7;
+}
+.ew-glane.is-theirs.is-band {
+  stroke-dasharray: none;
+  stroke-width: 8;
+  stroke-opacity: 0.1;
+}
+.ew-glane.is-front {
+  stroke: rgba(255, 236, 200, 0.75);
+  stroke-width: 1.6;
+  stroke-dasharray: 3 4;
+  stroke-linecap: butt;
+}
+.ew-glane.is-front.is-band {
+  stroke: #ff5a50;
+  stroke-dasharray: none;
+  stroke-width: 9;
+  stroke-opacity: 0.16;
+}
+/* The territories' borders: ours solid, theirs dashed, the front a bright line over a red band. */
+.ew-gborder {
+  fill: none;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  pointer-events: none;
+}
+.ew-gborder.is-ours {
+  stroke-opacity: 0.95;
+}
+.ew-gborder.is-theirs {
+  stroke-dasharray: 9 6;
+  stroke-linecap: butt;
+  stroke-opacity: 0.85;
+}
+.ew-gborder.is-frontband {
+  stroke: #ff5a50;
+  stroke-width: 8;
+  stroke-opacity: 0.28;
+}
+.ew-gborder.is-front {
+  stroke: #fff3d6;
+  stroke-width: 2.4;
+}
+.ew-gsvg.is-mini .ew-gborder {
+  stroke-width: 1.2;
+}
+.ew-gsvg.is-mini .ew-gborder.is-frontband,
+.ew-gsvg.is-mini .ew-glane.is-band {
+  display: none;
+}
+/* A system's crest: its holder's emblem on a dark plate edged in its colour. */
+.ew-gcrest-plate {
+  fill: #0b1226;
+  stroke-width: 1.8;
+}
+/* One of our systems with an enemy fleet on its way. */
+.ew-gthreat path {
+  fill: #ff5a50;
+  stroke: #1a0606;
   stroke-width: 1.4;
+  stroke-linejoin: round;
+}
+.ew-gthreat text {
+  fill: #fff;
+  font-weight: 800;
+  font-size: var(--ew-fs-xs);
+  font-family: var(--ew-body);
+  text-anchor: middle;
+  pointer-events: none;
+}
+/* Fleets: ours filled plates edged in white, theirs edged dark (parked) or hollow (in flight). */
+.ew-gfleet-plate {
+  stroke: rgba(255, 255, 255, 0.85);
+  stroke-width: 1.2;
+  stroke-linejoin: round;
+}
+.ew-gfleet-plate.is-hollow {
+  fill: #0b1226;
+  stroke-width: 2.2;
+}
+.ew-gwake {
+  fill: none;
+  stroke-width: 2.5;
+  stroke-linecap: round;
+  stroke-dasharray: 2 5;
+  stroke-opacity: 0.75;
 }
 .ew-groute {
   fill: none;
@@ -6012,9 +6124,62 @@ span.ew-teamtag {
   left: 0;
   top: 0;
 }
-.ew-gterr {
-  width: 92px;
-  height: 92px;
+/* The territories' bitmap (territory.ts), and the sector grid's lines (one path in the map). */
+.ew-gworld > .ew-gterrmap {
+  position: absolute;
+  left: 0;
+  top: 0;
+}
+.ew-ggrid {
+  fill: none;
+  stroke: rgba(140, 180, 240, 0.09);
+  stroke-width: 1;
+  pointer-events: none;
+}
+/* The backdrop's far layers, under the map: stars far off and dust nearer, each a repeating tile a
+   tile bigger than the view, moved a fraction of the way the map moves (GalaxyView's `aim`). */
+.ew-gskies {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+.ew-gsky {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: calc(100% + 512px);
+  height: calc(100% + 512px);
+  will-change: transform;
+}
+.ew-gsky.is-far {
+  background:
+    radial-gradient(1px 1px at 37px 61px, rgba(255, 255, 255, 0.75), transparent 100%),
+    radial-gradient(1px 1px at 142px 203px, rgba(200, 220, 255, 0.6), transparent 100%),
+    radial-gradient(1.5px 1.5px at 251px 97px, rgba(255, 240, 220, 0.7), transparent 100%),
+    radial-gradient(1px 1px at 331px 412px, rgba(255, 255, 255, 0.55), transparent 100%),
+    radial-gradient(1px 1px at 468px 289px, rgba(190, 210, 255, 0.65), transparent 100%),
+    radial-gradient(1px 1px at 89px 371px, rgba(255, 255, 255, 0.45), transparent 100%),
+    radial-gradient(1.5px 1.5px at 405px 44px, rgba(220, 230, 255, 0.6), transparent 100%),
+    radial-gradient(1px 1px at 203px 478px, rgba(255, 255, 255, 0.5), transparent 100%);
+  background-size: 512px 512px;
+}
+.ew-gsky.is-near {
+  background:
+    radial-gradient(2px 2px at 120px 340px, rgba(255, 255, 255, 0.8), transparent 100%),
+    radial-gradient(2.5px 2.5px at 390px 150px, rgba(255, 236, 200, 0.75), transparent 100%),
+    radial-gradient(2px 2px at 300px 460px, rgba(190, 215, 255, 0.7), transparent 100%),
+    radial-gradient(160px 120px at 150px 120px, rgba(90, 120, 220, 0.1), transparent 100%),
+    radial-gradient(190px 140px at 400px 380px, rgba(170, 90, 200, 0.08), transparent 100%);
+  background-size: 512px 512px;
+}
+/* A vignette over the map's edges, so the middle of the view reads as nearer. */
+.ew-gmap::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: radial-gradient(ellipse at 50% 50%, transparent 55%, rgba(2, 4, 10, 0.55) 100%);
 }
 .ew-gstar {
   width: 14px;
@@ -6981,12 +7146,13 @@ span.ew-teamtag {
    the systems. The glow (glowRings) is a blur in map units: zoomed in it spreads
    so wide it can't be seen, so it fades out by a zoom of 6 and is left out past it (B_GLOW). */
 .ew-gring {
-  stroke-width: 2.5;
-  stroke-dasharray: 7 5;
+  stroke-width: 2;
   opacity: 0.9;
 }
+/* (Ours a solid ring, theirs a broken one: the same two line styles as the territories' borders.) */
 .ew-gring.is-theirs {
-  stroke-width: 3.5;
+  stroke-width: 3;
+  stroke-dasharray: 7 5;
 }
 .ew-gp-block {
   font-weight: 600;
@@ -8208,15 +8374,7 @@ span.ew-teamtag {
 .ew-orbit.is-fog .ew-ostruct img {
   opacity: 0.6;
 }
-/* The orbit view's card. */
-.ew-gorbitcard {
-  width: max-content;
-  max-width: max(300px, min(600px, calc(100% - 381px - 330px)));
-}
-.ew-gorbit {
-  max-height: min(420px, calc(100vh - 160px));
-  overflow: auto;
-}
+/* The orbit view's card (its place: "The orbit view as one screen", below). */
 .ew-gorbit-body {
   display: grid;
   gap: 6px;
@@ -8540,16 +8698,6 @@ span.ew-teamtag {
   .ew-ostruct-name {
     font-size: var(--ew-fs-sm);
   }
-  .ew-gorbitcard {
-    left: 6px !important;
-    right: 6px !important;
-    width: auto !important;
-    max-width: none;
-    translate: none !important;
-  }
-  .ew-gorbit {
-    max-height: 46vh;
-  }
 }
 /* The orbit view and its battle map (Conquest.tsx): the camera fades them as it zooms (their inline
    opacity), and on top of that they fade in as the view is entered and, just left, fade out for
@@ -8559,8 +8707,7 @@ span.ew-teamtag {
   display: contents;
 }
 .ew-orbitfade > .ew-orbit,
-.ew-orbitfade > .ew-pmap,
-.ew-orbithint {
+.ew-orbitfade > .ew-pmap {
   animation: ew-orbit-fadein 0.4s ease-out;
 }
 .ew-orbitfade.is-gone > .ew-orbit,
@@ -8583,51 +8730,299 @@ span.ew-teamtag {
 }
 @media (prefers-reduced-motion: reduce) {
   .ew-orbitfade > .ew-orbit,
-  .ew-orbitfade > .ew-pmap,
-  .ew-orbithint {
+  .ew-orbitfade > .ew-pmap {
     animation: none;
   }
 }
-/* The orbit view's banner: where we are, and the way out. */
-.ew-orbithint {
+/* --- The orbit view as one screen (PlanetMap.tsx orbitFrame, Conquest.tsx) -------------------------
+   Everything has a fixed place and none of it is over the planet: the planet on its stage (banner
+   along the top), the battle map and the orders card in a rail beside it (below it on a tall
+   screen), the fleets at the planet in a rail of their own. The places come from orbitFrame as
+   --ob-* variables on the root; the galaxy's own panels (the fleet list, the galaxy map, the
+   selection, the zoom buttons, the touch bar) are put away until the view is left. */
+.ew-galaxy.is-orbit .ew-float.ew-gfleets,
+.ew-galaxy.is-orbit .ew-float.ew-gmapframe,
+.ew-galaxy.is-orbit .ew-float.ew-gselfloat,
+.ew-galaxy.is-orbit .ew-gzoom,
+.ew-galaxy.is-orbit .ew-gtouchbar {
+  display: none !important;
+}
+/* The stage: a frame of four corner marks round the planet's part of the screen. */
+.ew-ostage {
   position: absolute;
-  top: 8px;
-  left: 50%;
-  transform: translateX(-50%);
+  z-index: 2;
+  container-type: inline-size;
+  box-sizing: border-box;
+  pointer-events: none;
+  --c: color-mix(in srgb, var(--ew-accent) 55%, transparent);
+  background:
+    linear-gradient(var(--c), var(--c)) left top / 18px 1px no-repeat,
+    linear-gradient(var(--c), var(--c)) left top / 1px 18px no-repeat,
+    linear-gradient(var(--c), var(--c)) right top / 18px 1px no-repeat,
+    linear-gradient(var(--c), var(--c)) right top / 1px 18px no-repeat,
+    linear-gradient(var(--c), var(--c)) left bottom / 18px 1px no-repeat,
+    linear-gradient(var(--c), var(--c)) left bottom / 1px 18px no-repeat,
+    linear-gradient(var(--c), var(--c)) right bottom / 18px 1px no-repeat,
+    linear-gradient(var(--c), var(--c)) right bottom / 1px 18px no-repeat;
+  animation: ew-orbit-fadein var(--ew-t-moment) var(--ew-ease-out);
+}
+/* Its banner: where we are, and the way out. It wraps rather than cut anything off. */
+.ew-obanner {
   display: flex;
-  gap: 10px;
   align-items: center;
-  max-width: calc(100% - 24px);
-  padding: 5px 6px 5px 12px;
-  border: 1px solid color-mix(in srgb, var(--ew-accent) 55%, transparent);
+  gap: 10px;
+  min-height: 40px;
+  padding: 4px 6px 4px 12px;
+  box-sizing: border-box;
+  border: 1px solid var(--ew-rim);
   border-radius: 8px;
-  background: rgba(6, 10, 22, 0.86);
+  background: linear-gradient(180deg, var(--ew-glass-2), var(--ew-glass));
+  box-shadow: 0 8px 24px color-mix(in srgb, var(--ew-bg) 70%, transparent), inset 0 1px 0 color-mix(in srgb, var(--ew-text) 12%, transparent);
   color: var(--ew-text);
-  font-size: var(--ew-fs-sm);
   pointer-events: auto;
 }
-.ew-orbithint span {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.ew-deck .ew-orbithint button {
+.ew-obanner-tag {
   flex: none;
-  padding: 4px 10px;
+  padding: 2px 7px;
+  border: 1px solid color-mix(in srgb, var(--ew-accent) 60%, transparent);
+  border-radius: 3px;
+  color: var(--ew-head);
+  font-family: var(--ew-display);
+  font-size: var(--ew-fs-micro);
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+}
+.ew-obanner-what {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 10px;
+  min-width: 0;
+  flex: 1;
+}
+.ew-obanner-what b {
+  font-family: var(--ew-display);
+  font-size: var(--ew-fs-lg);
+  letter-spacing: 0.06em;
+  color: var(--ew-head);
+}
+.ew-obanner-what small {
+  color: var(--ew-muted);
+  font-size: var(--ew-fs-sm);
+}
+.ew-obanner-what em {
+  font-style: normal;
+  font-weight: 600;
+}
+/* (A narrow stage leaves the system out: the planet's kind and holder are what matter.) */
+@container (max-width: 560px) {
+  .ew-obanner-sys {
+    display: none;
+  }
+}
+.ew-deck .ew-obanner button {
+  flex: none;
+  min-height: 30px;
+  padding: 4px 12px;
   border: 1px solid var(--ew-line);
   border-radius: 6px;
   background: rgba(20, 30, 56, 0.9);
   color: var(--ew-head);
+  font-size: var(--ew-fs-sm);
   cursor: pointer;
+  transition: background var(--ew-t-hover) var(--ew-ease), border-color var(--ew-t-hover) var(--ew-ease);
 }
-@media (pointer: coarse), (max-width: 719px) {
-  .ew-orbithint {
-    top: auto;
-    bottom: 64px;
+.ew-deck .ew-obanner button:hover {
+  border-color: var(--ew-accent);
+  background: rgba(30, 46, 84, 0.95);
+}
+/* The card's place: under the battle map in the rail, filling it; its content scrolls inside. */
+.ew-root.ew-galaxy.is-orbit .ew-float.ew-gorbitcard,
+.ew-root.ew-galaxy.is-orbit .ew-float.ew-gdock {
+  left: var(--ob-card-x) !important;
+  top: var(--ob-card-y) !important;
+  right: auto !important;
+  bottom: auto !important;
+  width: var(--ob-card-w) !important;
+  height: var(--ob-card-h);
+  max-width: none;
+  max-height: none;
+  translate: none !important;
+  z-index: 3;
+  display: flex;
+  flex-direction: column;
+  animation: ew-orbit-cardin var(--ew-t-in) var(--ew-ease-out);
+}
+@keyframes ew-orbit-cardin {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
   }
-  .ew-deck .ew-orbithint button {
-    min-height: 34px;
+}
+.ew-root.ew-galaxy.is-orbit .ew-gorbitcard > .ew-stationwrap,
+.ew-root.ew-galaxy.is-orbit .ew-gdock > .ew-stationwrap {
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  align-items: stretch;
+}
+.ew-root.ew-galaxy.is-orbit .ew-gorbitcard .ew-gorbit,
+.ew-root.ew-galaxy.is-orbit .ew-gdock .ew-detail {
+  flex: 1;
+  min-height: 0;
+  max-height: none;
+  overflow: auto;
+}
+.ew-galaxy.is-orbit .ew-gorbit > .ew-frame-in {
+  min-height: 100%;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+}
+.ew-galaxy.is-orbit .ew-gorbit .ew-gorbit-body {
+  flex: 1;
+  align-content: start;
+}
+/* What stands round the planet, to pick from (nothing picked). */
+.ew-olist {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+  gap: 4px;
+}
+.ew-deck .ew-olist-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  padding: 4px 10px 4px 6px;
+  border: 1px solid var(--ew-line);
+  border-radius: 6px;
+  background: rgba(16, 26, 50, 0.7);
+  color: var(--ew-text);
+  text-align: left;
+  cursor: pointer;
+  transition: background var(--ew-t-hover) var(--ew-ease), border-color var(--ew-t-hover) var(--ew-ease);
+}
+.ew-deck .ew-olist-row:hover {
+  border-color: var(--ew-accent);
+  background: rgba(30, 46, 84, 0.9);
+}
+.ew-olist-row .ew-art {
+  width: 36px;
+  height: 36px;
+  flex: none;
+}
+.ew-olist-row > span {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+}
+.ew-olist-row b {
+  font-size: var(--ew-fs-md);
+  color: var(--ew-head);
+}
+.ew-olist-row small {
+  color: var(--ew-muted);
+  font-size: var(--ew-fs-xs);
+}
+.ew-olist-row.is-ruin small {
+  color: var(--ew-bad);
+}
+.ew-olist-row.is-building small {
+  color: var(--ew-gold);
+}
+.ew-olist-row.is-ghost {
+  border-style: dashed;
+}
+.ew-olist-row > svg {
+  flex: none;
+  opacity: 0.5;
+}
+/* The fleets at the planet: a rail of their own down the left of the stage, under its banner. */
+.ew-root.ew-galaxy.is-orbit.has-orbit-fleets .ew-float.ew-inv {
+  left: var(--ob-inv-x) !important;
+  top: var(--ob-inv-y) !important;
+  right: auto !important;
+  bottom: auto !important;
+  width: var(--ob-inv-w) !important;
+  max-height: var(--ob-inv-h);
+  translate: none !important;
+  z-index: 3;
+}
+/* A sheet (a touch screen, a short one): the card opens over the battle map, from the chip of what
+   is picked, which sits under the map. */
+.ew-root.ew-galaxy.is-orbit-sheet .ew-float.ew-gorbitcard,
+.ew-root.ew-galaxy.is-orbit-sheet .ew-float.ew-gdock {
+  z-index: 7;
+  box-sizing: border-box;
+  padding: 4px;
+  border-radius: 8px;
+  background: rgb(7 11 24);
+  box-shadow: 0 0 0 1px var(--ew-rim), 0 8px 24px color-mix(in srgb, var(--ew-bg) 70%, transparent);
+}
+/* (The planet's sheet keeps its head, what it is and Deselect and Close, along the top of the card's
+   place, and shows one thing under it: the shipyard, or the fleets in orbit, by the head's button.) */
+.ew-root.ew-galaxy.is-orbit-sheet .ew-float.ew-gdock,
+.ew-root.ew-galaxy.is-orbit-sheet .ew-float.ew-inv {
+  left: var(--ob-card-x) !important;
+  top: calc(var(--ob-card-y) + 50px) !important;
+  right: auto !important;
+  bottom: auto !important;
+  width: var(--ob-card-w) !important;
+  height: calc(var(--ob-card-h) - 50px);
+  max-width: none;
+  max-height: none;
+  translate: none !important;
+  z-index: 7;
+  overflow: auto;
+}
+.ew-root.ew-galaxy.is-orbit-sheet .ew-float.ew-inv,
+.ew-root.ew-galaxy.is-orbit-sheet.is-orbit-fleets-tab .ew-float.ew-gdock {
+  display: none;
+}
+.ew-root.ew-galaxy.is-orbit-sheet.is-orbit-fleets-tab .ew-float.ew-inv {
+  display: block;
+  background: rgb(7 11 24);
+  border-radius: 8px;
+}
+.ew-root.ew-galaxy.is-orbit .ew-gselchipbar {
+  left: var(--ob-chip-x);
+  top: var(--ob-chip-y);
+  bottom: auto;
+  transform: translate(-50%, -50%);
+  max-width: calc(var(--ob-map-w) - 8px);
+}
+.ew-deck .ew-ochip-all {
+  min-height: 40px;
+  padding: 6px 14px;
+  white-space: nowrap;
+  border: 1px dashed var(--ew-line);
+  border-radius: 20px;
+  background: color-mix(in srgb, var(--ew-bg) 80%, transparent);
+  color: var(--ew-muted);
+  font-size: var(--ew-fs-sm);
+}
+.ew-root.ew-galaxy.is-orbit .ew-gselhead {
+  background: rgb(10 16 32);
+  left: var(--ob-card-x);
+  top: var(--ob-card-y);
+  width: var(--ob-card-w);
+  max-width: none;
+  box-sizing: border-box;
+  z-index: 8;
+}
+.ew-root.ew-galaxy.is-orbit .ew-gselhead .ew-gselhead-what {
+  flex: 1;
+}
+.ew-root.ew-galaxy.is-orbit-wide .ew-toasts {
+  right: calc(var(--ob-map-w) + 16px);
+  top: 104px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .ew-ostage,
+  .ew-galaxy.is-orbit .ew-float.ew-gorbitcard,
+  .ew-galaxy.is-orbit .ew-float.ew-gdock {
+    animation: none;
   }
 }
 /* A ruin whose rebuilding is under way in the planet's queue. */

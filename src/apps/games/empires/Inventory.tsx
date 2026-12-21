@@ -88,7 +88,7 @@ function hitAt(g: Galaxy, el: Element | null, cx: number, cy: number): Hit | nul
   return { fleet, cell, item: f && cell ? itemAt(f, cell.x, cell.y) : undefined, head: !!el.closest('[data-inv-head]'), toggle: !!el.closest('[data-inv-toggle]') }
 }
 
-export function FleetInventory({ g, planet, flight, selected, sound, toast, onSelect, onMoved, onClose, mapDrop }: {
+export function FleetInventory({ g, planet, flight, selected, sound, toast, onSelect, onMoved, onClose, mapDrop, pinned }: {
   g: Galaxy
   /** The planet whose fleets of ours it shows, or -1 for `flight`, one of ours in flight. */
   planet: number
@@ -101,6 +101,8 @@ export function FleetInventory({ g, planet, flight, selected, sound, toast, onSe
   /** Ships went from one fleet to another (which may have emptied and gone). */
   onMoved: (from: number, to: Fleet) => void
   onClose: () => void
+  /** In the orbit view: it stands in the fleets' rail there. */
+  pinned?: boolean
   /** Ships dragged out of the panel onto the map: sent there (see MapDrop). */
   mapDrop?: MapDrop
 }) {
@@ -595,7 +597,7 @@ export function FleetInventory({ g, planet, flight, selected, sound, toast, onSe
             <span className="ew-inv-art"><ShipArt t={t} /></span>
             {it.rush && <b className="ew-inv-rush" data-tip={`Rushed: launched ${Math.floor(it.rush.done * 100)}% built, scaffolding on its last turrets. It fights as that share of a ship until it is finished: ${Math.ceil(it.rush.left)} s of building left, done while its fleet is parked at one of our planets with a Capital Yard or a Drydock.`}><i aria-hidden /> Rushed · {Math.floor(it.rush.done * 100)}%</b>}
             {stack && <em>{c && carry!.n < it.n ? `${it.n - carry!.n}` : it.n}</em>}
-            <i className={`ew-inv-hold ${it.held ? 'is-held' : ''}`} data-inv-toggle="" data-longpress="" data-tip={it.held ? 'Held back. Click to deploy' : 'Click to hold back'}>
+            <i className={`ew-inv-hold ${it.held ? 'is-held' : ''}`} data-inv-toggle="" data-longpress="" data-tip={it.held ? `Held back. ${coarse ? 'Tap' : 'Click'} to deploy` : `${coarse ? 'Tap' : 'Click'} to hold back`}>
               <Icon name={it.held ? 'hold' : 'attack'} size={11} />
             </i>
           </div>
@@ -651,7 +653,7 @@ export function FleetInventory({ g, planet, flight, selected, sound, toast, onSe
   )
 
   return (
-    <Floating id="gInv" title={p ? `Fleets at ${p.name}` : 'Fleet in flight'} at={{ right: 6, top: 56 }} className={`ew-inv ${carry ? 'is-carrying' : ''} ${out ? 'is-out' : ''}`} layout={galaxyLayout} onClose={onClose}
+    <Floating id="gInv" pinned={pinned} title={p ? `Fleets at ${p.name}` : 'Fleet in flight'} at={{ right: 6, top: 56 }} className={`ew-inv ${carry ? 'is-carrying' : ''} ${out ? 'is-out' : ''}`} layout={galaxyLayout} onClose={onClose}
       aside={!moving && <b className="ew-selcount" data-tip={`Fleets of ours here, of at most ${MAX_FLEETS}`}>{fleets.length}/{MAX_FLEETS}</b>}>
       {strip}
       <div className="ew-inv-body" ref={bodyRef} data-nodrag onPointerDown={down} onDoubleClick={dbl} onKeyDown={keyed} onContextMenu={(e) => e.preventDefault()}>

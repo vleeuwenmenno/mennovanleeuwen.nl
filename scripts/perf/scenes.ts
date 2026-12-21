@@ -117,6 +117,21 @@ const MENU = `[...document.querySelectorAll('.ew-menu-btn')].some((b) => b.textC
 
 // --- A skirmish battle ---
 
+/**
+ * Hands the page's clock to the check (`__perf.manual`), once the play page's game bar has put itself
+ * away. The bar hides 2.5 s after the page opens (useGameBar), which renders the whole page; taken
+ * over before that, what is left of its wait runs out on the stepped clock, at a frame that depends
+ * on how long the machine took over the menus: inside a measured window on one run and before it on
+ * the next, so the commits counted there differed from run to run. A cursor resting on the bar holds
+ * it open (the browser's cursor stays where the last scene left it), so with `park` it is first moved
+ * to the page's bottom left corner, where the menus have nothing.
+ */
+async function steppedClock(page: Page, seed: number, park = false) {
+  if (park) await page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 2, y: (await page.eval<number>(`window.innerHeight`)) - 2 })
+  await page.waitFor(`!document.querySelector('.games-play.is-bar')`)
+  await page.eval(`__perf.manual(${seed})`)
+}
+
 /** A skirmish from the main menu to its first frames: our station placed, the battle started, on
  * the stepped clock from launch (seeded with `seed`). Returns the canvas's box. */
 async function startSkirmish(page: Page, url: string, seed: number, setup?: object) {
@@ -130,7 +145,7 @@ async function startSkirmish(page: Page, url: string, seed: number, setup?: obje
   await page.waitFor(`!!document.querySelector('.ew-go')`)
   // From here the clock is ours: the battle starts on the stepped clock, its loop waiting for
   // the first stepped frame.
-  await page.eval(`__perf.manual(${seed})`)
+  await steppedClock(page, seed, true)
   await press(page, '.ew-go', 'Launch battle')
   // Its art loads on the stepped clock; the loop starts by sizing the canvas to the page.
   await settleUntil(page, `!!window.__ew && document.querySelector('canvas.ew-canvas')?.width === document.querySelector('canvas.ew-canvas')?.clientWidth && !!document.querySelector('.ew-deploybox')`)
@@ -359,7 +374,7 @@ const skirmishResume: Scene = {
     // Back on real time until the battle is up again (its loading may wait on frames), then the
     // stepped clock.
     await page.waitFor(`!window.__stale && !!window.__ew && document.querySelector('canvas.ew-canvas')?.width === document.querySelector('canvas.ew-canvas')?.clientWidth && !!document.querySelector('.ew-detailfloat')`)
-    await page.eval(`__perf.manual(5)`)
+    await steppedClock(page, 5)
     await page.eval(`__perf.frames(30)`)
     if (await page.eval<boolean>(`!document.querySelector('.ew-engbuild')`)) throw new Error('The battle did not come back with its engineers selected')
     let frames = 0
@@ -417,11 +432,15 @@ async function openGalaxy(page: Page, url: string, which: 'start' | 'late') {
   await press(page, '.ew-menu-btn', 'Galactic conquest')
   await page.waitFor(`[...document.querySelectorAll('.ew-menu-btn')].some((b) => b.textContent.includes('Continue'))`)
   // The stepped clock from before the galaxy opens: it never runs on its own.
-  await page.eval(`__perf.manual(41)`)
+  await steppedClock(page, 41, true)
   await press(page, '.ew-menu-btn', 'Continue')
   await settleUntil(page, `!!document.querySelector('.ew-gview svg') && !!document.querySelector('.ew-timectl button')`)
   await page.eval(`(() => { const b = document.querySelector('.ew-timectl button'); if (b.getAttribute('aria-label') === 'Pause') b.click() })()`)
-  await page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 2, y: 2 })
+  // The cursor parked on the top bar's own lower edge: off the map (which scrolls at its edges and
+  // has tips), under the game bar and clear of the strip along the top that brings it back
+  // (.games-hot): a cursor there would show the bar again, one more render of the page.
+  const y = await page.eval<number>(`(document.querySelector('.games-top').getBoundingClientRect().height + document.querySelector('.ew-gview').getBoundingClientRect().top) / 2`)
+  await page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 2, y: Math.round(y) })
   await page.eval(`__perf.frames(90)`)
 }
 

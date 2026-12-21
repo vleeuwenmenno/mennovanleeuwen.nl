@@ -7176,6 +7176,48 @@ pnpm check:empires-repair   # Field repair: a station's hangar rebuilt and its w
 pnpm check:empires-heal     # repair orders: a Mercy on ours and an ally's, back to escorting, refusals, mixed selections, engineers, determinism
 ```
 
+## Galactic conquest galaxy map
+
+The galaxy map ([`Conquest.tsx`](src/apps/games/empires/Conquest.tsx) `GalaxyView`,
+[`territory.ts`](src/apps/games/empires/territory.ts)) is drawn as a chart of space rather than a
+graph of dots and lines. Who holds what never rests on colour alone (the Republic's red and the
+Confederacy's orange are close): every sign of ownership has a second cue.
+
+- **Territories.** Every system has a cell: the part of the map nearer to it than to any other
+  system, no further out than a reach of a little over half the usual distance between neighbours
+  (`territoryCells`), so space nobody is near stays open. Cells of one side that touch run together
+  into one territory; small holes their rims leave between them are closed. **Ours** is a plain tint
+  with a **solid** border, **theirs** is **hatched** with a **dashed** border, and the **front**, where
+  the two meet, is a bright line over a red band. A system we only know from an earlier look is
+  tinted half as strongly. The setup's preview and the minimap draw the same cells and borders.
+- **Systems.** A held system carries its side's **crest**: its emblem on a plate at the upper right
+  of the star, **round for ours** and a **diamond for theirs**; its tip says who holds it and tells of
+  any blockade. A blockade's ring is **solid when it is ours** and **broken when it is theirs**.
+- **Hyperlanes** are routes: a soft band with a line down it. Through open space a faint dotted
+  line; inside our space a solid line in our colour; inside theirs a dashed one in theirs; across
+  the front a bright broken line over a red band, so the ways into enemy space stand out.
+- **Fleets.** Parked in a system, ours are a rounded plate to the left of the star and theirs a
+  plate pointed at both ends to the right, each with its ship count. In flight a fleet is an
+  arrowhead with a dotted wake, **filled for ours, hollow for theirs**.
+- **Threats.** One of our systems with an enemy fleet in it, or in a system a single jump away, that
+  we can see, shows a red warning triangle; its tip counts the ships and names where they are. (A
+  fleet out on a lane is in hyperspace and nobody sees it, so this is what the fog of war lets us
+  know: see below.)
+- **Backdrop.** Under the map lie two more layers, far stars and nearer dust, each moved a fraction
+  of the way the map moves (`SKY_PARALLAX`), a sector grid in the map's own units (one path, a hair's width at any zoom), and a vignette
+  over the view's edges: the map has depth, and scrolling it shows it.
+- **Zoomed right out on a small screen** (below `K_FAR`, a phone showing the whole galaxy) the
+  markers shrink with the map instead of keeping their size on screen, and the systems' names are
+  left out: thirty rings, crests and names at full size would lie on top of one another there.
+
+**What it costs.** Nothing while the camera moves. The territories' fills are one bitmap
+(`paintTerritory`), painted again only when a system changes hands or comes into or goes out of
+sight, and only scaled by a zoom; their borders are four paths; all the lanes of a kind are one
+path (eight paths in all, where there was a line a lane), set again only while the systems open up;
+the backdrop's layers are two transforms a camera move, both the compositor's. The late campaign in
+the performance check has fewer elements on the map than before (777 against 806), draws nothing
+into a canvas while zooming or panning, and renders as rarely (see Performance guardrails).
+
 ## Galactic conquest fleets
 
 In Empires At War's Galactic conquest every fleet carries its ships on a **grid of 6 by 4 cells**
@@ -7257,17 +7299,43 @@ grid with a bar of how full it is, and an empty *New fleet* column while there a
 
 Zooming in past a planet on the galaxy map locks the camera onto it: the **orbit view**
 ([`Orbit.tsx`](src/apps/games/empires/Orbit.tsx), the camera in
-[`Conquest.tsx`](src/apps/games/empires/Conquest.tsx) `enterOrbit`, the panel in
-[`PlanetMap.tsx`](src/apps/games/empires/PlanetMap.tsx)). Zooming all the way in, the planet settles
-a little smaller and to one side, and its **battle map** sits pinned beside it (below it on a tall
-screen, a phone held upright), overlapping the planet's orbit by about 40% (`orbitFrame`). The panel
-has no handle: it moves with the planet, fading and sliding in over the last 15% of the zoom
-(`panelIn`), so going in and out is one continuous glide rather than a snap. The camera goes no
-closer than that (`K_ORBIT_MAX` at most) and keeps the planet where the frame puts it. The wheel
-eases into it once it would zoom past the planet under the cursor (`ORBIT_SNAP`), and so do a pinch,
-a double-click or a double tap on a planet, the zoom keys and buttons, *Orbit view* on a planet's
-action wheel and the planet picture in its shipyard. Zooming or pinching back out (`ORBIT_LEAVE`),
-Esc, the banner's *Leave* or a look anywhere else lets go.
+[`Conquest.tsx`](src/apps/games/empires/Conquest.tsx) `enterOrbit`, the battle map in
+[`PlanetMap.tsx`](src/apps/games/empires/PlanetMap.tsx)). The wheel eases into it once it would zoom
+past the planet under the cursor (`ORBIT_SNAP`), and so do a pinch, a double-click or a double tap
+on a planet, the zoom keys and buttons, *Orbit view* on a planet's action wheel and the planet
+picture in its shipyard. Zooming or pinching back out (`ORBIT_LEAVE`), Esc, the banner's *Leave* or a
+look anywhere else lets go.
+
+**One screen.** The orbit view is laid out as a whole by one function (`orbitFrame` in
+PlanetMap.tsx), which gives everything a fixed place for the size of the view; nothing floats, and
+nothing is ever over the planet:
+
+- **The stage**: the planet's own part of the screen, marked by four corner ticks, with a banner
+  along its top (*Orbit*, the planet's name, its kind, system and holder, *Leave*). The camera settles
+  where the planet and everything pictured round it (`ORBIT_REACH` planet radii out) fills the room
+  under the banner, and goes no closer (`K_ORBIT_MAX` at most).
+- **The rail**, down the right of a wide view: the **battle map** on top (as wide as two fifths of
+  the view allows, and leaving the card two fifths of the height, between 240 and 420 pixels) and the
+  **orders card** under it. With nothing picked the card lists what stands round the planet (each row
+  picks it), with the way to the planet's *Shipyard*; with a structure picked it shows its orders; with
+  the planet itself picked, its shipyard stands there instead.
+- **The fleets at the planet** (the fleet inventory, when the planet or a fleet there is picked) get
+  a rail of their own down the left of the stage, when the view is wide enough to leave the planet
+  300 pixels; the planet glides to the middle of what is left.
+- **A tall view** (a phone held upright) stacks them: the stage on top, the battle map under it.
+- **A touch screen, or a view under 520 pixels tall** (a phone on its side) has no room for the card
+  beside the map, so the card is a sheet over the battle map: a tap on a structure picks it and shows
+  it as a chip under the map (so it can still be dragged and turned on the map), and a tap on the chip
+  opens its card. The planet's own sheet keeps its head (*Deselect*, *Close*) along the top of the
+  same place and shows one thing at a time, the shipyard or the fleets there, by the head's button.
+- **Put away while in the orbit view**: the fleet list, the galaxy minimap, the selection panel, the
+  zoom buttons and the touch bar. They are for the galaxy; they come back when the view is left.
+
+The places reach the stylesheet as `--ob-*` variables on the screen's root (`orbitVars`), and the
+panels that are windows elsewhere (the shipyard, the fleet inventory) are `pinned` there
+(`Floating` in Hud.tsx): they can't be dragged, and where they were dragged to on the galaxy map is
+left as it was. The battle map fades and slides its last 28 pixels in over the final 15% of the zoom
+(`panelIn`), so going in and out is one continuous glide rather than a snap.
 
 The camera's glides (the wheel's zoom, flights to a place, going into the orbit view) are critically
 damped springs (`Glide` in Conquest.tsx): the zoom (as its log, so every doubling takes as long) and
@@ -7275,7 +7343,7 @@ where one point is on screen each glide toward their aim, solved exactly for eac
 it's the same at any frame rate. A glide starts from however the camera was already moving, so the
 wheel's or a pinch's speed carries into the snap rather than stopping and restarting; it never
 overshoots; and more notches or a snap on the way re-aim it instead of jumping. The planet glides
-sideways to its place beside the panel as the zoom settles; in the orbit view the wheel and a pinch
+sideways to its place on the stage as the zoom settles; in the orbit view the wheel and a pinch
 only zoom while it stays put, and leaving carries on from where the camera is. A flight far out
 zooms round the point that stays in place, so nothing swings out and back. The orbit view's
 pictures, panel and banner fade in as it's entered, and out over `ORBIT_FADE_MS` (taking no clicks)
@@ -7375,7 +7443,7 @@ glide, as it follows the hand).
 - **Orders:** a structure's card is built from the shipyard's own pages: the station's upgrade and
   expansions (and the empty sites), a yard (or the site to build it on, or its ruin to rebuild) and its expansions, a
   defense station's levels and module slots, with the planet's queue on top. A click on open space,
-  or Esc, puts the card away.
+  Esc, or the card's ✕ goes back to the list of what stands there.
 
 **Defense stations** ([`data/<faction>.ts`](src/apps/games/empires/data/) `orbital`,
 [`data.ts`](src/apps/games/empires/data.ts) `orbitalType`): up to two per planet (`ORBITAL_MAX`),
@@ -8775,8 +8843,9 @@ shown on one mentions them:
   touch) or `byPointer(mouse, finger)` from [`Touch.tsx`](src/apps/games/empires/Touch.tsx), which
   ask the same `(pointer: coarse)` question as `useCoarse` where no hook can run (a tooltip's
   string, a message). New text that names a key must use them.
-- Still to do: some tooltips of the galaxy map and the planet view say "right-click"; they go
-  with those screens' redesign.
+- The galaxy map's and the orbit view's tips do too: a system's and a planet's say *tap*,
+  *double-tap* and *long-press to send the selected fleet* on a touch screen, and the cards'
+  *Click to …* lines say *Tap to …*.
 
 ## Empires At War interface: type, motion and the result screen
 
@@ -9042,7 +9111,10 @@ the desktop with a few apps open, left idle, then hidden.
 [`harness.js`](scripts/perf/harness.js) goes into every page first: from the moment a scene starts,
 `performance.now()`, `requestAnimationFrame` and the timers run on a clock the check steps by hand,
 a fixed 1/60 s a frame, and `Math.random` starts from a fixed seed. Loading waits in real time with
-the clock stopped. So every run draws the same frames, whatever the machine: the counts come out
+the clock stopped. A scene takes the clock only once the play page's game bar has hidden itself
+(`steppedClock`), with the cursor parked clear of it: the bar's 2.5 s would otherwise run out on the
+stepped clock at a frame that depends on how fast the menus went, a render that fell inside a
+measured window on some runs only. So every run draws the same frames, whatever the machine: the counts come out
 identical on a fast desktop and on CI's software rendering. Nothing of this is in the app; the
 scenes reach into the game through its modules and the dev-only `window.__ew`.
 
