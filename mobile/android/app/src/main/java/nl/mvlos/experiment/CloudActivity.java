@@ -93,6 +93,8 @@ public class CloudActivity extends AppCompatActivity {
         Immersive.enter(this);
         Immersive.webViewInsets(this, findViewById(R.id.cloud_root));
         web = findViewById(R.id.cloud_web);
+        // A swipe in from the left edge is the page's: it opens its side drawer (EdgeSwipe).
+        EdgeSwipe.reserveLeftEdge(web);
         progress = findViewById(R.id.cloud_progress);
         errorView = findViewById(R.id.cloud_error);
         errorBody = findViewById(R.id.cloud_error_body);

@@ -15,6 +15,7 @@ import { openSessionImages } from './AgentsSessionImages'
 import { agentMasks, generatedImage, getLoraDetails, IMAGE_SETTINGS_EVENT, upscaleImage, refineImage, inpaintImage, type MaskedEditInput, type RefineImageInput, type UpscaleImageInput, type LoraDetail } from '../data/agentImages'
 import { LoraDetailPane, LoraRow } from './AgentsLoraPicker'
 import { useIsMobile } from '../os/useIsMobile'
+import { useEdgeSwipe, useSideDrawer } from '../os/useEdgeSwipe'
 import { useMediaQuery } from '../os/useMediaQuery'
 import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import {
@@ -594,6 +595,10 @@ function AgentsApp({ win, page }: { win: WinState; page: boolean }) {
   // On the page, phones get the sidebar as a drawer over the conversation instead.
   const phone = useIsMobile()
   const narrow = page ? phone : narrowWindow
+  // A swipe in from the left edge: the page's drawer on a phone (and swiped left, it closes), and in
+  // the native apps a narrow window's thread list (src/os/useEdgeSwipe.ts).
+  useEdgeSwipe(root, { pid: null, enabled: page && phone, open: drawer, onOpen: () => setDrawer(true), onClose: () => setDrawer(false) })
+  useSideDrawer(win.pid, { enabled: !page && narrow, open: pane === 'list' && main.kind === 'thread', onOpen: () => (setMain({ kind: 'thread' }), setPane('list')) })
 
   const [collapsed, setCollapsed] = useState(() => {
     try {

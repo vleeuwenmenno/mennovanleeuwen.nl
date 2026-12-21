@@ -16,6 +16,8 @@ let focused: number | null = null
 let ignorePopUntil = 0
 
 export const setBackFocus = (pid: number | null) => void (focused = pid)
+/** The window Back works in (the focused one). */
+export const getBackFocus = () => focused
 
 /** Whether the focused window took it. */
 function go(dir: 'back' | 'forward') {
@@ -25,7 +27,7 @@ function go(dir: 'back' | 'forward') {
 }
 
 /** Back, in order: what is on top of the page, the focused window, then the phone's own fallback. */
-const goBack = () => closeTopLayer() || go('back') || runBackFallback()
+export const goBack = () => closeTopLayer() || go('back') || runBackFallback()
 
 /** What Back and Forward do while this window is focused. */
 export function useBackButton(pid: number, handler: Handler) {

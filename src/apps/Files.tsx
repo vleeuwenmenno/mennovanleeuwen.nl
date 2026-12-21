@@ -272,7 +272,7 @@ export function Files({ win }: { win: WinState }) {
   // from the left edge (and swiped away again).
   const [drawer, setDrawer] = useState(false)
   const fmRoot = useRef<HTMLDivElement>(null)
-  useEdgeSwipe(fmRoot, { enabled: narrow, open: drawer, onOpen: () => setDrawer(true), onClose: () => setDrawer(false) })
+  useEdgeSwipe(fmRoot, { pid: win.pid, enabled: narrow, open: drawer, onOpen: () => setDrawer(true), onClose: () => setDrawer(false) })
   const [editingPath, setEditingPath] = useState(false)
   const [search, setSearch] = useState<string | null>(null)
   const searchInput = useRef<HTMLInputElement>(null)

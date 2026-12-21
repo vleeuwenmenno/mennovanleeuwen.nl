@@ -61,6 +61,8 @@ public class MainActivity extends BridgeActivity {
         // Full screen; Capacitor's SystemBars (insetsHandling "native") hands the cutout to the
         // page's env(safe-area-inset-*) and pads only the keyboard.
         Immersive.enter(this);
+        // A swipe in from the left edge is the page's: it opens the window's side drawer (EdgeSwipe).
+        EdgeSwipe.reserveLeftEdge(getBridge().getWebView());
         // Without WebMessageListener, Capacitor falls back to a JavaScript interface that every frame
         // can reach, so remote frames are refused as well as remote pages.
         boolean framesSafe = WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER);

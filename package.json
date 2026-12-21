@@ -160,6 +160,7 @@
     "check:ui-scale": "node scripts/ui-scale-e2e.ts",
     "check:topbar-touch": "node scripts/topbar-touch-e2e.ts",
     "check:notebook-mobile": "node scripts/notebook-mobile-check.ts",
+    "check:edge-swipe": "node scripts/edge-swipe-check.ts",
     "check:widget-stacking": "node scripts/widget-stacking-e2e.ts",
     "check:sync-loop": "node scripts/sync-loop-e2e.ts",
     "check:agents-favourites": "node scripts/agents-favourites-e2e.ts",
