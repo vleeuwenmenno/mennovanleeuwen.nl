@@ -108,6 +108,9 @@ export type Settings = {
   /** Rings for each weapon's range (and the sensors) round the ship or structure under the pointer;
    * on a touch screen, round the selected ones. */
   ranges: boolean
+  /** The screen shakes and flashes when something big blows up. (Off for anyone whose system asks
+   * for less motion, whatever this says: see render.ts.) */
+  shake: boolean
   /** Galactic conquest's soft tick when a day ends (payday): it comes often, so it can be switched off. */
   daySound: boolean
   /** Dragging a window shows dock points (its default spot, the screen's corners and edges) and
@@ -120,7 +123,7 @@ export type Settings = {
 }
 
 const KEY = 'mvlos.empires.settings'
-const DEFAULTS: Settings = { cameraSpeed: 1, edgeScroll: 'fullscreen', bars: 'damaged', rings: true, toasts: true, fogGrid: false, lockedShips: true, ranges: true, daySound: true, snapWindows: true, keys: { ...DEFAULT_KEYS }, groupSet: 'ctrl', groupAdd: 'shift' }
+const DEFAULTS: Settings = { cameraSpeed: 1, edgeScroll: 'fullscreen', bars: 'damaged', rings: true, toasts: true, fogGrid: false, lockedShips: true, ranges: true, shake: true, daySound: true, snapWindows: true, keys: { ...DEFAULT_KEYS }, groupSet: 'ctrl', groupAdd: 'shift' }
 
 function read(): Settings {
   try {
@@ -135,6 +138,7 @@ function read(): Settings {
       fogGrid: v.fogGrid === true,
       lockedShips: v.lockedShips !== false,
       ranges: v.ranges !== false,
+      shake: v.shake !== false,
       daySound: v.daySound !== false,
       snapWindows: v.snapWindows !== false,
       // A stored `swarmPreview` (from when the Swarm was still being made) is ignored.

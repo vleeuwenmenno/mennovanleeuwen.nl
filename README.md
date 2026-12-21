@@ -7883,6 +7883,17 @@ restored mid-fight simply starts with no effects running.
   ring instead of a shock wave; and the pieces of its wreck stay joined for a few seconds by
   strands that stretch, thin and snap (`drawStrands` in fx.ts).
 
+**The screen answers big explosions.** A ship's last blast knocks the view (`knock` in render.ts):
+trauma from 0 to 1, by the ship's size (a frigate a nudge, a flagship or a station the full jolt)
+and by how near the middle of the view it went off, nothing from one well off screen. The picture is
+then drawn a few pixels off (at most `SHAKE.px`, by the square of the trauma, which drains in well
+under a second), and for flagships and stations a brief flash of light is added over the whole
+battle. It is only ever a nudge to where the frame is drawn: the camera the game reads, clicks and
+the battle itself are untouched, and nothing is ever paused for it (a hit-stop would break
+multiplayer). **Settings → Gameplay → Screen shake and flash on big explosions** in the game (and
+Settings → Apps → Games → Empires At War in the OS) turns both off, and both are always off when the
+system asks for reduced motion (`prefers-reduced-motion`, as the rest of MvL OS goes by).
+
 ## Empires At War launching from the yards and reinforcements
 
 New ships no longer jump in from hyperspace: they fly out of where they were built

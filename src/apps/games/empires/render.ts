@@ -10,7 +10,8 @@ import { PALETTES } from './models/palettes.ts'
 import { drawHull, drawMounts, drawPiece, liveEngines, outlineOf, type Shadow } from './models/paint.ts'
 import { averageRings, moduleRing } from './ranges.ts'
 import { AFTER, STREAK, WARP_STYLE, WarpFx, type Rift, type ShipFn } from './warpfx.ts'
-import { ORGANIC, RUBBLE, SHARDS, glowSprite, hotGlow, smokePuff, wreckageOf, type Wreckage } from './battlefx.ts'
+import { getSettings } from './settings.ts'
+import { ORGANIC, RUBBLE, SHAKE, SHARDS, flashGlow, reducedMotion, glowSprite, hotGlow, smokePuff, wreckageOf, type Wreckage } from './battlefx.ts'
 
 // Drawing the battle on a 2D canvas: the painted backdrop and two star layers in parallax, nebulas
 // and asteroid fields, ore, rocks and beacons, the ships and structures (procedural cel-shaded
@@ -131,7 +132,7 @@ const engineGlow = (color: string) => {
 }
 /** A particle's glow: fire has a warm heart, a flash or muzzle flash a white one (a living ship's
  * ichor, `var` 1, none: its own colour all through, so a burst of it stays that colour). */
-const particleGlow = (q: Particle) => (q.glow ??= hotGlow(q.var ? q.color : q.kind === 'flash' || q.kind === 'muzzle' ? '#ffffff' : '#fff2c0', 0.35, q.color))
+const particleGlow = (q: Particle) => (q.glow ??= q.kind === 'flash' ? flashGlow(q.color) : hotGlow(q.var ? q.color : q.kind === 'muzzle' ? '#ffffff' : '#fff2c0', 0.35, q.color))
 /** The nearest engine hardpoint to each engine glow of a unit type (-1 for none), worked out once
  * per type: a glow goes dark with its hardpoint. */
 const nearEngines = new WeakMap<UnitType, number[]>()
@@ -514,6 +515,12 @@ export class Renderer {
   private patterns: (CanvasPattern | null)[] = []
   private clock = 0
   private smokeT = 0
+  /** The view in the last draw: the camera's middle and how far out the screen's corners are from it
+   * (world units), for how hard an explosion knocks the screen. */
+  private eye = { x: 0, y: 0, reach: 1 }
+  /** How shaken the screen is, 0 to 1 (see SHAKE), and the flash over it: its alpha, colour and age. */
+  private trauma = 0
+  private flash = { a: 0, color: '#fff2dc', t: 0 }
   /** How many puffs of smoke there are now (see TRAIL_SMOKE). */
   private smokeN = 0
   /** Warships breaking up in view (see Dying). */
@@ -655,6 +662,7 @@ export class Renderer {
    */
   private finale(p: Pending) {
     const { x, y, size, wk } = p
+    this.knock(x, y, Math.min(1, (size / 900) ** 1.3), size >= 600 ? wk.flash : null)
     this.add({ kind: 'flash', x, y, life: 0.4, size: size * 0.95, grow: size * 0.35, color: wk.flash, var: wk.organic ? 1 : 0 })
     this.add({ kind: 'ring', x, y, life: 0.85, size: size * 0.3, grow: size * 3.2, color: wk.ring, var: wk.organic ? 1 : 0 })
     this.shards(x, y, size, Math.min(46, 8 + size / 9), wk, 1.5)
@@ -671,6 +679,24 @@ export class Renderer {
       const v = (0.4 + Math.random()) * (8 + size * 0.12)
       this.add({ kind: 'smoke', x: x + Math.cos(a) * d, y: y + Math.sin(a) * d, vx: Math.cos(a) * v, vy: Math.sin(a) * v, life: 2.6 + Math.random() * 2.2, size: size * (0.16 + Math.random() * 0.1), grow: size * (0.22 + Math.random() * 0.2), color: wk.smoke, var: i, vr: (Math.random() - 0.5) * 0.4 })
     }
+  }
+
+  /**
+   * An explosion knocks the screen: trauma (see SHAKE) by how big it was (`power`, 0 to 1: a frigate
+   * a nudge, a flagship or a station the full jolt) and how near the middle of the view, nothing
+   * from one well off screen; and for the biggest (`flash`, its colour) a brief flash of light over
+   * the whole picture. Only ever a nudge to where the picture is drawn: the camera the game reads
+   * and the battle itself are not touched. Nothing when the setting is off or the system asks for
+   * less motion.
+   */
+  private knock(x: number, y: number, power: number, flash: string | null = null) {
+    if (!getSettings().shake || reducedMotion()) return
+    const e = this.eye
+    const near = Math.max(0, 1 - Math.hypot(x - e.x, y - e.y) / (e.reach * 1.5))
+    if (near <= 0) return
+    this.trauma = Math.min(1, this.trauma + power * near)
+    const a = SHAKE.flash * Math.min(1, power * 1.2) * near
+    if (flash && a > this.flash.a * (1 - this.flash.t / SHAKE.flashTime)) this.flash = { a, color: flash, t: 0 }
   }
 
   /**
@@ -797,6 +823,8 @@ export class Renderer {
 
   private step(dt: number, w: World) {
     this.clock += dt
+    if (this.trauma > 0) this.trauma = Math.max(0, this.trauma - SHAKE.decay * dt)
+    if (this.flash.a > 0 && (this.flash.t += dt) >= SHAKE.flashTime) this.flash.a = 0
     this.fx.step(dt)
     let fired = false
     for (const p of this.pending) {
@@ -806,7 +834,11 @@ export class Renderer {
       this.blast(p.x, p.y, p.final ? p.size * 0.6 : p.size, p.wk)
       const dy = p.dy
       if (p.final) this.finale(p)
-      else this.shards(p.x, p.y, p.size, 2 + p.size / 26, p.wk)
+      else {
+        this.shards(p.x, p.y, p.size, 2 + p.size / 26, p.wk)
+        // (A big ship's lesser blasts rattle the screen a little on the way.)
+        if (p.size > 90) this.knock(p.x, p.y, 0.1)
+      }
       if (!dy) continue
       // The hull jolts, and sheds a part its wreck won't have (the last blast: all that are left).
       dy.jolt = this.clock
@@ -899,6 +931,9 @@ export class Renderer {
 
   draw(ctx: CanvasRenderingContext2D, w: World, cam: Camera, vw: number, vh: number, view: View, dt: number) {
     this.seen = { l: cam.x - vw / 2 / cam.zoom, t: cam.y - vh / 2 / cam.zoom, r: cam.x + vw / 2 / cam.zoom, b: cam.y + vh / 2 / cam.zoom }
+    this.eye.x = cam.x
+    this.eye.y = cam.y
+    this.eye.reach = Math.hypot(vw, vh) / 2 / cam.zoom
     this.step(dt, w)
     const z = cam.zoom
     // Models are followed (see trackModels) on the screen and a margin round it.
@@ -909,6 +944,12 @@ export class Renderer {
     ctx.save()
     ctx.fillStyle = '#04060d'
     ctx.fillRect(0, 0, vw, vh)
+    // Shaken by a big explosion (see knock): the whole picture drawn a few pixels off, two sines
+    // per axis so it rattles rather than swings. The camera itself stays where it is.
+    const shake = this.trauma * this.trauma * SHAKE.px
+    const shx = shake ? shake * (Math.sin(this.clock * 83) * 0.6 + Math.sin(this.clock * 47 + 1.3) * 0.4) : 0
+    const shy = shake ? shake * (Math.sin(this.clock * 71 + 2.1) * 0.6 + Math.sin(this.clock * 53 + 0.4) * 0.4) : 0
+    if (shake) ctx.translate(shx, shy)
 
     // Backdrop and stars, sliding slower than the battle for depth.
     const bg = this.imgs.get('backdrop')
@@ -1741,7 +1782,16 @@ export class Renderer {
       f.drawImage(this.disc, sx - r, sy - r, r * 2, r * 2)
     }
     ctx.imageSmoothingEnabled = true
-    ctx.drawImage(this.fog, 0, 0, fw * fs, fh * fs)
+    ctx.drawImage(this.fog, shx, shy, fw * fs, fh * fs)
+    // The flash of the biggest explosions, over everything in the battle and under its labels.
+    if (this.flash.a > 0) {
+      ctx.globalCompositeOperation = 'lighter'
+      ctx.globalAlpha = this.flash.a * (1 - this.flash.t / SHAKE.flashTime) ** 2
+      ctx.fillStyle = this.flash.color
+      ctx.fillRect(0, 0, vw, vh)
+      ctx.globalAlpha = 1
+      ctx.globalCompositeOperation = 'source-over'
+    }
     if (view.fogGrid) this.drawFogGrid(ctx, w, cam, vw, vh, view.me)
 
     // Drag box.

@@ -9,6 +9,19 @@ import { PALETTES } from './models/palettes.ts'
 
 const TAU = Math.PI * 2
 
+/** The system asks for less motion (the same media query the rest of MvL OS goes by): the battle
+ * then neither shakes nor flashes the screen, whatever its own setting says. */
+const reducedMQ = typeof matchMedia === 'function' ? matchMedia('(prefers-reduced-motion: reduce)') : null
+export const reducedMotion = () => !!reducedMQ?.matches
+
+/**
+ * How the screen answers a big explosion: how far it may shake (pixels, at full trauma) and how fast
+ * trauma drains (per second); the flash's strongest alpha and how long it lasts (seconds). Trauma
+ * runs from 0 to 1 and the shake goes by its square, so small knocks barely show and big ones don't
+ * add up to chaos.
+ */
+export const SHAKE = { px: 13, decay: 1.5, flash: 0.26, flashTime: 0.32 }
+
 /** Factions whose ships are alive: they hatch rather than launch, and tear wetly rather than shear
  * (ichor and mist where the others throw sparks, plating and smoke). */
 export const ORGANIC: Partial<Record<FactionId, true>> = { swarm: true }
@@ -54,6 +67,13 @@ function rgbOf(color: string): [number, number, number] {
 }
 const tone = ([r, g, b]: [number, number, number], k: number, add: number, a: number) =>
   `rgba(${Math.min(255, Math.round(r * k + add))},${Math.min(255, Math.round(g * k + add))},${Math.min(255, Math.round(b * k + add))},${a})`
+
+/** An explosion's flash: a small white heart in a wide, thin halo of `color` that falls away fast,
+ * so a big one lights the space round it rather than sitting there as a ball. */
+export const flashGlow = (color: string) => {
+  const c = rgbOf(color)
+  return glowSprite(`flash|${color}`, [[0, '#ffffff'], [0.1, tone(c, 1, 0, 0.95)], [0.28, tone(c, 1, 0, 0.42)], [0.6, tone(c, 1, 0, 0.1)], [1, tone(c, 1, 0, 0)]])
+}
 
 /** How many different puffs there are of each colour. */
 export const SMOKE_VARIANTS = 3
