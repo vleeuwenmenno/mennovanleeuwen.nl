@@ -614,7 +614,7 @@
 /* Artifacts on the page (Artifacts.tsx, .art-*): the same rounded fields, buttons and column as the
    panes above, instead of the window's square Omarchy look, which stays as it is in the shell. */
 .agp-panel .art-btn,
-.agp-panel .art-select,
+.agp-panel .art-version,
 .agp-panel .art-ed-select {
   border-radius: 10px;
 }
@@ -623,9 +623,14 @@
   padding: 4px 14px;
   font-size: 14px;
 }
-/* The version select takes the page's field rule above (padding, size); only its height here. */
-.agp-panel .art-select {
+/* The viewer bar's Back and menu buttons and its "v2 ▾" version: compact, the page's height. */
+.agp-panel .art-bar-btn {
+  padding: 4px 10px;
+}
+.agp-panel .art-version {
   min-height: 34px;
+  padding: 4px 10px;
+  font-size: 14px;
 }
 .agp-panel :is(.art-card, .art-ed-item) {
   border-radius: 12px;
@@ -1322,7 +1327,10 @@
   padding: 0 14px;
   font-size: 14px;
 }
-.agp.is-phone .agp-panel :is(.art-select, .art-ed-select) {
+.agp.is-phone .agp-panel .art-bar-btn {
+  padding: 0 10px;
+}
+.agp.is-phone .agp-panel :is(.art-version, .art-ed-select) {
   min-height: var(--ph-ctl);
   font-size: 14px;
 }

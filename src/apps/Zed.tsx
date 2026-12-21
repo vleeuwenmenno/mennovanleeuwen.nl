@@ -10,6 +10,7 @@ import { browserFilesState, useBrowserFiles } from '../data/browserfs'
 import { notify } from '../os/notify'
 import { cachedDir, DRAG_FILES, getClipboard, getDragged, getLibrary, isInside, isSf, libraryName, openSeafile, parseSf, readText, seafileWebUrl, setClipboard, setDragged, SF, sfPath, shareLink, useClipboard, useDir, writeText } from '../data/seafile'
 import { mounts, posixOf, useMounts, whereIs } from '../data/mounts'
+import { ARTIFACTS_MOUNT, artifactFolder, artifactList, artifactPath, commitArtifact, loadArtifactList, loadFiles, onArtifactChange, shownVersion } from '../data/artifactfs'
 import { droppedFiles, hasOsFiles, uploadFiles } from '../data/uploads'
 import { openContextMenu, type MenuItem } from '../os/ContextMenu'
 import { openLink } from '../data/links'
@@ -81,10 +82,19 @@ function write(path: string, text: string) {
   return true
 }
 
-/** Where a file really is: its Seafile path (null for the site's own files), whether it is read-only, and whether it is kept in this browser. */
-function locate(path: string): { sf: string | null; ro: boolean; browser?: boolean } {
+/** An artifact's place: its id, the version pinned (null: the current one), the folder it shows, and the path in it. */
+type ArtifactPlace = { id: string; version: number | null; folder: string; path: string }
+
+/** Where a file really is: its Seafile path (null for the site's own files), whether it is read-only, and whether it is kept in this browser or in an artifact. */
+function locate(path: string): { sf: string | null; ro: boolean; browser?: boolean; artifact?: ArtifactPlace } {
   if (isSf(path)) return { sf: path, ro: getLibrary(parseSf(path)!.repo)?.permission === 'r' }
   const w = whereIs(path)
+  // An artifact: every save is a new version. An older version (<name>@vN) saves one on top of it.
+  if (w.kind === 'artifact') {
+    if (!w.id || !w.path) return { sf: null, ro: true }
+    const rest = path.slice(ARTIFACTS_MOUNT.length + 1)
+    return { sf: null, ro: w.mount.options.includes('ro'), artifact: { id: w.id, version: w.version, folder: `${ARTIFACTS_MOUNT}/${rest.split('/')[0]}`, path: w.path } }
+  }
   // On the browser mount: writable (the site's own files there are saved as the browser's copy).
   if (w.kind === 'browser') return { sf: null, ro: false, browser: true }
   if (w.kind === 'sf') return w.sf === SF ? { sf: null, ro: true } : { sf: w.sf, ro: w.ro }
@@ -96,6 +106,8 @@ function locate(path: string): { sf: string | null; ro: boolean; browser?: boole
 function canWriteIn(dir: string) {
   if (dir === '/tmp' || canWriteFolder(dir)) return true
   const w = whereIs(dir)
+  // An artifact's current version: a new file or folder is a new version. An older one only saves.
+  if (w.kind === 'artifact') return !!w.id && !w.ro
   return w.kind === 'sf' && w.sf !== SF && !w.ro && cachedDir(w.sf)?.listing?.perm !== 'r'
 }
 
@@ -103,6 +115,8 @@ function canWriteIn(dir: string) {
 function isMount(path: string) {
   if (mounts().some((m) => m.target === path)) return true
   const w = whereIs(path)
+  // An artifact's own folder: renamed and deleted in Artifacts.
+  if (w.kind === 'artifact') return !w.path
   return w.kind === 'sf' && (w.sf === SF || parseSf(w.sf)!.p === '/')
 }
 
@@ -129,6 +143,8 @@ function normalize(path: string) {
   if (path.startsWith(`${HOME}/`) && whereIs(HOME).kind === 'sf' && siteLookup(path)) return `/srv/site${path.slice(HOME.length)}`
   return path
 }
+
+const isArtifactPath = (p: string) => p === ARTIFACTS_MOUNT || p.startsWith(`${ARTIFACTS_MOUNT}/`)
 
 /** Command errors read "touch: cannot touch 'x': Read-only file system"; the last part says it. */
 const reason = (e: Error) => (/^[\w-]+: /.test(e.message) ? e.message.split(': ').pop()! : e.message)
@@ -179,6 +195,9 @@ export function Zed({ win }: { win: WinState }) {
     // Server-side Seafile tools bypass the browser's directory cache.
     const sf = locate(root).sf
     if (sf) refreshDirs(sf)
+    // Artifacts: a new version (an agent's, another window's) is new contents for the same paths.
+    const inArtifacts = (p: string) => p === ARTIFACTS_MOUNT || p.startsWith(`${ARTIFACTS_MOUNT}/`)
+    if (inArtifacts(root) || Object.keys(snapshot).some(inArtifacts)) await loadArtifactList(true).catch(() => {})
     const results = await Promise.all(Object.entries(snapshot).filter(([, b]) => !b.loading).map(async ([path, b]) => {
       try {
         const place = locate(path)
@@ -286,7 +305,7 @@ export function Zed({ win }: { win: WinState }) {
     setTabs((ts) => (ts.includes(path) ? ts : [...ts, path]))
     const { sf, browser } = locate(path)
     if (sf) loadSeafile(path, sf)
-    else if (browser) loadBrowser(path)
+    else if (browser || isArtifactPath(path)) loadBrowser(path)
     else setBuffers((bs) => (bs[path] ? bs : { ...bs, [path]: { text: read(path), saved: read(path) } }))
     setActive(path)
     setCursor({ line: at?.line ?? 0, col: at?.col ?? 0 })
@@ -307,18 +326,19 @@ export function Zed({ win }: { win: WinState }) {
       .catch((e: Error) => setBuffers((now) => ({ ...now, [path]: { text: '', saved: '', error: `Could not open it: ${e.message}` } })))
   }
 
-  /** A file kept in this browser: big or binary ones are read from IndexedDB, not from memory. */
+  /** A file kept in this browser: big or binary ones are read from IndexedDB, not from memory. An artifact's file comes in from the server. */
   const loadBrowser = (path: string) => {
     if (buffers[path] && !buffers[path].error) return
     setBuffers((bs) => ({ ...bs, [path]: { text: '', saved: '', loading: true } }))
-    readFileText(path)
+    ;(isArtifactPath(path) ? loadArtifactList().then(() => readFileText(path)).then((r) => r ?? Promise.reject(new Error('it is not in this artifact (any more)'))) : readFileText(path))
       .then((r) => setBuffers((now) => ({ ...now, [path]: { text: r?.text ?? '', saved: r?.text ?? '' } })))
       .catch((e: Error) => setBuffers((now) => ({ ...now, [path]: { text: '', saved: '', error: `Could not open it: ${e.message}` } })))
   }
 
   /** A click in the panel: text in a tab, Seafile pictures, PDFs and the like in their own app. */
   const openFromPanel = (path: string) => {
-    const { sf } = locate(path)
+    const { sf, artifact } = locate(path)
+    if (artifact && !TEXTUAL.has(kindOfName(base(path)))) return setStatus(`${base(path)} is not a text file: it shows in the artifact itself`)
     if (sf && !TEXTUAL.has(kindOfName(base(path)))) return void openSeafile(wm, sf).catch((e: Error) => setStatus(e.message))
     const node = lookup(path)
     if (sf && node?.type === 'file' && (node.size ?? 0) > MAX_TEXT) return setStatus(`${base(path)} is too big to edit here`)
@@ -338,6 +358,16 @@ export function Zed({ win }: { win: WinState }) {
     const path = openFile(win.props.path)
     if (win.props.view === 'preview' && isMarkdown(path)) setViews((v) => ({ ...v, [path]: 'preview' }))
   }, [win.props.path, win.props.t])
+
+  // Asked to open a project (Open in Xed from Artifacts, with a fresh `t`).
+  useEffect(() => {
+    const r = win.props.root
+    if (!r || r === root) return
+    setRoot(r)
+    setExpanded(new Set([r]))
+    setSel(null)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [win.props.root, win.props.t])
 
   // A tab closed from outside (its file deleted): the one before it takes over.
   useEffect(() => {
@@ -431,7 +461,8 @@ export function Zed({ win }: { win: WinState }) {
   /** Saves the active file; resolves true once it is saved (Run waits for this). */
   const save = async (): Promise<boolean> => {
     if (!buf || !active) return false
-    const { sf, ro } = locate(active)
+    const { sf, ro, artifact } = locate(active)
+    if (artifact) return saveArtifact(artifact)
     if (sf) {
       if (buf.loading || buf.error) return false
       if (ro) {
@@ -477,6 +508,82 @@ export function Zed({ win }: { win: WinState }) {
     setStatus(`Saved ${prettyPath(active)}`)
     return true
   }
+
+  /**
+   * Saving in an artifact never changes a version: it makes a new one. Every unsaved file of that
+   * artifact goes in it together (one version per save, not per file), with a note naming them.
+   * Saved from an older version (<name>@vN), the new version is made on top of that one, and the
+   * tabs and the project move over to the artifact's own folder, which now shows it.
+   */
+  const saveArtifact = async (at: ArtifactPlace): Promise<boolean> => {
+    if (!active || !buffers[active] || buffers[active].loading || buffers[active].error) return false
+    const dirty = tabs.filter((t) => {
+      const b = buffers[t]
+      const o = t !== SEARCH && b && !b.loading && !b.error && b.text !== b.saved ? locate(t).artifact : null
+      return o && o.id === at.id && o.folder === at.folder
+    })
+    const paths = dirty.includes(active) ? dirty : [active, ...dirty]
+    let files: { path: string; text: string }[]
+    try {
+      files = paths.map((t) => ({ path: artifactPath(locate(t).artifact!.path), text: buffers[t].text }))
+    } catch (e) {
+      setStatus(`Not saved: ${(e as Error).message}`)
+      return false
+    }
+    const names = files.map((f) => f.path)
+    const note = `Edited in Xed: ${names.slice(0, 4).join(', ')}${names.length > 4 ? ` and ${names.length - 4} more` : ''}`
+    setStatus(`Saving ${names.length === 1 ? names[0] : `${names.length} files`}…`)
+    try {
+      const d = await commitArtifact(at.id, { files, note, ...(at.version !== null ? { base: at.version } : {}) })
+      const texts = new Map(paths.map((t, i) => [t, files[i].text]))
+      setBuffers((bs) => {
+        const next = { ...bs }
+        for (const [t, text] of texts) if (next[t]) next[t] = { ...next[t], saved: text, external: undefined, deleted: false }
+        return next
+      })
+      // From an older version: on to the artifact's own folder, which now shows what was saved.
+      const own = artifactFolder(at.id)
+      if (at.version !== null && own && own !== at.folder) {
+        rekey(at.folder, own)
+        setRoot((r) => (inside(r, at.folder) ? own + r.slice(at.folder.length) : r))
+      }
+      setStatus(`Saved ${names.length === 1 ? names[0] : `${names.length} files`} as v${d.currentVersion}`)
+      return true
+    } catch (e) {
+      setStatus(`Not saved: ${(e as Error).message}`)
+      return false
+    }
+  }
+
+  // An artifact renamed (its folder follows its title) or given a new version elsewhere: tabs
+  // follow the folder, and open files are read again as for any file changed outside Xed.
+  const refreshLater = useRef(refreshFiles)
+  refreshLater.current = refreshFiles
+  const tabsNow = useRef(tabs)
+  tabsNow.current = tabs
+  useEffect(() => {
+    const off = onArtifactChange((c) => {
+        if (c.from && c.to && c.from !== c.to) {
+          const from = `${ARTIFACTS_MOUNT}/${c.from}`
+          const to = `${ARTIFACTS_MOUNT}/${c.to}`
+          rekey(from, to)
+          setRoot((r) => (inside(r, from) ? to + r.slice(from.length) : r))
+        }
+        const folder = c.to ?? c.from
+        if (folder && tabsNow.current.some((t) => inside(t, `${ARTIFACTS_MOUNT}/${folder}`))) void refreshLater.current()
+    })
+    return () => void off()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+  // Coming back to the window: an agent may have made a new version meanwhile.
+  const lastLook = useRef(0)
+  useEffect(() => {
+    if (wm.focusedPid !== win.pid || Date.now() - lastLook.current < 5000) return
+    if (!isArtifactPath(root) && !tabs.some(isArtifactPath)) return
+    lastLook.current = Date.now()
+    void refreshFiles()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [wm.focusedPid, win.pid])
 
   // --- project panel: changing files ------------------------------------------------------------
 
@@ -548,7 +655,13 @@ export function Zed({ win }: { win: WinState }) {
     const name = base(path)
     const { sf } = locate(path)
     const unsaved = tabs.some((t) => inside(t, path) && buffers[t] && buffers[t].text !== buffers[t].saved)
-    const note = sf ? await deleteNoteFor([sf]) : inBrowser(path) ? await deleteNoteFor([path]) : { final: true, body: 'It was only ever in memory.' }
+    const note = sf
+      ? await deleteNoteFor([sf])
+      : inBrowser(path)
+        ? await deleteNoteFor([path])
+        : isArtifactPath(path)
+          ? { final: false, body: 'This makes a new version of the artifact without it. Earlier versions keep it.' }
+          : { final: true, body: 'It was only ever in memory.' }
     const body = unsaved ? `${note.body} Changes not saved in its open tabs are lost too.` : note.body
     if (!(await ask({ title: note.final ? `Delete ${name} for good?` : `Delete ${name}?`, body, confirm: 'Delete', danger: true }))) return
     setStatus(`Deleting ${name}…`)
@@ -1302,6 +1415,15 @@ export function Zed({ win }: { win: WinState }) {
           </svg>
         </button>
         <span className="zed-status-msg">{status ?? (buf && active ? `${where(active)}${buf.text !== buf.saved ? ' •' : ''}` : prettyPath(root))}</span>
+        {active && isArtifactPath(active) && (() => {
+          const at = locate(active).artifact
+          const v = at && shownVersion(at.id, at.version)
+          return at && v ? (
+            <span className="zed-status-artifact" title={at.version !== null ? `An older version of the artifact: saving makes a new version on top of v${v}` : 'An artifact: every save makes a new version, with all its unsaved files'}>
+              {at.version !== null ? `v${v} · older` : `Artifact v${v}`}
+            </span>
+          ) : null
+        })()}
         {active && browserPathOf(active) !== null && (
           <span className="zed-status-browser" title="Kept in this browser only: clearing the site's data deletes it. Set up Seafile in Settings → Integrations to keep files for good.">
             Browser only
@@ -1380,6 +1502,14 @@ function Tree({ dir, depth, ctx }: { dir: string; depth: number; ctx: TreeCtx })
   const w = whereIs(dir)
   const sf = w.kind === 'sf' && w.sf !== SF ? w.sf : null
   const listing = useDir(open ? sf : null)
+  // An artifact's folder: its version's files come in when it is opened.
+  const art = open && w.kind === 'artifact' && w.id ? { id: w.id, version: shownVersion(w.id, w.version) } : null
+  const [artError, setArtError] = useState('')
+  useEffect(() => {
+    if (!art?.version) return
+    setArtError('')
+    loadFiles(art.id, art.version).catch((e: Error) => setArtError(e.message))
+  }, [art?.id, art?.version])
   const node = lookup(dir)
   const children = node?.type === 'dir' ? [...node.children.values()].sort((a, b) => (a.type === 'dir' ? 0 : 1) - (b.type === 'dir' ? 0 : 1) || a.name.localeCompare(b.name)) : []
   const self = depth === 0
@@ -1413,6 +1543,7 @@ function Tree({ dir, depth, ctx }: { dir: string; depth: number; ctx: TreeCtx })
             </li>
           )}
           {w.kind === 'missing' && note(w.loading ? 'Loading…' : 'Not connected')}
+          {art && artError && note(artError)}
           {sf &&
             !listing.listing &&
             (listing.status === 423 ? (
@@ -1600,21 +1731,27 @@ function recentProjects() {
 }
 
 function ProjectPicker({ root, onPick, onClose }: { root: string; onPick: (dir: string) => void; onClose: () => void }) {
+  const mounted = useMounts() // the artifacts' list comes in after the picker opens
   const [query, setQuery] = useState('')
   const [all, setAll] = useState(false)
   const items = useMemo<PickItem[]>(() => {
     const q = query.trim().toLowerCase()
     const pick = (p: string, section: string): PickItem => ({ id: `${section}:${p}`, label: base(p), detail: prettyPath(p), section, checked: p === root, run: () => onPick(p) })
+    // The account's artifacts, by title (each one's folder under /mnt/artifacts).
+    const artifacts = (artifactList() ?? []).map((a) => ({ a, dir: artifactFolder(a.id) })).filter((x): x is { a: typeof x.a; dir: string } => !!x.dir)
+    const artifactPick = ({ a, dir }: (typeof artifacts)[number]): PickItem => ({ id: `artifact:${a.id}`, label: `${a.icon ? `${a.icon} ` : ''}${a.title}`, detail: `v${a.currentVersion} · ${prettyPath(dir)}`, section: 'Artifacts', checked: dir === root, run: () => onPick(dir) })
     if (q || all) {
-      const dirs = walk('/').filter((p) => lookup(p)?.type === 'dir')
-      return dirs.filter((p) => !q || `${prettyPath(p)}\n${p}`.toLowerCase().includes(q)).slice(0, 60).map((p) => pick(p, 'Folders'))
+      const dirs = walk('/').filter((p) => lookup(p)?.type === 'dir' && !isArtifactPath(p))
+      const found = artifacts.filter(({ a }) => !q || a.title.toLowerCase().includes(q)).slice(0, 20).map(artifactPick)
+      return [...dirs.filter((p) => !q || `${prettyPath(p)}\n${p}`.toLowerCase().includes(q)).slice(0, 60).map((p) => pick(p, 'Folders')), ...found]
     }
     return [
       pick(root, 'This Window'),
       ...recentProjects().filter((p) => p !== root).map((p) => pick(p, 'Recent Projects')),
+      ...[...artifacts].sort((x, y) => y.a.updatedAt - x.a.updatedAt).slice(0, 8).filter((x) => x.dir !== root).map(artifactPick),
       { id: 'all', label: 'Open Local Folder…', section: ' ', run: () => setAll(true) },
     ]
-  }, [query, all, root, onPick])
+  }, [query, all, root, onPick, mounted])
   return <Palette className="is-project" placeholder="Search projects…" items={items} query={query} setQuery={setQuery} onClose={onClose} />
 }
 

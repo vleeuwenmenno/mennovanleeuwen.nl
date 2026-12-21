@@ -2,6 +2,7 @@ import { useEffect, useSyncExternalStore } from 'react'
 import { getAccount, subscribeAccount } from '../os/account'
 import { synced } from '../os/synced'
 import { dynamic, HOME } from '../terminal/vfs'
+import { ARTIFACTS_MOUNT, artifactList, parseFolder, subscribeArtifactFs } from './artifactfs'
 import { getLibraries, getSeafilePrefsStored, loadLibraries, PLACES, primaryOf, SF, sfPath, parseSf, subscribeLibraries, type Library, type PlaceId } from './seafile'
 
 // /etc/fstab, and what is mounted: the one place that says where Seafile shows up. Files and the
@@ -176,6 +177,8 @@ function wire() {
   store.subscribe(emit)
   subscribeLibraries(emit)
   subscribeAccount(emit)
+  // The artifacts' list and files come in on their own; what they mount changes with them.
+  subscribeArtifactFs(emit)
 }
 
 export const isSeafileType = (m: FstabEntry) => m.type === 'seafile' || m.type === 'fuse.seafile'
@@ -190,6 +193,11 @@ export const isBrowserType = (m: FstabEntry) => m.type === 'browser'
  */
 const browserMount = (target: string): Mount => entry('browser', target, 'browser', 'rw,nosuid,nodev')
 
+export const isArtifactsType = (m: FstabEntry) => m.type === 'artifacts'
+
+/** The account's artifacts (data/artifactfs.ts), one folder each, for anyone signed in. Not in fstab either. */
+const artifactsMount: Mount = entry('artifacts', ARTIFACTS_MOUNT, 'artifacts', 'rw,nosuid,nodev')
+
 /** What is mounted now, in mount order (later mounts cover earlier ones). */
 export function mounts(): Mount[] {
   wire()
@@ -202,7 +210,7 @@ export function mounts(): Mount[] {
   const system = SYSTEM_MOUNTS.filter((s) => !fromFstab.some((e) => e.target === s.target))
   const listed = [...fromFstab, ...manual].filter((m) => linked || !isSeafileType(m))
   const homeTaken = listed.some((m) => m.target === HOME && (isSeafileType(m) || isBind(m)))
-  const browser = account.status === 'user' ? [browserMount(homeTaken ? '/mnt/browser' : HOME)] : []
+  const browser = account.status === 'user' ? [browserMount(homeTaken ? '/mnt/browser' : HOME), artifactsMount] : []
   return [...system, ...browser, ...listed]
 }
 
@@ -294,6 +302,8 @@ export type Where =
   | { kind: 'browser'; path: string; abs: string; mount: Mount }
   | { kind: 'local'; path: string }
   | { kind: 'missing'; mount: Mount; loading: boolean }
+  /** An artifact's files (data/artifactfs.ts): `id` null is /mnt/artifacts itself (with a `path`: a name no artifact has); `version` null the current one, else a pinned (read-only) one; `path` inside it, '' for its folder. */
+  | { kind: 'artifact'; id: string | null; version: number | null; path: string; ro: boolean; mount: Mount }
 
 export function whereIs(abs: string, depth = 0): Where {
   let best: Mount | null = null
@@ -307,6 +317,15 @@ export function whereIs(abs: string, depth = 0): Where {
     return inner.kind === 'sf' ? { ...inner, ro: inner.ro || ro } : inner
   }
   if (isBrowserType(best)) return { kind: 'browser', path: rel || '/', abs, mount: best }
+  if (isArtifactsType(best)) {
+    if (!rel || rel === '/') return { kind: 'artifact', id: null, version: null, path: '', ro: true, mount: best }
+    if (!artifactList()) return { kind: 'missing', mount: best, loading: true }
+    const [name, ...rest] = rel.slice(1).split('/')
+    const at = parseFolder(name)
+    // No artifact of that name: nothing there, and nothing can be made there.
+    if (!at) return { kind: 'artifact', id: null, version: null, path: rel.slice(1), ro: true, mount: best }
+    return { kind: 'artifact', id: at.id, version: at.version, path: rest.join('/'), ro: at.version !== null || best.options.includes('ro'), mount: best }
+  }
   if (!isSeafileType(best)) return { kind: 'local', path: abs }
   if (best.source === 'seafile') {
     if (!rel || rel === '/') return { kind: 'sf', sf: SF, ro: true, mount: best }

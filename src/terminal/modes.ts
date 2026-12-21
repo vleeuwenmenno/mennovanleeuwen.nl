@@ -42,7 +42,7 @@ const isUnderTmp = (abs: string) => abs.startsWith('/tmp/')
  * for everything else. `node` may be left out for a path that has none: then the path alone says.
  */
 export const ownerOf = (abs: string, node?: Node | null): string =>
-  node?.sf || node?.browser || abs === HOME || abs.startsWith(`${HOME}/`) || isUnderTmp(abs) || abs.startsWith('/srv/site/') ? HANDLE : 'root'
+  node?.sf || node?.browser || node?.artifact || abs === HOME || abs.startsWith(`${HOME}/`) || isUnderTmp(abs) || abs.startsWith('/srv/site/') ? HANDLE : 'root'
 
 /** Whether the signed-in user owns a path. */
 export const userOwns = (abs: string, node: Node) => ownerOf(abs, node) !== 'root'

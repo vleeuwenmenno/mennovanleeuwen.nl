@@ -5,6 +5,7 @@
 import { useEffect, useState } from 'react'
 import { ARTIFACT_SANDBOX, type ArtifactDetail } from '../data/artifacts'
 import { getArtifact, renderUrl } from '../data/artifactsClient'
+import { noteArtifactVersion } from '../data/artifactfs'
 import './AgentsArtifactCard.css'
 
 type DetailState = { detail: ArtifactDetail | null; loading: boolean; gone: boolean }
@@ -25,7 +26,10 @@ export function AgentsArtifactCard({ id, onOpen }: { /** 16 hex: the artifact */
     setRender({ url: '', loading: false, error: '' })
     getArtifact(id).then(
       (d) => {
-        if (alive) setDetail({ detail: d, loading: false, gone: false })
+        if (!alive) return
+        setDetail({ detail: d, loading: false, gone: false })
+        // An agent's new version: Xed and the terminal (/mnt/artifacts) pick it up.
+        noteArtifactVersion(d.id, d.currentVersion)
       },
       () => {
         if (alive) setDetail({ detail: null, loading: false, gone: true })

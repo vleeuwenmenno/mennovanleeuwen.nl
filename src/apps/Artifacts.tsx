@@ -1,9 +1,12 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type MouseEvent } from 'react'
 import { ARTIFACT_LIMITS, ARTIFACT_SANDBOX, type ArtifactDetail, type ArtifactListResponse } from '../data/artifacts'
 import { createArtifact, createShare, deleteArtifact, getArtifact, listArtifacts, renderUrl, updateArtifact } from '../data/artifactsClient'
 import { downloadArtifact, exportToFolder, importArtifact } from '../data/artifactExport'
 import { addLauncher, useLaunchers } from '../data/launchers'
 import { timeAgo } from '../data/recents'
+import { artifactFolder, loadArtifactList, noteArtifactList, noteArtifactVersion, onArtifactChange } from '../data/artifactfs'
+import { openContextMenu, type MenuItem } from '../os/ContextMenu'
+import { uiScale } from '../os/uiScale'
 import { useAccount } from '../os/account'
 import { ask, askText, choose, tell } from '../os/Dialogs'
 import { ArtifactsEditor } from './ArtifactsEditor'
@@ -76,6 +79,8 @@ export function Artifacts({ win, onBack }: { win: WinState; /** When shown insid
     listArtifacts().then(
       (data) => {
         if (alive) setList({ data, loading: false, error: '' })
+        // The /mnt/artifacts mount (Xed, the terminal) hears of new versions and titles.
+        noteArtifactList(data.artifacts)
       },
       (e) => {
         if (alive) setList((s) => ({ ...s, loading: false, error: message(e) }))
@@ -106,6 +111,7 @@ export function Artifacts({ win, onBack }: { win: WinState; /** When shown insid
         if (!alive) return
         setDetail({ detail: d, loading: false, error: '' })
         setVersion(d.currentVersion)
+        noteArtifactVersion(d.id, d.currentVersion)
       },
       (e) => {
         if (alive) setDetail({ detail: null, loading: false, error: message(e) })
@@ -115,6 +121,18 @@ export function Artifacts({ win, onBack }: { win: WinState; /** When shown insid
       alive = false
     }
   }, [openId, detailTick])
+
+  // A new version made elsewhere (saved in Xed, written in the terminal): shown here once it is
+  // made, unless the editor is open (its changes would go).
+  const live = useRef({ openId, editing, current: detail.detail?.currentVersion ?? 0 })
+  live.current = { openId, editing, current: detail.detail?.currentVersion ?? 0 }
+  useEffect(() => {
+    const off = onArtifactChange((c) => {
+      const now = live.current
+      if (c.id === now.openId && !now.editing && c.version > now.current) setDetailTick((n) => n + 1)
+    })
+    return () => void off()
+  }, [])
 
   const [render, setRender] = useState<RenderState>({ url: '', loading: false, error: '' })
   const [urlTick, setUrlTick] = useState(0)
@@ -227,40 +245,65 @@ export function Artifacts({ win, onBack }: { win: WinState; /** When shown insid
 
   const installed = (d: ArtifactDetail) => launchers.some((l) => l.app === 'artifacts' && l.props?.installed === d.id)
 
-  const more = async (d: ArtifactDetail, v: number) => {
-    const pick = await choose({
-      title: d.title,
-      buttons: [
-        ...(mobile && render.url ? [{ id: 'tab', label: 'Open in new tab' }] : []),
-        installed(d) ? { id: 'installed', label: 'Installed ✓ — open launchers' } : { id: 'install', label: 'Install as app…' },
-        { id: 'download', label: 'Download .zip' },
-        { id: 'files', label: 'Save to Files…' },
-        { id: 'network', label: d.network ? 'Turn network off' : 'Allow network…' },
-        { id: 'rename', label: 'Rename…' },
-        { id: 'delete', label: 'Delete…', danger: true },
-      ],
-    })
-    try {
-      if (pick === 'tab') window.open(render.url, '_blank', 'noopener,noreferrer')
-      else if (pick === 'install') {
-        addLauncher({ label: d.title, url: '', app: 'artifacts', props: { installed: d.id, title: d.title }, desktop: false, ...(d.icon ? { glyph: d.icon } : {}) })
-        await tell({ title: 'Installed', body: `“${d.title}” is in All apps and Spotlight. You can put it in the dock, and remove it in Settings → Launchers.` })
-      } else if (pick === 'installed') wm.open('settings', { section: 'launchers', t: String(Date.now()) })
-      else if (pick === 'download') await downloadArtifact(d, v)
-      else if (pick === 'files') {
+  /** A menu action: its own errors in a dialog. */
+  const act = (fn: () => unknown) => () =>
+    void (async () => {
+      try {
+        await fn()
+      } catch (e) {
+        await tell({ title: 'Something went wrong', body: message(e) })
+      }
+    })()
+
+  const install = async (d: ArtifactDetail) => {
+    addLauncher({ label: d.title, url: '', app: 'artifacts', props: { installed: d.id, title: d.title }, desktop: false, ...(d.icon ? { glyph: d.icon } : {}) })
+    await tell({ title: 'Installed', body: `“${d.title}” is in All apps and Spotlight. You can put it in the dock, and remove it in Settings → Launchers.` })
+  }
+
+  const toggleNetwork = async (d: ArtifactDetail) => {
+    const on = !d.network
+    if (on && !(await ask({ title: 'Allow network?', body: 'The artifact may then load and send data to any https address. It still cannot reach your account.', confirm: 'Allow' }))) return
+    const next = await updateArtifact(d.id, { network: on })
+    setDetail((s) => ({ ...s, detail: next }))
+    setUrlTick((n) => n + 1)
+  }
+
+  /** Xed with the artifact as its project (/mnt/artifacts/<title>), at the version shown: an older one opens as <title>@v<N>. */
+  const openInXed = async (d: ArtifactDetail, v: number) => {
+    await loadArtifactList(true)
+    const folder = artifactFolder(d.id, v)
+    if (!folder) throw new Error('This artifact is not there any more.')
+    wm.openNew('zed', { root: folder, path: `${folder}/index.html`, t: String(Date.now()) })
+  }
+
+  /** The viewer's menu: everything but Back, the version and the title. */
+  const menuItems = (d: ArtifactDetail, v: number): MenuItem[] => [
+    { label: 'Reload', onSelect: reload },
+    ...(render.url ? [{ label: 'Open in new tab', hint: 'Just the artifact, in its sandbox', onSelect: () => void window.open(render.url, '_blank', 'noopener,noreferrer') }] : []),
+    { label: editing ? 'Preview' : 'Edit', hint: editing ? 'Back to the running artifact' : 'Files, uploads and a new version on save', onSelect: () => setEditing((e) => !e) },
+    { label: 'Open in Xed', hint: v === d.currentVersion ? 'Every save is a new version' : `v${v}: saving makes a new version on top of it`, onSelect: act(() => openInXed(d, v)) },
+    { separator: true },
+    ...(admin ? [{ label: `Share v${v}…`, onSelect: act(() => share(d, v)) }] : []),
+    installed(d) ? { label: 'Installed ✓ — open launchers', onSelect: () => wm.open('settings', { section: 'launchers', t: String(Date.now()) }) } : { label: 'Install as app…', onSelect: act(() => install(d)) },
+    { label: 'Download .zip', onSelect: act(() => downloadArtifact(d, v)) },
+    {
+      label: 'Save to Files…',
+      onSelect: act(async () => {
         const where = await exportToFolder(d, v)
         if (where) await tell({ title: 'Saved to Files', body: where })
-      } else if (pick === 'network') {
-        const on = !d.network
-        if (on && !(await ask({ title: 'Allow network?', body: 'The artifact may then load and send data to any https address. It still cannot reach your account.', confirm: 'Allow' }))) return
-        const next = await updateArtifact(d.id, { network: on })
-        setDetail((s) => ({ ...s, detail: next }))
-        setUrlTick((n) => n + 1)
-      } else if (pick === 'rename') await rename(d)
-      else if (pick === 'delete') await remove(d)
-    } catch (e) {
-      await tell({ title: 'Something went wrong', body: message(e) })
-    }
+      }),
+    },
+    { label: d.network ? 'Turn network off' : 'Allow network…', onSelect: act(() => toggleNetwork(d)) },
+    { separator: true },
+    { label: 'Rename…', onSelect: act(() => rename(d)) },
+    { label: 'Delete…', danger: true, onSelect: act(() => remove(d)) },
+  ]
+
+  /** Opens the menu under its button, right-aligned; from the keyboard, the first item takes focus. */
+  const openMenu = (e: MouseEvent<HTMLButtonElement>, d: ArtifactDetail, v: number) => {
+    const r = e.currentTarget.getBoundingClientRect()
+    openContextMenu({ clientX: Math.max(8, r.right - 220 * uiScale()), clientY: r.bottom + 4, preventDefault() {}, stopPropagation() {} }, menuItems(d, v))
+    if (e.detail === 0) requestAnimationFrame(() => document.querySelector<HTMLButtonElement>('.ctx-menu .ctx-item:not(:disabled)')?.focus())
   }
 
   const rootClass = `artifacts${mobile ? ' is-mobile' : ''}`
@@ -358,46 +401,42 @@ export function Artifacts({ win, onBack }: { win: WinState; /** When shown insid
     return (
       <div className={`${rootClass} art-viewer`}>
         <div className="art-bar">
-          <button type="button" className="art-btn" onClick={back}>
-            ← Back
+          <button type="button" className="art-btn art-bar-btn" onClick={back} aria-label="Back" title="Back">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+              <path d="M15 18l-6-6 6-6" />
+            </svg>
+            {!mobile && <span>Back</span>}
           </button>
+          {/* A compact "v2 ▾": the select itself lies over it, so touch and keys get the system picker. */}
+          <label className="art-version" title={`Version ${version ?? d.currentVersion}${(version ?? d.currentVersion) === d.currentVersion ? ' (current)' : ''}`}>
+            <span aria-hidden>v{version ?? d.currentVersion}</span>
+            <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+              <path d="M6 9l6 6 6-6" />
+            </svg>
+            <select
+              aria-label="Version"
+              value={version ?? d.currentVersion}
+              onChange={(e) => {
+                setVersion(Number(e.target.value))
+                setFrameTick(0)
+              }}
+            >
+              {versions.map((v) => (
+                <option key={v.version} value={v.version}>
+                  v{v.version}
+                  {v.version === d.currentVersion ? ' (current)' : ''}
+                  {v.note ? ` · ${v.note}` : ''}
+                </option>
+              ))}
+            </select>
+          </label>
           <h2 className="art-title" title={d.title}>
             {d.title}
           </h2>
-          <select
-            className="art-select"
-            aria-label="Version"
-            value={version ?? d.currentVersion}
-            onChange={(e) => {
-              setVersion(Number(e.target.value))
-              setFrameTick(0)
-            }}
-          >
-            {versions.map((v) => (
-              <option key={v.version} value={v.version}>
-                v{v.version}
-                {v.note ? ` · ${v.note}` : ''}
-              </option>
-            ))}
-          </select>
-          <button type="button" className="art-btn" onClick={reload}>
-            Reload
-          </button>
-          {render.url && !mobile ? (
-            <a className="art-btn" href={render.url} target="_blank" rel="noopener noreferrer">
-              Open in new tab
-            </a>
-          ) : null}
-          <button type="button" className="art-btn" aria-pressed={editing} onClick={() => setEditing((e) => !e)}>
-            {editing ? 'Preview' : 'Edit'}
-          </button>
-          {admin ? (
-            <button type="button" className="art-btn" onClick={() => void share(d, version ?? d.currentVersion)}>
-              Share
-            </button>
-          ) : null}
-          <button type="button" className="art-btn" onClick={() => void more(d, version ?? d.currentVersion)}>
-            More…
+          <button type="button" className="art-btn art-bar-btn" aria-label="Menu" aria-haspopup="menu" title="Menu" onClick={(e) => openMenu(e, d, version ?? d.currentVersion)}>
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden>
+              <path d="M4 7h16M4 12h16M4 17h16" />
+            </svg>
           </button>
         </div>
         <div className="art-frame">
