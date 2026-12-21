@@ -10,6 +10,8 @@
 //     (a rename is one version), cp into an artifact, mkdir (an empty folder lives until a file
 //     goes in it);
 //   - commitArtifact puts several files in one version (Xed's save), on a given base too;
+//   - Xed's Run (src/apps/xedRun.ts): unsaved changes saved first as one version that then runs, a
+//     refused save runs nothing, an older version runs as itself, one window per artifact;
 //   - a write that breaks the artifact's rules (no index.html) is refused and changes nothing;
 //   - Files' side (src/data/fileOps.ts): what may change and why not, New text file, an editor
 //     save, deleting several files as one version, rename, pictures read typed;
@@ -208,6 +210,24 @@ try {
   eq(blob.type, 'image/png', 'an artifact file reads typed by its name (pictures show)')
   const refusedDelete = await ops.removePaths([S]).then(() => null, (e: Error) => e.message)
   check(!!refusedDelete && arts.includes(sol), 'Files: deleting an artifact folder is refused', String(refusedDelete))
+
+  // Xed's Run (src/apps/xedRun.ts): save first when there are changes, then the version that made.
+  const run = (await vite.ssrLoadModule('/src/apps/xedRun.ts')) as typeof import('../src/apps/xedRun.ts')
+  n = posts.length
+  const ran = await run.runVersion({ dirty: 2, pinned: null, current: sol.current, save: async () => (await afs.commitArtifact(sol.id, { files: [{ path: 'index.html', text: 'run me' }, { path: 'c.txt', text: '3' }], note: 'Edited in Xed: index.html, c.txt' })).currentVersion })
+  check(posts.length === n + 1 && ran === sol.current && latest().files.get('index.html') === 'run me', 'Run with changes: saved as one version, and that version runs', String(ran))
+  eq(run.runWindowProps({ id: sol.id, title: 'Solar system', version: ran!, current: afs.artifactById(sol.id)!.currentVersion, xed: 4, now: 1 }), { installed: sol.id, title: 'Solar system', run: '1', version: '', xed: '4', t: '1' }, 'Run: the artifact\'s own window, at the current version (no pin), back to Xed window 4')
+  n = posts.length
+  const failed = await run.runVersion({ dirty: 1, pinned: null, current: sol.current, save: () => afs.commitArtifact(sol.id, { remove: ['index.html'], note: 'x' }).then((d) => d.currentVersion, () => null) })
+  check(failed === null && posts.length === n + 1 && latest().files.has('index.html'), 'Run whose save is refused: nothing runs')
+  n = posts.length
+  eq(await run.runVersion({ dirty: 0, pinned: 1, current: sol.current, save: async () => 0 }), 1, 'Run of an older version without changes: that version, nothing saved')
+  eq(await run.runVersion({ dirty: 0, pinned: null, current: sol.current, save: async () => 0 }), sol.current, 'Run without changes: the current version')
+  check(posts.length === n, 'and neither makes a version')
+  eq(run.runWindowProps({ id: sol.id, title: 'Solar system', version: 1, current: sol.current, now: 2 }).version, '1', 'Run of an older version pins it in the window')
+  const wins = [{ pid: 3, app: 'artifacts', props: { installed: 'b'.repeat(16) } }, { pid: 5, app: 'artifacts', props: {} }, { pid: 6, app: 'artifacts', props: { installed: sol.id, run: '1' } }] as never[]
+  eq(run.artifactWindow(wins, sol.id)?.pid, 6, 'the run window is found by its artifact (one per artifact)')
+  eq(run.artifactWindow(wins, 'c'.repeat(16)), null, 'and none for an artifact without one')
 
   // umount shows what is under it for the session; mount puts the artifacts back.
   await sh('umount /home/menno/Artifacts', true)

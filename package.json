@@ -206,7 +206,8 @@
     "check:widget-parity-ui": "node scripts/widget-parity-e2e.ts",
     "check:widget-design": "node scripts/widget-design-check.ts",
     "check:xed-buffers": "node scripts/xed-buffers-check.ts",
-    "check:xed-agents-ui": "node scripts/xed-agents-ui.ts"
+    "check:xed-agents-ui": "node scripts/xed-agents-ui.ts",
+    "check:xed-run-ui": "node scripts/xed-run-ui.ts"
   },
   "dependencies": {
     "figlet": "^1.12.0",

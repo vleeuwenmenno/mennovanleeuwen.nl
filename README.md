@@ -1260,6 +1260,22 @@ editor, another window) is picked up like any outside change, with the banner fo
 buffers; Xed also looks again when its window is focused. Pictures and other non-text files of an
 artifact are not opened in tabs.
 
+**Running an artifact.** When the active file (or, failing that, the project) is in an artifact,
+the bar above the editor has **Run** (▶) in place of the msh debugger's buttons, and **F5** does
+the same ([`src/apps/xedRun.ts`](src/apps/xedRun.ts)). An msh script inside an artifact still
+runs as a script, and F5 still continues a paused script. Run saves the artifact's unsaved files
+first, as one version, exactly as Ctrl+S does (the button reads **Save & Run**); if that save
+fails the status bar says why and nothing runs. Then the artifact opens in its own window, the
+frame-only window an installed artifact uses (Artifacts' `installed=<id>` mode, with `run=1`),
+at the version just saved; an older version (`<title>@v<N>`) without changes runs as itself.
+There is one such window per artifact: running again focuses it and reloads it at the new
+version, and an installed artifact's window is that same window. The window's title is the
+artifact's title and the version on show, and a slim bar has **← Xed** (back to the Xed window
+that ran it, the way back on a phone, where windows fill the screen), the version, **Reload** and
+**Open in Artifacts**. While it is open, every save in Xed shows the new version there by itself,
+and Xed's status bar shows *▶ Running v<N>* (tap to bring the window forward) with a reload
+button. The frame is the viewer's: the same sandbox, render token route and `allow=""`.
+
 Files ending in `.msh` or `.sh`, and files with an msh shebang, use the shell's actual lexer
 and parser for highlighting and syntax diagnostics. Diagnostics show filename, line, column
 and the offending expression. Analysis is limited to 512 KB; larger files remain editable.
@@ -1328,7 +1344,7 @@ with the exit status, or stopped). The keys are the familiar ones:
 
 | Key | Action |
 | --- | --- |
-| F5 | Run the active script, or continue when paused |
+| F5 | Run the active script, or continue when paused; in an artifact's other files, run the artifact |
 | Shift+F5 | Stop |
 | F6 | Pause at the next command |
 | F9 | Toggle a breakpoint on the caret's line |
@@ -1341,7 +1357,8 @@ whether or not the caret is in the text; another app's text field keeps them. Th
 before anything inside the Xed window sees them, so a program in Xed's terminal panel (nano,
 say) does not take F5 from the debugger; every other key still reaches it. In a focused Xed
 window F5 and Shift+F5 are always Xed's, so a page reload cannot throw away unsaved edits;
-there F5 on a file that cannot run says why in the status bar. Outside Xed, F5 is left to the
+there F5 on a file that cannot run says why in the status bar (a file of an artifact runs the
+artifact: see *Running an artifact* above). Outside Xed, F5 is left to the
 browser. F6, F9, F10 and F11 are taken only in an msh file or while a session is selected.
 A browser may keep some function keys for itself (F11 for full screen in some browsers): the
 toolbar buttons do the same, and their tooltips and `aria-keyshortcuts` name the keys. Alt+1…9
@@ -1493,6 +1510,11 @@ same task so the save's await is still pending, which is the same gap a slower S
 browser save has. Headless Chromium has no reload
 accelerator, so that last check proves the key is not cancelled rather than that the page
 reloads.
+`pnpm check:xed-run-ui` starts its own dev server (scratch `DATA_DIR`, a test account,
+`XED_RUN_PORT`, default 5281) and runs an artifact from Xed in the same muted Chromium: Run and
+Save & Run, one version per save, the run window's title, bar, sandbox and served page, a save
+reloading it, F5 focusing the same window, an older version, a refused save running nothing, and
+a phone-sized touch screen (tap Run, tap back to Xed).
 
 ### The shell, agents and skills
 
@@ -5337,7 +5359,7 @@ Artifacts are small web projects (HTML, CSS, JavaScript and assets) that you or 
   ([`src/data/fileOps.ts`](src/data/fileOps.ts), `artifactRefusal`). Where that can't be done
   (`~/Artifacts` itself, an artifact's own folder, an older version `<title>@v<N>`), the items
   are there but disabled, saying why.
-- **Install as app.** *≡ → Install as app…* makes a launcher for the artifact (`X-MvL-App=artifacts`, `X-MvL-Props=installed=<id>`), so it is in All apps and Spotlight and can go in the dock. It opens in its own window (one per artifact) that shows only the frame, at the current version; the window menu's *Open in Artifacts* opens it in the app to edit or share. Settings → Launchers removes it.
+- **Install as app.** *≡ → Install as app…* makes a launcher for the artifact (`X-MvL-App=artifacts`, `X-MvL-Props=installed=<id>`), so it is in All apps and Spotlight and can go in the dock. It opens in its own window (one per artifact) that shows only the frame, at the current version, and shows each new version once it is made; the window menu's *Open in Artifacts* opens it in the app to edit or share. Xed's **Run** uses this same window (see [Xed](#xed-msh-editing-and-debugging)). Settings → Launchers removes it.
 - **Export.** *≡ → Download .zip* gives the files plus `mvlos-artifact.json` (title, icon, network switch, version), so the zip imports back. *Save to Files…* writes the plain files into a folder you pick, in Seafile or this browser's files. An imported manifest never turns the network on by itself.
 - **Sharing.** Admins can share one version publicly at `/a/s/<token>`, for a day, a week or until removed. The page has no script of its own and shows the version in a sandboxed frame under a "User-made content" bar.
 - **Limits** (`src/data/artifacts.ts`): 300 files and 25 MB per version, 10 MB per file. How many artifacts an account may have (200) and how many versions each keeps (the newest 50, plus pinned, current and shared ones) are per-account limits (Settings → Users → Limits). Artifacts count toward the account's Storage with everything else, each distinct file content once, however many versions or artifacts use it; there is no separate artifacts quota. The app shows what artifacts use next to the account's storage.
@@ -5348,7 +5370,7 @@ A render token is `<id>.<version>.<mac>`, an HMAC with the server's secret over 
 
 **A separate host (optional).** Setting `ARTIFACTS_ORIGIN` (for example `https://artifacts.mennovanleeuwen.nl`) moves artifact files to a host of their own: only `/a/r/…` is served there (everything else, `/api` and share pages included, is a plain 404), the main host stops serving `/a/r/…`, and frames and share links point at the artifacts origin. It needs `PUBLIC_URL` set to the main site (the only page allowed to frame artifacts; the server refuses to start without it), and its own DNS name and Caddy site pointing at the same container. Any Host other than `PUBLIC_URL`'s gets the artifacts host's treatment, WebSocket upgrades included, so the app never answers under another name; `/healthz` answers everywhere for Docker's health check. It is optional defence in depth on top of the sandbox header; with it unset, everything behaves as above.
 
-**Storage.** File bytes are content-addressed blobs in `DATA_DIR/artifacts/blobs` (`server/artifactBlobs.ts`). The versions, file lists and shares live in SQLite (`server/artifactStore.ts`), and blobs nothing refers to any more are removed. Checks: `pnpm check:artifacts-paths`, `-headers`, `-tokens`, `-blobs`, `-store`, `-render`, `-api`, `-shares`, `-agent`, `-export` and `-mount` (the `~/Artifacts` mount against a stand-in API: names, reads, pinned versions, every kind of write as one new version, Xed's batched save, Files' changes and their refusals, umount and mount, a refused version, agents kept out).
+**Storage.** File bytes are content-addressed blobs in `DATA_DIR/artifacts/blobs` (`server/artifactBlobs.ts`). The versions, file lists and shares live in SQLite (`server/artifactStore.ts`), and blobs nothing refers to any more are removed. Checks: `pnpm check:artifacts-paths`, `-headers`, `-tokens`, `-blobs`, `-store`, `-render`, `-api`, `-shares`, `-agent`, `-export` and `-mount` (the `~/Artifacts` mount against a stand-in API: names, reads, pinned versions, every kind of write as one new version, Xed's batched save and its save-then-run, Files' changes and their refusals, umount and mount, a refused version, agents kept out).
 
 ## Python runner
 

@@ -10592,6 +10592,25 @@ kbd {
   color: var(--accent);
   border: 1px solid color-mix(in srgb, var(--accent) 50%, transparent);
 }
+/* Xed's Run of an artifact: its window is open (src/apps/xedRun.ts). */
+.xed-status-run {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+}
+.xed-status-run .zed-status-btn:first-child {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--green);
+  white-space: nowrap;
+}
+@media (pointer: coarse) {
+  .xed-status-run .zed-status-btn {
+    min-height: 32px;
+    min-width: 32px;
+  }
+}
 /* A red count on an app icon (Settings needs you, src/os/alerts.ts), macOS style */
 .app-badge {
   position: absolute;

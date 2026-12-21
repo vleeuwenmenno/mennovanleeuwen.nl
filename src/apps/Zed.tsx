@@ -10,7 +10,7 @@ import { browserFilesState, useBrowserFiles } from '../data/browserfs'
 import { notify } from '../os/notify'
 import { cachedDir, DRAG_FILES, getClipboard, getDragged, getLibrary, isInside, isSf, libraryName, openSeafile, parseSf, readText, seafileWebUrl, setClipboard, setDragged, SF, sfPath, shareLink, useClipboard, useDir, writeText } from '../data/seafile'
 import { mounts, posixOf, useMounts, whereIs } from '../data/mounts'
-import { ARTIFACTS_MOUNT, artifactFolder, artifactList, artifactPath, commitArtifact, loadArtifactList, loadFiles, onArtifactChange, shownVersion } from '../data/artifactfs'
+import { ARTIFACTS_MOUNT, artifactById, artifactFolder, artifactList, artifactPath, commitArtifact, loadArtifactList, loadFiles, onArtifactChange, shownVersion } from '../data/artifactfs'
 import { droppedFiles, hasOsFiles, uploadFiles } from '../data/uploads'
 import { openContextMenu, type MenuItem } from '../os/ContextMenu'
 import { openLink } from '../data/links'
@@ -26,6 +26,8 @@ import { breakpointsIn, editorBreakpoints, moveBreakpoints, removeBreakpoints, s
 import { analyzeMsh } from '../terminal/msh/analysis'
 import { toUi } from '../os/uiScale'
 import { useXedSymbols, XedSymbolsPanel } from './XedSymbols'
+import { artifactWindow, runVersion, runWindowProps } from './xedRun'
+import { useIsMobile } from '../os/useIsMobile'
 
 // The Markdown preview moved to its own module; other apps still import it from here.
 export { MarkdownPreview }
@@ -166,6 +168,7 @@ function matchesIn(text: string, query: string) {
 
 export function Zed({ win }: { win: WinState }) {
   const wm = useWM()
+  const mobile = useIsMobile()
   // Follows /etc/fstab and the libraries, so the panel changes when Seafile mounts or unmounts.
   useMounts()
   const [root, setRoot] = useState(() => win.props.root ?? HOME)
@@ -485,7 +488,7 @@ export function Zed({ win }: { win: WinState }) {
   const save = async (): Promise<boolean> => {
     if (!buf || !active) return false
     const { sf, ro, artifact } = locate(active)
-    if (artifact) return saveArtifact(artifact)
+    if (artifact) return (await saveArtifact(artifact)) !== null
     if (sf) {
       if (buf.loading || buf.error) return false
       if (ro) {
@@ -538,20 +541,20 @@ export function Zed({ win }: { win: WinState }) {
    * Saved from an older version (<name>@vN), the new version is made on top of that one, and the
    * tabs and the project move over to the artifact's own folder, which now shows it.
    */
-  const saveArtifact = async (at: ArtifactPlace): Promise<boolean> => {
-    if (!active || !buffers[active] || buffers[active].loading || buffers[active].error) return false
-    const dirty = tabs.filter((t) => {
-      const b = buffers[t]
-      const o = t !== SEARCH && b && !b.loading && !b.error && b.text !== b.saved ? locate(t).artifact : null
-      return o && o.id === at.id && o.folder === at.folder
-    })
-    const paths = dirty.includes(active) ? dirty : [active, ...dirty]
+  const saveArtifact = async (at: ArtifactPlace): Promise<number | null> => {
+    // The active file goes in when it is this artifact's (Ctrl+S saves it even unchanged); Run from
+    // another file saves only the artifact's unsaved ones.
+    const mine = !!active && inArtifact(active, at)
+    if (mine && (!buffers[active!] || buffers[active!].loading || buffers[active!].error)) return null
+    const dirty = artifactDirty(at)
+    const paths = mine && !dirty.includes(active!) ? [active!, ...dirty] : dirty
+    if (!paths.length) return null
     let files: { path: string; text: string }[]
     try {
       files = paths.map((t) => ({ path: artifactPath(locate(t).artifact!.path), text: buffers[t].text }))
     } catch (e) {
       setStatus(`Not saved: ${(e as Error).message}`)
-      return false
+      return null
     }
     const names = files.map((f) => f.path)
     const note = `Edited in Xed: ${names.slice(0, 4).join(', ')}${names.length > 4 ? ` and ${names.length - 4} more` : ''}`
@@ -571,10 +574,60 @@ export function Zed({ win }: { win: WinState }) {
         setRoot((r) => (inside(r, at.folder) ? own + r.slice(at.folder.length) : r))
       }
       setStatus(`Saved ${names.length === 1 ? names[0] : `${names.length} files`} as v${d.currentVersion}`)
-      return true
+      return d.currentVersion
     } catch (e) {
       setStatus(`Not saved: ${(e as Error).message}`)
-      return false
+      return null
+    }
+  }
+
+  /** Whether a tab is a file of this artifact, as the project shows it (the same folder: current or pinned). */
+  const inArtifact = (t: string, at: ArtifactPlace) => {
+    const o = t !== SEARCH ? locate(t).artifact : null
+    return !!o && o.id === at.id && o.folder === at.folder
+  }
+  /** The artifact's tabs with unsaved changes. */
+  const artifactDirty = (at: ArtifactPlace) =>
+    tabs.filter((t) => {
+      const b = buffers[t]
+      return t !== SEARCH && !!b && !b.loading && !b.error && b.text !== b.saved && inArtifact(t, at)
+    })
+
+  // --- running an artifact (src/apps/xedRun.ts) ---------------------------------------------------
+
+  /** The artifact Run runs: the active file's, else the project's; null when neither is in one. */
+  const runTarget = (): ArtifactPlace | null => {
+    const of = (p: string | null): ArtifactPlace | null => {
+      if (!p || p === SEARCH || !isArtifactPath(p)) return null
+      const w = whereIs(p)
+      if (w.kind !== 'artifact' || !w.id) return null
+      return { id: w.id, version: w.version, folder: `${ARTIFACTS_MOUNT}/${p.slice(ARTIFACTS_MOUNT.length + 1).split('/')[0]}`, path: w.path }
+    }
+    return of(active) ?? of(root)
+  }
+  const runBusy = useRef(false)
+  const [runSaving, setRunSaving] = useState(false)
+  /**
+   * Run: unsaved changes in the artifact are saved first as one version (as Ctrl+S; a failed save
+   * runs nothing and the status bar says why), then the artifact's own window shows that version.
+   * One window per artifact: running again focuses it and reloads it at the new version.
+   */
+  const runArtifact = async () => {
+    const at = runTarget()
+    if (!at) return setStatus('Run works for msh scripts and artifacts: open a file of an artifact to run it')
+    if (runBusy.current) return
+    runBusy.current = true
+    setRunSaving(artifactDirty(at).length > 0)
+    try {
+      const version = await runVersion({ dirty: artifactDirty(at).length, pinned: at.version, current: artifactById(at.id)?.currentVersion ?? null, save: () => saveArtifact(at) })
+      if (version === null) return
+      const a = artifactById(at.id)
+      if (!a) return setStatus('That artifact is not there any more')
+      wm.open('artifacts', runWindowProps({ id: at.id, title: a.title, version, current: a.currentVersion, xed: win.pid, now: Date.now() }))
+      setStatus(`Running ${a.title} v${version}`)
+    } finally {
+      runBusy.current = false
+      setRunSaving(false)
     }
   }
 
@@ -1024,6 +1077,8 @@ export function Zed({ win }: { win: WinState }) {
     if (e.repeat) return true
     if (e.key === 'F5') {
       if (e.shiftKey) dbg.actions.stop()
+      // An artifact's file that is not an msh script: F5 runs the artifact (a paused script still continues).
+      else if (!dbg.paused && !dbg.msh && runTarget()) void runArtifact()
       else if (!dbg.paused && dbg.runnable && dbg.state !== 'running') setStatus(`F5 runs msh scripts: ${dbg.runnable}`)
       else dbg.actions.run()
     } else if (e.key === 'F6') dbg.actions.pause()
@@ -1139,6 +1194,11 @@ export function Zed({ win }: { win: WinState }) {
     setStatus(`Opened ${prettyPath(dir)}`)
   }
 
+  const runAt = runTarget()
+  const runDirty = !!runAt && artifactDirty(runAt).length > 0
+  const runWin = runAt ? artifactWindow(wm.windows, runAt.id) : null
+  const runShown = runWin ? (runWin.props.shown ?? String(artifactById(runAt!.id)?.currentVersion ?? '')) : ''
+
   return (
     <div className="zed" ref={rootEl} tabIndex={-1}>
       <div className="zed-title">
@@ -1230,7 +1290,28 @@ export function Zed({ win }: { win: WinState }) {
                   </>
                 )}
                 <span className="spacer" />
-                <XedDebugToolbar ctl={dbg} />
+                {runAt && !dbg.msh ? (
+                  <>
+                    {dbg.live && <XedDebugToolbar ctl={dbg} />}
+                    <div className="xed-dbg-bar" role="toolbar" aria-label="Run">
+                      <button
+                        className="xed-dbg-btn is-run xed-run-artifact"
+                        onClick={() => void runArtifact()}
+                        disabled={runSaving}
+                        title={`Run the artifact in its own window (F5)${runDirty ? '. Saves its unsaved files first, as one version' : ''}`}
+                        aria-label={runDirty ? 'Save and run the artifact' : 'Run the artifact'}
+                        aria-keyshortcuts="F5"
+                      >
+                        <svg viewBox="0 0 16 16" width="14" height="14" fill="currentColor" aria-hidden>
+                          <path d="M4.5 3v10l8.5-5z" />
+                        </svg>
+                        <span className="xed-dbg-label">{runSaving ? 'Saving…' : runDirty ? 'Save & Run' : 'Run'}</span>
+                      </button>
+                    </div>
+                  </>
+                ) : (
+                  <XedDebugToolbar ctl={dbg} />
+                )}
                 {markdown && (
                   <button
                     className={`zed-icon-btn ${view !== 'edit' ? 'is-on' : ''}`}
@@ -1447,6 +1528,21 @@ export function Zed({ win }: { win: WinState }) {
             </span>
           ) : null
         })()}
+        {runWin && runAt && (
+          <span className="xed-status-run">
+            <button className="zed-status-btn" onClick={() => wm.focus(runWin.pid)} title={`Running in its own window at v${runShown}: show it. Saving here shows the new version there.`}>
+              <svg viewBox="0 0 16 16" width="10" height="10" fill="currentColor" aria-hidden>
+                <path d="M4.5 3v10l8.5-5z" />
+              </svg>
+              {mobile ? `v${runShown}` : `Running v${runShown}`}
+            </button>
+            <button className="zed-status-btn zed-status-icon" onClick={() => wm.setProps(runWin.pid, { t: String(Date.now()) })} title="Reload the run window" aria-label="Reload the run window">
+              <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+                <path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7" />
+              </svg>
+            </button>
+          </span>
+        )}
         {active && browserPathOf(active) !== null && (
           <span className="zed-status-browser" title="Kept in this browser only: clearing the site's data deletes it. Set up Seafile in Settings → Integrations to keep files for good.">
             Browser only
