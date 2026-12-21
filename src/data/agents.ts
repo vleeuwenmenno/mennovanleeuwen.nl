@@ -918,6 +918,8 @@ export function toolLabel(call: ToolCall, result?: string): string {
       return s('command') ? `Checked what ${s('command')} can do` : 'Checked what the terminal can do'
     case 'exit_plan_mode':
       return 'Presented a plan'
+    case 'list_tasks':
+      return s('task') ? `Looked at the task “${s('task').slice(0, 80)}”` : a.status === 'past' ? 'Listed past tasks' : a.status === 'all' ? 'Listed all tasks' : 'Listed the open tasks'
     case 'use_skill':
       return `Read the skill ${s('name')}`
     case 'read_skill_file':

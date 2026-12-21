@@ -1,6 +1,7 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useState, useSyncExternalStore } from 'react'
 import type { AppId } from '../os/wm'
-import { lookup } from '../terminal/fs'
+import { lookup, prepareArtifactPath } from '../terminal/fs'
+import { ARTIFACTS_MOUNT, artifactFsRevision, readArtifactBlob, subscribeArtifactFs } from './artifactfs'
 import { fileKind, kindOfName, stat, type FileKind } from '../terminal/vfs'
 import { readBrowserBlob, statBrowser, useBrowserFiles } from './browserfs'
 import { isSf, parseSf, sfPath, useDir, useFileLink } from './seafile'
@@ -45,18 +46,33 @@ export const folderOf = (path: string) => {
  * A blob: address for a file kept in this browser (data/browserfs.ts), made when it is asked for
  * and let go when the window closes; null while it loads, or for any other file.
  */
+/**
+ * A path in ~/Artifacts (data/artifactfs.ts) for a viewer opened on it: fetches its artifact's
+ * file list when it isn't here yet, and draws again when it comes (lookup() answers from it).
+ */
+export function useArtifactPath(path: string | null) {
+  useSyncExternalStore(subscribeArtifactFs, artifactFsRevision)
+  const inArtifacts = !!path && path.startsWith(`${ARTIFACTS_MOUNT}/`)
+  const missing = inArtifacts && !lookup(path!)
+  useEffect(() => {
+    if (missing) void prepareArtifactPath(path!).catch(() => {})
+  }, [path, missing])
+}
+
 export function useBrowserUrl(path: string | null): { url: string | null; error: string | null } {
   const version = useBrowserFiles()
+  useArtifactPath(path)
   const node = path && !isSf(path) ? lookup(path) : null
   const store = node?.type === 'file' ? node.browser : undefined
+  const art = node?.type === 'file' ? node.artifact : undefined
   const mtime = store ? statBrowser(store)?.mtime : undefined
   const [state, setState] = useState<{ key: string; url: string | null; error: string | null }>({ key: '', url: null, error: null })
-  const key = store ? `${store}@${mtime}` : ''
+  const key = store ? `${store}@${mtime}` : art ? `artifact:${art.id}/${art.path}#${art.hash}` : ''
   useEffect(() => {
-    if (!store) return
+    if (!store && !art) return
     let url: string | null = null
     let live = true
-    readBrowserBlob(store).then(
+    ;(store ? readBrowserBlob(store) : readArtifactBlob(art!.id, art!.version, art!.path)).then(
       (blob) => {
         url = URL.createObjectURL(blob)
         if (live) setState({ key, url, error: null })
@@ -110,7 +126,7 @@ export function useMedia(path: string): Media {
     const kind = fileKind(node)
     const info = stat(path, node)
     // Kept in this browser: the real bytes, whatever they are.
-    if (node.browser) return { name, kind, url: stored.url, size: info.size, mtime: info.mtime, error: stored.error, unplayable: null }
+    if (node.browser || node.artifact) return { name, kind, url: stored.url, size: info.size, mtime: info.mtime, error: stored.error, unplayable: null }
     const url = kind === 'image' ? `data:image/svg+xml;charset=utf-8,${encodeURIComponent(node.content())}` : null
     return { name, kind, url, size: info.size, mtime: info.mtime, error: null, unplayable: url ? null : (UNPLAYABLE[kind] ?? 'Nothing to play here.') }
   }, [path, sf, link.url, link.error, dir.listing, stored.url, stored.error])

@@ -3,7 +3,7 @@ import { useWM, type WinState } from '../os/wm'
 import { lookup, readFileText } from '../terminal/fs'
 import { fileKind, formatSize, kindOfName, prettyPath, stat } from '../terminal/vfs'
 import { isSf, libraryName, parseSf, sfPath, useFileLink } from '../data/seafile'
-import { streamOf, useBrowserUrl } from '../data/media'
+import { streamOf, useArtifactPath, useBrowserUrl } from '../data/media'
 
 // Opens one file from the virtual filesystem: images are shown, text is shown as text, and the
 // large stand-in files (ISOs, music, video) explain politely why they will not play. Files kept
@@ -24,10 +24,11 @@ export function Viewer({ win }: { win: WinState }) {
 
 function LocalViewer({ path }: { path: string }) {
   const wm = useWM()
+  useArtifactPath(path)
   const node = lookup(path)
   const kind = node ? fileKind(node) : 'file'
   // Kept in this browser: real pictures (a blob: address), and text read from storage when it is big.
-  const stored = node?.type === 'file' && node.browser ? node : null
+  const stored = node?.type === 'file' && (node.browser || node.artifact) ? node : null
   const blob = useBrowserUrl(stored && kind === 'image' ? path : null)
   const [text, setText] = useState<string | null>(null)
   useEffect(() => {

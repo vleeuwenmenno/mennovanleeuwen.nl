@@ -3,6 +3,9 @@ import { notify } from '../os/notify'
 import { choose } from '../os/Dialogs'
 import { browserFilesReady, mkdirBrowser, statBrowser, writeBrowserFile } from './browserfs'
 import { whereIs } from './mounts'
+import { artifactPath, blobBase64, commitArtifact } from './artifactfs'
+import type { ArtifactFileInput } from './artifacts'
+import { artifactRefusal } from './fileOps'
 import { fileLink, getLibrary, libraryName, parseSf, refreshDirs, type Listing } from './seafile'
 
 // Uploads into Seafile: files and whole folders, from the computer (dropped on Files or the
@@ -75,6 +78,7 @@ type Choice = 'replace' | 'keep' | 'skip' | 'cancel'
 export async function uploadFiles(picked: Picked[], target: string) {
   const at = parseSf(target)
   if (!at && picked.length && whereIs(target).kind === 'browser') return keepInBrowser(picked, target)
+  if (!at && picked.length && whereIs(target).kind === 'artifact') return keepInArtifact(picked, target)
   if (!at || !picked.length) return
   if (getLibrary(at.repo)?.permission === 'r') return notify({ title: 'Read-only', body: `${libraryName(at.repo)} is read-only for you.`, transient: true })
 
@@ -354,6 +358,27 @@ async function keepInBrowser(picked: Picked[], target: string) {
     notify({ title: 'Not everything was saved', body: (e as Error).message, transient: true })
   }
   if (stored) notify({ title: `Saved ${stored === 1 ? picked[0].file.name : `${stored} files`} in this browser`, body: 'Only here: clearing the site data deletes them. Seafile (Settings → Integrations) keeps them for good.', transient: true })
+}
+
+/**
+ * Files from the computer into a folder of an artifact (~/Artifacts, data/artifactfs.ts): all of
+ * them in one new version, replacing files of the same name (the version before keeps those).
+ */
+async function keepInArtifact(picked: Picked[], target: string) {
+  const w = whereIs(target)
+  const why = artifactRefusal(target, true)
+  if (w.kind !== 'artifact' || !w.id || why) return notify({ title: 'Read-only', body: why ?? 'Files cannot go here.', transient: true })
+  const files: ArtifactFileInput[] = []
+  try {
+    for (const p of picked) {
+      const rel = [w.path, p.rel, p.file.name].filter(Boolean).join('/')
+      files.push({ path: artifactPath(rel), base64: await blobBase64(p.file) })
+    }
+    const d = await commitArtifact(w.id, { files, note: `Uploaded ${files.length === 1 ? files[0].path : `${files.length} files`}` })
+    notify({ title: `Uploaded ${files.length === 1 ? picked[0].file.name : `${files.length} files`}`, body: `As v${d.currentVersion} of the artifact.`, transient: true })
+  } catch (e) {
+    notify({ title: 'Not uploaded', body: (e as Error).message, transient: true })
+  }
 }
 
 /** Files picked with a file input: a folder pick keeps each file's folders. */

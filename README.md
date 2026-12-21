@@ -1240,6 +1240,26 @@ never replaced: an external-change banner offers Reload or Keep mine. Deleted fi
 their contents with an explicit deletion notice. In-flight reads cannot overwrite newer edits,
 saves, or reopened tabs.
 
+**Artifacts as projects.** The project picker (Ctrl+O) has an **Artifacts** group (the most
+recently changed ones; typing searches every artifact by title), and **Open in Xed** is in the
+Artifacts viewer's menu, an Agents artifact card's menu and Files' menu for an artifact's folder
+(`/?open=zed&artifact=<id>&version=<n>` does the same). An artifact opens as the folder
+`~/Artifacts/<title>` (see
+[Artifacts](#artifacts)), so the project panel, tabs, Ctrl+P and project search (Ctrl+Shift+F)
+work as for any folder. **Saving never overwrites a version**: Ctrl+S in an artifact saves every
+unsaved file of that artifact at once, as **one** new version with the note "Edited in Xed: …"
+(one version per save, not per file). The status bar shows *Artifact v<N>*. New File, New
+Folder, Rename and Delete in the panel each make a new version too (a new folder stays empty in
+this tab until a file goes in it); the artifact's own folder can't be renamed or deleted here (do
+that in Artifacts), and the panel's cut/copy/paste and dragging don't reach artifacts (Files'
+do). Opened from the viewer
+while it shows an older version, the project is `<title>@v<N>` (*v<N> · older* in the status bar):
+its panel is read-only, and saving makes a new version on top of that one, after which the tabs
+and the project move over to `<title>`. A new version made elsewhere (an agent, the Artifacts
+editor, another window) is picked up like any outside change, with the banner for unsaved
+buffers; Xed also looks again when its window is focused. Pictures and other non-text files of an
+artifact are not opened in tabs.
+
 Files ending in `.msh` or `.sh`, and files with an msh shebang, use the shell's actual lexer
 and parser for highlighting and syntax diagnostics. Diagnostics show filename, line, column
 and the offending expression. Analysis is limited to 512 KB; larger files remain editable.
@@ -2834,6 +2854,9 @@ wherever it shows: a strip in Files, *Browser only* in Xed's status bar, the ter
 instead, and MvL OS offers to copy it into Seafile folder for folder. Unpacking archives and
 OnlyOffice need the file in Seafile.
 
+**Artifacts** are mounted on `~/Artifacts` for anyone signed in, whether home is this browser or
+Seafile (not in fstab either; see [Artifacts](#artifacts)).
+
 **What needs you** ([`src/os/alerts.ts`](src/os/alerts.ts)) shows the way macOS lists *Finish
 setting up* in System Settings: "Set up file storage" (signed in without Seafile as home), an
 update to restart into, or a failing sync. Settings lists them under your name and badges the pane
@@ -3289,7 +3312,7 @@ The **Tools** menu lists five categories (Context, Images, Personal, Files & cod
 full description and parameters cost tokens on every model call, which is slow prefill on a local
 model and eats its window. So rarely used or heavy tools are *deferred*: every plugin (MCP) tool,
 and the built-ins in `DEFERRED_TOOLS` (video, image masks, profiles and learnings, `model_details`,
-Seafile changes other than writing a file, background tasks, managing threads and projects, note ↔
+Seafile changes other than writing a file, background task changes (`list_tasks` is always sent), managing threads and projects, note ↔
 event links, dictation words). The system prompt lists them instead, one line each (name and first
 sentence, under a heading per kind or plugin), and the always-sent `load_tools` tool loads them by
 name or keyword: it answers their full description and parameters, and from the next model call on
@@ -3572,6 +3595,18 @@ wait for you (!). The terminal's `agents` command has the same as `/tasks`.
 card shows the task as the server checked it (schedule, instruction, condition, where reports go,
 the policy in plain words, the model) and **Change before allowing…** opens it in the editor; what
 you save is checked again.
+
+*Asking an agent about them.* `list_tasks` lets an agent in a chat thread see your tasks ("do we
+have any daily tasks?"): only your own, read only, so it never asks, and it is there in Plan mode
+too (`listTasksCall` in [`server/agentTasks.ts`](server/agentTasks.ts)). By default it lists the
+open ones (what the Tasks list calls Scheduled, paused ones included; `status` `past` or `all` for
+the rest), at most 50, each with its id, title, state (the list's badge, `taskState`), schedule in
+words (with the cron line, the mail filter, the task's zone), next run, last run and how it went,
+where it reports and its model; times are in your zone. `task` (an id or exact title) shows one
+task in full: its instruction, conditions, state note, what it may do and its last few runs (5 by
+default, at most 20). The other task tools point to it for ids. It is offered wherever the task
+tools are (a thread with some tool group on), and always sent rather than loaded on demand. It is
+never in a subagent (its job is scoped; the parent thread can list them) nor in a task run.
 
 *Made in a thread.* A task made in a thread (the agent's `create_task`, or New task while a thread
 is open) starts with that thread's tools: a snapshot taken then, not live. Each tool the thread has
@@ -5265,9 +5300,45 @@ still open the web page in a new tab.
 Artifacts are small web projects (HTML, CSS, JavaScript and assets) that you or an agent make, kept per version and shown in the **Artifacts** app. Think of a small game, a chart, a simulation or a three.js scene.
 
 - **Making one.** In Agents, the *Artifacts* tool group (on by default) gives the agent `artifact_list`, `artifact_read`, `artifact_create` and `artifact_update`. Every change is a new version, so nothing an agent does overwrites what was there. Plan mode refuses the writes; in every other mode they run without a card, since they only ever add a version within your own quota. In the app, **New** starts from a one-page template and **Import .zip** reads a zip with a root `index.html` (one wrapping folder is fine). A [Python run](#python-runner) (`python_run`) keeps the files its script wrote as an artifact too, or as a new version of an earlier one.
-- **Viewing and editing.** The viewer shows a version in a sandboxed frame, with a version picker. **Edit** opens a minimal editor (file list, text editing, uploads, delete) that saves a new version, with an optional note. In Agents, a finished artifact step shows a card under it with its title, version and Open, and the sidebar's **Artifacts** button opens the gallery as a pane of the app (`/agents/artifacts`), with **← Agents** back to the thread.
-- **Install as app.** *More… → Install as app…* makes a launcher for the artifact (`X-MvL-App=artifacts`, `X-MvL-Props=installed=<id>`), so it is in All apps and Spotlight and can go in the dock. It opens in its own window (one per artifact) that shows only the frame, at the current version; the window menu's *Open in Artifacts* opens it in the app to edit or share. Settings → Launchers removes it.
-- **Export.** *More… → Download .zip* gives the files plus `mvlos-artifact.json` (title, icon, network switch, version), so the zip imports back. *Save to Files…* writes the plain files into a folder you pick, in Seafile or this browser's files. An imported manifest never turns the network on by itself.
+- **Viewing and editing.** The viewer shows a version in a sandboxed frame, with a version picker. **Edit** (in its ≡ menu) opens a minimal editor (file list, text editing, uploads, delete) that saves a new version, with an optional note. In Agents, a finished artifact step shows a card under it with its title, version, **Open** and a menu button (≡): *Preview here* (the artifact in the card, which used to be its own button) and then the same actions as the viewer's menu below, from one builder ([`src/apps/artifactMenu.tsx`](src/apps/artifactMenu.tsx)); and the sidebar's **Artifacts** button opens the gallery as a pane of the app (`/agents/artifacts`), with **← Agents** back to the thread.
+- **The viewer's bar** is one row, on phones too: Back, the version (`v2 ▾`, the system picker,
+  each version with its note), the title, and a menu button (≡) with Reload, Open in new tab,
+  Edit/Preview, **Open in Xed**, Share (admins), Install as app, Download .zip, Save to Files,
+  the network switch, Rename and Delete. The menu is the OS's own (touch, keyboard, Escape or a
+  tap outside closes it).
+- **In ~/Artifacts: Files, Xed and the terminal.** The account's artifacts are mounted on
+  `~/Artifacts` ([`src/data/artifactfs.ts`](src/data/artifactfs.ts), wired into
+  [`src/data/mounts.ts`](src/data/mounts.ts) and [`src/terminal/fs.ts`](src/terminal/fs.ts)),
+  whatever home is (this browser's files, a Seafile library, a bind line): it is the most specific
+  mount there, so it always wins. A folder of your own named `Artifacts` in home is covered by
+  it, as a mount covers a folder on Linux: nothing in it is lost, `sudo umount ~/Artifacts` shows
+  it again for the session (in Seafile it is also at `/mnt/seafile/<library>/Artifacts`), and
+  `sudo mount ~/Artifacts` (or a reload) brings the artifacts back. The mount is
+  one folder per artifact, named after its title (`/` becomes `-`, twins are numbered
+  `Title (2)`, oldest first), showing its current version. `<title>@v<N>` (not listed) shows
+  version N, read-only. `ls`, `cat`, `grep -r`, `find`, Xed's file finder and project search read
+  them through the same API as the viewer (each version's file list once; texts by content hash).
+  Every write is a new version on top of the current one and never changes an old one: `>`/`>>`,
+  `touch`, `rm` and `cp` into an artifact make one version each, `mv` within an artifact (a
+  rename, a folder included) makes one, and copying a folder in makes one. Writes to one artifact
+  take turns. The artifact's rules still hold (a version without `index.html` is refused and
+  nothing changes). An empty folder (`mkdir`) lives in the tab until a file goes in it, since
+  artifacts only have files. `~/Artifacts` itself, an artifact's own folder (`rm -r` says it
+  is busy) and older versions can't be changed there; artifacts are made, renamed and deleted in
+  the app. Agents' terminal calls don't reach the mount: they have their artifact tools. The
+  server's routes are unchanged and only ever answer with the signed-in account's artifacts.
+  Xed's side is in [Xed: msh editing and debugging](#xed-msh-editing-and-debugging).
+- **In Files.** *Artifacts* is in the sidebar's Places, and `~/Artifacts` lists like any folder
+  (on a Seafile home too). An artifact's folder's menu has *Open in Artifacts* and *Open in Xed*.
+  Its files open, preview (pictures, PDFs and text in the preview pane, thumbnails, Preview and
+  the Viewer, read as typed blobs), download, copy and cut like other files. New folder, New text
+  file, Upload (files or a folder: all of them in one version, replacing same-named files),
+  Rename, Delete (several files at once: one version), Paste and drops each make one new version
+  ([`src/data/fileOps.ts`](src/data/fileOps.ts), `artifactRefusal`). Where that can't be done
+  (`~/Artifacts` itself, an artifact's own folder, an older version `<title>@v<N>`), the items
+  are there but disabled, saying why.
+- **Install as app.** *≡ → Install as app…* makes a launcher for the artifact (`X-MvL-App=artifacts`, `X-MvL-Props=installed=<id>`), so it is in All apps and Spotlight and can go in the dock. It opens in its own window (one per artifact) that shows only the frame, at the current version; the window menu's *Open in Artifacts* opens it in the app to edit or share. Settings → Launchers removes it.
+- **Export.** *≡ → Download .zip* gives the files plus `mvlos-artifact.json` (title, icon, network switch, version), so the zip imports back. *Save to Files…* writes the plain files into a folder you pick, in Seafile or this browser's files. An imported manifest never turns the network on by itself.
 - **Sharing.** Admins can share one version publicly at `/a/s/<token>`, for a day, a week or until removed. The page has no script of its own and shows the version in a sandboxed frame under a "User-made content" bar.
 - **Limits** (`src/data/artifacts.ts`): 300 files and 25 MB per version, 10 MB per file. How many artifacts an account may have (200) and how many versions each keeps (the newest 50, plus pinned, current and shared ones) are per-account limits (Settings → Users → Limits). Artifacts count toward the account's Storage with everything else, each distinct file content once, however many versions or artifacts use it; there is no separate artifacts quota. The app shows what artifacts use next to the account's storage.
 
@@ -5277,7 +5348,7 @@ A render token is `<id>.<version>.<mac>`, an HMAC with the server's secret over 
 
 **A separate host (optional).** Setting `ARTIFACTS_ORIGIN` (for example `https://artifacts.mennovanleeuwen.nl`) moves artifact files to a host of their own: only `/a/r/…` is served there (everything else, `/api` and share pages included, is a plain 404), the main host stops serving `/a/r/…`, and frames and share links point at the artifacts origin. It needs `PUBLIC_URL` set to the main site (the only page allowed to frame artifacts; the server refuses to start without it), and its own DNS name and Caddy site pointing at the same container. Any Host other than `PUBLIC_URL`'s gets the artifacts host's treatment, WebSocket upgrades included, so the app never answers under another name; `/healthz` answers everywhere for Docker's health check. It is optional defence in depth on top of the sandbox header; with it unset, everything behaves as above.
 
-**Storage.** File bytes are content-addressed blobs in `DATA_DIR/artifacts/blobs` (`server/artifactBlobs.ts`). The versions, file lists and shares live in SQLite (`server/artifactStore.ts`), and blobs nothing refers to any more are removed. Checks: `pnpm check:artifacts-paths`, `-headers`, `-tokens`, `-blobs`, `-store`, `-render`, `-api`, `-shares`, `-agent` and `-export`.
+**Storage.** File bytes are content-addressed blobs in `DATA_DIR/artifacts/blobs` (`server/artifactBlobs.ts`). The versions, file lists and shares live in SQLite (`server/artifactStore.ts`), and blobs nothing refers to any more are removed. Checks: `pnpm check:artifacts-paths`, `-headers`, `-tokens`, `-blobs`, `-store`, `-render`, `-api`, `-shares`, `-agent`, `-export` and `-mount` (the `~/Artifacts` mount against a stand-in API: names, reads, pinned versions, every kind of write as one new version, Xed's batched save, Files' changes and their refusals, umount and mount, a refused version, agents kept out).
 
 ## Python runner
 

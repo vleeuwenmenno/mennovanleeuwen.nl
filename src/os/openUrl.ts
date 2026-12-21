@@ -18,6 +18,8 @@ const PROPS: Partial<Record<AppId, string[]>> = {
   contacts: ['contact'],
   settings: ['section'],
   artifacts: ['artifact'],
+  // Xed with an artifact as its project, at a version (Open in Xed from the Agents page).
+  zed: ['artifact', 'version'],
 }
 
 /** Opens what the address asks for with `open` (wm.open); answers whether it asked for anything. */
@@ -42,6 +44,7 @@ export function openFromParams(params: URLSearchParams, open: (app: AppId, props
   if (props.section && !/^[a-z]{1,20}$/.test(props.section)) delete props.section
   if (props.project && !/^[0-9a-f-]{36}$/.test(props.project)) delete props.project
   if (props.artifact && !/^[0-9a-f]{16}$/.test(props.artifact)) delete props.artifact
+  if (props.version && !/^\d{1,9}$/.test(props.version)) delete props.version
   open(app, Object.keys(props).length ? { ...props, t: String(Date.now()) } : undefined)
   return true
 }

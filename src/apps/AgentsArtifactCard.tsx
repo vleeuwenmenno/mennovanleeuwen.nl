@@ -1,10 +1,17 @@
 // An artifact an agent made or changed, as a card under its step in the chat (src/apps/Agents.tsx
-// ToolCard): its title and version, a sandboxed preview on demand, and Open (the Artifacts view in
-// Agents, at this artifact).
+// ToolCard): its title and version, Open (the Artifacts view in Agents, at this artifact) and a ≡
+// menu. The menu has the preview in the card (a sandboxed frame, on demand) and then the same
+// actions as the Artifacts viewer's menu (artifactMenu.tsx): Open in new tab, Open in Xed, Share
+// (admins), Install as app, Download .zip, Save to Files, the network switch, Rename and Delete.
 
 import { useEffect, useState } from 'react'
 import { ARTIFACT_SANDBOX, type ArtifactDetail } from '../data/artifacts'
 import { getArtifact, renderUrl } from '../data/artifactsClient'
+import { noteArtifactVersion } from '../data/artifactfs'
+import { useLaunchers } from '../data/launchers'
+import { useAccount } from '../os/account'
+import { useWM } from '../os/wm'
+import { artifactMenuItems, MenuIcon, openMenuButton } from './artifactMenu'
 import './AgentsArtifactCard.css'
 
 type DetailState = { detail: ArtifactDetail | null; loading: boolean; gone: boolean }
@@ -17,6 +24,10 @@ export function AgentsArtifactCard({ id, onOpen }: { /** 16 hex: the artifact */
   const [preview, setPreview] = useState(false)
   const [render, setRender] = useState<RenderState>({ url: '', loading: false, error: '' })
   const [tick, setTick] = useState(0)
+  const wm = useWM()
+  const launchers = useLaunchers()
+  const account = useAccount()
+  const admin = account.status === 'user' && !!account.user?.admin
 
   useEffect(() => {
     let alive = true
@@ -25,7 +36,10 @@ export function AgentsArtifactCard({ id, onOpen }: { /** 16 hex: the artifact */
     setRender({ url: '', loading: false, error: '' })
     getArtifact(id).then(
       (d) => {
-        if (alive) setDetail({ detail: d, loading: false, gone: false })
+        if (!alive) return
+        setDetail({ detail: d, loading: false, gone: false })
+        // An agent's new version: Xed and the terminal (~/Artifacts) pick it up.
+        noteArtifactVersion(d.id, d.currentVersion)
       },
       () => {
         if (alive) setDetail({ detail: null, loading: false, gone: true })
@@ -70,11 +84,34 @@ export function AgentsArtifactCard({ id, onOpen }: { /** 16 hex: the artifact */
           {d.title}
         </span>
         <span className="agt-art-version">v{d.currentVersion}</span>
-        <button type="button" className="btn btn-small" aria-pressed={preview} onClick={() => setPreview((p) => !p)}>
-          Preview
-        </button>
         <button type="button" className="btn btn-small" onClick={() => onOpen(id)}>
           Open
+        </button>
+        <button
+          type="button"
+          className="btn btn-small agt-art-menu"
+          aria-label="More for this artifact"
+          aria-haspopup="menu"
+          title="More"
+          onClick={(e) =>
+            openMenuButton(e, [
+              { label: 'Preview here', checked: preview, hint: 'The artifact in this card', onSelect: () => setPreview((p) => !p) },
+              { separator: true },
+              ...artifactMenuItems({
+                d,
+                v: d.currentVersion,
+                admin,
+                wm,
+                launchers,
+                frameUrl: render.url || null,
+                onDetail: (next) => setDetail({ detail: next, loading: false, gone: false }),
+                onNetwork: () => setTick((n) => n + 1),
+                onDeleted: () => setDetail({ detail: null, loading: false, gone: true }),
+              }),
+            ])
+          }
+        >
+          <MenuIcon />
         </button>
       </div>
       {preview && (
