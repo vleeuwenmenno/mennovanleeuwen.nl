@@ -687,6 +687,10 @@ export function SettingsPanel({ sound, initial = 'sound' }: { sound: EmpiresSoun
               <Seg label="Weapon ranges" value={s.ranges} options={[[true, 'On'], [false, 'Off']]} onChange={(v) => set({ ranges: v })} />
             </div>
             <div className="ew-row">
+              <span data-tip="The view builds up and runs out its speed, glides on after a drag and gives a little at the map's edges. Off: it starts and stops dead.">Camera glide</span>
+              <Seg label="Camera glide" value={s.cameraInertia} options={[[true, 'On'], [false, 'Off']]} onChange={(v) => set({ cameraInertia: v })} />
+            </div>
+            <div className="ew-row">
               <span>Messages</span>
               <Seg label="Messages" value={s.toasts} options={[[true, 'All'], [false, 'Alerts only']]} onChange={(v) => set({ toasts: v })} />
             </div>

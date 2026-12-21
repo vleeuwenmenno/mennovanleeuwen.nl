@@ -95,6 +95,10 @@ export type Settings = {
   cameraSpeed: number
   /** Scroll by moving the mouse to the screen edge: never, only when the game fills the page, or always. */
   edgeScroll: 'off' | 'fullscreen' | 'always'
+  /** The battle camera builds up and runs out its speed, glides on after a drag and gives a little
+   * at the map's edges (camera.ts). Off: it starts and stops dead, as it used to. The system's
+   * reduced-motion preference switches it off as well. */
+  cameraInertia: boolean
   /** Which ships show health bars. */
   bars: 'damaged' | 'always' | 'selected'
   /** Faint rings under ships in their side's colour. */
@@ -120,7 +124,7 @@ export type Settings = {
 }
 
 const KEY = 'mvlos.empires.settings'
-const DEFAULTS: Settings = { cameraSpeed: 1, edgeScroll: 'fullscreen', bars: 'damaged', rings: true, toasts: true, fogGrid: false, lockedShips: true, ranges: true, daySound: true, snapWindows: true, keys: { ...DEFAULT_KEYS }, groupSet: 'ctrl', groupAdd: 'shift' }
+const DEFAULTS: Settings = { cameraSpeed: 1, edgeScroll: 'fullscreen', cameraInertia: true, bars: 'damaged', rings: true, toasts: true, fogGrid: false, lockedShips: true, ranges: true, daySound: true, snapWindows: true, keys: { ...DEFAULT_KEYS }, groupSet: 'ctrl', groupAdd: 'shift' }
 
 function read(): Settings {
   try {
@@ -129,6 +133,7 @@ function read(): Settings {
     return {
       cameraSpeed: typeof v.cameraSpeed === 'number' ? Math.min(2.5, Math.max(0.4, v.cameraSpeed)) : DEFAULTS.cameraSpeed,
       edgeScroll: v.edgeScroll === 'off' || v.edgeScroll === 'always' ? v.edgeScroll : 'fullscreen',
+      cameraInertia: v.cameraInertia !== false,
       bars: v.bars === 'always' || v.bars === 'selected' ? v.bars : 'damaged',
       rings: v.rings !== false,
       toasts: v.toasts !== false,
@@ -227,3 +232,7 @@ export function useAskedPanel(open: (panel: AskedPanel) => void) {
     return () => void askListeners.delete(take)
   }, [])
 }
+
+const reducedMQ = typeof matchMedia === 'function' ? matchMedia('(prefers-reduced-motion: reduce)') : null
+/** The system asks for less motion: camera glides and opening moves are skipped. */
+export const reducedMotion = () => !!reducedMQ?.matches
