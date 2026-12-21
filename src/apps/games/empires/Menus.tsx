@@ -430,6 +430,8 @@ function SoundTest({ sound }: { sound: EmpiresSound }) {
     ]],
     [`${FACTIONS[f].name}: crew`, [
       ['Select fighter', () => sound.select(f, 'fighter')],
+      ['Select gunship', () => sound.select(f, 'gunship')],
+      ['Select frigate', () => sound.select(f, 'frigate')],
       ['Select cruiser', () => sound.select(f, 'cruiser')],
       ['Select flagship', () => sound.select(f, 'capital')],
       ['Select station', () => sound.select(f, 'station')],

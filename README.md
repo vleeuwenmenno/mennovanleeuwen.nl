@@ -6894,11 +6894,11 @@ grip). Each falls back to the shared name; only the words change. `hpName` (icon
 
 **Sound sets** ([`sound.ts`](src/apps/games/empires/sound.ts) `SET`, by faction id): the Republic's
 clone crews and blasters; the Confederacy's machine-shop military (plasma guns, cannons with
-clanking breeches, a command net of relays and pulse tones, no droid chatter); the Swarm's living
+clanking breeches, a command net of relays and servos, no droid chatter); the Swarm's living
 ships (spit, wet pulses, spore thuds, acid hisses, chitters, and the groans of its big ships, which
 also thud wetly when hit and tear rather than shear when they die). Each faction's crews answer in
-their own voice (`VOICE`): the Republic's filtered radio tones over breathy formants, the
-Confederacy's command net (a relay clack, then bit-crushed data bursts, with a servo under its big
+their own voice (`VOICE`): the Republic's clipped, breathy radio syllables, the
+Confederacy's command net (a sequence of relay clacks, with hull resonance under its big
 ships), and the Swarm's chitter. Order rhythms and ship registers distinguish replies. Sprung
 switches and overlapping chimes mark actions and progress. Two metal knocks warn of incoming fire.
 Stations repeat the call over a pressure release. Losing a frigate, cruiser or capital ship triggers

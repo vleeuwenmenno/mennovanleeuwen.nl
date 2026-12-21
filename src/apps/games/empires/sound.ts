@@ -16,9 +16,9 @@ export type { MusicScene }
 // alarm). Combat heat and GC threats change the orchestration in time with the score.
 //
 // Each faction has a set of its own (see SET): the Republic's clone crews answer over a squelchy
-// radio with clean military beeps, and its guns have a dispersive wire crack; the
+// radio with clipped syllables, and its guns have a dispersive wire crack; the
 // Confederacy is industrial and military, plasma guns and cannons with breeches clanking home and a
-// command net of relays and pulse tones; the Swarm is alive, spitting, pulsing and chittering, its
+// command net of relays and servos; the Swarm is alive, spitting, pulsing and chittering, its
 // big ships groaning. The sound test (Menus.tsx) plays every faction's.
 
 
@@ -598,89 +598,79 @@ function radio(sr: number, data: Float32Array, squelch = true) {
   return out
 }
 
-/** Notes in sequence: [semitones above base, seconds]. `wave` picks the timbre. */
-/** A line of notes: [semitones above `base`, seconds]. `soft` fades each note in and out slowly,
- * for a hum rather than a ping. */
-function melody(sr: number, base: number, notes: [number, number][], wave: 'sin' | 'sqr' | 'tri' | 'saw', gap = 0.012, soft = false) {
-  const total = notes.reduce((s, [, d]) => s + d + gap, 0)
-  const o = new Osc()
-  const carrier = new Osc()
-  let k = 0
-  let start = 0
-  return render(sr, total + 0.05, (t) => {
-    while (k < notes.length && t >= start + notes[k][1] + gap) {
-      start += notes[k][1] + gap
-      k++
-    }
-    if (k >= notes.length) return 0
-    const [n, d] = notes[k]
-    const lt = t - start
-    if (lt > d) return 0
-    const env = Math.min(1, lt / (soft ? 0.02 : 0.004)) * Math.min(1, (d - lt) / (soft ? 0.04 : 0.008))
-    const f = base * semi(n) * (1 - .035 * Math.exp(-lt * 120))
-    const edge = Math.exp(-lt * 34)
-    return (o[wave](f, sr) * (.62 + .38 * edge) + .21 * carrier.sin(f * 2.013, sr) * edge) * env
+// Stress and vowel opening for each syllable. The same order has a
+// recognisable cadence on the radio and on the mechanical relay net.
+const rhythm: Record<OrderKind | 'select', [number, number][]> = {
+  select: [[.085, .76], [.058, .4]],
+  move: [[.059, .38], [.143, .91]],
+  attack: [[.108, 1], [.055, .48], [.07, .27]],
+  attackMove: [[.125, .92], [.087, .4]],
+  patrol: [[.071, .51], [.135, .92], [.074, .56]],
+  hold: [[.225, .32]],
+  stop: [[.061, .7], [.055, .23]],
+  rally: [[.054, .45], [.08, .63], [.15, .95]],
+  target: [[.045, .78], [.043, .42], [.043, .64], [.114, .31]],
+}
+
+/** Irregular glottal pulses and aspirated consonants drive three
+ * formants. There is deliberately no pitched code tone in the signal. */
+function transmission(sr: number, r: Rnd, kind: OrderKind | 'select', pitch: number) {
+  const mouth = new Svf()
+  const tongue = new Svf()
+  const teeth = new Svf()
+  let phase = r()
+  let rate = 1
+  let at = 0
+  const syllables = rhythm[kind].map(([duration, stress]) => {
+    const len = duration * (.94 + r() * .12) / Math.sqrt(pitch)
+    const syllable = render(sr, len, (t) => {
+      const u = t / len
+      const vowel = Math.sin(Math.PI * u) ** .68
+      const open = stress * (.31 + .69 * vowel)
+      phase += (109 + 45 * open - 21 * u) * pitch * rate / sr
+      if (phase >= 1) {
+        phase -= 1
+        rate = .91 + .18 * r()
+      }
+      const glottis = phase < .47 ? Math.sin(Math.PI * phase / .47) ** 2 : 0
+      const air = noise()
+      const voice = (glottis * 2.4 - .55) * vowel + air * .25
+      const low = mouth.run(voice, (355 + open * 459) * pitch, .23, sr).band
+      const high = tongue.run(voice, (1880 - open * 840 + 154 * u) * pitch, .15, sr).band
+      const hiss = teeth.run(air, 2650 - open * 520, .56, sr).band
+      return (low + .52 * high) * vowel + hiss * (.34 + ad(t, .003, .012))
+    })
+    const part = { data: syllable, at, gain: .54 + .46 * stress }
+    at += len + .006 + .009 * r()
+    return part
   })
+  return radio(sr, layers(sr, syllables))
 }
 
-/** Droid chatter: a burst of quick, random bleeps from a pentatonic scale, slightly bit-crushed. */
-function chatter(sr: number, r: Rnd, count: number, contour: number, base = 380) {
-  // A narrow, low range of soft, rounded notes: still droid chatter, but murmured rather than
-  // beeped, so hearing it a hundred times a battle doesn't grate.
-  const scale = [0, 2, 3, 5, 7]
-  const notes: [number, number][] = []
-  for (let i = 0; i < count; i++) {
-    const drift = Math.round(contour * (i / Math.max(1, count - 1)) * 2)
-    notes.push([scale[Math.floor(r() * scale.length)] + drift, 0.045 + r() * 0.035])
-  }
-  const m = melody(sr, base, notes, 'tri', 0.01, true)
-  // A gentle low-pass takes the edge off the triangle.
-  let y = 0
-  const k = 1 - Math.exp((-2 * Math.PI * 1400) / sr)
-  for (let i = 0; i < m.length; i++) m[i] = y += (m[i] - y) * k
-  return m
-}
-
-/**
- * The Confederacy's command net: a relay's clack, then terse low pulse tones over a narrow, crunchy
- * telemetry channel (bit-crushed, no squelch). Orders read as data bursts: rising pulses to move,
- * hard falling ones to attack, one long low tone to hold.
- */
-function commandNet(sr: number, r: Rnd, kind: OrderKind | 'select', base: number) {
-  const tunes: Record<OrderKind | 'select', [number, number][]> = {
-    select: [[0, 0.04], [7, 0.06]],
-    move: [[0, 0.04], [5, 0.04], [7, 0.06]],
-    attack: [[7, 0.035], [3, 0.035], [0, 0.07]],
-    attackMove: [[5, 0.04], [0, 0.06]],
-    patrol: [[0, 0.04], [7, 0.04], [0, 0.05]],
-    hold: [[0, 0.16]],
-    stop: [[-5, 0.05], [-5, 0.05]],
-    rally: [[0, 0.04], [12, 0.07]],
-    target: [[12, 0.025], [12, 0.025], [7, 0.025], [12, 0.08]],
-  }
-  const tones = melody(sr, base, tunes[kind], 'sqr', 0.018, true)
-  // Bit-crushed: held every few samples and stepped to a few levels, like a telemetry link.
-  const hold = 3 + Math.floor(r() * 2)
-  let held = 0
-  for (let i = 0; i < tones.length; i++) {
-    if (i % hold === 0) held = Math.round(tones[i] * 6) / 6
-    tones[i] = held
-  }
-  const bp = new Svf()
-  const relay = render(sr, 0.02, (t) => bp.run(noise(), 2600, 0.7, sr).band * ad(t, 0.0003, 0.003))
-  return layers(sr, [
-    { data: relay, gain: .65 },
-    { data: clank(sr, r, base * 2, .085), gain: .55, at: .009 },
-    { data: tones, gain: .58, at: .021 },
-    { data: relay, gain: .21, at: tones.length / sr },
-  ])
+function commandNet(sr: number, r: Rnd, kind: OrderKind | 'select', pitch: number) {
+  let at = 0
+  const pawls = rhythm[kind].map(([duration, stress]) => {
+    const data = plate(sr, r, pitch * (287 + stress * 165), duration + .062, .61)
+    const part = { data, at, gain: .43 + stress * .56 }
+    at += duration * (.96 + r() * .1)
+    return part
+  })
+  return radio(sr, layers(sr, [
+    ...pawls, { data: servo(sr, r, at), gain: .48 },
+    { data: clank(sr, r, 249 * pitch, .106), at: at * .86, gain: .52 },
+  ]), false)
 }
 
 /** A big Confederacy ship's servo whine, under its command net. */
 function servo(sr: number, r: Rnd, len: number) {
-  const o = new Osc(r())
-  const f = new Svf()
-  return render(sr, len, (t) => f.run(o.saw(glide(300, 520, t, len * 0.6), sr), 900, 0.8, sr).low * Math.sin(Math.PI * Math.min(1, t / len)))
+  const drive = new Svf()
+  const gear = bore(sr, 278 + r() * 105, .77)
+  return render(sr, len, (t) => {
+    const u = t / len
+    const force = Math.sin(Math.PI * u)
+    const teeth = drive.run(noise(), 510 + 810 * force, .24, sr).band
+    return (teeth + gear(teeth)) * force * (.79 + .21 * Math.sin(TAU * t * (27 + 13 * u)))
+  })
 }
 
 /**
@@ -695,7 +685,7 @@ function chitter(sr: number, r: Rnd, kind: OrderKind | 'select', pitch = 1) {
   const bp = new Svf()
   const hs = new Svf()
   const accents = { select: 1, attack: 3, attackMove: 2, target: 4, move: 1, patrol: 3, hold: 1, stop: 2, rally: 2 }
-  const throat = new Osc()
+  const throat = new Svf()
   const f0 = (calm ? 650 : 1700) * pitch
   const f1 = (calm ? 480 : fierce ? 1300 : 2500) * pitch
   return render(sr, len, (t) => {
@@ -705,8 +695,8 @@ function chitter(sr: number, r: Rnd, kind: OrderKind | 'select', pitch = 1) {
     const trill = bp.run(click, glide(f0, f1, t, len), 0.35, sr).band
     const hiss = fierce ? hs.run(noise(), 3200, 0.6, sr).band * 0.35 : 0
     const pulse = Math.sin(Math.PI * t / len * accents[kind]) ** 2
-    const voice = throat.tri((calm ? 148 : 260) * pitch * (1 + .26 * pulse), sr)
-    return soft((trill * 2.2 + hiss + voice * .29) * (.22 + .78 * pulse) * Math.sin(Math.PI * t / len))
+    const voice = throat.run(noise() + click, (calm ? 258 : 370) * pitch * (1 + .54 * pulse), .21, sr).band
+    return soft((trill * 2.2 + hiss + voice * .74) * (.22 + .78 * pulse) * Math.sin(Math.PI * t / len))
   })
 }
 
@@ -715,79 +705,32 @@ const ack = (kind: OrderKind | 'select', faction: FactionId, tier: Tier = 'friga
   // Small craft answer higher, flagships lower.
   const shift = { fighter: 4, gunship: 2, frigate: 0, cruiser: -2, capital: -4, station: -5, mine: -1, defense: 1, yard: -3 }[tier] + (r() - .5) * .75
   const big = tier === 'cruiser' || tier === 'capital' || tier === 'station'
-  // Each faction's crews have their own voice (see VOICE): clone crews beep over a squelchy radio,
-  // the Confederacy's command net clacks and pulses, the Swarm chitters.
+  const pitch = semi(shift)
   const voice = VOICE[faction]
-  if (voice === 'net') {
-    const msg = commandNet(sr, r, kind, 196 * semi(shift))
-    const net = radio(sr, msg, false)
-    if (!big) return net
-    // Big ships add a servo whine under it, the station a deep transformer hum.
-    const under = tier === 'station'
-      ? (() => {
-          const a = new Osc()
-          const b = new Osc()
-          return render(sr, net.length / sr, (t) => (a.sin(100, sr) + b.sin(200, sr) * 0.4) * Math.min(1, t / 0.02))
-        })()
-      : servo(sr, r, net.length / sr)
-    return layers(sr, [{ data: net }, { data: under, gain: 0.3 }])
-  }
   if (voice === 'hive') {
-    const ch = chitter(sr, r, kind, semi(shift * 0.5))
-    // Cruisers and the Leviathan answer with a living ship's groan under the chitter.
-    return big ? layers(sr, [{ data: groan(sr, r, 0.7, tier === 'cruiser' ? 70 : 52), gain: 0.9 }, { data: ch, gain: 0.6, at: 0.05 }]) : ch
+    const ch = chitter(sr, r, kind, Math.sqrt(pitch))
+    return big ? layers(sr, [
+      { data: groan(sr, r, .54, tier === 'cruiser' ? 70 : 52), gain: .47 },
+      { data: ch, gain: .8, at: .026 },
+    ]) : ch
   }
-  const tunes: Record<OrderKind | 'select', [number, number][]> = {
-    select: [[7, 0.05], [12, 0.07]],
-    move: [[0, 0.05], [7, 0.08]],
-    attack: [[12, 0.05], [7, 0.05], [0, 0.09]],
-    attackMove: [[7, 0.05], [0, 0.08]],
-    patrol: [[0, 0.05], [5, 0.05], [0, 0.07]],
-    hold: [[5, 0.16]],
-    stop: [[0, 0.05], [0, 0.05]],
-    rally: [[12, 0.05], [19, 0.1]],
-    target: [[12, 0.03], [12, 0.03], [12, 0.03], [19, 0.12]],
-  }
-  // Keep the code tones behind the breath and vary register by ship class.
-  const base = (kind === 'select' ? 415 : 392) * semi(shift)
-  const msg = melody(sr, base, tunes[kind], 'sin', 0.012, true)
-  // Flagships and stations add a low bridge tone under the beeps.
-  if (tier === 'capital' || tier === 'station') {
-    const o = new Osc()
-    const hum = render(sr, msg.length / sr, (t) => o.saw(110, sr) * 0.3 * Math.min(1, t / 0.02))
-    for (let i = 0; i < msg.length; i++) msg[i] = msg[i] * 0.8 + hum[i] * 0.4
-  }
-  // A pair of moving formants behind the code tones gives the radio
-  // some breath and pitch inflection without pretending to speak words.
-  const throat = new Osc(r())
-  const first = new Svf()
-  const second = new Svf()
-  const len = msg.length / sr
-  const emphasis = kind === 'attack' || kind === 'target' ? 1.22 : 1
-  const breath = render(sr, len, (t) => {
-    const u = t / len
-    const mouth = Math.sin(Math.PI * u * tunes[kind].length) ** 2
-    const source = throat.saw(base * .34 * emphasis * (1.05 - .17 * u + .08 * mouth), sr) + noise() * .24
-    return (first.run(source, 390 + mouth * 360, .26, sr).band +
-      .48 * second.run(source, 1650 - mouth * 540, .19, sr).band) * mouth
-  })
-  return radio(sr, layers(sr, [{ data: msg, gain: .69 }, { data: breath, gain: .54 }]))
+  const msg = voice === 'net' ? commandNet(sr, r, kind, pitch) : transmission(sr, r, kind, pitch)
+  if (!big) return msg
+  return layers(sr, [
+    { data: msg },
+    { data: plate(sr, r, tier === 'station' ? 99 : 139, msg.length / sr, .6), gain: .32 },
+  ])
 }
 
-/** A sprung switch. The shell and the return stop sound a few ms apart. */
-const click: Recipe = (sr, r) => {
-  const rim = new Svf()
-  const f = 375 + r() * 50
-  const gap = .008 + r() * .005
-  return render(sr, .069, (t) => {
-    const snap = ad(t, .0003, .003) + .45 * ad(t - gap, .0003, .004)
-    const shell = Math.sin(TAU * f * t) + .4 * Math.sin(TAU * f * 2.43 * t)
-    return shell * ad(t, .001, .012) + rim.run(noise(), 1900, .56, sr).band * snap
-  })
-}
+/** The switch and its smaller return stop share a short plastic shell. */
+const click: Recipe = (sr, r) => layers(sr, [
+  { data: plate(sr, r, 408, .057, .93) },
+  { data: plate(sr, r, 610, .035, .87), at: .009 + r() * .004, gain: .38 },
+])
 
 const arm: Recipe = (sr, r) => layers(sr, [
-  { data: click(sr, r) }, { data: bells(sr, 494, [0, 5], .16, .035), gain: .56, at: .008 },
+  { data: click(sr, r) }, { data: servo(sr, r, .106), gain: .47 },
+  { data: plate(sr, r, 575, .095, .47), gain: .68, at: .081 },
 ])
 
 // A noise-driven plate. Each mode has a different decay, so the first
@@ -822,38 +765,36 @@ const denied: Recipe = (sr, r) => layers(sr, [
   { data: swoosh(false)(sr, r), gain: .35 },
 ])
 
-/** A build order on a starship console: a soft key "thock", then two warm notes stepping up (or
- * down, to cancel). Short and dry, with nothing ringing on after it. */
-const queue = (cancel: boolean): Recipe => (sr) => {
-  const o = new Osc()
-  const lp = new Svf()
-  const thock = render(sr, 0.05, (t) => lp.run(o.sin(glide(320, 180, t, 0.03), sr) + noise() * 0.4, 1400, 0.7, sr).low * ad(t, 0.0008, 0.012))
-  const chirp = bells(sr, 440, cancel ? [7, 0] : [0, 7], .19, .058)
-  return layers(sr, [{ data: thock, gain: .78 }, { data: chirp, gain: .64, at: .012 }])
-}
-
-/** Data streaming into the research lab: a quick climbing arpeggio. */
-const researchStart: Recipe = (sr, r) => layers(sr, [
-  { data: click(sr, r), gain: .4 },
-  { data: bells(sr, 294, [0, 7, 14, 16, 21], .47, .046), at: .012 },
+/** Rack sliding into a latch. The release runs the mechanism in reverse. */
+const queue = (cancel: boolean): Recipe => (sr, r) => layers(sr, [
+  { data: plate(sr, r, 231, .13, .57), at: cancel ? .096 : 0 },
+  { data: servo(sr, r, .118), gain: .41 },
+  { data: click(sr, r), at: cancel ? 0 : .111, gain: .78 },
 ])
 
-/** Struck tines. The bright, slightly stretched partials decay first.
- * Staggered strikes overlap without truncating the previous release. */
+const researchStart: Recipe = (sr, r) => layers(sr, [
+  { data: servo(sr, r, .43), gain: .34 },
+  ...[0, .096, .172, .224, .269].map((at, i) => ({
+    data: plate(sr, r, 327 + i * 58, .132, .48), at, gain: 1 - .11 * i,
+  })),
+])
+
+/** Hammered tines. The strike excites a pitched bar and its inharmonic
+ * housing. A small pitch split makes the sustain beat as the hammer dies. */
 function bells(sr: number, root: number, chord: number[], len: number, stagger = .06) {
-  const hz = chord.map(n => root * semi(n))
-  return render(sr, len, (t) => {
-    let v = 0
-    for (let k = 0; k < hz.length; k++) {
-      const dt = t - k * stagger
-      if (dt < 0) break
-      const angle = TAU * hz[k] * dt
-      const ring = ad(dt, .004, len * .24)
-      v += ring * (Math.sin(angle) + .33 * Math.sin(angle * 1.004) +
-        ring * (.29 * Math.sin(angle * 2.012) + .13 * Math.sin(angle * 3.78)))
-    }
-    return v
-  })
+  return layers(sr, chord.map((n, k) => {
+    const at = k * stagger
+    const hz = root * semi(n)
+    const skin = new Svf()
+    const sustain = render(sr, len - at, (t) => {
+      const phase = TAU * hz * t
+      const ring = ad(t, .006, len * .21)
+      const strike = skin.run(noise(), Math.min(2900, hz * 2), .21, sr).band * ad(t, .003, .048)
+      return strike + ring * (.62 * Math.sin(phase) + .43 * Math.sin(phase * 1.006) +
+        ring * (.34 * Math.sin(phase * 2.019) + .24 * Math.sin(phase * 3.78)))
+    })
+    return { at, data: sustain, gain: 1 - .07 * k }
+  }))
 }
 
 /** A brass-ish swell: saws through a filter that opens with the note. */
@@ -915,21 +856,20 @@ const drillUp: Recipe = (sr) => {
 
 /** A defense platform's guns charging up. */
 const weaponsOnline: Recipe = (sr, r) => {
-  const o = new Osc()
-  const whine = render(sr, 0.8, (t) => o.sin(glide(150, 900, t, 0.6), sr) * Math.min(1, t / 0.3) * Math.exp(-Math.max(0, t - .6) / .08))
+  const whine = servo(sr, r, .78)
   return layers(sr, [{ data: whine, gain: 0.6 }, { data: metal(true)(sr, r), gain: 0.7, at: 0.62 }, { data: gun('republic', 'turbo', false)(sr, r), gain: 0.4, at: 0.66 }])
 }
 
-/** A scanner sweep and a ping: ore surveyed. */
-const scan: Recipe = (sr) => {
-  const o = new Osc()
-  const p = new Osc()
-  const octave = new Osc()
-  return render(sr, 0.9, (t) => {
-    const sweep = o.sin(glide(280, 1300, t, 0.4), sr) * (0.6 + 0.4 * Math.sin(TAU * 24 * t)) * ad(t, 0.02, 0.18) * Math.max(0, Math.min(1, (.45 - t) / .03))
-    const ping = p.sin(880, sr) * ad(t - 0.42, 0.002, 0.2) + octave.sin(880 * 2, sr) * 0.1 * ad(t - 0.42, 0.002, 0.08)
-    return sweep * 0.6 + ping
-  })
+/** Sweep a narrow receiver past a cluster of returns. */
+const scan: Recipe = (sr, r) => {
+  const receiver = new Svf()
+  const sweep = render(sr, .53, t =>
+    receiver.run(noise(), glide(340, 2100, t, .45), .15, sr).band * Math.sin(Math.PI * t / .53))
+  return layers(sr, [
+    { data: sweep, gain: .65 },
+    { data: plate(sr, r, 620, .47, .28), at: .364 },
+    { data: plate(sr, r, 620, .33, .47), at: .496, gain: .35 },
+  ])
 }
 
 // Alerts use rhythm and material. A double knock calls attention to
@@ -966,11 +906,12 @@ const loss: Recipe = (sr, r) => layers(sr, [
 
 /** Pause and resume share a motor winding in opposite directions. */
 const tape = (down: boolean): Recipe => (sr, r) => {
-  const motor = new Osc()
   const air = new Svf()
+  const spin = bore(sr, 232 + r() * 80, .75)
   const turn = render(sr, .32, (t) => {
-    const hz = down ? glide(510, 95, t, .29) : glide(95, 510, t, .29)
-    return (motor.tri(hz, sr) + air.run(noise(), hz * 2, .4, sr).band * .57) * Math.sin(Math.PI * t / .32)
+    const hz = down ? glide(1460, 235, t, .29) : glide(235, 1460, t, .29)
+    const motor = air.run(noise(), hz, .27, sr).band
+    return (motor + spin(motor)) * Math.sin(Math.PI * t / .32)
   })
   return layers(sr, [{ data: turn }, { data: click(sr, r), at: down ? .265 : 0, gain: .7 }])
 }
@@ -1020,7 +961,7 @@ const abilitySound = (id: AbilityId, set: SoundSet = 'republic'): Recipe => (sr,
     return layers(sr, [{ data: blip, gain: 0.5 }, ...Array.from({ length: 4 }, (_, k) => ({ data: launch(sr, r), at: 0.25 + k * 0.12, gain: 0.8 }))])
   }
   if (id === 'repairSwarm' || id === 'fieldRepair') {
-    const chirps = Array.from({ length: 6 }, (_, k) => ({ data: chatter(sr, r, 3, 1, 520), at: k * 0.14, gain: 0.5 }))
+    const chirps = Array.from({ length: 6 }, (_, k) => ({ data: servo(sr, r, .21), at: k * 0.14, gain: 0.5 }))
     return layers(sr, [...chirps, { data: metal(false)(sr, r), at: 0.2, gain: 0.4 }, { data: metal(false)(sr, r), at: 0.55, gain: 0.4 }])
   }
   if (id === 'tractor') {
