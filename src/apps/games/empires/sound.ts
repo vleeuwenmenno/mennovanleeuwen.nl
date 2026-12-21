@@ -417,7 +417,7 @@ const explosion = (size: 0 | 1 | 2, organic = false): Recipe => (sr, r) => {
   })
 }
 
-/** A hardpoint/** A hardpoint wrecked: a heavy clang, a burst, and electrical sputtering. */
+/** A hardpoint wrecked: a heavy clang, a burst, and electrical sputtering. */
 const hardpointDown: Recipe = (sr, r) => {
   const zap = new Osc()
   const f = new Svf()
