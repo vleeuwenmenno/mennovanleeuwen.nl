@@ -22,6 +22,7 @@
   --ew-fs-xl: 18px; /* panel and dialog titles */
   --ew-fs-2xl: 22px; /* screen titles */
   --ew-fs-3xl: 30px; /* the one headline on a screen */
+  --ew-fs-hero: clamp(40px, 9cqi, 88px); /* the verdict when a battle ends, and nothing else */
   font-family: var(--ew-body);
   /* Figures keep their column while they change: credits, timers, counts. */
   font-variant-numeric: tabular-nums;
@@ -8627,6 +8628,7 @@ span.ew-teamtag {
   --ew-t-in: 140ms; /* panels, dialogs and menus arriving */
   --ew-t-out: 90ms; /* and leaving (motion.ts waits this long: LEAVE_MS) */
   --ew-t-tick: 280ms; /* a figure ticking, a card flashing */
+  --ew-t-moment: 520ms; /* the one slow thing: the result screen arriving */
   --ew-ease-out: cubic-bezier(0.16, 0.84, 0.3, 1); /* arriving: fast, then settling */
   --ew-ease-in: cubic-bezier(0.55, 0, 0.9, 0.45); /* leaving: gathering speed */
   --ew-ease: cubic-bezier(0.3, 0, 0.2, 1); /* changing state in place */
@@ -8642,6 +8644,7 @@ span.ew-teamtag {
     --ew-t-in: 0ms;
     --ew-t-out: 0ms;
     --ew-t-tick: 0ms;
+    --ew-t-moment: 0ms;
   }
 }
 
@@ -8926,4 +8929,413 @@ span.ew-teamtag {
 .ew-set-page > *,
 .ew-yard > * {
   animation: ew-settle-in var(--ew-t-in) var(--ew-ease-out) backwards;
+}
+
+/* --- The result ---------------------------------------------------------------------------------
+   The end of a battle is a screen of its own (Menus.tsx, Result), not a box over the HUD. While it
+   is up, everything the battle draws round the battlefield is hidden (whatever comes before it in
+   the battle's root, the canvas excepted), and the battlefield itself stays behind a wash in the
+   mood of the result: gold light from above for a victory; for a defeat the field goes grey and
+   the light is a red glow from below. */
+.ew-battle *:has(~ .ew-outcome):not(.ew-canvas) {
+  visibility: hidden;
+}
+.ew-canvas {
+  transition: filter var(--ew-t-moment) var(--ew-ease);
+}
+.ew-battle:has(.ew-outcome.is-lost) .ew-canvas {
+  filter: grayscale(0.9) brightness(0.65);
+}
+.ew-outcome {
+  --ew-crest: var(--ew-accent);
+  position: absolute;
+  inset: 0;
+  z-index: 8;
+  display: grid;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+  padding: 20px 16px calc(20px + var(--sab, 0px));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  color: var(--ew-text);
+  background:
+    radial-gradient(ellipse 90% 62% at 50% 0%, color-mix(in srgb, var(--ew-gold) 30%, transparent), transparent 72%),
+    linear-gradient(180deg, rgba(8, 10, 20, 0.7), rgba(3, 5, 12, 0.92));
+  animation: ew-fade-in var(--ew-t-moment) var(--ew-ease-out);
+}
+.ew-outcome.is-lost {
+  --ew-crest: #7d8494;
+  background:
+    radial-gradient(ellipse 110% 70% at 50% 100%, color-mix(in srgb, var(--ew-bad) 26%, transparent), transparent 72%),
+    linear-gradient(180deg, rgba(4, 4, 8, 0.86), rgba(10, 3, 4, 0.94));
+}
+.ew-outcome-in {
+  place-self: center;
+  width: min(820px, 100%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 18px;
+  text-align: center;
+}
+
+/* The banner: a band in the faction's colour with its crest set into it, then the verdict. */
+.ew-outcome-banner {
+  position: relative;
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+}
+.ew-outcome-banner::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 34px;
+  height: 28px;
+  background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--ew-crest) 55%, transparent) 22%, color-mix(in srgb, var(--ew-crest) 55%, transparent) 78%, transparent);
+  border-block: 1px solid color-mix(in srgb, var(--ew-crest) 80%, transparent);
+  mask: linear-gradient(90deg, transparent, #000 18%, #000 82%, transparent);
+}
+.ew-outcome-crest {
+  position: relative;
+  width: 96px;
+  height: 96px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: radial-gradient(circle, color-mix(in srgb, var(--ew-crest) 38%, #0a1020), #070b18 74%);
+  box-shadow:
+    0 0 0 2px var(--ew-crest),
+    0 0 0 6px rgba(7, 11, 24, 0.92),
+    0 0 0 7px color-mix(in srgb, var(--ew-crest) 55%, transparent),
+    0 0 44px color-mix(in srgb, var(--ew-crest) 50%, transparent);
+  animation: ew-crest-in var(--ew-t-moment) var(--ew-ease-out) backwards;
+}
+.ew-outcome-crest img {
+  width: 68%;
+  height: 68%;
+  object-fit: contain;
+  filter: drop-shadow(0 2px 6px rgba(0, 0, 0, 0.6));
+}
+.ew-outcome.is-lost .ew-outcome-crest {
+  box-shadow:
+    0 0 0 2px var(--ew-crest),
+    0 0 0 6px rgba(7, 8, 14, 0.92),
+    0 0 0 7px color-mix(in srgb, var(--ew-crest) 40%, transparent);
+  animation-name: ew-crest-fall;
+}
+.ew-outcome.is-lost .ew-outcome-crest img {
+  filter: grayscale(1) brightness(0.7);
+}
+.ew-outcome-faction {
+  margin-top: 6px;
+  font-family: var(--ew-display);
+  font-size: var(--ew-fs-xs);
+  letter-spacing: 0.32em;
+  /* The tracking after the last letter would push the word off centre. */
+  margin-right: -0.32em;
+  text-transform: uppercase;
+  color: color-mix(in srgb, var(--ew-crest) 60%, #fff);
+}
+.ew-outcome-banner h2 {
+  font-size: var(--ew-fs-hero);
+  font-weight: 900;
+  line-height: 1;
+  letter-spacing: 0.14em;
+  margin-right: -0.14em;
+  text-transform: uppercase;
+  background: linear-gradient(180deg, #fff6cf, var(--ew-gold) 52%, #a9781a);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  filter: drop-shadow(0 0 26px color-mix(in srgb, var(--ew-gold) 50%, transparent));
+  animation: ew-verdict-in var(--ew-t-moment) var(--ew-ease-out) calc(var(--ew-t-moment) * 0.2) backwards;
+}
+.ew-outcome.is-lost .ew-outcome-banner h2 {
+  letter-spacing: 0.08em;
+  margin-right: -0.08em;
+  background-image: linear-gradient(180deg, #dfe1e8, #8d909d 58%, color-mix(in srgb, var(--ew-bad) 55%, #4a4d58));
+  filter: drop-shadow(0 3px 0 rgba(0, 0, 0, 0.55));
+}
+.ew-outcome-banner p {
+  margin: 4px 0 0;
+  max-width: 46ch;
+  font-size: var(--ew-fs-lg);
+  color: #c9d4e6;
+  text-wrap: balance;
+}
+.ew-outcome-meta {
+  font-size: var(--ew-fs-sm);
+  letter-spacing: 0.04em;
+  color: var(--ew-muted);
+}
+.ew-outcome-banner p,
+.ew-outcome-meta,
+.ew-outcome-faction {
+  animation: ew-rise-in var(--ew-t-in) var(--ew-ease-out) calc(var(--ew-t-moment) * 0.5) backwards;
+}
+
+/* Our own battle in five figures, the score leading; they count up (motion.ts, useCountUp). */
+.ew-outcome-hero {
+  width: 100%;
+  margin: 0;
+  display: grid;
+  grid-template-columns: 1.5fr repeat(4, 1fr);
+  gap: 8px;
+  animation: ew-rise-in var(--ew-t-in) var(--ew-ease-out) calc(var(--ew-t-moment) * 0.62) backwards;
+}
+.ew-outcome-hero > div {
+  --cut: 9px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 2px;
+  padding: 10px 8px 9px;
+  background: linear-gradient(180deg, var(--ew-glass-2), var(--ew-glass));
+  border: 1px solid var(--ew-cell-line);
+  clip-path: polygon(var(--cut) 0, calc(100% - var(--cut)) 0, 100% var(--cut), 100% calc(100% - var(--cut)), calc(100% - var(--cut)) 100%, var(--cut) 100%, 0 calc(100% - var(--cut)), 0 var(--cut));
+}
+.ew-outcome-hero dd {
+  margin: 0;
+  font-family: var(--ew-display);
+  font-size: var(--ew-fs-2xl);
+  font-weight: 700;
+  line-height: 1.1;
+  color: var(--ew-head);
+}
+.ew-outcome-hero dt {
+  font-size: var(--ew-fs-xs);
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--ew-muted);
+}
+.ew-outcome-hero .is-score {
+  border-color: color-mix(in srgb, var(--ew-gold) 55%, transparent);
+  background: linear-gradient(180deg, color-mix(in srgb, var(--ew-gold) 16%, var(--ew-glass-2)), var(--ew-glass));
+}
+.ew-outcome-hero .is-score dd {
+  font-size: var(--ew-fs-3xl);
+  color: var(--ew-gold);
+}
+.ew-outcome.is-lost .ew-outcome-hero .is-score {
+  border-color: var(--ew-cell-line);
+  background: linear-gradient(180deg, var(--ew-glass-2), var(--ew-glass));
+}
+.ew-outcome.is-lost .ew-outcome-hero .is-score dd {
+  color: var(--ew-head);
+}
+
+/* Everyone, by side: a name wraps, never strikes through; who is out says so in a tag. */
+.ew-outcome-table {
+  width: 100%;
+  padding: 4px 10px 6px;
+  background: linear-gradient(180deg, var(--ew-glass-2), var(--ew-glass));
+  border: 1px solid rgba(183, 154, 98, 0.3);
+  border-radius: 6px;
+  animation: ew-rise-in var(--ew-t-in) var(--ew-ease-out) calc(var(--ew-t-moment) * 0.74) backwards;
+}
+.ew-outcome-table table {
+  width: 100%;
+  border-collapse: collapse;
+}
+.ew-outcome-table th,
+.ew-outcome-table td {
+  padding: 6px 8px;
+  text-align: right;
+  white-space: nowrap;
+  vertical-align: middle;
+}
+.ew-outcome-table thead th {
+  font-size: var(--ew-fs-xs);
+  font-weight: 500;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--ew-muted);
+  border-bottom: 1px solid rgba(183, 154, 98, 0.28);
+}
+.ew-outcome-table th:first-child {
+  width: 100%;
+  text-align: left;
+  white-space: normal;
+}
+.ew-outcome-table tbody th {
+  font-weight: 500;
+}
+.ew-outcome-table tbody th > * {
+  vertical-align: middle;
+}
+.ew-outcome-table tbody th img {
+  width: 20px;
+  height: 20px;
+  margin-right: 7px;
+  object-fit: contain;
+}
+.ew-outcome-table tbody th .ew-dot {
+  margin-right: 7px;
+}
+.ew-outcome-table tbody th span {
+  overflow-wrap: anywhere;
+}
+.ew-outcome-table td {
+  font-size: var(--ew-fs-md);
+  color: #cfd9ea;
+}
+.ew-outcome-table td:last-child {
+  font-weight: 700;
+  color: var(--ew-head);
+}
+.ew-outcome-table tbody tr + tr > * {
+  border-top: 1px solid rgba(120, 150, 210, 0.12);
+}
+.ew-outcome-table tr.is-me > * {
+  background: color-mix(in srgb, var(--ew-accent) 12%, transparent);
+}
+.ew-outcome-table tr.is-out th span,
+.ew-outcome-table tr.is-out td {
+  color: var(--ew-muted);
+}
+.ew-outcome-table .ew-outcome-side th {
+  padding-top: 10px;
+  font-family: var(--ew-display);
+  font-size: var(--ew-fs-xs);
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--ew-head);
+}
+.ew-outcome-table em {
+  display: inline-block;
+  margin-left: 8px;
+  padding: 1px 6px;
+  border: 1px solid color-mix(in srgb, var(--ew-bad) 55%, transparent);
+  border-radius: 4px;
+  font-family: var(--ew-body);
+  font-size: var(--ew-fs-micro);
+  font-style: normal;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: color-mix(in srgb, var(--ew-bad) 70%, #fff);
+}
+.ew-outcome-table .ew-outcome-side em,
+.ew-outcome-table em.is-win {
+  border-color: color-mix(in srgb, var(--ew-gold) 60%, transparent);
+  color: var(--ew-gold);
+}
+
+/* What next: the way on is the bright one. */
+.ew-outcome-next {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 10px;
+  width: 100%;
+  animation: ew-fade-in var(--ew-t-in) var(--ew-ease-out) calc(var(--ew-t-moment) * 0.86) backwards;
+}
+.ew-deck .ew-outcome-next .ew-menu-btn {
+  flex: 0 1 240px;
+  justify-content: center;
+  padding: 13px 20px;
+  text-align: center;
+}
+
+@keyframes ew-crest-in {
+  from {
+    opacity: 0;
+    transform: scale(1.5);
+  }
+}
+@keyframes ew-crest-fall {
+  from {
+    opacity: 0;
+    transform: translateY(-18px);
+  }
+}
+@keyframes ew-verdict-in {
+  from {
+    opacity: 0;
+    transform: scale(1.12);
+  }
+}
+
+/* A phone held upright: the score on its own row, the table down to kills, losses and score. */
+@container (max-width: 560px) {
+  .ew-outcome-in {
+    gap: 14px;
+  }
+  .ew-outcome-hero {
+    grid-template-columns: repeat(4, 1fr);
+  }
+  .ew-outcome-hero .is-score {
+    grid-column: 1 / -1;
+  }
+  .ew-outcome-hero dd {
+    font-size: var(--ew-fs-xl);
+  }
+  .ew-outcome-table {
+    padding-inline: 4px;
+  }
+  .ew-outcome-table :is(th, td):nth-child(2),
+  .ew-outcome-table :is(th, td):nth-child(5) {
+    display: none;
+  }
+  .ew-deck .ew-outcome-next .ew-menu-btn {
+    flex: 1 1 100%;
+  }
+}
+/* A phone on its side: the crest beside the verdict, so the figures and the buttons are in reach
+   without a scroll. */
+@media (max-height: 500px) {
+  .ew-outcome {
+    padding-block: 10px;
+  }
+  .ew-outcome-in {
+    gap: 9px;
+  }
+  .ew-outcome-banner {
+    display: grid;
+    grid-template-columns: auto auto;
+    justify-content: center;
+    align-items: center;
+    column-gap: 16px;
+    row-gap: 0;
+    text-align: left;
+  }
+  .ew-outcome-banner::before {
+    top: 50%;
+    translate: 0 -50%;
+    height: 22px;
+    opacity: 0.5;
+  }
+  .ew-outcome-crest {
+    grid-row: 1 / span 4;
+    width: 64px;
+    height: 64px;
+  }
+  .ew-outcome-faction {
+    margin-top: 0;
+  }
+  .ew-outcome-banner h2 {
+    font-size: var(--ew-fs-3xl);
+  }
+  .ew-outcome-banner p {
+    margin: 0;
+    font-size: var(--ew-fs-sm);
+  }
+  .ew-outcome-hero > div {
+    padding-block: 5px;
+  }
+  .ew-outcome-hero dd,
+  .ew-outcome-hero .is-score dd {
+    font-size: var(--ew-fs-xl);
+  }
+  .ew-outcome-table th,
+  .ew-outcome-table td {
+    padding-block: 3px;
+  }
+  .ew-deck .ew-outcome-next .ew-menu-btn {
+    padding-block: 9px;
+  }
 }

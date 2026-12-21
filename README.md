@@ -8205,6 +8205,7 @@ and no rule writes its own pixel size: sizes come from one scale of CSS variable
 | `--ew-fs-xl` | 18px | panel and dialog titles |
 | `--ew-fs-2xl` | 22px | screen titles |
 | `--ew-fs-3xl` | 30px | the one headline on a screen |
+| `--ew-fs-hero` | 40 to 88px, by the screen's width | the verdict when a battle ends, and nothing else |
 
 - **Figures** are tabular everywhere (`font-variant-numeric: tabular-nums` on `.ew-root`), so
   credits, timers and counts keep their column while they change. That is why sizes and faces are
@@ -8231,6 +8232,7 @@ that moves; no rule writes its own milliseconds.
 | `--ew-t-in` | 140 ms | panels, dialogs and menus arriving |
 | `--ew-t-out` | 90 ms | and leaving |
 | `--ew-t-tick` | 280 ms | a figure ticking, a card flashing |
+| `--ew-t-moment` | 520 ms | the one slow thing: the result screen arriving |
 | `--ew-ease-out`, `--ew-ease-in`, `--ew-ease` | | arriving, leaving, changing in place |
 
 - **Buttons** ease between their states, go down under a press (the `scale` property, so a button
@@ -8279,6 +8281,31 @@ defense station's level or module.
   constants the wires are drawn from, so nothing is measured.
 - **Close and cancel crosses** all over the game are drawn in CSS rather than typed as ✕, which
   neither of the game's faces has.
+
+**The result.** A battle ends on a screen of its own (`Result` in
+[`Menus.tsx`](src/apps/games/empires/Menus.tsx)), the same one for a skirmish, a campaign battle and
+a multiplayer battle, for two players or for teams.
+
+- **The HUD goes.** While it is up, everything the battle draws round the battlefield is hidden
+  in CSS (whatever comes before the result in the battle's root, the canvas excepted), and the
+  battlefield stays behind a wash.
+- **A banner:** a band in our faction's colour with its crest set into it, the faction's name and
+  the verdict in the one hero size of the type scale (`--ew-fs-hero`).
+- **Two moods.** Victory: gold light from above, the crest in full colour arriving large and
+  settling, the verdict in gold. Defeat: the battlefield turns grey and dark, the light is a red
+  glow from below, the crest and band go to steel and sink into place, the verdict is set tighter.
+- **Our own battle in five figures** (score leading, then kills, losses, built, earned), counting
+  up once from zero (`useCountUp` in `motion.ts`: one animation-frame loop that writes text, no
+  state; under reduced motion they simply stand).
+- **Everyone, by side:** our side first; with teams each side has its heading and the winning one
+  says so. A name wraps and is never struck through; a player who is out carries a "Defeated" tag.
+  A phone held upright keeps kills, losses and score.
+- **What next:** *Fight again* and *Back to the lobby* after a skirmish; *Back to the lobby* and
+  *Leave the lobby* online; *Return to the galaxy* after a campaign battle. No button has focus
+  when the screen arrives, so a key still held from the fight can't press one.
+- It arrives over `--ew-t-moment` (520 ms), the one slow thing in the motion vocabulary, in a
+  short sequence: wash, crest, verdict, figures, table, buttons. The buttons take a click from the
+  first frame.
 
 ## Empires At War multiplayer
 

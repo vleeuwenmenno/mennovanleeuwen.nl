@@ -62,3 +62,38 @@ export function useLeave<T extends HTMLElement>(done: () => void) {
   }, [])
   return { ref, leave }
 }
+
+/** How long the result screen's figures take to count up, and how long they wait for the banner. */
+const COUNT_MS = 900
+const COUNT_WAIT_MS = 350
+
+/**
+ * A ref for a block whose figures count up once, when it first shows: every element inside it
+ * marked `data-count="1234"` runs from 0 to that number, eased, by writing its text (React wrote
+ * the final figure there already, and gets it back at the end). Under reduced motion they simply
+ * stand. One animation frame loop for all of them, no state.
+ */
+export function useCountUp<T extends HTMLElement>() {
+  const ref = useRef<T>(null)
+  useEffect(() => {
+    const els = ref.current ? [...ref.current.querySelectorAll<HTMLElement>('[data-count]')] : []
+    if (!els.length || reduced?.matches) return
+    const say = (k: number) => {
+      for (const el of els) el.textContent = Math.round(Number(el.dataset.count) * k).toLocaleString('en-US')
+    }
+    const t0 = performance.now()
+    let raf = 0
+    const tick = (now: number) => {
+      const k = Math.max(0, Math.min(1, (now - t0 - COUNT_WAIT_MS) / COUNT_MS))
+      say(1 - (1 - k) ** 3)
+      if (k < 1) raf = requestAnimationFrame(tick)
+    }
+    say(0)
+    raf = requestAnimationFrame(tick)
+    return () => {
+      cancelAnimationFrame(raf)
+      say(1)
+    }
+  }, [])
+  return ref
+}
