@@ -3185,6 +3185,9 @@ span.ew-teamtag {
   letter-spacing: 0.12em;
   text-transform: uppercase;
   color: var(--ew-gold);
+  font-weight: 400;
+  margin-right: 0.6em;
+  white-space: nowrap;
 }
 /* The whole name, on as many lines as it takes: never cut. */
 .ew-tnode-text strong {

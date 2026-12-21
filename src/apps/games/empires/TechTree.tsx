@@ -183,8 +183,9 @@ function NodeTile(p: TileProps) {
           )}
         </span>
         <span className="ew-tnode-text">
-          {p.over && <small className="ew-tnode-over">{p.over}</small>}
-          <strong>{p.name}</strong>
+          {/* The level sits in the name's first line: on a line of its own, a two-line name
+              pushed it out of the top of the tile. */}
+          <strong>{p.over && <small className="ew-tnode-over">{p.over}</small>}{p.name}</strong>
           <span className="ew-tnode-foot">
             {p.status === 'locked' ? <em className="is-why">{p.why}</em> : (
               <>
