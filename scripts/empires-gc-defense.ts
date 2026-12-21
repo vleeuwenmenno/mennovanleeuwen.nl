@@ -17,6 +17,7 @@ import { modelFor } from '../src/apps/games/empires/models/index.ts'
 import { HOME_R, LAYOUT_IDS, STATION_ENTRY_GAP, baseLeft, homeZone, layoutTop, layoutWorld, nearestClear, newFleetBattle, standBase, stationProblem, tick, type FleetSide, type LayoutItem } from '../src/apps/games/empires/sim.ts'
 import { AUTO_SPOT, SPOT_D, cleanTurn, planetMap, polarToMap } from '../src/apps/games/empires/conquestMap.ts'
 import * as G from '../src/apps/games/empires/galaxy.ts'
+import { LEGACY } from '../src/apps/games/empires/conquestResearch.ts'
 import type { Galaxy, OrbitalWork, PlanetBase } from '../src/apps/games/empires/galaxy.ts'
 
 // Saves go to localStorage, which Node only has with a file behind it: a plain map does here.
@@ -45,6 +46,10 @@ const check = (what: string, ok: boolean, detail = '') => {
 }
 const campaign = (faction: FactionId = 'republic', credits = 30000) => {
   const g = G.newGalaxy({ choice: { kind: 'rim' }, size: 'standard', faction, difficulty: 'medium', credits })
+  // (As a campaign from before research: the flagship hulls, a defense station's third level and
+  // Rush launch are researched, which is what these checks build with. scripts/empires-gc-research.ts
+  // checks the research itself.)
+  for (const s of g.sides) s.research = { done: [...LEGACY], queue: [] }
   g.aiT[1] = 1e9
   const cap = g.planets.find((p) => p.owner === 0 && p.station === 3)!
   const outpost = g.planets.find((p) => p.owner === 0 && p.station === 1)!
@@ -416,7 +421,7 @@ const mod = (i: number, slot: number, m: OrbitalModId): OrbitalWork => ({ k: 'mo
   cap.base.orb = [{ level: 2, mods: ['battery', null] }, null]
   cap.layout = { def0: { x: 2100, y: 1700 } }
   G.orderOrbital(g, 0, cap.id, mod(0, 1, 'flak'))
-  check('a save is version 5', G.saveGalaxy(g) && g.v === 5)
+  check('a save is version 6', G.saveGalaxy(g) && g.v === 6)
   const back = G.loadSave(g.save.id)!
   check('defense stations, their work and the layout survive a save', JSON.stringify(G.orbitalAt(back.planets[cap.id], 0)) === JSON.stringify({ level: 2, mods: ['battery', null] }) && back.planets[cap.id].queue.some((q) => q.unit === 'orbm0.1.flak') && back.planets[cap.id].layout?.def0?.x === 2100)
   // A version 3 save, from before: no defense stations, no layout.
@@ -431,7 +436,7 @@ const mod = (i: number, slot: number, m: OrbitalModId): OrbitalWork => ({ k: 'mo
   for (const s of old.sides) for (const i of s.intel ?? []) if (i.base) delete i.base.orb
   store.set(key, JSON.stringify(old))
   const o = G.loadSave(g.save.id)!
-  check('an old save loads, with no defense stations and every structure at its default', !!o && o.v === 5 && o.planets.every((p) => !p.base.orb && !p.layout && G.orbitalAt(p, 0) === null))
+  check('an old save loads, with no defense stations and every structure at its default', !!o && o.v === 6 && o.planets.every((p) => !p.base.orb && !p.layout && G.orbitalAt(p, 0) === null))
   check('and plays on', (() => {
     run(o, 30)
     return G.cantOrbital(o, 0, cap.id, build(0)) === null

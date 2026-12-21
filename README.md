@@ -7119,8 +7119,8 @@ ours has *Repair it*. Fighters, bombers and the platforms on the ore are refused
 crews start a run by themselves on anything within 900 that has lost a tenth of itself. A new
 order calls a run off. The battle AI unlocks them now and then once it has warships (more often
 the harder it is), keeps a squadron or two guarding its most valuable warship, and sends them to
-its worst-hurt ship or station. Galactic conquest has no research, so there they are built like
-any other ship.
+its worst-hurt ship or station. A Galactic conquest battle researches nothing (the campaign's
+research is its own, see "Conquest research"), so there they are built like any other ship.
 
 **Repair orders.** With repair ships selected (the Mercy corvette, repair craft), a right-click on a
 damaged ship of ours or an ally's repairs it (`cmdMend` in sim.ts, the `mend` order): the pointer
@@ -7424,8 +7424,8 @@ empty one shows its open port.
   modules for every one standing, the upgrades, and the second site; it rebuilds ruins with its
   yards. Its estimate of a planet's defence (`defence`, `baseGuard`) counts what was spent on the
   defense stations it knows of.
-- **Saves:** campaigns are version 5 (`Planet.layout` on the planet's battle map, `Intel.layout`,
-  `Fleet.via`); version 4 (`PlanetBase.orb`) kept the layout as bearings round the planet, turned
+- **Saves:** campaigns are version 6 (research: `Side.research`, see "Conquest research"); version 5
+  brought `Planet.layout` on the planet's battle map, `Intel.layout` and `Fleet.via`; version 4 (`PlanetBase.orb`) kept the layout as bearings round the planet, turned
   onto the map on load where its battles stood them (`fromPolar`); older ones load with no defense
   stations and every structure at its default. Looks from before version 5 know no layout.
 
@@ -8079,10 +8079,13 @@ floor in screen pixels, so both read at every zoom. Twenty jumping in at once (a
 start) cost about as much to draw as twenty Republic jumps. The retreat's charge arc round the ship
 is the same for all three.
 
-## Empires At War tech tree
+## Empires At War tech tree and conquest research
 
-A skirmish (and a multiplayer battle) has the battle's own research: bought with the battle's
-credits, researched in seconds, gone when the battle ends.
+Research comes in two layers. A **skirmish** (and a multiplayer battle) has the battle's own tree:
+bought with the battle's credits, researched in seconds, gone when the battle ends. **Galactic
+conquest** has a strategic tree of its own on the campaign's clock, kept in the save, and what a
+side has researched there is what its fleets and stations start every campaign battle with (a
+campaign battle has no credits, so nothing is researched in it).
 
 ### The skirmish tree
 
@@ -8261,6 +8264,121 @@ pnpm check:empires-tech       # the tree as written, forks, class-wide research,
 pnpm empires:tournament 40 2  # AI against AI: factions and doctrines
 ```
 
+### Conquest research
+
+Galactic conquest's research is [`conquestResearch.ts`](src/apps/games/empires/conquestResearch.ts)
+(the tree and the rules) and [`ConquestResearch.tsx`](src/apps/games/empires/ConquestResearch.tsx)
+(the button and the screen). It is paid from the campaign's credits when queued, researched one piece
+at a time over galaxy days (a queue of three, a full refund for what is cancelled), and kept on the
+side in the save (`Side.research`).
+
+**Four fields.** The fleet, industry, defence, and a fourth that is each faction's own (the
+Republic Charter, the Machine Directives, Evolution). The first three are the same research for
+every faction; the two doctrine forks are the faction's own from its skirmish tree, taken once for
+the whole campaign.
+
+**Planets matter.** Every kind of world belongs to one field (`FIELD_WORLDS`): gas giants, ice
+giants and storm giants to the fleet; city, volcanic, barren and desert worlds to industry; crystal,
+ice and tundra worlds to defence; jungle, ocean, swamp and toxic worlds to the faction's own. Each
+such world a side holds makes that field's research 12% faster, up to four of them, and a field's
+last step needs one held when it is started. The screen shows, per field, which kinds count, which
+of ours they are and the pace that makes.
+
+**What it gives.**
+
+- **In every battle** (`battleTechs`, handed to the battle as `FleetSide.techs`): the *refits* give a
+  whole branch of the skirmish tree already researched (strike craft, escorts, the line, the station's
+  own research with its fire-control array and docks); a doctrine gives that skirmish doctrine and
+  what is behind it; and a few pieces exist only here (`GC_BATTLE` in data.ts: hardened structures,
+  planetary batteries, and two of each faction's own). An auto-resolved battle counts the same
+  research on its paper strengths (`battleMods`).
+- **On the map** (`effectsOf`): income, how fast ships, yards, defense stations and Command Stations
+  are built, what yards and defense stations cost, and how fast research itself goes.
+- **Locks** (`unlock`): the battleship and the dreadnought, a defense station's third level, and
+  **Rush launch**, which is now the industry field's *Rushed construction* rather than something
+  every Capital Yard at a level 3 station can do from the start.
+
+The research every faction shares:
+
+| Field | Research | Credits | Days | Needs | What it does |
+| --- | --- | ---: | ---: | --- | --- |
+| Fleet | Strike craft refits | 900 | 6 | - | In every battle our strike craft and gunships fight with all their research done. |
+| Fleet | Escort refits | 1100 | 7 | - | In every battle our corvettes, frigates and destroyers fight with all their research done. |
+| Fleet | The faction's first doctrine fork, one way or the other | 1500 | 8 | Strike craft refits for the strike craft's way, Escort refits for the warships'; not the other way | In every battle that skirmish doctrine and what is behind it are already researched. |
+| Fleet | Battleship hulls | 1600 | 9 | Escort refits | Slips and crews for a second kind of flagship: the faction's battleship can be built (at a Capital Yard with its Capital slip). |
+| Fleet | Line refits | 1800 | 10 | Escort refits | In every battle our cruisers and flagships fight with all their research done. |
+| Fleet | Dreadnought hulls | 2600 | 12 | Battleship hulls; a gas giant, ice giant or storm giant held | The biggest hull there is: the faction's dreadnought can be built (at a Capital Yard with its Capital slip). |
+| Industry | Trade charters | 800 | 5 | - | Chartered convoys between our worlds: planets bring in 10% more. |
+| Industry | Prefabricated yards | 900 | 6 | - | Yards and expansions shipped in sections: they cost 20% less and go up 25% faster. |
+| Industry | Rushed construction | 700 | 5 | - | Yard crews trained to launch a warship before it is finished: a Capital Yard at a station of level 3 can Rush launch the ship it is building once it is half done. |
+| Industry | Sector economy | 1700 | 9 | Trade charters | Our worlds trade with each other as one market: planets bring in another 15%. |
+| Industry | Research institutes | 1400 | 8 | Trade charters | Laboratories on our richest worlds: all research goes 25% faster. |
+| Industry | Assembly lines | 1500 | 8 | Prefabricated yards | Every yard builds to one pattern: ships are built 15% faster. |
+| Industry | Orbital foundries | 2600 | 12 | Assembly lines; a city, volcanic, barren or desert world held | Foundries in orbit feed every slip: ships are built another 20% faster. |
+| Defence | Station engineering | 800 | 5 | - | Standard hull sections for every station: a Command Station and its levels go up 30% faster. |
+| Defence | Station refits | 1000 | 6 | - | In every battle our Command Stations fight with their own research done: the fire-control array on their guns and the repair docks for our ships. |
+| Defence | Orbital engineering | 1400 | 8 | Station engineering | Defense stations, their levels and their modules cost 20% less and go up 25% faster. |
+| Defence | Hardened structures | 1600 | 9 | Station refits | In every battle our stations, yards and defense stations have 20% more hull and 25% stronger shields, recharging 25% faster. |
+| Defence | Fortress stations | 1500 | 8 | Orbital engineering | A defense station can be raised to its third and highest level: four module slots. |
+| Defence | Planetary batteries | 2400 | 12 | Hardened structures; a crystal, ice or tundra world held | In every battle the guns of our stations and defense stations reach 12% further and fire 12% faster. |
+
+Each faction's own field (its last step is its second doctrine fork):
+
+**Republic**: Republic Charter
+
+| Research | Credits | Days | Needs | What it does |
+| --- | ---: | ---: | --- | --- |
+| Senate levies | 900 | 6 | - | Every world pays its share: planets bring in 8% more. |
+| Deflector academies | 1100 | 7 | - | In every battle our ships have 15% stronger shields, recharging 20% faster. |
+| War colleges | 1400 | 8 | Senate levies | Officers taught to think: all research goes 20% faster. |
+| Corps of engineers | 1400 | 8 | Deflector academies | Yards, expansions and defense stations cost 15% less. |
+| Fortress worlds | 2200 | 11 | War colleges; not Expeditionary fleet; a jungle, ocean, swamp or toxic world held | In every battle Fortress worlds and Citadel batteries are already researched. |
+| Expeditionary fleet | 2200 | 11 | Corps of engineers; not Fortress worlds; a jungle, ocean, swamp or toxic world held | In every battle Expeditionary fleet and Forward supply are already researched. |
+
+**Confederacy**: Machine Directives
+
+| Research | Credits | Days | Needs | What it does |
+| --- | ---: | ---: | --- | --- |
+| Automated foundries | 900 | 6 | - | Foundries that never stop: ships are built 10% faster. |
+| Networked targeting | 1100 | 7 | - | In every battle our ships deal 8% more damage. |
+| Salvage protocols | 1400 | 8 | Automated foundries | Nothing is wasted: yards, expansions and defense stations cost 20% less. |
+| Kill-chain relays | 1500 | 8 | Networked targeting | In every battle our ships' guns reach 6% further and fire 5% faster. |
+| Overclocked reactors | 2200 | 11 | Salvage protocols; not Foundry worlds; a jungle, ocean, swamp or toxic world held | In every battle Overclocked reactors and Surge capacitors are already researched. |
+| Foundry worlds | 2200 | 11 | Kill-chain relays; not Overclocked reactors; a jungle, ocean, swamp or toxic world held | In every battle Foundry worlds and Assembly lines are already researched. |
+
+**Swarm**: Evolution
+
+| Research | Credits | Days | Needs | What it does |
+| --- | ---: | ---: | --- | --- |
+| Spawning pools | 900 | 6 | - | Pools on every world of ours: ships hatch 12% faster. |
+| Adaptive carapace | 1100 | 7 | - | In every battle our ships have 10% more hull, and it grows back 30% faster. |
+| Consuming hunger | 1400 | 8 | Spawning pools | Every world is stripped a little deeper: planets bring in 12% more. |
+| Symbiotic hulls | 1500 | 8 | Adaptive carapace | In every battle our ships have another 5% hull, and it starts growing back 30% sooner after a fight. |
+| Corrosive strain | 2200 | 11 | Consuming hunger; not Voracious feeders; a jungle, ocean, swamp or toxic world held | In every battle Corrosive strain and Dissolving enzymes are already researched. |
+| Voracious feeders | 2200 | 11 | Symbiotic hulls; not Corrosive strain; a jungle, ocean, swamp or toxic world held | In every battle Voracious feeders and Hive bloom are already researched. |
+
+**Saves.** `Galaxy.v` is 6. A save from before research loads with, for every side, the research
+behind what its campaign already allowed (`LEGACY`: both flagship hulls, the third defense station
+level and Rush launch) and nothing else, so nothing a player or an AI had is taken away.
+
+**The AI** researches too (`pickResearch`, from `galaxyAi`): one piece at a time once it can pay for
+it with credits left for the fleet, the field it wants by how it plays (a defensive admiral its
+defence, an offensive one its fleet), cheaper research first, income early, a field more for each
+world of its kind it holds, and the flagship hulls once it has a Capital Yard. Its own dice settle
+near-ties and its forks, so a campaign researches the same from its seed and from a save.
+
+**The screen.** One **Research** button in the galaxy map's top bar: a bar fills while something is
+researched, a gold mark shows while nothing is and there are the credits to start something, and a
+toast says when a piece is done. It opens a full-screen panel over the map (the campaign carries on
+behind it) drawn with the skirmish tree's own tiles, wires and queue: a line per field, headed by
+what the field draws on from the map. It stays on the narrowest phones, where the shipyards button
+goes.
+
+```sh
+pnpm check:empires-gc-research   # research over campaign time, saves, old saves, the AI, and what a battle starts with
+```
+
+
 ## Empires At War rush launch
 
 A desperate measure for a base under attack. Once **Rushed construction** (the droids' **Hasty
@@ -8289,8 +8407,9 @@ a touch screen the button is held for 0.6 s (a ring fills round it) so a stray t
   research it by profile (Defensive as soon as it can pay, Balanced with credits to spare, Offensive
   only when rich) and rush only with their base under a real attack, or with the enemy's warships
   near home well outnumbering theirs.
-- Galactic conquest has no research yet and its planet battles start with empty yard queues, so it
-  doesn't come up there.
+- On the galaxy map, Rush launch comes with the industry field's *Rushed construction* (see
+  "Conquest research"; campaigns from before research keep it). A campaign battle starts with empty
+  yard queues, so the battle's own Rush launch doesn't come up there.
 
 ```sh
 pnpm check:empires-rush   # the gates, the ship as it launches, finishing it, cooldown and slowdown, save and restore, the AI

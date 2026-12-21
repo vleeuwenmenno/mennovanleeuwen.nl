@@ -27,6 +27,7 @@ import type { FleetSide, World } from './sim'
 import type { EmpiresSound } from './sound'
 import { LongPress, SELPOP_KEEP, TAP_SLOP, TouchBar, WheelHost, coarseNow, getTouchMods, keyHint, isTouch, setTouchMod, shiftOf, useCoarse, useLongPressWheel, useTapAway, useWheel, type WheelItem, type WheelRequest } from './Touch'
 import { OrbitView, PlanetDefense, orbitThings, type OrbitThing } from './Orbit'
+import { ConquestResearch } from './ConquestResearch'
 import './touch-conquest.css'
 
 // Galactic conquest's screens: the setup, then the galaxy map (systems, lanes and fleets), the
@@ -2891,6 +2892,8 @@ function GalaxyMap({ g, session, sound, onExit, onAbandon, onEnd, onLoad, onBatt
             <small>/ {g.planets.length}</small>
           </div>
           <div className="ew-top-right">
+            {/* Research: its button, and the screen it opens (ConquestResearch.tsx). */}
+            <ConquestResearch g={g} me={ME} toast={toast} />
             {/* The shipyards: a bar filling as the next ship comes off a slip, a badge counting
                 what's queued across every planet; a click looks at the busiest yard. */}
             <button className={`ew-top-cell ew-jobbtn ${nextJob ? 'is-busy' : ''}`} onClick={showYard} aria-label="Shipyards"

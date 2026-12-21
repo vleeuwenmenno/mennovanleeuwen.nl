@@ -11,6 +11,7 @@ import {
   type FactionId, type ModuleId, type OrbitalModId, type Tier, type UnitType, type Works,
 } from './data.ts'
 import { rng, type MapDef } from './maps.ts'
+import { battleMods, battleTechs, cleanResearch, effectsOf, emptyResearch, hullLock, pickResearch, queueResearch, scaled, tickResearch, unlockWhy, type ResearchState } from './conquestResearch.ts'
 import { dpsVs, type FleetSide, type RushedIn } from './sim.ts'
 import { cleanLayout, entrySpawn, planetMap, type PlanetLayout } from './conquestMap.ts'
 export { AUTO_SPOT, SPOT_D, type PlanetLayout, type Place, type Spot } from './conquestMap.ts'
@@ -213,7 +214,10 @@ export type Side = {
   alive: boolean
   /** Totals this campaign: paid in by planets, spent on ships and stations (cancellations refunded). */
   earned: number
-  spent: { ships: number; stations: number }
+  spent: { ships: number; stations: number; /** On research (absent in saves from before it). */ research?: number }
+  /** What it has researched and is researching (conquestResearch.ts). Absent in a side from before
+   * research: nothing researched. */
+  research?: ResearchState
   /** Credits and income at the end of every day, for the economy chart. */
   history: { day: number; credits: number; income: number }[]
   /** The latest money in and out, newest last. */
@@ -239,13 +243,16 @@ export type GalaxyEvent =
   | { k: 'yardFull'; planet: number; owner: number; unit: string }
   | { k: 'works'; planet: number; owner: number; what: WorkId }
   | { k: 'orbital'; planet: number; owner: number; i: number; text: string }
+  /** A side finished a piece of research (conquestResearch.ts). */
+  | { k: 'researched'; owner: number; id: string }
 
 export type Galaxy = {
-  /** 5 since every planet has a battle map of its own and its layout is placed on it (Planet.layout
+  /** 6 since sides research (Side.research, conquestResearch.ts: saves from before get the research
+   * behind what they already allowed, see LEGACY); 5 since every planet has a battle map of its own and its layout is placed on it (Planet.layout
    * in map units, Intel.layout, Fleet.via); 4 since planets have defense stations (PlanetBase.orb) and a layout (Planet.layout); 3 since
    * ships can be rush-launched unfinished (Item.rush, Planet.rushAt); 2 since planets have
    * buildings (yards and expansions); 1 before (see clean). */
-  v: 5
+  v: 6
   /** The save slot it lives in, and the name the player gave it. */
   save: { id: string; name: string }
   name: string
@@ -454,7 +461,7 @@ export function newGalaxy(opts: NewGalaxy): Galaxy {
   const other = rivalOf(opts)
   const defs = opts.choice.kind === 'rim' ? RIM_WARS.filter((s) => s.tier <= (opts.size === 'short' ? 1 : opts.size === 'standard' ? 2 : 3) && (!s.only || s.only === opts.faction || s.only === other)) : generatedDefs(seed, SIZES[opts.size].systems)
   const g: Galaxy = {
-    v: 5,
+    v: 6,
     save: { id: newSaveId(), name: opts.name?.trim() || `${opts.choice.kind === 'rim' ? GALAXIES.rim.name : `Sector ${seed}`}, ${FACTIONS[opts.faction].name}` },
     name: opts.choice.kind === 'rim' ? GALAXIES.rim.name : `Sector ${seed}`,
     seed,
@@ -484,7 +491,7 @@ export function newGalaxy(opts: NewGalaxy): Galaxy {
   })
   g.lanes = laneGraph(g.systems)
   // The sides: the player first, then the AI on the other faction.
-  const side = (faction: FactionId, ai: Difficulty | null): Side => ({ faction, credits: opts.credits, ai, alive: true, earned: 0, spent: { ships: 0, stations: 0 }, history: [], ledger: [] })
+  const side = (faction: FactionId, ai: Difficulty | null): Side => ({ faction, credits: opts.credits, ai, alive: true, earned: 0, spent: { ships: 0, stations: 0, research: 0 }, history: [], ledger: [], research: emptyResearch() })
   g.sides = [side(opts.faction, null), side(other, opts.difficulty)]
   // Home systems: the capital (its first planet gets a level 3 station and a Frigate Yard) and a
   // neighbour (level 1). The Capital Yard and the expansions are each side's own to build.
@@ -989,7 +996,8 @@ export const neighbours = (g: Galaxy, s: number) => g.lanes.filter((l) => l.incl
  * difficulty multiplier (an AI's). */
 export const planetIncome = (g: Galaxy, p: Planet) => {
   const mul = p.owner >= 0 && g.sides[p.owner].ai ? GALAXY_AI[g.sides[p.owner].ai!].income : 1
-  return Math.round(p.income * (1 + STATION_INCOME * p.station) * mul)
+  // (And its owner's research: trade charters and the like, conquestResearch.ts.)
+  return Math.round(p.income * (1 + STATION_INCOME * p.station) * mul * (p.owner >= 0 ? 1 + effectsOf(g.sides[p.owner]).income : 1))
 }
 export const incomeOf = (g: Galaxy, o: number) => g.planets.reduce((s, p) => s + (p.owner === o ? planetIncome(g, p) : 0), 0)
 /** The day (from 0) and how far through it, and the week (from 0) and the day within it. */
@@ -1346,6 +1354,9 @@ export function cantBuildAt(g: Galaxy, owner: number, planet: number, unit: stri
   // the upgrade has actually finished, because the level only rises then (queueing them early would be a promise the
   // shipyard might not keep if the upgrade is cancelled).
   if (t.level > p.station) return p.queue.some((q) => q.unit === 'station') ? `Needs station level ${t.level}: wait for the upgrade` : `Needs station level ${t.level}`
+  // The two flagship hulls come with research (conquestResearch.ts).
+  const hull = hullLock(g.sides[owner], unit)
+  if (hull) return hull
   const lock = yardLock(p, t)
   if (lock) return lock
   if (p.queue.length >= MAX_YARD) return 'Shipyard queue full'
@@ -1374,7 +1385,7 @@ export function buildAt(g: Galaxy, owner: number, planet: number, unit: string):
   s.credits -= t.cost
   s.spent.ships += t.cost
   book(s, calendar(g.time).day, -t.cost, `${t.name} at ${g.planets[planet].name}`)
-  const time = t.build * SHIP_TIME
+  const time = scaled(t.build * SHIP_TIME, effectsOf(s).shipTime)
   const p = g.planets[planet]
   // The ship a Capital Yard starts after a rush launch builds slower (RUSH_GC.slowdown).
   const slow = p.slowNext && builtAt(t) === 'cyard'
@@ -1411,6 +1422,8 @@ export function cantRushAt(g: Galaxy, owner: number, planet: number, index?: num
   if (!p || p.owner !== owner) return 'Not our planet'
   if (p.base.yards.cyard !== 'up') return 'Needs a Capital Yard here'
   if (p.station < RUSH_GC.station) return `Needs station level ${RUSH_GC.station}`
+  const research = unlockWhy(g.sides[owner], 'rush')
+  if (research) return research
   const i = index ?? rushSlot(p)
   const q = p.queue[i]
   if (!q || i < 0 || i >= activeSlots(p) || isWork(q.unit) || !UNIT[q.unit] || builtAt(UNIT[q.unit]) !== 'cyard') return 'No Capital Yard ship being built'
@@ -1464,7 +1477,7 @@ export function upgradeStation(g: Galaxy, owner: number, planet: number): string
   s.credits -= cost
   s.spent.stations += cost
   book(s, calendar(g.time).day, -cost, p.station ? `Station level ${p.station + 1} at ${p.name}` : `Station at ${p.name}`)
-  const time = STATION_TIME[p.station + 1]
+  const time = scaled(STATION_TIME[p.station + 1], effectsOf(s).stationTime)
   p.queue.push({ unit: 'station', left: time, total: time })
   return null
 }
@@ -1480,12 +1493,14 @@ export function upgradeStation(g: Galaxy, owner: number, planet: number): string
 export const workName = (id: WorkId) => (isYard(id) ? WORKS_NAME[id] : MODULE[id].name)
 /** What a yard or an expansion costs at a planet: a yard's ruin is rebuilt for REBUILD of its price. */
 export function workCost(g: Galaxy, owner: number, p: Planet, id: WorkId) {
-  if (!isYard(id)) return MODULE[id].cost
+  // (Less with research: prefabricated yards and the like, conquestResearch.ts.)
+  const by = effectsOf(g.sides[owner]).worksCost
+  if (!isYard(id)) return Math.round(scaled(MODULE[id].cost, by))
   const t = yardOf(g.sides[owner].faction, id)
-  return p.base.yards[id] === 'ruin' ? Math.round(t.cost * REBUILD) : t.cost
+  return Math.round(scaled(p.base.yards[id] === 'ruin' ? t.cost * REBUILD : t.cost, by))
 }
 /** Seconds a yard or an expansion takes on the galaxy clock. */
-export const workTime = (g: Galaxy, owner: number, id: WorkId) => (isYard(id) ? yardOf(g.sides[owner].faction, id).build : MODULE[id].time) * WORKS_TIME
+export const workTime = (g: Galaxy, owner: number, id: WorkId) => scaled((isYard(id) ? yardOf(g.sides[owner].faction, id).build : MODULE[id].time) * WORKS_TIME, effectsOf(g.sides[owner]).worksTime)
 /** The station level a yard or an expansion needs. */
 export const workLevel = (g: Galaxy, owner: number, id: WorkId) => (isYard(id) ? yardOf(g.sides[owner].faction, id).level : MODULE[id].level)
 /** Whether the building an expansion goes on stands at a planet (the station, or one of its yards). */
@@ -1615,7 +1630,9 @@ export function rebuildLevel(g: Galaxy, owner: number, p: Planet, i: number) {
 }
 /** What a defense station's work costs at a planet: a module its price; an upgrade the next level's;
  * building one the first level's, and rebuilding a ruin REBUILD of every level it comes back with. */
-export function orbitalCost(g: Galaxy, owner: number, p: Planet, w: OrbitalWork) {
+/** What a defense station's work costs side `owner` (less with research, conquestResearch.ts). */
+export const orbitalCost = (g: Galaxy, owner: number, p: Planet, w: OrbitalWork) => Math.round(scaled(orbitalCost0(g, owner, p, w), effectsOf(g.sides[owner]).orbitalCost))
+function orbitalCost0(g: Galaxy, owner: number, p: Planet, w: OrbitalWork) {
   const f = g.sides[owner].faction
   const st = ORBITALS[f].stages
   if (w.k === 'mod') return orbitalMod(f, w.mod).cost
@@ -1625,7 +1642,8 @@ export function orbitalCost(g: Galaxy, owner: number, p: Planet, w: OrbitalWork)
   return Math.round(st.slice(0, lv).reduce((s, x) => s + x.cost, 0) * REBUILD)
 }
 /** Seconds a defense station's work takes on the galaxy clock (a rebuild: half of every level's). */
-export function orbitalTime(g: Galaxy, owner: number, p: Planet, w: OrbitalWork) {
+export const orbitalTime = (g: Galaxy, owner: number, p: Planet, w: OrbitalWork) => scaled(orbitalTime0(g, owner, p, w), effectsOf(g.sides[owner]).orbitalTime)
+function orbitalTime0(g: Galaxy, owner: number, p: Planet, w: OrbitalWork) {
   const f = g.sides[owner].faction
   const st = ORBITALS[f].stages
   if (w.k === 'mod') return orbitalMod(f, w.mod).time
@@ -1668,6 +1686,11 @@ export function orbitalLock(g: Galaxy, owner: number, planet: number, w: Orbital
   if (w.k === 'up') {
     if (o.level >= ORBITAL_TOP) return 'At its highest level'
     if (queued(w)) return 'Already being upgraded'
+    // Its highest level comes with research (conquestResearch.ts).
+    if (o.level + 1 >= ORBITAL_TOP) {
+      const research = unlockWhy(g.sides[owner], 'fort3')
+      if (research) return research
+    }
     return needs(o.level + 1)
   }
   if (w.slot < 0 || w.slot >= orbitalSlots(ORBITAL_TOP)) return 'No such slot'
@@ -1824,10 +1847,10 @@ export function clashBattle(g: Galaxy, c: Clash): { map: MapDef; sides: FleetSid
   const pm = planetMap(g, c.planet)
   const sides: FleetSide[] = [
     {
-      faction: g.sides[c.holder].faction, team: 0, ships: withoutShips(c.holderShips, c.holderHeld), reserve: c.holderHeld, rushed: rushIntoBattle(c.holderRush), station: c.station, spawn: 0,
+      faction: g.sides[c.holder].faction, team: 0, ships: withoutShips(c.holderShips, c.holderHeld), reserve: c.holderHeld, rushed: rushIntoBattle(c.holderRush), station: c.station, spawn: 0, techs: battleTechs(g.sides[c.holder]),
       ...(c.base ? { yards: YARD_KINDS.filter((k) => c.base!.yards[k] === 'up'), exp: [...c.base.mods], orbitals: orbitalsUp(c.base).map(({ i, o }) => ({ i, level: o.level, mods: [...o.mods] })), ...(c.layout ? { layout: c.layout } : {}) } : {}),
     },
-    { faction: g.sides[c.attacker].faction, team: 1, ships: withoutShips(c.attackerShips, c.attackerHeld), reserve: c.attackerHeld, rushed: rushIntoBattle(c.attackerRush), spawn: entrySpawn(pm, c.via) },
+    { faction: g.sides[c.attacker].faction, team: 1, ships: withoutShips(c.attackerShips, c.attackerHeld), reserve: c.attackerHeld, rushed: rushIntoBattle(c.attackerRush), spawn: entrySpawn(pm, c.via), techs: battleTechs(g.sides[c.attacker]) },
   ]
   return { map: pm.map, sides }
 }
@@ -1874,11 +1897,16 @@ export function autoResolve(g: Galaxy, c: Clash, seed = g.time): BattleResult {
   const mods = c.base?.mods ?? []
   const plate = (o: number, t: UnitType) => (o === c.holder && mods.includes('armourWorks') && (t.tier === 'frigate' || t.kind === 'support') ? 1 + MODULE_FX.armour : 1)
   // A rushed ship counts at its built share: that much hull, no shields, that much of its guns.
+  // What each side's research gives its ships and structures in a battle (conquestResearch.ts): the
+  // hull, shields and firepower the sim would give them, on the paper strengths below.
+  const techs: Record<number, string[]> = { [c.holder]: battleTechs(g.sides[c.holder]), [c.attacker]: battleTechs(g.sides[c.attacker]) }
   const mk = (side: number, id: string, late = false, rush?: RushedShip): U => {
     const t = UNIT[id]
+    const m = battleMods(techs[side], t)
     const share = rush ? Math.max(0.05, Math.min(1, rush.done)) : 1
-    const hp = rush ? t.hull * plate(side, t) * share * t.squad : (t.hull * plate(side, t) + t.shield) * t.squad
-    return { side, id, tier: t.tier, hp, max: hp, dps: (tier) => dpsVs(t, tier) * t.squad * share, ...(late ? { late } : {}), ...(rush ? { rush } : {}) }
+    const hull = t.hull * (plate(side, t) + m.hull - 1)
+    const hp = rush ? hull * share * t.squad : (hull + t.shield * m.shield) * t.squad
+    return { side, id, tier: t.tier, hp, max: hp, dps: (tier) => dpsVs(t, tier) * t.squad * share * m.dps, ...(late ? { late } : {}), ...(rush ? { rush } : {}) }
   }
   const side = (o: number, ships: string[], held: string[] = [], rushed: RushedShip[] = []) => {
     const pool = rushed.slice()
@@ -1893,22 +1921,26 @@ export function autoResolve(g: Galaxy, c: Clash, seed = g.time): BattleResult {
   const us: U[] = [...side(c.holder, c.holderShips, c.holderHeld, c.holderRush), ...side(c.attacker, c.attackerShips, c.attackerHeld, c.attackerRush)]
   if (c.station) {
     const faction = g.sides[c.holder].faction
-    const t = stationType(faction, c.station, [], mods.filter((id) => MODULE[id].on === 'station'))
-    const hp = t.hull + t.shield * (mods.includes('shieldCore') ? 1 + MODULE_FX.shield : 1)
-    us.push({ side: c.holder, id: 'station', tier: 'station', hp, max: hp, dps: (tier) => dpsVs(t, tier), station: true })
+    const mine = techs[c.holder]
+    const t = stationType(faction, c.station, mine, mods.filter((id) => MODULE[id].on === 'station'))
+    const sm = battleMods(mine, t)
+    const hp = t.hull * sm.hull + t.shield * sm.shield * (mods.includes('shieldCore') ? 1 + MODULE_FX.shield : 1)
+    us.push({ side: c.holder, id: 'station', tier: 'station', hp, max: hp, dps: (tier) => dpsVs(t, tier) * sm.dps, station: true })
     for (const k of YARD_KINDS) {
       if (c.base?.yards[k] !== 'up') continue
       const y = yardType(yardOf(faction, k).id, mods)
-      const yhp = (y.hull + y.shield) * AUTO_YARD.hull
-      us.push({ side: c.holder, id: k, tier: 'station', hp: yhp, max: yhp, dps: (tier) => dpsVs(y, tier), yard: k })
+      const ym = battleMods(mine, y)
+      const yhp = (y.hull * ym.hull + y.shield * ym.shield) * AUTO_YARD.hull
+      us.push({ side: c.holder, id: k, tier: 'station', hp: yhp, max: yhp, dps: (tier) => dpsVs(y, tier) * ym.dps, yard: k })
     }
     // Its defense stations, in orbit beside the station: their whole hull and shields, their guns,
     // and the squadrons their hangars keep in the air (at a little over half a squadron's worth).
     for (const { i, o } of orbitalsUp(c.base ?? emptyBase())) {
       const t = orbitalType(faction, o.level, o.mods)
-      const ohp = t.hull + t.shield
+      const om = battleMods(mine, t)
+      const ohp = t.hull * om.hull + t.shield * om.shield
       const wing = t.carrier ? UNIT[t.carrier.unit] : null
-      us.push({ side: c.holder, id: `orb${i}`, tier: 'defense', hp: ohp, max: ohp, dps: (tier) => dpsVs(t, tier) + (wing ? dpsVs(wing, tier) * wing.squad * t.carrier!.max * 0.6 : 0), orb: i })
+      us.push({ side: c.holder, id: `orb${i}`, tier: 'defense', hp: ohp, max: ohp, dps: (tier) => dpsVs(t, tier) * om.dps + (wing ? dpsVs(wing, tier) * wing.squad * t.carrier!.max * 0.6 * battleMods(mine, wing).dps : 0), orb: i })
     }
   }
   // Luck: each side fights a little better or worse than on paper this time.
@@ -2111,6 +2143,8 @@ export function tickGalaxy(g: Galaxy, dt: number) {
       g.events.push({ k: 'payday', owner: o, amount: paid, day: today })
     })
   }
+  // Research, at each side's pace in the field (conquestResearch.ts).
+  tickResearch(g, dt, (owner, id) => g.events.push({ k: 'researched', owner, id }))
   // Shipyards, and work on the station and its buildings. With a Second slip standing, the first
   // two ships in the queue are built at once (a building or an upgrade still goes on its own).
   for (const p of g.planets) {
@@ -2654,6 +2688,13 @@ function galaxyAi(g: Galaxy, o: number) {
   const spend = () => {
     const yards = mine.filter((p) => p.station > 0)
     rushOut()
+    // Research (conquestResearch.ts): one piece at a time, the one it wants most by how it plays,
+    // once it can pay for it with credits left for the fleet. Its own dice settle near-ties and its
+    // doctrines, so a campaign plays the same from its seed and from a save.
+    if (yards.length && !s.research?.queue.length && s.credits > 1200) {
+      const next = pickResearch(g, o, galaxyProfile(g, o), () => roll(m))
+      if (next && s.credits > next.cost + 500) order(() => queueResearch(g, o, next.id))
+    }
     planBase(g, o, m, yards, order)
     if (yards.length < Math.ceil(mine.length / 3)) {
       const site = mine.filter((p) => !p.station && !p.queue.length).sort((a, b) => b.income - a.income)[0]
@@ -2669,7 +2710,7 @@ function galaxyAi(g: Galaxy, o: number) {
       }
       if (p.id === m.stage ? p.queue.length >= 3 : p.queue.length >= 1 || !(stageFull || s.credits > 4000 || p.station > stage!.station)) continue
       // (Only what this planet's yards build.)
-      const can = buildable(s.faction).filter((t) => t.level <= p.station && t.cost <= s.credits - 300 && !yardLock(p, t))
+      const can = buildable(s.faction).filter((t) => t.level <= p.station && t.cost <= s.credits - 300 && !yardLock(p, t) && !hullLock(s, t.id))
       if (!can.length) break
       const rich = Math.min(1, s.credits / 6000)
       // A side that wins by numbers (ai.ts DOCTRINE: the Swarm) leans to the smaller, quicker ships.
@@ -2898,7 +2939,7 @@ function cleanBase(b: PlanetBase | undefined): PlanetBase | undefined {
 /** A saved campaign, made fit for this version of the game, or null. */
 function clean(v: Galaxy | null): Galaxy | null {
   const version = (v as { v?: number } | null)?.v
-  if (!v || (version !== 1 && version !== 2 && version !== 3 && version !== 4 && version !== 5) || !Array.isArray(v.systems) || !Array.isArray(v.planets) || !Array.isArray(v.fleets)) return null
+  if (!v || (version !== 1 && version !== 2 && version !== 3 && version !== 4 && version !== 5 && version !== 6) || !Array.isArray(v.systems) || !Array.isArray(v.planets) || !Array.isArray(v.fleets)) return null
   // Ships that no longer exist in the game are dropped.
   for (const f of v.fleets) {
     f.ships = (f.ships ?? []).filter((id) => UNIT[id])
@@ -2950,6 +2991,10 @@ function clean(v: Galaxy | null): Galaxy | null {
     s.spent ??= { ships: 0, stations: 0 }
     s.history ??= []
     s.ledger ??= []
+    // Research (version 6): a save from before it gets, for every side, the research behind what
+    // its campaign already allowed (conquestResearch.ts LEGACY) and nothing else; later saves keep
+    // theirs, made sound.
+    s.research = cleanResearch(s, version! < 6)
   }
   v.events = []
   v.rules ??= { blockade: 'majority', frontline: true }
@@ -2969,7 +3014,7 @@ function clean(v: Galaxy | null): Galaxy | null {
       else delete i.layout
     })
   for (const f of v.fleets) if (typeof f.via !== 'number' || !Number.isInteger(f.via)) delete f.via
-  v.v = 5
+  v.v = 6
   updateSight(v)
   return v
 }
