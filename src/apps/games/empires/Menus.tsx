@@ -450,6 +450,8 @@ function SoundTest({ sound }: { sound: EmpiresSound }) {
       ['Research started', () => sound.researchStarted()],
       ['Research done', () => sound.researchDone()],
       ['Station level up', () => sound.levelUp()],
+      ['Ship promoted', () => sound.promoted()],
+      ['Wreck salvaged', () => sound.salvaged()],
       ['Construction', () => sound.constructing()],
       ['Mine online', () => sound.structureDone('mine')],
       ['Defense online', () => sound.structureDone('defense')],
