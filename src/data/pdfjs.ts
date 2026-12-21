@@ -1,5 +1,7 @@
 // pdf.js and its worker, fetched the first time something needs a PDF: the PDF viewer, or a PDF
-// attached in Agents (whose text is read here, in the browser). Kept out of the main bundle.
+// attached in Agents (its text and page pictures are read here, in the browser). Kept out of the main bundle.
+
+import type { PdfCanvas, PdfProgress, PdfRead } from './pdfRead.ts'
 
 let lib: Promise<typeof import('pdfjs-dist')> | null = null
 
@@ -11,33 +13,36 @@ export function pdfjs() {
   return lib
 }
 
-/**
- * A PDF's text, page by page (up to `maxPages`). Throws when it has a password, or no text at all
- * (a scan: there is nothing to read without OCR).
- */
-export async function pdfText(data: ArrayBuffer, maxPages = 300): Promise<{ text: string; pages: number; read: number }> {
-  const m = await pdfjs()
-  const task = m.getDocument({ data })
-  let doc: Awaited<typeof task.promise>
-  try {
-    doc = await task.promise
-  } catch (e) {
-    void task.destroy()
-    throw new Error((e as Error).name === 'PasswordException' ? 'it has a password' : 'it could not be read as a PDF')
-  }
-  try {
-    const read = Math.min(doc.numPages, maxPages)
-    const pages: string[] = []
-    for (let i = 1; i <= read; i++) {
-      const content = await (await doc.getPage(i)).getTextContent()
-      let text = ''
-      for (const item of content.items) if ('str' in item) text += item.str + (item.hasEOL ? '\n' : '')
-      pages.push(`[page ${i}]\n${text.replace(/[ \t]+\n/g, '\n').trim()}`)
+/** Pages drawn on a canvas of their own, made into a JPEG by the browser. */
+const browserCanvas: PdfCanvas = {
+  make(width, height) {
+    if (typeof document === 'undefined') {
+      const canvas = new OffscreenCanvas(width, height)
+      return { canvas, context: canvas.getContext('2d') }
     }
-    const text = pages.join('\n\n')
-    if (!text.replace(/\[page \d+\]/g, '').trim()) throw new Error('it has no text in it (a scan?)')
-    return { text, pages: doc.numPages, read }
-  } finally {
-    void task.destroy()
-  }
+    const canvas = document.createElement('canvas')
+    canvas.width = width
+    canvas.height = height
+    return { canvas, context: canvas.getContext('2d') }
+  },
+  async jpeg(canvas, quality) {
+    const blob = canvas instanceof HTMLCanvasElement
+      ? await new Promise<Blob | null>((done) => canvas.toBlob(done, 'image/jpeg', quality))
+      : await (canvas as OffscreenCanvas).convertToBlob({ type: 'image/jpeg', quality })
+    if (!blob) throw new Error('the page could not be drawn')
+    const bytes = new Uint8Array(await blob.arrayBuffer())
+    // Give the canvas's memory back now: a phone holds only a few page-sized canvases.
+    if (canvas instanceof HTMLCanvasElement) canvas.width = canvas.height = 0
+    return bytes
+  },
+}
+
+/**
+ * A PDF to attach: its text page by page (up to 300 pages), and JPEGs of the pages that need a
+ * picture (data/pdfRead.ts). Parsing runs in pdf.js's worker; only the drawing of a pictured page
+ * is on this thread. Throws when it has a password, or neither text nor anything to picture.
+ */
+export async function readPdf(data: ArrayBuffer, onProgress?: (p: PdfProgress) => void): Promise<PdfRead> {
+  const [m, { readPdfWith }] = await Promise.all([pdfjs(), import('./pdfRead.ts')])
+  return readPdfWith(m, data, browserCanvas, onProgress)
 }

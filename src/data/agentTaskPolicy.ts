@@ -124,6 +124,7 @@ export const TASK_TOOLS: Record<string, TaskTool> = {
   // Lists what the terminal can do (read-only), but the terminal is in the browser: a run has none.
   terminal_capabilities: { group: 'terminal', class: 'read', label: "List the terminal's commands", default: 'block', unavailable: 'The terminal runs in your browser: not there for a run in the background' },
   ask_user: { group: 'chat', class: 'internal', label: 'Ask you with a form', default: 'block', unavailable: NOT_IN_TASKS },
+  view_attachment: { group: 'chat', class: 'internal', label: 'Look at a page of an attached PDF', default: 'block', unavailable: NOT_IN_TASKS },
   exit_plan_mode: { group: 'chat', class: 'internal', label: 'Show a plan', default: 'block', unavailable: NOT_IN_TASKS },
   create_task: { group: 'tasks', class: 'lasting', label: 'Make a task', default: 'block', unavailable: 'Tasks never make tasks' },
   update_task: { group: 'tasks', class: 'lasting', label: 'Change a task', default: 'block', unavailable: 'Tasks never change tasks' },

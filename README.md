@@ -3004,8 +3004,38 @@ asks for holds the same block, so the Notebook draws it too, and the answer is t
 line on what was saved. Memory holds a short pointer to the note, not the visual JSON. Ticks are kept in the open view only, not saved. This is prompt guidance: a
 model can still ignore it, and `pnpm check:visual` and `pnpm check:agents-find-image` only check the
 example and that the prompt reaches the model, not a live model's behaviour. The
-composer holds the mode, the model, which tools the thread may use (the Web and Skills tools are always on in chat threads and are not in the Tools menu; a task's policy still allows, asks or blocks them per task; the *Python* group is listed only for accounts an admin gave the [Python runner](#python-runner)) and attachments: text files, PDFs (their text, read in the browser with
-pdf.js) and pictures, from Seafile, Photos, this computer, a drop (from the computer, Files or the desktop) or a paste.
+composer holds the mode, the model, which tools the thread may use (the Web and Skills tools are always on in chat threads and are not in the Tools menu; a task's policy still allows, asks or blocks them per task; the *Python* group is listed only for accounts an admin gave the [Python runner](#python-runner)) and attachments: text files, PDFs (their text and pictures of the pages that need one, read in the browser with
+pdf.js: see [PDF attachments](#pdf-attachments)) and pictures, from Seafile, Photos, this computer, a drop (from the computer, Files or the desktop) or a paste.
+
+<a id="pdf-attachments"></a>
+**PDF attachments.** A PDF is read in the browser (`src/data/pdfRead.ts`, pdf.js loaded only then;
+parsing runs in pdf.js's worker, and *Reading 1…* says which page it is on). Its text goes in page
+by page, as before. Each page's drawing operations are looked at too: a page gets a picture (a JPEG
+about 1,400 pixels on its long side) when it has no text to speak of but paints something (a scan),
+when it has an image covering at least 4% of the page (a photo, a chart, a diagram: a logo, bullet or
+rule does not count), or when it is mostly vector drawing (400 paths or more). Text pages get no
+picture. At most 30 pages are pictured, within about 4.5 MB of JPEG for the PDF (shared fairly, so
+heavy pages come out smaller); the text marks where each picture belongs (`[page 3: picture]`) and
+says which pages were left out over the caps. A scanned PDF attaches; only one with neither text nor
+anything to picture is refused. It stays one file in the message box and in the thread: its chip
+says the page count and how many pages were pictured, and **Pages** opens them in the picture view
+(swipe or arrow keys between them). The caps are in `src/data/pdfLimits.ts`, shared with the server
+(`server/agentPdf.ts`), which checks what it is sent. Picture bytes are sent again on every turn, so
+a model that can see gets only the **first 4 page pictures of a message** with it; the PDF's text
+names every picture by its id (`attachment:<message>:<n>:p<page>`) and says which are attached.
+For the others the agent calls **view_attachment** with the id, which brings that page into the
+conversation (shown under the call, like a plugin's screenshot); the same ids work as a picture
+for `view_generated_image`, `generate_image` and `gpt_image`. A model that **cannot see** gets, in
+each picture's place, what a model that can read off the page: all its text verbatim in its own
+language, then a short description of its figures. That reading is done by the cheapest vision
+model set up (the safety check model, the quick model, then the title model, as for the image
+quality check), three pages at a time, on the first turn that needs it, and is kept with the
+attachment, so it is done once and sent the same on every turn (the chip then says how many pages
+were read). A page that could not be read is said so to the model and on the chip, and tried again
+after 10 minutes (after three failures in a row the rest wait too). Without any vision model set up
+the model is told so plainly. Only pictured pages are ever read, so the cost is capped like the
+pictures. `pnpm check:agents-pdf` writes test PDFs (text only, a scan, mixed with a logo and a
+chart, over the caps, blank) and checks the reading and what vision and non-vision models get.
 **From Photos…** opens a read-only picker for connected Seafile and Immich libraries: browse albums
 and months, search album names, select photos, then Attach. It reads the original PNG, JPEG, WebP,
 GIF, camera raw or HEIC through the authenticated Photos proxy, not the thumbnail. Images keep the normal 5 MB per-file,

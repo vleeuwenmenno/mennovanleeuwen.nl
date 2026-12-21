@@ -827,6 +827,32 @@
 .agt-files.is-sent {
   margin-top: 6px;
 }
+/* A PDF's chip (src/apps/AgentsImages.tsx PdfChip): its pages and pictured pages, and a button to view them. */
+.agt-files li:has(.agt-file-pdf) {
+  max-width: 100%;
+}
+.agt-files .agt-file-pdf {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.agt-files .agt-file-pdf.is-failed {
+  color: var(--yellow);
+}
+.agt-files li button.agt-file-pages {
+  flex-shrink: 0;
+  color: var(--accent);
+}
+.agt-files li button.agt-file-pages:hover {
+  color: var(--fg-bright);
+  text-decoration: underline;
+}
+@media (pointer: coarse) {
+  .agt-files li button.agt-file-pages {
+    min-height: 28px;
+    padding: 0 8px;
+  }
+}
 .agt-files.is-sent li {
   padding-right: 8px;
   background: transparent;
