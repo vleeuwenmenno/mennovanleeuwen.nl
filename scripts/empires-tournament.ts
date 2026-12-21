@@ -25,7 +25,7 @@ import { Worker, isMainThread, parentPort, workerData } from 'node:worker_thread
 import { availableParallelism } from 'node:os'
 
 type Job = { i: number; map: string; seed: number; diff: string; profiles: [string, string]; factions: [string, string]; spawns: number[]; minutes: number; dir: string }
-type Side = { profile: string; faction: string; flags: Record<string, number>; frigate: number; rushTech: number; rushes: number; mods: string[]; wingLost: number; waves: number; techs: number; level: number; worth: number }
+type Side = { profile: string; faction: string; flags: Record<string, number>; frigate: number; rushTech: number; rushes: number; mods: string[]; wingLost: number; waves: number; techs: number; level: number; worth: number; /** The doctrines it took (research ids with -dc-), with when. */ docs: [string, number][] }
 type Result = { job: Job; winner: number; time: number; sides: Side[] }
 
 const here = new URL('.', import.meta.url).pathname
@@ -40,7 +40,7 @@ async function play(job: Job): Promise<Result> {
   const factions = job.factions
   const w = newWorld(map, factions.map((f, i) => ({ faction: f, team: i, spawn: job.spawns[i], incomeMul: DIFFICULTY[job.diff].income })), { seed: job.seed, ...(process.env.DEFENSE !== undefined ? { defense: Number(process.env.DEFENSE) } : {}), ...(process.env.ORE_DEFENSE === '1' ? { oreDefense: true } : {}) })
   const brains = job.profiles.map((p, i) => newBrain(i, job.diff, p))
-  const sides: Side[] = job.profiles.map((p, i) => ({ profile: p, faction: factions[i], flags: {}, frigate: -1, rushTech: -1, rushes: 0, mods: [], wingLost: 0, waves: 0, techs: 0, level: 1, worth: 0 }))
+  const sides: Side[] = job.profiles.map((p, i) => ({ profile: p, faction: factions[i], flags: {}, frigate: -1, rushTech: -1, rushes: 0, mods: [], wingLost: 0, waves: 0, techs: 0, level: 1, worth: 0, docs: [] }))
   const wings = [new Set<number>(), new Set<number>()]
   const attacking = [false, false]
   const end = Math.round((job.minutes * 60) / STEP)
@@ -54,6 +54,7 @@ async function play(job: Job): Promise<Result> {
       if (e.k === 'built' && (UNIT[e.unit]?.tier === 'capital' || UNIT[e.unit]?.tier === 'frigate')) s.flags[e.unit] = (s.flags[e.unit] ?? 0) + 1
       if (e.k === 'tech' && /yd-rush/.test(e.id)) s.rushTech = w.time
       if (e.k === 'tech' && !/yd-rush/.test(e.id)) s.techs++
+      if (e.k === 'tech' && /-dc-/.test(e.id)) s.docs.push([e.id, w.time])
       if (e.k === 'rushed') s.rushes++
       if (e.k === 'expanded') s.mods.push(e.id)
       if (e.k === 'level') s.level = e.level
@@ -195,6 +196,18 @@ if (!isMainThread) {
       }
       const avg = fs.reduce((t, r) => t + r.time, 0) / fs.length / 60
       console.log(`${f.join(' v ').padEnd(25)} ${String(fs.length).padStart(5)}  ${`${a}-${b}-${e}`.padStart(23)}  ${String(fs.filter((r) => r.winner >= 0).length).padStart(5)}  ${avg.toFixed(1).padStart(7)}`)
+    }
+    // Each faction over all its games, and each doctrine: how many of the faction's sides took it,
+    // when, and how those sides did (won or led) against how the faction does without it.
+    console.log('faction      games  led  share   doctrine (taken by, median at, led when taken)')
+    for (const f of [...new Set(sides.flat())]) {
+      const mine = rs.flatMap((r) => r.sides.map((x, i) => ({ x, led: lead(r) === i })).filter((y) => y.x.faction === f))
+      console.log(`${f.padEnd(12)} ${String(mine.length).padStart(5)}  ${String(mine.filter((y) => y.led).length).padStart(3)}  ${pct(mine.filter((y) => y.led).length, mine.length).padStart(5)}`)
+      const ids = [...new Set(mine.flatMap((y) => y.x.docs.map((d) => d[0])))].sort()
+      for (const id of ids) {
+        const took = mine.filter((y) => y.x.docs.some((d) => d[0] === id))
+        console.log(`  ${id.padEnd(16)} ${pct(took.length, mine.length).padStart(5)} of sides  at ${mmss(med(took.map((y) => y.x.docs.find((d) => d[0] === id)![1])))}  led ${pct(took.filter((y) => y.led).length, took.length)} (${took.length} games)`)
+      }
     }
     console.log('profile      1st frigate (median)  rush researched (median at)  rushes/game  wing lost/game  waves/game  techs/game  level at end')
     for (const p of P) {

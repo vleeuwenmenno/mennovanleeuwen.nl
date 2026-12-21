@@ -1,9 +1,9 @@
-import { defenseId, defenseType, orbitalPick, ABILITIES, BUILD_RADIUS, moduleFits, LEVEL_UP, MAX_LEVEL, MODULE, REBUILD, RUSH_TECH, worksOf, type ModuleId, type Works, SURVEY_RADIUS, TECH, TECHS, UNIT, UPGRADES, buildable, builtAt, isEngineer, isShip, prefixOf, unitOf, yardOf, type FactionId, type Tech, type Tier, type UnitType } from './data.ts'
+import { defenseId, defenseType, orbitalPick, ABILITIES, BUILD_RADIUS, CHOICES, moduleFits, LEVEL_UP, MAX_LEVEL, MODULE, REBUILD, RUSH_TECH, worksOf, type ModuleId, type Works, SURVEY_RADIUS, TECH, TECHS, UNIT, UPGRADES, buildable, builtAt, forkOf, inScope, isEngineer, isShip, prefixOf, unitOf, yardOf, type FactionId, type Tech, type Tier, type UnitType } from './data.ts'
 import { inside } from './maps.ts'
 import { mapDist, rangeDist } from './scale.ts'
 import {
   allQueued, building, canRetreat, cantBuild, cantExpand, cantRush, cmdExpand, cmdRush, moduleRebuildCost, cantMend, cantRepair, cantResearch, REPAIR_TIME, REPAIR_FIRE, cantSite, cantUpgradeSite, cmdUpgradeSite, cmdAbility, cmdAttack, cmdBuild, cmdConstruct, cmdDeploy, cmdGuard, cmdMove, cmdPlace, cmdRally, cmdRepair, cmdResearch, cmdRetreat, cmdSite, cmdGive,
-  oreGuns, cantFortify, cmdFortFit, cmdFortUp, defenseCap, defensesOf, fortWork, canSee, cantReinforce, dpsVs, fleet, shipPrice, speedOf, foes, moduleUp, near, placement, radius, rand, researchLock, sees, shieldMax, type Owner, type Unit, type World,
+  oreGuns, cantFortify, cmdFortFit, cmdFortUp, defenseCap, defensesOf, fortWork, canSee, cantReinforce, dpsVs, fleet, shipPrice, speedOf, foes, moduleUp, near, placement, radius, rand, researchLock, ruledOut, sees, shieldMax, type Owner, type Unit, type World,
 } from './sim.ts'
 import * as M from './detmath.ts'
 import { sq } from './detmath.ts'
@@ -257,6 +257,10 @@ export type Brain = {
    * `engSeen`: its engineer craft at the last look; `engWait`: no new engineers before this (some
    * were just lost). */
   lv2: number
+  /** The doctrine it decided on at each fork, by the fork's id (see pickDoctrine), and when it
+   * reached each station level (by level). Absent in brains saved before doctrines. */
+  docs?: Record<string, string>
+  lvAt?: Record<number, number>
   /** When it reached station level 3 (-1: not yet), for the Capital Yard. */
   lv3: number
   guards: number[]
@@ -665,7 +669,7 @@ export function pickShip(w: World, b: Brain, only?: (t: UnitType) => boolean): s
     if (t.tier === 'capital') v *= Math.min(1, armyValue / 5000)
     if (p.level >= 3 && (t.tier === 'fighter' || t.tier === 'gunship')) v *= 0.45
     if (p.level >= 4 && t.tier === 'frigate') v *= 0.7
-    return v * (S.tiers[t.tier] ?? 1) * (Doc.tiers[t.tier] ?? 1)
+    return v * (S.tiers[t.tier] ?? 1) * (Doc.tiers[t.tier] ?? 1) * doctrineLean(p, t)
   }
   const weight = (t: UnitType) => {
     let v = tierPref(t) * (0.1 + eff.get(t)! / effMax)
@@ -719,8 +723,23 @@ const EFFECT_WORTH: Record<string, number> = {
  * dock once it has heavy ships to mend; for the ships, upgrades for what it flies most, by the
  * credits of them it has (or is building), what the upgrade does (range, armour and shields first)
  * and its price; and the repair craft unlock once it has warships. Only what it can start now.
+ *
+ * What is behind a doctrine (Tech `fleet`) is weighed the same way, by the whole class it reaches:
+ * the credits of it the admiral flies (its structures for a fortress doctrine, weighed by how much
+ * it likes its guns). The doctrines themselves are pickDoctrine's. Research that opens the way to
+ * something worth more counts for a share of that (`AHEAD`), so a tree's first step is not skipped
+ * because it does little by itself.
  */
-function pickTech(w: World, b: Brain, mines: number): Tech | null {
+/** A fork is decided this many seconds (at the admiral's pace) after the station level that opens it. */
+const DOCTRINE_WAIT = 40
+/** How much a doctrine's own class is worth to an admiral before it has flown any of it: what makes
+ * its choice more than a count of the ships it happens to have at that moment. */
+const DOCTRINE_PRIOR = 1
+/** An admiral leans into its doctrine: it likes the classes its doctrine reaches this much more. */
+const DOCTRINE_LEAN = 1.12
+const AHEAD = 0.6
+/** What each piece of research is worth to an admiral right now, whether or not it can start it. */
+function techWorth(w: World, b: Brain, mines: number): (t: Tech) => number {
   const p = w.players[b.o]
   const S = PROFILES[b.profile]
   const D = DIFFICULTY[b.diff]
@@ -731,34 +750,110 @@ function pickTech(w: World, b: Brain, mines: number): Tech | null {
   const heavy = army.filter((u) => u.t.tier === 'cruiser' || u.t.tier === 'capital').length + p.queue.filter((q) => UNIT[q.unit].tier === 'cruiser' || UNIT[q.unit].tier === 'capital').length
   const warships = army.filter(warship).length
   const st = w.byId.get(p.station)
+  // What it has standing, for a doctrine of structures: the station counts as a yard's worth.
+  const standing = w.units.reduce((sum, u) => sum + (!u.dead && u.owner === b.o && !isShip(u.t) ? (u.t.tier === 'station' ? 1500 : u.t.cost) : 0), 0)
+  const effectWorth = (e: Tech['effect']) => Object.entries(e).reduce((sum, [k, v]) => sum + (k === 'hull' ? (v ?? 0) : Math.abs(v ?? 0)) * (EFFECT_WORTH[k] ?? 0.5) * (k === 'build' ? DOCTRINE[p.faction].build : 1) * 4, 0)
+  const stationWorth = (e: Tech['effect']) => {
+    if (e.mines) return mines >= 2 ? 2.5 + mines : 0.3
+    // Every ship built faster: worth it with a fleet to build, the more so for a side that wins by
+    // numbers (DOCTRINE build).
+    if (e.fleetBuild) return (army.length >= 4 ? 1.6 : 0.5) * Math.abs(e.fleetBuild) * 10 * DOCTRINE[p.faction].build
+    return 0
+  }
+  return (t: Tech): number => {
+    const e = t.effect
+    if (forkOf(t.id)) {
+      // A doctrine, or research behind one: by the whole class it reaches.
+      let s = (e.mines ? stationWorth({ mines: e.mines }) * (e.mines / 0.25) : 0) + (e.fleetBuild ? stationWorth({ fleetBuild: e.fleetBuild }) : 0)
+      if (t.fleet) {
+        const to = t.fleet.to
+        let have = to === 'structures' ? standing * S.fortify * 0.5 : 0
+        if (to !== 'structures') for (const [id, v] of flying) if (inScope(to, UNIT[id])) have += v * (S.tiers[UNIT[id].tier] ?? 1)
+        s += (have / 1000) * effectWorth(t.fleet.effect) * (600 / Math.max(300, t.cost))
+      }
+      return s
+    }
+    if (UNIT[t.for]?.tier === 'station' || t.for === st?.t.id) {
+      if (e.mines || e.fleetBuild) return stationWorth(e)
+      if (e.damage) return b.alarm >= 0 || (b.beaten >= 0 && w.time - b.beaten < 120) ? S.fortify * 2 : p.level >= 2 ? S.fortify : 0
+      if (e.repair) return heavy ? 4 : warships >= 2 ? 1.2 : 0.2
+      // Every living hull grows back faster: worth it once there is a fleet to mend.
+      if (e.regrow || e.regrowDelay) return warships >= 3 ? 1.8 : army.length >= 4 ? 0.8 : 0.2
+      return 0
+    }
+    // Rushed construction is decided on its own (see think): not weighed against the upgrades.
+    if (t.id === RUSH_TECH[p.faction]) return 0
+    // An unlock: the repair craft.
+    if (!Object.keys(e).length) return warships >= 2 || (st && st.hull < st.hullMax * 0.8) ? 0.6 + D.menders * 12 : 0
+    return ((flying.get(t.for) ?? 0) / 1000) * effectWorth(e) * (600 / Math.max(300, t.cost))
+  }
+}
+
+/**
+ * The doctrine the admiral takes next, or null: the first fork of its faction's that is open (its
+ * station level reached `DOCTRINE_WAIT` seconds ago, at its pace) and not yet decided. It decides
+ * once, by the battle's own dice (so every copy of the battle picks the same): each way out weighs
+ * what its class is worth to the admiral now (techWorth) on top of how much it likes that class
+ * (its profile's and its faction's tastes: a defensive admiral its structures), so a carrier fleet
+ * mostly takes the strike craft's and a gun line the warships', but not always. What it decided is
+ * kept (Brain `docs`) and bought as soon as it can pay for it.
+ */
+function pickDoctrine(w: World, b: Brain, mines: number): Tech | null {
+  const p = w.players[b.o]
+  const S = PROFILES[b.profile]
+  const D = DIFFICULTY[b.diff]
+  const Doc = DOCTRINE[p.faction]
+  b.docs ??= {}
+  b.lvAt ??= {}
+  for (let l = 2; l <= p.level; l++) b.lvAt[l] ??= w.time
+  for (const c of CHOICES[p.faction]) {
+    const options = TECHS.filter((t) => t.choice === c.id)
+    if (options.some((t) => p.techs.includes(t.id) || p.research.some((r) => r.id === t.id))) continue
+    const open = Math.min(...options.map((t) => t.level))
+    if (p.level < open || w.time < (b.lvAt[open] ?? w.time) + DOCTRINE_WAIT * D.pace) return null
+    if (!b.docs[c.id]) {
+      const worth = techWorth(w, b, mines)
+      const taste = (tiers: Tier[]) => tiers.reduce((sum, t) => sum + (S.tiers[t] ?? 1) * (Doc.tiers[t] ?? 1), 0) / tiers.length
+      const prior = (t: Tech) =>
+        !t.fleet ? 1 : t.fleet.to === 'structures' ? S.fortify / 1.5 : t.fleet.to === 'warship' ? taste(['frigate', 'cruiser', 'capital']) : t.fleet.to === 'ships' ? 1 : taste(['fighter', 'gunship'])
+      const ws = options.map((t) => Math.max(0.05, DOCTRINE_PRIOR * prior(t) + worth(t)))
+      let r = rand(w) * ws.reduce((sum, v) => sum + v, 0)
+      let pick = options[options.length - 1]
+      for (let i = 0; i < options.length; i++) {
+        r -= ws[i]
+        if (r <= 0) {
+          pick = options[i]
+          break
+        }
+      }
+      b.docs[c.id] = pick.id
+    }
+    const t = TECH[b.docs[c.id]]
+    return t && !researchLock(p, t.id) ? t : null
+  }
+  return null
+}
+
+/** How much more an admiral likes a ship class for the doctrines it has taken (DOCTRINE_LEAN for a
+ * class one of them reaches, bar those that reach every ship). */
+function doctrineLean(p: World['players'][number], t: UnitType) {
+  return p.techs.some((id) => { const x = TECH[id]; return !!x?.choice && !!x.fleet && x.fleet.to !== 'ships' && x.fleet.to !== 'structures' && inScope(x.fleet.to, t) }) ? DOCTRINE_LEAN : 1
+}
+
+function pickTech(w: World, b: Brain, mines: number): Tech | null {
+  const p = w.players[b.o]
+  const worthOf = techWorth(w, b, mines)
+  const mine = TECHS.filter((t) => t.faction === p.faction && !p.techs.includes(t.id))
   let best: Tech | null = null
   let score = 0.5
-  for (const t of TECHS) {
-    if (t.faction !== p.faction || researchLock(p, t.id)) continue
+  for (const t of mine) {
+    // (The doctrines themselves are decided by pickDoctrine.)
+    if (t.choice || researchLock(p, t.id)) continue
     // At level 1 every credit goes into mines and ships, bar the refinery that pays for itself.
     if (p.level < 2 && !t.effect.mines) continue
-    let s = 0
-    const e = t.effect
-    if (UNIT[t.for]?.tier === 'station' || t.for === st?.t.id) {
-      if (e.mines) s = mines >= 2 ? 2.5 + mines : 0.3
-      else if (e.damage) s = b.alarm >= 0 || (b.beaten >= 0 && w.time - b.beaten < 120) ? S.fortify * 2 : p.level >= 2 ? S.fortify : 0
-      else if (e.repair) s = heavy ? 4 : warships >= 2 ? 1.2 : 0.2
-      // Every ship built faster: worth it with a fleet to build, the more so for a side that wins by
-      // numbers (DOCTRINE build).
-      else if (e.fleetBuild) s = (army.length >= 4 ? 1.6 : 0.5) * Math.abs(e.fleetBuild) * 10 * DOCTRINE[p.faction].build
-      // Every living hull grows back faster: worth it once there is a fleet to mend.
-      else if (e.regrow || e.regrowDelay) s = warships >= 3 ? 1.8 : army.length >= 4 ? 0.8 : 0.2
-    } else if (t.id === RUSH_TECH[p.faction]) {
-      // Rushed construction is decided on its own (see think): not weighed against the upgrades.
-      s = 0
-    } else if (!Object.keys(e).length) {
-      // An unlock: the repair craft.
-      s = warships >= 2 || (st && st.hull < st.hullMax * 0.8) ? 0.6 + D.menders * 12 : 0
-    } else {
-      const have = flying.get(t.for) ?? 0
-      const worth = Object.entries(e).reduce((sum, [k, v]) => sum + Math.abs(v ?? 0) * (EFFECT_WORTH[k] ?? 0.5) * (k === 'build' ? DOCTRINE[p.faction].build : 1) * 4, 0)
-      s = (have / 1000) * worth * (600 / Math.max(300, t.cost))
-    }
+    let s = worthOf(t)
+    // What it opens the way to, at this station level, and not given up with a doctrine.
+    for (const x of mine) if (x.requires?.includes(t.id) && x.level <= p.level && !ruledOut(p, x.id)) s = Math.max(s, worthOf(x) * AHEAD)
     s *= 0.9 + rand(w) * 0.2
     if (s > score) {
       score = s
@@ -935,6 +1030,13 @@ export function think(w: World, b: Brain, dt: number) {
   // is busy (or it's saving up for a ship), keeping some credits in hand.
   const yards = w.units.filter((u) => !u.dead && u.owner === o && u.t.tier === 'yard' && !building(u)).length
   const queued = allQueued(w, o).length
+
+  // Its doctrines come first: decided once the fork has been open a little while, and bought as
+  // soon as there are the credits for it, behind whatever is being researched.
+  if (D.research && p.research.length < 2) {
+    const doc = pickDoctrine(w, b, mines)
+    if (doc && p.credits >= doc.cost + S.keep && !cantResearch(w, o, doc.id)) act(b, () => cmdResearch(w, o, doc.id), true)
+  }
 
   if (D.research && !saving && !yardSaving && p.research.length === 0 && queued >= 1 && w.time > 90) {
     const tech = pickTech(w, b, mines)

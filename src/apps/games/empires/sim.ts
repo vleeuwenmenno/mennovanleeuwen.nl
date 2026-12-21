@@ -7,7 +7,7 @@ import { autoLayout } from './conquestMap.ts'
 import { BIG_SPREAD, sizeClass } from './models/sizes.ts'
 import {
   ABILITIES, FACTIONS, moduleFits, siteUpgradeOf, YARD_BERTHS, MODULE, MODULE_FX, MODULE_QUEUE, REBUILD_MODULE, RUSH, RUSH_TECH, WORKS_NAME, needsModule, worksOf, yardOf, yardType, type ModuleId, ARMOR_BONUS, BASE_POP, BUILD_RADIUS, DEFENSE_WING, ENGINEERS, FIELD_REPAIR, MENDABLE, REBUILD, SITE_REFUND, YARD_MAX, builtAt, isEngineer, mineType, STATIONS, wingOf, type SiteUpgradeId, BEACON_INCOME, BEACON_SENSOR, SITE_UPGRADES, YIELD_PER_LEVEL, BEACON_POP, LEVEL_UP, MAX_CAPITALS, MAX_LEVEL, MAX_QUEUE, MAX_RESEARCH, MINE_INCOME, POP_PER_LEVEL, START_CREDITS, STATION_INCOME,
-  SURVEY_RADIUS, SURVEY_TIME, TECH, UNIT, UNITS, UPGRADES, accuracy, dims, effect, isShip, orbitalKey, orbitalType, stationType, unitOf, type AbilityId, type FactionId, type OrbitalModId, type TechEffect, type Tier, type UnitType, type Weapon,
+  SURVEY_RADIUS, SURVEY_TIME, TECH, UNIT, UNITS, UPGRADES, inScope, rivalsOf, accuracy, dims, effect, isShip, orbitalKey, orbitalType, stationType, unitOf, type AbilityId, type FactionId, type OrbitalModId, type Tech, type TechEffect, type Tier, type UnitType, type Weapon,
   type WeaponKind, DEFENSE_QUEUE, ORBITAL_MODS, ORBITAL_TOP, ORBITALS, cleanDefense, defenseModTime, defenseTime, defenseType, orbitalMod, orbitalName, orbitalSlotLevel, orbitalSlots, placeType,
 } from './data.ts'
 
@@ -368,6 +368,9 @@ export type Shot = {
   x: number; y: number; vx: number; vy: number; left: number; kind: WeaponKind; owner: Owner; target: number; hp: number; dmg: number; hit: boolean; sx: number; sy: number; age: number; from: number
   /** How much harder it hits shields than its damage says (research, TechEffect shieldDamage): 1 when left out. */
   sh?: number
+  /** Fired by a ship whose guns research has made stronger: how much (its damage research, 1.2 for
+   * +20%), for the renderer to draw a heavier bolt. Left out when it has none. */
+  up?: number
 }
 
 export type SimEvent =
@@ -625,29 +628,37 @@ export const sensorOf = (u: Unit) =>
 export const planned = (u: Unit) => !!u.site && !u.site.started
 export const speedOf = (u: Unit) => u.t.speed * u.mods.speed * (0.25 + 0.75 * share(u, 'engine')) * (u.slow > 0 ? 0.33 : 1)
 
-/** Everything a player has researched for one unit type (or for its station), added up. */
-export function techBonus(p: Player, unitId: string): TechEffect {
+/** Everything a player has researched for one unit type (or for its station), added up: the
+ * research for that type, and the doctrines that reach its whole class (Tech `fleet`). `of`: the
+ * type itself, where its id alone doesn't say (a defense station's isn't in UNIT); given as
+ * null, only the research for the type itself counts. */
+export function techBonus(p: Player, unitId: string, of: UnitType | null = Object.hasOwn(UNIT, unitId) ? UNIT[unitId] : null): TechEffect {
   const out: TechEffect = {}
+  const add = (e: TechEffect) => {
+    for (const [k, v] of Object.entries(e) as [keyof TechEffect, number][]) out[k] = (out[k] ?? 0) + v
+  }
   for (const id of p.techs) {
     const t = TECH[id]
-    if (t?.for !== unitId) continue
-    for (const [k, v] of Object.entries(t.effect) as [keyof TechEffect, number][]) out[k] = (out[k] ?? 0) + v
+    if (!t) continue
+    if (t.for === unitId) add(t.effect)
+    if (t.fleet && of && inScope(t.fleet.to, of)) add(t.fleet.effect)
   }
   return out
 }
 /** Whether the Armour works' extra hull goes to ships of this type: the ships the Frigate Yard builds. */
 const plated = (t: UnitType) => t.tier === 'frigate' || t.kind === 'support'
 function modsFor(p: Player, t: UnitType): Mods {
-  const e = techBonus(p, t.id)
+  const e = techBonus(p, t.id, t)
   // The Armour works adds its plate to the hull research, rather than multiplying it.
   const plate = p.armour && plated(t) ? MODULE_FX.armour : 0
-  const mods: Mods = { hull: 1 + (e.hull ?? 0) + plate, shield: 1 + (e.shield ?? 0), regen: 1 + (e.regen ?? 0), damage: 1 + (e.damage ?? 0), speed: 1 + (e.speed ?? 0), cooldown: 1 + (e.cooldown ?? 0), range: 1 + (e.range ?? 0) }
+  const mods: Mods = { hull: Math.max(0.2, 1 + (e.hull ?? 0) + plate), shield: 1 + (e.shield ?? 0), regen: 1 + (e.regen ?? 0), damage: 1 + (e.damage ?? 0), speed: 1 + (e.speed ?? 0), cooldown: 1 + (e.cooldown ?? 0), range: 1 + (e.range ?? 0) }
   // The faction mechanics' research: set only when some research changes them.
   if (e.shieldDamage) mods.shieldDamage = 1 + e.shieldDamage
   if (e.aura) mods.aura = e.aura
   if (e.auraRadius) mods.auraRadius = 1 + e.auraRadius
-  // Living hulls also take the station's regrowth research, which is for every unit of the side.
-  const st = t.id === stationOf(p) ? {} : techBonus(p, stationOf(p))
+  // Living hulls also take the station's regrowth research, which is for every unit of the side
+  // (the station's own research only: a doctrine that reaches the structures stays with them).
+  const st = t.id === stationOf(p) ? {} : techBonus(p, stationOf(p), null)
   const regrow = (e.regrow ?? 0) + (st.regrow ?? 0)
   const regrowDelay = (e.regrowDelay ?? 0) + (st.regrowDelay ?? 0)
   if (regrow) mods.regrow = 1 + regrow
@@ -2031,14 +2042,41 @@ export function researchCost(p: Player, id: string) {
 }
 
 /**
+ * The doctrine that rules research `id` out for good, or null: another way out of its fork (Tech
+ * `choice`) that is researched or in the queue, for the doctrine itself and for everything that
+ * builds on it. Cancelling the queued one opens the fork again; once researched it is final.
+ */
+export function ruledOut(p: Player, id: string): Tech | null {
+  const has = (x: string) => p.techs.includes(x) || p.research.some((q) => q.id === x)
+  const seen = new Set<string>()
+  const walk = (x: string): Tech | null => {
+    if (seen.has(x)) return null
+    seen.add(x)
+    const t = TECH[x]
+    if (!t) return null
+    const rival = rivalsOf(x).find((r) => has(r.id))
+    if (rival) return rival
+    for (const r of t.requires ?? []) {
+      const hit = walk(r)
+      if (hit) return hit
+    }
+    return null
+  }
+  return walk(id)
+}
+
+/**
  * What rules a piece of research out regardless of credits and queue space: it's done, or the
  * station level or a prerequisite is missing. The tech tree shows these as locked.
  */
 export function researchLock(p: Player, id: string): string | null {
   if (id === LEVEL_UP) return p.level >= MAX_LEVEL ? 'Fully upgraded' : null
   const t = TECH[id]
-  if (!t || t.faction !== p.faction) return 'Unknown research'
+  // (Galactic conquest's own research is given by the campaign, never researched in a battle.)
+  if (!t || t.gc || t.faction !== p.faction) return 'Unknown research'
   if (p.techs.includes(id)) return 'Already researched'
+  const out = ruledOut(p, id)
+  if (out) return `Given up for ${out.name}`
   if (t.level > p.level) return `Needs station level ${t.level}`
   // A prerequisite already in the queue is enough: the queue runs in order, so it finishes first.
   const missing = (t.requires ?? []).filter((r) => !p.techs.includes(r) && !p.research.some((q) => q.id === r))
@@ -2139,8 +2177,10 @@ function finishResearch(w: World, o: Owner, id: string) {
   // The station's regrowth research reaches every living hull of the side (see modsFor).
   const fx = TECH[id].effect
   const wide = forId === stationOf(p) && !!(fx.regrow || fx.regrowDelay)
+  // A doctrine reaches every unit of ours in its class.
+  const fleet = TECH[id].fleet
   for (const u of w.units) {
-    if (u.dead || u.owner !== o || (u.t.id !== forId && !(wide && u.t.regrow))) continue
+    if (u.dead || u.owner !== o || (u.t.id !== forId && !(wide && u.t.regrow) && !(fleet && inScope(fleet.to, u.t)))) continue
     remod(w, u)
     if (u.t.tier === 'station') restation(w, u)
   }
@@ -2988,7 +3028,7 @@ function launch(w: World, carrier: Unit, extra = false) {
   if (!extra) {
     // (A station's defense wing is its own: only its brood counts here.)
     const out = new Set(w.units.filter((u) => !u.dead && u.parent === carrier.id && u.t.kind !== 'wing').map((u) => u.squad))
-    if (out.size >= c.max + (techBonus(w.players[carrier.owner], carrier.t.id).hangar ?? 0)) return
+    if (out.size >= c.max + (techBonus(w.players[carrier.owner], carrier.t.id, carrier.t).hangar ?? 0)) return
   }
   const bays = carrier.t.hardpoints.map((h, i) => (h.kind === 'hangar' && alive(carrier, i) ? i : -1)).filter((i) => i >= 0)
   const bay = hpPos(carrier, bays[Math.floor(rand(w) * bays.length)])
@@ -3972,6 +4012,7 @@ function fire(w: World, u: Unit, g: Gun, e: Unit) {
     x: from.x, y: from.y, vx: (ax - from.x) / Math.max(t, 0.001), vy: (ay - from.y) / Math.max(t, 0.001), left: hit ? t : t * 1.6,
     kind: g.w.kind, owner: u.owner, target: e.id, hp, dmg, hit, sx: from.x, sy: from.y, age: 0, from: u.id,
     ...(u.mods.shieldDamage ? { sh: u.mods.shieldDamage } : {}),
+    ...(u.mods.damage > 1.001 ? { up: u.mods.damage } : {}),
   })
   w.events.push({ k: 'fire', kind: g.w.kind, x: from.x, y: from.y, owner: u.owner, light: u.t.tier === 'fighter' })
 }
@@ -4761,7 +4802,7 @@ function tenders(w: World, dt: number) {
     const ward = u.order.k === 'mend' ? w.byId.get(u.order.id) : wardOf(w, u)
     const wi = ward ? hurt.indexOf(ward) : -1
     if (wi > 0) hurt.unshift(...hurt.splice(wi, 1))
-    const rate = sp.repair * (1 + (techBonus(w.players[u.owner], u.t.id).repair ?? 0)) * dt
+    const rate = sp.repair * (1 + (techBonus(w.players[u.owner], u.t.id, u.t).repair ?? 0)) * dt
     for (const o of hurt.slice(0, sp.max)) {
       o.hull = Math.min(hullCap(o), o.hull + rate)
       u.mending.push(o.id)
@@ -4950,7 +4991,7 @@ export function tick(w: World, dt = STEP) {
     }
     if (u.t.carrier) {
       // A station's brood keeps a clock of its own: its hangarT is its defense wing's.
-      const every = u.t.carrier.every * (techBonus(w.players[u.owner], u.t.id).hangar ? 0.7 : 1)
+      const every = u.t.carrier.every * (techBonus(w.players[u.owner], u.t.id, u.t).hangar ? 0.7 : 1)
       if (u.t.tier === 'station') {
         u.broodT = (u.broodT ?? 0) + dt
         if (u.broodT >= every) {

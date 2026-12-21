@@ -186,6 +186,12 @@ const TAU = Math.PI * 2
  * of light next to the big hulls rather than fat dashes. */
 const BOLTS = { turbo: [72, 3], flak: [15, 1.5], laser: [30, 1.7] } as const
 /**
+ * How research shows on the battlefield, without drawing anything more: a bolt from guns upgraded by
+ * +20% is `bolt` times that longer (and a little fatter), an engine glow on a ship made 20% faster
+ * `engine` times that bigger, neither past `max` times its plain size.
+ */
+const UPGRADED = { bolt: 1.4, engine: 1.5, max: 1.6 }
+/**
  * How weapon fire is drawn. A bolt is a glow bitmap (battlefx boltSprite) once its glow is at least
  * `spritePx` thick on screen; smaller than that the softness can't be seen, so they are tapered
  * slivers, all of one colour in one path and one fill, never shorter than `minLen` or thinner than
@@ -2386,7 +2392,11 @@ export class Renderer {
         continue
       }
       const kind = s.kind === 'turbo' ? 'turbo' : s.kind === 'flak' ? 'flak' : 'laser'
-      const [len, width] = BOLTS[kind]
+      // Research shows: a ship whose guns have been upgraded fires a longer, fatter bolt (the same
+      // one drawing, stretched: nothing more to paint).
+      const heavy = s.up ? Math.min(UPGRADED.max, 1 + (s.up - 1) * UPGRADED.bolt) : 1
+      const len = BOLTS[kind][0] * heavy
+      const width = BOLTS[kind][1] * (1 + (heavy - 1) * 0.6)
       const tint = kind === 'flak' ? FLAK : col
       // Its glow's thickness on screen says which way it is drawn.
       const thick = width * 6
@@ -3841,7 +3851,8 @@ export class Renderer {
         const p = shipPoint(u, gx, gy)
         const ex = u.x + (p.x - u.x) * k
         const ey = u.y + (p.y - u.y) * k
-        const r = Math.max(4 / z, size * (t.tier === 'fighter' ? 0.35 : 0.07)) * thrust * flick
+        // Research shows: engines that drive it faster burn bigger.
+        const r = Math.max(4 / z, size * (t.tier === 'fighter' ? 0.35 : 0.07)) * thrust * flick * Math.min(UPGRADED.max, 1 + (u.mods.speed - 1) * UPGRADED.engine)
         ctx.drawImage(glow, ex - r, ey - r, r * 2, r * 2)
       }
       ctx.globalCompositeOperation = 'source-over'

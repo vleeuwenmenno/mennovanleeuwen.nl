@@ -11,12 +11,12 @@ import { onShutdown } from './shutdown.ts'
 import { acceptWebSocket, refuse, type WsConnection } from './ws.ts'
 import { DIFFICULTY, PROFILES, profileOf, type Brain, type Difficulty } from '../src/apps/games/empires/ai.ts'
 import { cleanCmd } from '../src/apps/games/empires/commands.ts'
-import { CREDIT_STEPS, DEFENSE_DEFAULT, DEFENSE_STEPS, FACTIONS, START_CREDITS, cleanDefense } from '../src/apps/games/empires/data.ts'
+import { CREDIT_STEPS, DEFENSE_DEFAULT, DEFENSE_STEPS, FACTIONS, START_CREDITS, TECH, cleanDefense, rivalsOf } from '../src/apps/games/empires/data.ts'
 import { DEFAULT_RULES, GENERATED, MAP, MAPS, cleanRules, generateMap, type MapDef } from '../src/apps/games/empires/maps.ts'
 import { matchBrains, matchWorld, stepTurn, type MatchInfo, type Turn } from '../src/apps/games/empires/match.ts'
 import { nameKey, nameProblem, randomName, tidyName } from '../src/apps/games/empires/names.ts'
 import { CHAT_MAX, HASH_EVERY, MP_PATH, OUTDATED_CODE, PROTOCOL, REJOIN_MS as REJOIN_DEFAULT_MS, type AwaySeat, type AwayVote, type ClientMsg, type LobbyInfo, type MpLobby, type MpSlot, type RosterSeat, type ServerMsg, type SlotPatch } from '../src/apps/games/empires/protocol.ts'
-import { REINFORCE, STEP, cantGive, cantMendOn, cleanReinforce, stateHash, type Owner, type World } from '../src/apps/games/empires/sim.ts'
+import { REINFORCE, STEP, cantGive, cantMendOn, cleanReinforce, ruledOut, stateHash, type Owner, type World } from '../src/apps/games/empires/sim.ts'
 import { restoreBrain, restoreWorld, snapBrain, snapshotWorld, type BattleSnap } from '../src/apps/games/empires/snapshot.ts'
 
 // Empires At War multiplayer: the players online, their names, the lobbies they gather in, and
@@ -701,6 +701,16 @@ function order(p: Player, m: Match, raw: unknown) {
   if (c.f === 'give') {
     const why = m.pending.some(([s, x]) => s === seat && x.f === 'give') ? 'Wait a moment before sending more credits' : cantGive(m.w, seat, c.a[0] as number, c.a[1] as number)
     if (why) return send(p, { t: 'error', why })
+  }
+  // A doctrine given up by choosing the other way out of its fork is refused here already: the
+  // other way researched, in the queue, or ordered earlier in this same tick (and so is whatever
+  // builds on a doctrine given up). The sim refuses it again when it runs, on every copy alike,
+  // as it does research whose station level or prerequisite is missing.
+  if (c.f === 'research') {
+    const id = c.a[0] as string
+    const rival = m.pending.find(([s, x]) => s === seat && x.f === 'research' && rivalsOf(id).some((r) => r.id === x.a[0]))
+    const out = rival ? TECH[rival[1].a[0] as string] : ruledOut(m.w.players[seat], id)
+    if (out) return send(p, { t: 'error', why: `Given up for ${out.name}` })
   }
   // A repair order on an enemy's ship or structure is refused here already; the sim refuses it too.
   if (c.f === 'mend') {

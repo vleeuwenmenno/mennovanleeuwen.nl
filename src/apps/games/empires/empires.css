@@ -2838,6 +2838,15 @@ span.ew-teamtag {
 .ew-tech.is-poor {
   opacity: 0.6;
 }
+.ew-tech.is-barred {
+  opacity: 0.45;
+}
+.ew-tech.is-barred strong {
+  text-decoration: line-through;
+}
+.ew-techicon.is-barred img {
+  filter: grayscale(1) brightness(0.4);
+}
 .ew-deck .ew-unittree {
   display: inline-flex;
   align-items: center;
@@ -2890,8 +2899,9 @@ span.ew-teamtag {
   flex: 1 1 0;
   min-width: 140px;
   max-width: 210px;
-  height: 46px;
-  padding: 0 6px;
+  /* (At least: a long name on a narrow slot takes a third line, and the slot grows for it.) */
+  min-height: 46px;
+  padding: 3px 6px;
   overflow: hidden;
   border: 1px solid var(--ew-cell-line);
   border-radius: 5px;
@@ -3029,6 +3039,71 @@ span.ew-teamtag {
   stroke: rgba(140, 155, 180, 0.35);
   stroke-dasharray: 4 4;
 }
+.ew-tt-wires .is-barred {
+  stroke: color-mix(in srgb, var(--ew-bad) 28%, transparent);
+  stroke-dasharray: 2 6;
+}
+/* A fork's two ways out: in gold while the choice is open, so it reads as one or the other. */
+.ew-tt-wires .is-choice.is-open,
+.ew-tt-wires .is-choice.is-locked {
+  stroke: color-mix(in srgb, var(--ew-gold) 75%, transparent);
+  stroke-width: 2.5;
+}
+.ew-tt-wires .is-choice.is-locked {
+  stroke: color-mix(in srgb, var(--ew-gold) 38%, transparent);
+}
+/* The word where a fork's ways part. */
+.ew-tt-or {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  padding: 1px 6px 2px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--ew-gold) 70%, transparent);
+  background: rgb(14, 18, 30);
+  font-family: var(--ew-display);
+  font-size: var(--ew-fs-xs);
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--ew-gold);
+  pointer-events: none;
+}
+/* The headings over the tree's two parts: its doctrines, and everything else. */
+.ew-tt-title {
+  flex: none;
+  margin: 0;
+  font-size: var(--ew-fs-xs);
+  color: var(--ew-muted);
+}
+.ew-tt-title strong {
+  margin-right: 6px;
+  font-family: var(--ew-display);
+  font-size: var(--ew-fs-sm);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--ew-head);
+}
+.ew-tt-title ~ .ew-tt-title {
+  margin-top: 4px;
+}
+.ew-tt-head.is-fork {
+  background: radial-gradient(circle at 50% 40%, color-mix(in srgb, var(--ew-gold) 20%, transparent), transparent 70%);
+}
+.ew-tt-head.is-fork small {
+  color: var(--ew-gold);
+}
+.ew-tt-forkicon {
+  width: 34px;
+  height: 34px;
+  fill: none;
+  stroke: var(--ew-gold);
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.ew-tt-head.is-fork.is-locked .ew-tt-forkicon {
+  stroke: var(--ew-muted);
+}
 .ew-tt-head {
   position: relative;
   display: flex;
@@ -3115,6 +3190,16 @@ span.ew-teamtag {
 }
 .ew-tt-legend .is-locked::before {
   border-style: dashed;
+}
+/* Given up with a doctrine: the other way out of a fork, and what was behind it. */
+.ew-tnode.is-barred,
+.ew-tt-legend .is-barred,
+.ew-tt-info.is-barred {
+  --tt-rim: color-mix(in srgb, var(--ew-bad) 45%, transparent);
+  --tt-fill: transparent;
+}
+.ew-tt-legend .is-barred::before {
+  background: linear-gradient(135deg, transparent 42%, var(--tt-rim) 42% 58%, transparent 58%);
 }
 .ew-tnode {
   position: relative;
@@ -3279,6 +3364,26 @@ span.ew-teamtag {
 .ew-tnode.is-locked .ew-tt-medal img {
   filter: grayscale(1) brightness(0.45);
 }
+.ew-deck .ew-tnode.is-barred .ew-tnode-main {
+  background: rgba(12, 16, 28, 0.6);
+  opacity: 0.72;
+}
+.ew-tnode.is-barred .ew-tnode-text strong {
+  color: var(--ew-muted);
+  text-decoration: line-through;
+  text-decoration-color: color-mix(in srgb, var(--ew-bad) 70%, transparent);
+}
+.ew-tnode.is-barred .ew-tt-medal img {
+  filter: grayscale(1) brightness(0.4);
+}
+.ew-tnode.is-barred .ew-tnode-foot em.is-why {
+  color: color-mix(in srgb, var(--ew-bad) 75%, var(--ew-muted));
+}
+.is-barred > .ew-tt-mark {
+  background: rgb(14, 18, 30);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--ew-bad) 55%, transparent);
+  color: var(--ew-bad);
+}
 /* Touch: the tile whose details are open under the tree. */
 .ew-deck .ew-tnode.is-sel .ew-tnode-main {
   box-shadow: 0 0 0 2px color-mix(in srgb, var(--ew-accent) 80%, #fff);
@@ -3315,6 +3420,9 @@ span.ew-teamtag {
   font-size: var(--ew-fs-sm);
   line-height: 1.35;
   color: #b6c4da;
+}
+.ew-tt-info-text p.is-giveup {
+  color: var(--ew-gold);
 }
 .ew-tt-info-text p.is-why {
   color: var(--ew-gold);

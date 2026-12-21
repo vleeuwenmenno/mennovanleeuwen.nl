@@ -9,7 +9,7 @@
 // power: thinner shields than the Republic's, weaker repair crews, and ships that fare badly caught
 // alone.
 
-import { M, P, flak, gun, ion, laser, missile, sGun, sPart, spinal, tech, torpedo, turbo, type DefenseKind, type Deck, type FactionData, type UnitType, type Weapon } from './kit.ts'
+import { M, P, flak, gun, ion, laser, missile, sGun, sPart, spinal, tech, doctrine, torpedo, turbo, type DefenseKind, type Deck, type FactionData, type UnitType, type Weapon } from './kit.ts'
 
 const DECK: Deck = { centre: [5, 5.1], corners: [[2.6, 3], [7.4, 3], [2.6, 7.3], [7.4, 7.3]], sides: [[0.9, 5], [9.1, 5]], wells: [[1.8, 5], [8.2, 5]], core: [5, 5], pd: [5, 7.9], pad: [5, 1.6] }
 
@@ -333,7 +333,7 @@ export const DROID: FactionData = {
     tech('droid', 'd-gunship', 'd-gs-shell', 'Forward capacitors', 'Raptor guns deal 20% more damage.', 450, 30, 1, { damage: 0.2 }),
     tech('droid', 'd-gunship', 'd-gs-cycle', 'Rapid cyclers', 'Raptor guns fire 15% faster.', 450, 30, 1, { cooldown: -0.15 }, ['d-gs-shell']),
     tech('droid', 'd-repair', 'd-re-wing', 'Salvage wing', 'Fits out a salvage wing in the hub\'s hangar: unlocks the Patchwork repair fighter and its Field repair.', 300, 25, 1, {}),
-    tech('droid', 'd-bomber', 'd-bo-pods', 'Shaped-charge warheads', 'Havoc torpedoes deal 25% more damage.', 500, 35, 2, { damage: 0.25 }),
+    tech('droid', 'd-bomber', 'd-bo-pods', 'Shaped-charge warheads', 'Havoc torpedoes deal 25% more damage.', 500, 35, 2, { damage: 0.25 }, ['d-fi-line']),
     tech('droid', 'd-bomber', 'd-bo-burn', 'Strike boosters', 'Havocs fly 20% faster.', 400, 30, 2, { speed: 0.2 }, ['d-bo-pods']),
     tech('droid', 'd-corvette', 'd-co-crews', 'Salvage crews', 'Reclaimers repair 30% faster.', 550, 35, 2, { repair: 0.3 }),
     tech('droid', 'd-ion', 'd-io-coils', 'Supercooled lance', 'Breaker guns fire 20% faster.', 700, 40, 2, { cooldown: -0.2 }),
@@ -343,12 +343,33 @@ export const DROID: FactionData = {
     tech('droid', 'd-frigate', 'd-fr-plate', 'Bolted armour', 'Lancers get 25% more hull.', 600, 40, 2, { hull: 0.25 }, ['d-fr-prong']),
     tech('droid', 'd-cruiser', 'd-cr-ray', 'Siege capacitors', 'Harrow guns deal 20% more damage.', 900, 50, 3, { damage: 0.2 }),
     tech('droid', 'd-cruiser', 'd-cr-thrust', 'Flanking drives', 'Harrows fly 20% faster.', 700, 40, 3, { speed: 0.2 }, ['d-cr-ray']),
-    tech('droid', 'd-battleship', 'd-bs-net', 'Battle network', 'Tyrant guns reach 15% further.', 1100, 55, 4, { range: 0.15 }),
+    tech('droid', 'd-battleship', 'd-bs-net', 'Battle network', 'Tyrant guns reach 15% further.', 1100, 55, 4, { range: 0.15 }, ['d-cr-ray']),
     tech('droid', 'd-battleship', 'd-bs-fire', 'Fire-control net', 'The Tyrant\'s fire-control tower links more of the fleet: its aura reaches 20% further and adds 5% more damage.', 1100, 55, 4, { aura: 0.05, auraRadius: 0.2 }, ['d-bs-net']),
-    tech('droid', 'd-capital', 'd-ca-hangar', 'Assault hangars', 'Dominators launch Talons faster and keep one more squadron out.', 1200, 60, 4, { hangar: 1 }),
+    tech('droid', 'd-capital', 'd-ca-hangar', 'Assault hangars', 'Dominators launch Talons faster and keep one more squadron out.', 1200, 60, 4, { hangar: 1 }, ['d-cr-ray']),
     tech('droid', 'd-capital', 'd-ca-armour', 'Overcharged batteries', 'Dominator guns fire 15% faster.', 1200, 60, 4, { cooldown: -0.15 }, ['d-ca-hangar']),
     tech('droid', 'd-cyard', 'd-yd-rush', 'Hot-launch protocols', 'The yard crews are paid to ship hulls before they are done: the Dominion Shipworks can rush out the warship it is building once it is half done (Rush launch). It comes out damaged, with guns still in scaffolding, and needs repair craft to be finished. Needs a Dominion Shipworks.', 800, 45, 3, {}),
+    // Directives. The Confederacy chooses what its foundries turn out (drones by the thousand or
+    // siege hulls), then what its reactors are for (overclocked ships or the foundries themselves).
+    doctrine('droid', 'd-station', 'd-dc-swarm', 'Drone saturation', 'The foundries turn out small craft without pause: every strike craft, gunship and corvette of ours is built 25% faster and has 10% more hull.', 650, 40, 2, 'd-fi-line', { choice: 'd-doc1', fleet: { to: 'light', effect: { build: -0.25, hull: 0.1 } } }),
+    doctrine('droid', 'd-station', 'd-dc-link', 'Networked wings', 'Every drone shares one firing solution: the guns of our strike craft, gunships and corvettes fire 12% faster.', 800, 45, 3, 'd-gs-cycle', { requires: ['d-dc-swarm'], fleet: { to: 'light', effect: { cooldown: -0.12 } } }),
+    doctrine('droid', 'd-station', 'd-dc-siege', 'Siege directive', 'The foundries turn out heavy hulls and the guns for them: every frigate, destroyer, cruiser and flagship of ours deals 12% more damage.', 750, 45, 2, 'd-fr-prong', { choice: 'd-doc1', fleet: { to: 'warship', effect: { damage: 0.12 } } }),
+    doctrine('droid', 'd-station', 'd-dc-breach', 'Breaching batteries', 'Longer accelerator rails on every heavy hull: the guns of our frigates, destroyers, cruisers and flagships reach 10% further.', 850, 50, 3, 'd-io-range', { requires: ['d-dc-siege'], fleet: { to: 'warship', effect: { range: 0.1 } } }),
+    doctrine('droid', 'd-station', 'd-dc-over', 'Overclocked reactors', 'Every reactor run past its limits: every ship of ours flies 12% faster and fires 10% faster, and has 8% less hull for it.', 800, 45, 3, 'd-cr-thrust', { choice: 'd-doc2', fleet: { to: 'ships', effect: { speed: 0.12, cooldown: -0.1, hull: -0.08 } } }),
+    doctrine('droid', 'd-station', 'd-dc-surge', 'Surge capacitors', 'What the overclocked reactors spare goes to the guns: every ship of ours deals 8% more damage.', 900, 50, 4, 'd-cr-ray', { requires: ['d-dc-over'], fleet: { to: 'ships', effect: { damage: 0.08 } } }),
+    doctrine('droid', 'd-station', 'd-dc-foundry', 'Foundry worlds', 'The reactors feed the foundries: Extraction Rigs bring in 15% more credits while the refinery stands, and every ship of ours is built 10% faster.', 800, 50, 3, 'd-st-ore', { choice: 'd-doc2', requires: ['d-st-ore'], effect: { mines: 0.15, fleetBuild: -0.1 } }),
+    doctrine('droid', 'd-station', 'd-dc-assembly', 'Assembly lines', 'Hulls come off the line half-armed and are finished on the way out: every ship of ours is built another 15% faster.', 900, 50, 4, 'd-yd-rush', { requires: ['d-dc-foundry'], effect: { fleetBuild: -0.15 } }),
   ],
+  choices: [
+    { id: 'd-doc1', name: 'Production directive', blurb: 'What the foundries turn out: drones by the thousand, or siege hulls.' },
+    { id: 'd-doc2', name: 'Core directive', blurb: 'What the reactors are for: ships run past their limits, or the foundries themselves.' },
+  ],
+  branches: {
+    doctrine: { name: 'Directives', blurb: 'Two choices that shape the whole fleet. Each rules the other way out.' },
+    command: { name: 'Command Hub', blurb: 'The hub: its levels, guns, refinery and cranes.' },
+    wing: { name: 'Drone Wings', blurb: 'Interceptors, gunships, bombers and repair craft.' },
+    escort: { name: 'Hunter Packs', blurb: 'Corvettes, destroyers and frigates.' },
+    line: { name: 'Dominion Line', blurb: 'Cruisers, flagships and the Shipworks.' },
+  },
   rushTech: 'd-yd-rush',
   mineFlak: MINE_FLAK,
   // On the Forge Shipyard two module sockets on the flanks and one at the stern; on the Dominion

@@ -7601,7 +7601,11 @@ Balanced. Every profile plays the same game, with a purpose:
 - **Research** (`pickTech`): the station's refinery once mines pay for it, the repair dock once it
   flies cruisers or flagships, the station's guns (more the more defensive, and while its base is
   attacked), the repair craft once it has warships, and upgrades for the ships it flies most by the
-  credits of them, range, armour and shields first. Nothing but the refinery at level 1.
+  credits of them, range, armour and shields first. Nothing but the refinery at level 1. Research
+  that opens the way to something worth more counts for a share of that.
+- **Doctrines** (`pickDoctrine`): each fork decided once, a little after the station level that
+  opens it, by what its fleet is and how it plays, and bought before other research (see "The
+  skirmish tree").
 - **Ships** (`pickShip`): every ship it could build is weighed by how well it does against the
   enemy fleet it has seen (the damage it deals to that mix per credit, times how long it lasts
   under that mix's fire, from the same tables the guns use; it remembers what it saw, fading over
@@ -8075,6 +8079,188 @@ floor in screen pixels, so both read at every zoom. Twenty jumping in at once (a
 start) cost about as much to draw as twenty Republic jumps. The retreat's charge arc round the ship
 is the same for all three.
 
+## Empires At War tech tree
+
+A skirmish (and a multiplayer battle) has the battle's own research: bought with the battle's
+credits, researched in seconds, gone when the battle ends.
+
+### The skirmish tree
+
+Each faction's research ([`data/republic.ts`](src/apps/games/empires/data/republic.ts),
+`droid.ts`, `swarm.ts`) is a tree in five **branches** (`BranchId`, `branchOf` in
+[`data.ts`](src/apps/games/empires/data.ts)): its doctrines, the station (its levels and its own
+research), strike craft and gunships, the escorts a Frigate Yard builds, and the heavy ships with
+the Capital Yard. Inside a branch research hangs from what it needs (`Tech.requires`): a ship's
+second upgrade from its first, and across ships where one builds on another (the bombers on the
+interceptors' airframes, the Sentinel's projectors on the Warden's deflectors, both flagships on the
+cruiser's first upgrade). The station level is still the other gate.
+
+**Doctrines** are the choices. Each faction has two **forks** (`FactionData.choices`), the first
+open at station level 2 and the second at level 3, each with two ways out that rule each other out
+(`Tech.choice`): researching one, or only queueing it, gives up the other and everything behind it
+for the rest of the battle (`ruledOut` in [`sim.ts`](src/apps/games/empires/sim.ts)). Cancelling it
+while it is still in the queue gives the credits back and opens the fork again; once researched it is
+final. Behind each way is one more piece of research at the next station level. A doctrine reaches a
+whole class of units at once (`Tech.fleet`, `FleetScope`: strike craft; strike craft, gunships and
+corvettes; frigates and up; every ship; or the structures), on top of each unit's own research, for
+ships already flying and ships built after. The factions' forks say what they are:
+
+- **Republic:** *Naval doctrine* (Starfighter Command, its flight decks, against Line of Battle, its
+  big guns) and *Grand strategy* (Fortress worlds against an Expeditionary fleet).
+- **Confederacy:** *Production directive* (Drone saturation against the Siege directive) and *Core
+  directive* (Overclocked reactors, faster ships with thinner hulls, against Foundry worlds, the
+  economy).
+- **Swarm:** *Brood path* (Endless tide against Apex strains) and *Hive adaptation* (a Corrosive
+  strain that eats shields against Voracious feeders).
+
+Research stays short: nothing takes over a minute or 1,200 credits, and the deepest piece is under
+three minutes of research from nothing.
+
+**Republic**
+
+| Branch | Research | Credits | Seconds | Station level | Needs | What it does |
+| --- | --- | ---: | ---: | ---: | --- | --- |
+| Doctrines | Starfighter Command | 700 | 45 | 2 | not Line of Battle (Naval doctrine) | The navy is built round its flight decks: every strike craft of ours (interceptors, bombers, repair craft and the defense wing) deals 20% more damage and flies 10% faster. |
+| Doctrines | Ace squadrons | 800 | 45 | 3 | Starfighter Command | Veteran pilots and better cockpits: every strike craft of ours has 25% more hull and 25% stronger shields. |
+| Doctrines | Line of Battle | 750 | 45 | 2 | not Starfighter Command (Naval doctrine) | The navy is built round its big guns: every frigate, destroyer, cruiser and flagship of ours has 15% stronger shields and guns that reach 6% further. |
+| Doctrines | Massed salvos | 850 | 50 | 3 | Line of Battle | The line fires as one: every frigate, destroyer, cruiser and flagship of ours deals 10% more damage. |
+| Doctrines | Fortress worlds | 800 | 50 | 3 | not Expeditionary fleet (Grand strategy) | The Republic digs in: the station, yards, platforms and defense stations of ours have 25% more hull and 25% stronger shields, recharging 25% faster. |
+| Doctrines | Citadel batteries | 900 | 50 | 4 | Fortress worlds | Long-barrelled emplacements and drilled crews: the guns of our station, platforms and defense stations reach 12% further and fire 10% faster. |
+| Doctrines | Expeditionary fleet | 800 | 50 | 3 | not Fortress worlds (Grand strategy) | The Republic carries the war out: every ship of ours flies 10% faster and is built 10% faster. |
+| Doctrines | Forward supply | 900 | 50 | 4 | Expeditionary fleet | Tenders and spare parts with every squadron: every ship of ours has 8% more hull, and its shields recharge 30% faster. |
+| Bastion Command | Turbolaser emplacements | 700 | 45 | 1 | - | A targeting array on a habitat by the Bastion's core: its turbolasers hit 25% harder while the array stands. |
+| Bastion Command | Advanced refineries | 600 | 40 | 1 | - | A refinery on a habitat by the Bastion's core: mining platforms bring in 25% more credits while it stands. |
+| Bastion Command | Repair docks | 800 | 45 | 2 | Turbolaser emplacements | A repair dock on the Bastion's south docking module: our ships near it repair 2% of their hull a second while it stands. |
+| Starfighter Corps | Reinforced hulls | 400 | 30 | 1 | - | Lance interceptors get 25% more hull. |
+| Starfighter Corps | Proton payload | 500 | 35 | 2 | Reinforced hulls | Lasers and torpedoes deal 25% more damage. |
+| Starfighter Corps | Flak tracking | 450 | 30 | 1 | - | Halberd guns deal 20% more damage. |
+| Starfighter Corps | Afterburners | 350 | 25 | 1 | Flak tracking | Halberds fly 20% faster. |
+| Starfighter Corps | Engineer wing | 300 | 25 | 1 | - | Trains clone engineers for the hangar: unlocks the Suture repair fighter and its Field repair. |
+| Starfighter Corps | Heavy payload | 550 | 35 | 2 | Reinforced hulls | Hammer bombs deal 25% more damage. |
+| Escort Squadrons | Veteran work crews | 600 | 40 | 2 | - | Mercy corvettes repair 40% faster. |
+| Escort Squadrons | Deflector upgrade | 600 | 40 | 2 | - | Warden shields 30% stronger, recharging faster. |
+| Escort Squadrons | Point-defence computers | 650 | 40 | 2 | Deflector upgrade | Warden guns fire 15% faster. |
+| Escort Squadrons | Projector arrays | 650 | 40 | 2 | Deflector upgrade | Sentinel projectors pour more power into the fleet's shields: ships in their reach recharge 150% faster instead of 100%. |
+| Escort Squadrons | Wide-field emitters | 600 | 40 | 2 | Projector arrays | Sentinel projectors reach 25% further, and its own shields are 20% stronger. |
+| Battle Line | Heavy capacitors | 900 | 50 | 3 | - | Paladin turbolasers deal 20% more damage. |
+| Battle Line | Armour plating | 800 | 45 | 3 | Heavy capacitors | Paladins get 25% more hull. |
+| Battle Line | Fleet targeting array | 1200 | 60 | 4 | Heavy capacitors | Sovereign guns reach 15% further. |
+| Battle Line | Reinforced shield bulbs | 1200 | 60 | 4 | Fleet targeting array | Sovereign shields 30% stronger, recharging faster. |
+| Battle Line | Fleet command | 1100 | 55 | 4 | Heavy capacitors | The Resolute's command bridge links more of the fleet: its fire control reaches 20% further and adds 5% more damage. |
+| Battle Line | Flight deck crews | 1100 | 55 | 4 | Fleet command | Resolutes launch Lance squadrons faster and keep one more squadron out. |
+| Battle Line | Rushed construction | 800 | 45 | 3 | - | Crews trained to launch a warship before it is finished: the Capital Yard can rush out the ship it is building once it is half done (Rush launch). |
+
+**Confederacy**
+
+| Branch | Research | Credits | Seconds | Station level | Needs | What it does |
+| --- | --- | ---: | ---: | ---: | --- | --- |
+| Directives | Drone saturation | 650 | 40 | 2 | not Siege directive (Production directive) | The foundries turn out small craft without pause: every strike craft, gunship and corvette of ours is built 25% faster and has 10% more hull. |
+| Directives | Networked wings | 800 | 45 | 3 | Drone saturation | Every drone shares one firing solution: the guns of our strike craft, gunships and corvettes fire 12% faster. |
+| Directives | Siege directive | 750 | 45 | 2 | not Drone saturation (Production directive) | The foundries turn out heavy hulls and the guns for them: every frigate, destroyer, cruiser and flagship of ours deals 12% more damage. |
+| Directives | Breaching batteries | 850 | 50 | 3 | Siege directive | Longer accelerator rails on every heavy hull: the guns of our frigates, destroyers, cruisers and flagships reach 10% further. |
+| Directives | Overclocked reactors | 800 | 45 | 3 | not Foundry worlds (Core directive) | Every reactor run past its limits: every ship of ours flies 12% faster and fires 10% faster, and has 8% less hull for it. |
+| Directives | Surge capacitors | 900 | 50 | 4 | Overclocked reactors | What the overclocked reactors spare goes to the guns: every ship of ours deals 8% more damage. |
+| Directives | Foundry worlds | 800 | 50 | 3 | Strip refineries; not Overclocked reactors (Core directive) | The reactors feed the foundries: Extraction Rigs bring in 15% more credits while the refinery stands, and every ship of ours is built 10% faster. |
+| Directives | Assembly lines | 900 | 50 | 4 | Foundry worlds | Hulls come off the line half-armed and are finished on the way out: every ship of ours is built another 15% faster. |
+| Command Hub | Fire-control mast | 700 | 45 | 1 | - | A fire-control mast on the hub: its batteries hit 25% harder while the mast stands. |
+| Command Hub | Strip refineries | 600 | 40 | 1 | - | A refinery module on the hub: Extraction Rigs bring in 25% more credits while it stands. |
+| Command Hub | Salvage cranes | 800 | 45 | 2 | Fire-control mast | A salvage crane on the hub: our ships near it repair 1.5% of their hull a second while it stands. |
+| Drone Wings | Overdriven thrusters | 350 | 25 | 1 | - | Talons fly 20% faster. |
+| Drone Wings | Hot-loaded cannons | 450 | 35 | 2 | Overdriven thrusters | Talon cannons and torpedoes deal 25% more damage. |
+| Drone Wings | Forward capacitors | 450 | 30 | 1 | - | Raptor guns deal 20% more damage. |
+| Drone Wings | Rapid cyclers | 450 | 30 | 1 | Forward capacitors | Raptor guns fire 15% faster. |
+| Drone Wings | Salvage wing | 300 | 25 | 1 | - | Fits out a salvage wing in the hub's hangar: unlocks the Patchwork repair fighter and its Field repair. |
+| Drone Wings | Shaped-charge warheads | 500 | 35 | 2 | Overdriven thrusters | Havoc torpedoes deal 25% more damage. |
+| Drone Wings | Strike boosters | 400 | 30 | 2 | Shaped-charge warheads | Havocs fly 20% faster. |
+| Hunter Packs | Salvage crews | 550 | 35 | 2 | - | Reclaimers repair 30% faster. |
+| Hunter Packs | Supercooled lance | 700 | 40 | 2 | - | Breaker guns fire 20% faster. |
+| Hunter Packs | Focusing array | 650 | 40 | 2 | Supercooled lance | Breaker guns reach 15% further. |
+| Hunter Packs | Shield breakers | 700 | 40 | 2 | Supercooled lance | Breaker guns tear into shields 30% harder; the hull underneath takes the same as before. |
+| Hunter Packs | Boom accelerators | 650 | 40 | 2 | - | Lancer guns deal 20% more damage. |
+| Hunter Packs | Bolted armour | 600 | 40 | 2 | Boom accelerators | Lancers get 25% more hull. |
+| Dominion Line | Siege capacitors | 900 | 50 | 3 | - | Harrow guns deal 20% more damage. |
+| Dominion Line | Flanking drives | 700 | 40 | 3 | Siege capacitors | Harrows fly 20% faster. |
+| Dominion Line | Battle network | 1100 | 55 | 4 | Siege capacitors | Tyrant guns reach 15% further. |
+| Dominion Line | Fire-control net | 1100 | 55 | 4 | Battle network | The Tyrant's fire-control tower links more of the fleet: its aura reaches 20% further and adds 5% more damage. |
+| Dominion Line | Assault hangars | 1200 | 60 | 4 | Siege capacitors | Dominators launch Talons faster and keep one more squadron out. |
+| Dominion Line | Overcharged batteries | 1200 | 60 | 4 | Assault hangars | Dominator guns fire 15% faster. |
+| Dominion Line | Hot-launch protocols | 800 | 45 | 3 | - | The yard crews are paid to ship hulls before they are done: the Dominion Shipworks can rush out the warship it is building once it is half done (Rush launch). |
+
+**Swarm**
+
+| Branch | Research | Credits | Seconds | Station level | Needs | What it does |
+| --- | --- | ---: | ---: | ---: | --- | --- |
+| Adaptations | Endless tide | 650 | 38 | 2 | not Apex strains (Brood path) | The hive breeds small and breeds often: every strike craft, gunship and Leech of ours hatches 20% faster and swims 10% faster. |
+| Adaptations | Feeding frenzy | 750 | 42 | 3 | Endless tide | Blood in the water: every strike craft, gunship and Leech of ours deals 15% more damage. |
+| Adaptations | Apex strains | 700 | 42 | 2 | not Endless tide (Brood path) | The hive breeds few and breeds them huge: every frigate, destroyer, cruiser and flagship of ours has 18% more hull, and it grows back 30% faster. |
+| Adaptations | Bone plating | 800 | 45 | 3 | Apex strains | Bone ridges over every big body, and spurs on them: our frigates, destroyers, cruisers and flagships have another 10% hull and deal 8% more damage. |
+| Adaptations | Corrosive strain | 750 | 42 | 3 | not Voracious feeders (Hive adaptation) | Every weapon organ secretes a film that eats energy fields: every ship of ours hits shields 20% harder, and deals 5% more damage. |
+| Adaptations | Dissolving enzymes | 850 | 48 | 4 | Corrosive strain | The glands refill before the last volley lands: every ship of ours fires 8% faster. |
+| Adaptations | Voracious feeders | 750 | 45 | 3 | Digestive organs; not Corrosive strain (Hive adaptation) | The hive eats first and fights after: Feeding Nodes bring in 20% more credits while the digestive organ stands, and every ship of ours hatches 10% faster. |
+| Adaptations | Hive bloom | 850 | 48 | 4 | Voracious feeders | The well-fed hive spreads: our Hive Nexus, nurseries, nodes and defense growths have 20% more hull, and it grows back 50% faster. |
+| Hive Nexus | Sensory stalks | 650 | 40 | 1 | - | A sensory stalk grows on the Hive Nexus: its spine batteries hit 25% harder while it stands. |
+| Hive Nexus | Digestive organs | 600 | 36 | 1 | - | A digestive organ on the Hive Nexus: Feeding Nodes bring in 25% more credits while it stands. |
+| Hive Nexus | Hive surge | 700 | 40 | 2 | Digestive organs | The Hive Nexus quickens every brood: all our ships hatch 10% faster. |
+| Hive Nexus | Regeneration pools | 750 | 40 | 2 | Digestive organs | A regeneration pool on the Hive Nexus: our ships near it regrow 2% of their hull a second while it stands. |
+| Hive Nexus | Rapid regrowth | 900 | 50 | 3 | Regeneration pools | Every living hull of ours, ships and structures alike, grows back 50% faster, and starts 30% sooner after a fight. |
+| Broodlings | Brood cycles | 350 | 25 | 1 | - | Stingers hatch 30% faster. |
+| Broodlings | Barbed spines | 450 | 32 | 2 | Brood cycles | Stinger barbs and stings deal 25% more damage. |
+| Broodlings | Thickened carapace | 400 | 28 | 1 | - | Ravagers grow 25% more hull. |
+| Broodlings | Twitch muscles | 450 | 28 | 1 | Thickened carapace | Ravager weapon organs fire 15% faster. |
+| Broodlings | Mender strain | 300 | 22 | 1 | - | Breeds healers in the Hive Nexus: unlocks the Mender and its Field repair. |
+| Broodlings | Caustic spores | 500 | 32 | 2 | Brood cycles | Brood spore sacs deal 25% more damage. |
+| Hunters | Engorged sacs | 550 | 36 | 2 | - | Leeches grow 30% more hull, so they live long enough to feed. |
+| Hunters | Deeper tendrils | 600 | 38 | 2 | Engorged sacs | Leech tendrils bite 30% harder, latch onto one more enemy at once, and pass on 20% more of what they drain. |
+| Hunters | Chitin layering | 550 | 36 | 2 | - | Harvesters grow 25% more hull. |
+| Hunters | Adaptive organs | 600 | 36 | 2 | Chitin layering | Harvester weapon organs adapt to their prey: 20% more damage. |
+| Hunters | Barbed lance | 650 | 38 | 2 | Chitin layering | Impaler lances grow hooked barbs that tear as they go in: 25% more damage. |
+| Hunters | Coiled sinews | 650 | 38 | 2 | Barbed lance | The sinews that drive the Impaler's lance coil tighter: it thrusts 20% faster. |
+| Titans | Acid glands | 800 | 42 | 3 | - | Devourer weapon organs deal 20% more damage. |
+| Titans | Engine sacs | 650 | 36 | 3 | Acid glands | Devourers swim 20% faster. |
+| Titans | Brood chambers | 1100 | 55 | 4 | Acid glands | Leviathans spawn Stingers faster and keep a second brood out. |
+| Titans | Ancient carapace | 1100 | 55 | 4 | Brood chambers | Leviathans grow 25% more hull. |
+| Titans | Endless brood | 1100 | 55 | 4 | Acid glands | Broodmothers hatch Stingers faster and keep one more brood out. |
+| Titans | Swollen wombs | 1100 | 55 | 4 | Endless brood | Broodmothers grow 20% more hull, and it grows back 50% faster. |
+| Titans | Premature birth | 750 | 40 | 3 | - | Warships are pushed out of the pit before they are fully grown: the Leviathan Spawning Pit can rush out the warship it is growing once it is half grown (Rush launch). |
+
+**In the sim.** `techBonus` adds a unit's own research and the doctrines that reach its class;
+`finishResearch` applies a finished doctrine to every unit of the class already out. `researchLock`
+refuses research that is given up, and since every order runs through the sim on every copy, a
+tampered client can't have both ways. The server refuses such an order before it is sent on
+(`order` in [`server/empires.ts`](server/empires.ts): the other way researched, queued, or ordered
+earlier in the same tick). There is no new state: a doctrine is one more id in
+a player's `techs`, so snapshots and battles saved before doctrines carry on (nothing is ruled out
+in them, and research queued under the old tree finishes). `PROTOCOL` is 9.
+
+**On the battlefield.** Research shows without drawing anything more
+([`render.ts`](src/apps/games/empires/render.ts) `UPGRADED`): a ship whose guns were upgraded fires
+longer, fatter bolts (a shot carries its shooter's damage research, `Shot.up`), and one made faster
+burns bigger engines.
+
+**The AI** ([`ai.ts`](src/apps/games/empires/ai.ts)) decides each fork once, `DOCTRINE_WAIT` seconds
+(at its pace) after the station level that opens it, by the battle's own dice (`pickDoctrine`): each
+way weighs what its class is worth to the admiral now on top of how much its profile and faction
+like that class, so a carrier fleet mostly takes the strike craft's doctrine and a defensive admiral
+its structures', but not always. What it decided is kept in its brain (and so in a snapshot) and
+bought before other research. It then leans its ship orders a little towards the class its doctrine
+reaches (`DOCTRINE_LEAN`). For the rest of the tree, research that opens the way to something worth
+more counts for a share of that (`AHEAD`), so a first step is not skipped for doing little itself.
+
+**The screen** ([`TechTree.tsx`](src/apps/games/empires/TechTree.tsx)): the two forks come first,
+each a line of its own with a fork at its head, gold wires to its two ways and the word "or" where
+they part until one is taken; then the station and the three ship branches, each a tree off its
+head, a tile saying which ship it is for. A tile that is given up is struck through with a barred
+mark ("Given up for ..."), and a way not yet taken says in its tooltip (on touch, in the detail
+bar) what choosing it gives up.
+
+**Balance.** `pnpm empires:tournament` reports, per faction, how often it led and, per doctrine, how
+many sides took it, when, and how those sides did. Over 576 AI games (every pairing of factions and profiles, Medium and Hard, four maps, two seeds, both sides), the factions led 54% (Republic), 46% (Confederacy) and 49% (Swarm) of their games before the rework and 51%, 46% and 52% after it. Every doctrine is taken: of a faction's sides, 45% take Starfighter Command and 32% Line of Battle, 58% Drone saturation and 21% the Siege directive, 50% Endless tide and 21% Apex strains, at about minute seven; the second forks at minutes 11 to 18. The sides that took a first doctrine led 39% and 54% (Republic), 45% and 51% (Confederacy) and 70% and 70% (Swarm) of their games: Starfighter Command is the one that lags among AI admirals, who take it when their fleet is still mostly strike craft.
+
+```sh
+pnpm check:empires-tech       # the tree as written, forks, class-wide research, the AI's doctrines, old battles
+pnpm empires:tournament 40 2  # AI against AI: factions and doctrines
+```
+
 ## Empires At War rush launch
 
 A desperate measure for a base under attack. Once **Rushed construction** (the droids' **Hasty
@@ -8458,7 +8644,13 @@ defense station's level or module.
   a touch screen a tap opens the detail bar docked under the tree, with the description, why it
   can't be had, the price and the button that queues or cancels it; a long press on a queued tile
   still cancels it.
-- **Every line is wired.** Research hangs off its prerequisites as before. A line whose tiles don't
+- **Branches and forks.** The tree is a line per doctrine fork, then one for the station and one per
+  branch of ship classes (see "The skirmish tree"); a tile in a branch of several ships says which
+  ship it is for. A fork's two ways hang from a fork mark on gold wires with "or" where they part,
+  and a way given up is struck through under a barred mark: *given up* is a sixth state, with its
+  place in the legend.
+- **Every line is wired.** Research hangs off its prerequisites: what hangs from a tile takes the
+  rows right under it, so a fork's wires never cross another trunk's. A line whose tiles don't
   depend on each other (a building's expansions, a defense station) hangs them from a rail out of
   its head, and a defense station's levels are wired to each other besides. A wire takes the state
   of the tile it leads to.

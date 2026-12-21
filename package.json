@@ -48,6 +48,7 @@
     "check:empires-panels": "node scripts/empires-panel-fit.ts",
     "check:empires-gui-fit": "node scripts/empires-gui-fit.ts",
     "check:empires-mechanics": "node scripts/empires-mechanics.ts",
+    "check:empires-tech": "node scripts/empires-tech.ts",
     "check:artifacts-paths": "node scripts/artifacts-paths.ts",
     "check:artifacts-headers": "node scripts/artifacts-headers.ts",
     "check:artifacts-tokens": "node scripts/artifacts-tokens.ts",

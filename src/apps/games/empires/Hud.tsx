@@ -5,7 +5,7 @@ import { SNAP_MOUSE, SNAP_TOUCH, candidates, dockCentred, dockName, dockStyle, i
 import { clampToViewport, placeTip, screenArea, topBarInset, useKeepInside, type Box } from './fit'
 import {
   ENGINEERS, MODULE, REBUILD_MODULE, WORKS_NAME, modulesFor, needsModule, stationType, worksOf, yardOf, yardType, yardsFor, type ModuleId,
-  BASE_POP, BEACON_INCOME, BEACON_POP, BEACON_SENSOR, POP_PER_LEVEL, abilityOf, siteUpgradeOf, stageName, DEFENSE_WING, FACTIONS, LEVEL_UP, REBUILD, baseBuilds, builtAt, isEngineer, wingOf, SITE_UPGRADES, type SiteUpgradeId, YIELD_PER_LEVEL, roleOf, siteOptions, MAX_LEVEL, MAX_QUEUE, MAX_RESEARCH, MINE_INCOME, SURVEY_TIME, TECH, UNIT, buildable, isShip, techsFor, unitOf, type FactionId, type HardpointKind,
+  BASE_POP, BEACON_INCOME, BEACON_POP, BEACON_SENSOR, POP_PER_LEVEL, abilityOf, siteUpgradeOf, stageName, DEFENSE_WING, FACTIONS, LEVEL_UP, REBUILD, baseBuilds, builtAt, isEngineer, wingOf, SITE_UPGRADES, type SiteUpgradeId, YIELD_PER_LEVEL, roleOf, siteOptions, MAX_LEVEL, MAX_QUEUE, MAX_RESEARCH, MINE_INCOME, SURVEY_TIME, TECH, UNIT, buildable, forkOf, isShip, techsFor, unitOf, type FactionId, type HardpointKind,
   type UnitType, ORBITALS, ORBITAL_TOP, defenseId, defenseType, orbitalMod, orbitalName, orbitalSlotLevel, orbitalSlots, type OrbitalModId,
 } from './data'
 import { HP_COLOR, HP_ICON, hpName } from './icons'
@@ -16,7 +16,7 @@ import { keyName, modName, useSettings, type Action } from './settings'
 import { freeGroup, type GroupInfo } from './groups'
 import { kick, useTick } from './motion'
 import { CANCEL_TIP, LongPress, byPointer, isTouch, keyHint, shiftOf, useCancelPress, useCoarse, useLongPressWheel } from './Touch'
-import { oreGuns, cantFortify, defenseCap, defensesOf, fortJobLock, fortLock, fortWork, FIELD_DAMAGE, cantReinforce, shipPrice, yardOffer, cantExpand, expUp, moduleLock, moduleRebuildCost, cantConstruct, cantRush, rushRules, rushShare, siteRefund, dpsVs, cantUpgradeSite, mineOutput, siteUpgradeNext, REFUND_DELAY, REPAIR_FIRE, REPAIR_TIME, RETREAT_REFUND, canRetreat, cantRepair, repairCost, repairSlowed, retreatRefund, RANKS, RANK_BONUS, SHIELD_REBOOT, STANCES, building, cantBuild, fromHangar, cantResearch, cantSite, escorts, escortsOf, mendTarget, wingState, researchCost, researchLock, shieldFull, shieldMax, techBonus, type EarnSource, type LedgerEntry, type OreNode, type Owner, type SpendKind, type ResearchItem, type Stance, type Unit, type World } from './sim'
+import { oreGuns, cantFortify, defenseCap, defensesOf, fortJobLock, fortLock, fortWork, FIELD_DAMAGE, cantReinforce, shipPrice, yardOffer, cantExpand, expUp, moduleLock, moduleRebuildCost, cantConstruct, cantRush, rushRules, rushShare, siteRefund, dpsVs, cantUpgradeSite, mineOutput, siteUpgradeNext, REFUND_DELAY, REPAIR_FIRE, REPAIR_TIME, RETREAT_REFUND, canRetreat, cantRepair, repairCost, repairSlowed, retreatRefund, RANKS, RANK_BONUS, SHIELD_REBOOT, STANCES, building, cantBuild, fromHangar, cantResearch, cantSite, escorts, escortsOf, mendTarget, wingState, researchCost, researchLock, ruledOut, shieldFull, shieldMax, techBonus, type EarnSource, type LedgerEntry, type OreNode, type Owner, type SpendKind, type ResearchItem, type Stance, type Unit, type World } from './sim'
 
 // The battle HUD, framed like a ship's command deck: a top bar with the faction, credits, fleet,
 // shipyard, research and game speed; and along the bottom the tactical map, a details panel for
@@ -983,11 +983,12 @@ export function levelBlurb(faction: FactionId, level: number) {
   return `It grows into the ${stageName(faction, level)}: more hull and firepower, +4 fleet capacity${unlocks.length ? `, unlocks the ${unlocks.map((u) => u.name).join(', ')}` : ''}.`
 }
 
-export type TechStatus = 'done' | 'busy' | 'queued' | 'ready' | 'poor' | 'locked'
+export type TechStatus = 'done' | 'busy' | 'queued' | 'ready' | 'poor' | 'locked' | 'barred'
 /**
  * Where one piece of research stands: done, under way (first in the queue), waiting in the queue,
- * ready to buy, held back by credits or a full queue ('poor'), or locked by the station level or
- * a prerequisite. `why` says what's in the way; `slot` is its place in the queue.
+ * ready to buy, held back by credits or a full queue ('poor'), locked by the station level or
+ * a prerequisite, or given up for good with a doctrine ('barred'). `why` says what's in the way;
+ * `slot` is its place in the queue.
  */
 export function techState(w: World, me: Owner, hud: Hud, id: string): { status: TechStatus; why: string | null; slot: number; progress: number; left: number } {
   const slot = hud.research.findIndex((r) => r.id === id)
@@ -995,7 +996,8 @@ export function techState(w: World, me: Owner, hud: Hud, id: string): { status: 
   const done = id === LEVEL_UP ? hud.level >= MAX_LEVEL : hud.techs.includes(id)
   const lock = researchLock(w.players[me], id)
   const why = cantResearch(w, me, id)
-  const status: TechStatus = done ? 'done' : slot === 0 ? 'busy' : slot > 0 ? 'queued' : lock || why === 'No station' ? 'locked' : why ? 'poor' : 'ready'
+  const barred = !done && id !== LEVEL_UP && !!ruledOut(w.players[me], id)
+  const status: TechStatus = done ? 'done' : slot === 0 ? 'busy' : slot > 0 ? 'queued' : barred ? 'barred' : lock || why === 'No station' ? 'locked' : why ? 'poor' : 'ready'
   return { status, why: lock ?? why, slot, progress: r ? 1 - r.left / r.total : 0, left: r ? r.left : 0 }
 }
 
@@ -1030,6 +1032,7 @@ function TechTile({ id, w, me, hud, onResearch, onCancel }: { id: string; w: Wor
         : s.status === 'queued' ? `Queued, #${s.slot + 1}`
           : s.status === 'locked' && id !== LEVEL_UP && TECH[id].level > hud.level ? `Station Lv${TECH[id].level}`
             : s.status === 'locked' ? 'Locked'
+              : s.status === 'barred' ? 'Given up'
               : cost ? `${cost.cost} · ${cost.time}s` : ''
   return (
     <button
@@ -2257,7 +2260,8 @@ function UnitDetail(p: DetailProps & { u: Unit; squad: Unit[] }) {
   const ally = !mine && w.players[u.owner].team === w.players[me].team
   const one = squad.length === 1
   const earning = mine && one && t.tier === 'mine' && !building(u) ? mineEarning(w, me, u) : null
-  const techs = mine ? techsFor(t.id) : []
+  // (The doctrines are the station's research too, but they are the tech tree's to show.)
+  const techs = mine ? techsFor(t.id).filter((x) => !forkOf(x.id)) : []
   const r = roleOf(t)
   // The description and the role line show while they fit (the ⓘ has them too): what decides that
   // is which rows the card has, so it is measured again only when that changes.

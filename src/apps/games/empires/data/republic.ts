@@ -3,7 +3,7 @@
 // data.ts. Points on a ship are on the 0-10 grid over its box, x from the left and y from the nose
 // (see data.ts).
 
-import { M, P, flak, gun, laser, missile, sGun, sPart, spinal, tech, torpedo, turbo, type DefenseKind, type Deck, type FactionData, type Layout, type UnitType, type Weapon } from './kit.ts'
+import { M, P, flak, gun, laser, missile, sGun, sPart, spinal, tech, doctrine, torpedo, turbo, type DefenseKind, type Deck, type FactionData, type Layout, type UnitType, type Weapon } from './kit.ts'
 
 const DECK: Deck = { centre: [5, 5], corners: [[2.5, 2.6], [7.5, 2.6], [2.5, 7.4], [7.5, 7.4]], sides: [[0.9, 5], [9.1, 5]], wells: [[1.9, 5.2], [8.1, 5.2]], core: [5, 5.2], pd: [5, 8.3], pad: [5, 1.5] }
 
@@ -321,8 +321,11 @@ export const REPUBLIC: FactionData = {
   },
   structures: [minePlatform(), defensePlatform('balanced'), defensePlatform('flak'), defensePlatform('gun'), frigateYard(), capitalYard()],
   shieldedMine: minePlatform(true),
-  // Each ship's second upgrade builds on its first. The repair docks need the station's guns: a dock
-  // is only worth having where the station can cover it.
+  // A tree in four branches, each with its own forks (see `branches`), and two doctrines to choose
+  // (see `choices`). Each ship's second upgrade builds on its first; the bombers build on the
+  // interceptors' airframes, the Sentinel's projectors on the Warden's deflectors, and both
+  // flagships on the Paladin's capacitors. The repair docks need the station's guns: a dock is only
+  // worth having where the station can cover it.
   techs: [
     tech('republic', 'r-station', 'r-st-guns', 'Turbolaser emplacements', 'A targeting array on a habitat by the Bastion\'s core: its turbolasers hit 25% harder while the array stands.', 700, 45, 1, { damage: 0.25 }),
     tech('republic', 'r-station', 'r-st-ore', 'Advanced refineries', 'A refinery on a habitat by the Bastion\'s core: mining platforms bring in 25% more credits while it stands.', 600, 40, 1, { mines: 0.25 }),
@@ -332,20 +335,41 @@ export const REPUBLIC: FactionData = {
     tech('republic', 'r-gunship', 'r-gs-flak', 'Flak tracking', 'Halberd guns deal 20% more damage.', 450, 30, 1, { damage: 0.2 }),
     tech('republic', 'r-gunship', 'r-gs-burn', 'Afterburners', 'Halberds fly 20% faster.', 350, 25, 1, { speed: 0.2 }, ['r-gs-flak']),
     tech('republic', 'r-repair', 'r-re-wing', 'Engineer wing', 'Trains clone engineers for the hangar: unlocks the Suture repair fighter and its Field repair.', 300, 25, 1, {}),
-    tech('republic', 'r-bomber', 'r-bo-payload', 'Heavy payload', 'Hammer bombs deal 25% more damage.', 550, 35, 2, { damage: 0.25 }),
+    tech('republic', 'r-bomber', 'r-bo-payload', 'Heavy payload', 'Hammer bombs deal 25% more damage.', 550, 35, 2, { damage: 0.25 }, ['r-fi-hull']),
     tech('republic', 'r-corvette', 'r-co-crews', 'Veteran work crews', 'Mercy corvettes repair 40% faster.', 600, 40, 2, { repair: 0.4 }),
     tech('republic', 'r-frigate', 'r-fr-shield', 'Deflector upgrade', 'Warden shields 30% stronger, recharging faster.', 600, 40, 2, { shield: 0.3, regen: 0.3 }),
     tech('republic', 'r-frigate', 'r-fr-pd', 'Point-defence computers', 'Warden guns fire 15% faster.', 650, 40, 2, { cooldown: -0.15 }, ['r-fr-shield']),
     tech('republic', 'r-cruiser', 'r-cr-cap', 'Heavy capacitors', 'Paladin turbolasers deal 20% more damage.', 900, 50, 3, { damage: 0.2 }),
     tech('republic', 'r-cruiser', 'r-cr-armour', 'Armour plating', 'Paladins get 25% more hull.', 800, 45, 3, { hull: 0.25 }, ['r-cr-cap']),
-    tech('republic', 'r-capital', 'r-ca-range', 'Fleet targeting array', 'Sovereign guns reach 15% further.', 1200, 60, 4, { range: 0.15 }),
+    tech('republic', 'r-capital', 'r-ca-range', 'Fleet targeting array', 'Sovereign guns reach 15% further.', 1200, 60, 4, { range: 0.15 }, ['r-cr-cap']),
     tech('republic', 'r-capital', 'r-ca-bulbs', 'Reinforced shield bulbs', 'Sovereign shields 30% stronger, recharging faster.', 1200, 60, 4, { shield: 0.3, regen: 0.3 }, ['r-ca-range']),
-    tech('republic', 'r-destroyer', 'r-de-proj', 'Projector arrays', 'Sentinel projectors pour more power into the fleet\'s shields: ships in their reach recharge 150% faster instead of 100%.', 650, 40, 2, { shieldAura: 0.5 }),
+    tech('republic', 'r-destroyer', 'r-de-proj', 'Projector arrays', 'Sentinel projectors pour more power into the fleet\'s shields: ships in their reach recharge 150% faster instead of 100%.', 650, 40, 2, { shieldAura: 0.5 }, ['r-fr-shield']),
     tech('republic', 'r-destroyer', 'r-de-field', 'Wide-field emitters', 'Sentinel projectors reach 25% further, and its own shields are 20% stronger.', 600, 40, 2, { auraRadius: 0.25, shield: 0.2 }, ['r-de-proj']),
-    tech('republic', 'r-battleship', 'r-bs-cmd', 'Fleet command', 'The Resolute\'s command bridge links more of the fleet: its fire control reaches 20% further and adds 5% more damage.', 1100, 55, 4, { aura: 0.05, auraRadius: 0.2 }),
+    tech('republic', 'r-battleship', 'r-bs-cmd', 'Fleet command', 'The Resolute\'s command bridge links more of the fleet: its fire control reaches 20% further and adds 5% more damage.', 1100, 55, 4, { aura: 0.05, auraRadius: 0.2 }, ['r-cr-cap']),
     tech('republic', 'r-battleship', 'r-bs-deck', 'Flight deck crews', 'Resolutes launch Lance squadrons faster and keep one more squadron out.', 1100, 55, 4, { hangar: 1 }, ['r-bs-cmd']),
     tech('republic', 'r-cyard', 'r-yd-rush', 'Rushed construction', 'Crews trained to launch a warship before it is finished: the Capital Yard can rush out the ship it is building once it is half done (Rush launch). It comes out damaged, with turrets still in scaffolding, and needs repair crews to be finished. Needs a Citadel Capital Yard.', 800, 45, 3, {}),
+    // Doctrines. The Republic chooses what its navy is built round (flight decks or the line of
+    // battle), then what its strategy is (holding its worlds or carrying the war out).
+    doctrine('republic', 'r-station', 'r-dc-wing', 'Starfighter Command', 'The navy is built round its flight decks: every strike craft of ours (interceptors, bombers, repair craft and the defense wing) deals 20% more damage and flies 10% faster.', 700, 45, 2, 'r-fi-torp', { choice: 'r-doc1', fleet: { to: 'strike', effect: { damage: 0.2, speed: 0.1 } } }),
+    doctrine('republic', 'r-station', 'r-dc-ace', 'Ace squadrons', 'Veteran pilots and better cockpits: every strike craft of ours has 25% more hull and 25% stronger shields.', 800, 45, 3, 'r-fi-hull', { requires: ['r-dc-wing'], fleet: { to: 'strike', effect: { hull: 0.25, shield: 0.25 } } }),
+    doctrine('republic', 'r-station', 'r-dc-line', 'Line of Battle', 'The navy is built round its big guns: every frigate, destroyer, cruiser and flagship of ours has 15% stronger shields and guns that reach 6% further.', 750, 45, 2, 'r-fr-shield', { choice: 'r-doc1', fleet: { to: 'warship', effect: { shield: 0.15, range: 0.06 } } }),
+    doctrine('republic', 'r-station', 'r-dc-salvo', 'Massed salvos', 'The line fires as one: every frigate, destroyer, cruiser and flagship of ours deals 10% more damage.', 850, 50, 3, 'r-cr-cap', { requires: ['r-dc-line'], fleet: { to: 'warship', effect: { damage: 0.1 } } }),
+    doctrine('republic', 'r-station', 'r-dc-bastion', 'Fortress worlds', 'The Republic digs in: the station, yards, platforms and defense stations of ours have 25% more hull and 25% stronger shields, recharging 25% faster.', 800, 50, 3, 'r-st-guns', { choice: 'r-doc2', fleet: { to: 'structures', effect: { hull: 0.25, shield: 0.25, regen: 0.25 } } }),
+    doctrine('republic', 'r-station', 'r-dc-citadel', 'Citadel batteries', 'Long-barrelled emplacements and drilled crews: the guns of our station, platforms and defense stations reach 12% further and fire 10% faster.', 900, 50, 4, 'r-ca-range', { requires: ['r-dc-bastion'], fleet: { to: 'structures', effect: { range: 0.12, cooldown: -0.1 } } }),
+    doctrine('republic', 'r-station', 'r-dc-exped', 'Expeditionary fleet', 'The Republic carries the war out: every ship of ours flies 10% faster and is built 10% faster.', 800, 50, 3, 'r-gs-burn', { choice: 'r-doc2', effect: { fleetBuild: -0.1 }, fleet: { to: 'ships', effect: { speed: 0.1 } } }),
+    doctrine('republic', 'r-station', 'r-dc-supply', 'Forward supply', 'Tenders and spare parts with every squadron: every ship of ours has 8% more hull, and its shields recharge 30% faster.', 900, 50, 4, 'r-co-crews', { requires: ['r-dc-exped'], fleet: { to: 'ships', effect: { hull: 0.08, regen: 0.3 } } }),
   ],
+  choices: [
+    { id: 'r-doc1', name: 'Naval doctrine', blurb: 'What the navy is built round: its flight decks, or its line of battle.' },
+    { id: 'r-doc2', name: 'Grand strategy', blurb: 'How the war is fought: from behind fortified worlds, or carried out to the enemy.' },
+  ],
+  branches: {
+    doctrine: { name: 'Doctrines', blurb: 'Two choices that shape the whole fleet. Each rules the other way out.' },
+    command: { name: 'Bastion Command', blurb: 'The station: its levels, guns, refinery and docks.' },
+    wing: { name: 'Starfighter Corps', blurb: 'Interceptors, gunships, bombers and repair craft.' },
+    escort: { name: 'Escort Squadrons', blurb: 'Corvettes, frigates and destroyers.' },
+    line: { name: 'Battle Line', blurb: 'Cruisers, flagships and the Capital Yard.' },
+  },
   rushTech: 'r-yd-rush',
   mineFlak: MINE_FLAK,
   // On the Frigate Yard two module sockets on the flanks and one at the stern; on the Capital Yard
