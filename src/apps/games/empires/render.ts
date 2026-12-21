@@ -10,6 +10,7 @@ import { PALETTES } from './models/palettes.ts'
 import { drawHull, drawMounts, drawPiece, liveEngines, outlineOf, type Shadow } from './models/paint.ts'
 import { averageRings, moduleRing } from './ranges.ts'
 import { AFTER, STREAK, WARP_STYLE, WarpFx, type Rift, type ShipFn } from './warpfx.ts'
+import { ORGANIC, RUBBLE, SHARDS, glowSprite, hotGlow, smokePuff, wreckageOf, type Wreckage } from './battlefx.ts'
 
 // Drawing the battle on a 2D canvas: the painted backdrop and two star layers in parallax, nebulas
 // and asteroid fields, ore, rocks and beacons, the ships and structures (procedural cel-shaded
@@ -102,13 +103,17 @@ export type View = {
 }
 
 type Particle = {
-  kind: 'spark' | 'fire' | 'smoke' | 'ring' | 'flash' | 'debris' | 'muzzle'
+  /** `debris`: a shard of plating (battlefx SHARDS); `glob`: a living ship's, a wet drop of it. */
+  kind: 'spark' | 'fire' | 'smoke' | 'ring' | 'flash' | 'debris' | 'muzzle' | 'glob'
   x: number; y: number; vx: number; vy: number; life: number; max: number; size: number; grow: number; color: string; rot: number; vr: number
-  /** A glowing one's glow (see glowSprite), looked up the first time it's drawn. */
+  /** Which of its kind's looks: a smoke puff's bitmap, a shard's outline, and for a ring 1 when it
+   * is a living ship's (soft and warbling, where the others are a clean shock wave). */
+  var: number
+  /** A glowing one's glow (see glowSprite) or a puff's bitmap, looked up the first time it's drawn. */
   glow?: HTMLCanvasElement
 }
 /** What a new particle may say; the rest takes defaults (see Renderer.add). */
-type ParticleSpec = { kind?: Particle['kind']; x: number; y: number; vx?: number; vy?: number; life?: number; size?: number; grow?: number; color?: string; rot?: number; vr?: number }
+type ParticleSpec = { kind?: Particle['kind']; x: number; y: number; vx?: number; vy?: number; life?: number; size?: number; grow?: number; color?: string; rot?: number; vr?: number; var?: number }
 
 /**
  * Device pixels per CSS pixel on the battle canvas: the screen's, at most 2, as EmpiresAtWar sizes
@@ -117,29 +122,6 @@ type ParticleSpec = { kind?: Particle['kind']; x: number; y: number; vx?: number
  */
 const canvasDpr = () => Math.min(2, window.devicePixelRatio || 1)
 
-/**
- * Soft glows (engines, fire, flashes, ion shots, beacons) as small bitmaps painted once per colour,
- * instead of a radial gradient made for every glow on every frame: the same gradient, painted into
- * a 128 px square once, then stretched to each glow's size (a soft gradient scales up cleanly).
- * `stops` are the gradient's, from the middle out to the edge; `key` names the look.
- */
-const glows = new Map<string, HTMLCanvasElement>()
-function glowSprite(key: string, stops: readonly (readonly [number, string])[]) {
-  let c = glows.get(key)
-  if (!c) {
-    c = document.createElement('canvas')
-    c.width = c.height = 128
-    const g = c.getContext('2d')!
-    const grd = g.createRadialGradient(64, 64, 0, 64, 64, 64)
-    for (const [at, col] of stops) grd.addColorStop(at, col)
-    g.fillStyle = grd
-    g.fillRect(0, 0, 128, 128)
-    glows.set(key, c)
-  }
-  return c
-}
-/** A glow with a white (or warm) heart, `color` from `mid` of the way out, fading to nothing. */
-const hotGlow = (heart: string, mid: number, color: string) => glowSprite(`${heart}|${mid}|${color}`, [[0, heart], [mid, color], [1, 'rgba(0,0,0,0)']])
 /** An engine's glow, by its colour (looked up for every engine on every frame, so by colour alone). */
 const engineGlows = new Map<string, HTMLCanvasElement>()
 const engineGlow = (color: string) => {
@@ -147,8 +129,9 @@ const engineGlow = (color: string) => {
   if (!c) engineGlows.set(color, (c = hotGlow('#ffffff', 0.3, color)))
   return c
 }
-/** A particle's glow: fire has a warm heart, a flash or muzzle flash a white one. */
-const particleGlow = (q: Particle) => (q.glow ??= hotGlow(q.kind === 'flash' || q.kind === 'muzzle' ? '#ffffff' : '#fff2c0', 0.35, q.color))
+/** A particle's glow: fire has a warm heart, a flash or muzzle flash a white one (a living ship's
+ * ichor, `var` 1, none: its own colour all through, so a burst of it stays that colour). */
+const particleGlow = (q: Particle) => (q.glow ??= hotGlow(q.var ? q.color : q.kind === 'flash' || q.kind === 'muzzle' ? '#ffffff' : '#fff2c0', 0.35, q.color))
 /** The nearest engine hardpoint to each engine glow of a unit type (-1 for none), worked out once
  * per type: a glow goes dark with its hardpoint. */
 const nearEngines = new WeakMap<UnitType, number[]>()
@@ -161,7 +144,25 @@ function enginesNear(t: UnitType) {
   }
   return out
 }
-type Pending = { at: number; x: number; y: number; size: number; final: boolean }
+/** A blast still to come in a ship's break-up (or a rock's): when, where, how big, in whose
+ * colours, and whether it is the last and biggest. `dy`: the hull it is tearing apart. */
+type Pending = { at: number; x: number; y: number; size: number; final: boolean; wk: Wreckage; dy?: Dying }
+/**
+ * A warship breaking up where we can see it. From the kill until its last blast (`end`, on the
+ * renderer's clock) its hull stays in view as it died, shaking and burning, shedding the parts its
+ * wreck will be missing (`shed`, places in the model's `detachable`) one blast at a time; then it
+ * fades into the wreck the battle left (`wreck`, its id once known), which fades in under it.
+ */
+type Dying = { u: Unit; m: Model; st: HullState; x: number; y: number; rot: number; size: number; born: number; end: number; wreck: number; shed: number[]; jolt: number; fireT: number }
+/** Seconds a dying hull takes to fade into its wreck after its last blast (the flash covers it). */
+const XFADE = 0.5
+/** Burning ships stop trailing new smoke once this many puffs are about: fewer the nearer it gets,
+ * so a big battle's smoke stays about this much to draw (explosions always get theirs). */
+const TRAIL_SMOKE = 110
+/** How strongly smoke shows at its thickest. */
+const SMOKE_ALPHA = 0.62
+/** The line round a shard of debris. */
+const SHARD_EDGE = 'rgba(12,14,20,0.8)'
 /** One small rock in an asteroid field, circling slowly round its spot as it tumbles. */
 type FieldRock = { x: number; y: number; size: number; rot: number; spin: number; kind: number; orbit: number; phase: number; speed: number }
 /** One layer of a nebula: a pre-painted cloud, turned slowly so the gas seems to churn. */
@@ -213,8 +214,6 @@ const LAUNCH_LIGHT = { key: 'launch-light', stops: [[0, '#ffffff'], [0.25, 'rgba
  * have them) pays next to nothing.
  */
 const MECH = { tendrils: 6, lines: 8, links: 8, sparkEvery: 0.18, beamLife: 0.22, chargeFrom: 0.55, minPx: 18 }
-/** Factions whose ships are alive: their launches hatch, with a wet burst instead of a ring. */
-const ORGANIC: Partial<Record<FactionId, true>> = { swarm: true }
 /** A living hull's glow, by faction: its engine colour, rimmed in its bolt colour. */
 const regrowGlow = (f: FactionId) => glowSprite(`regrow|${f}`, [[0, 'rgba(0,0,0,0)'], [0.45, PALETTES[f].engine], [0.75, FACTIONS[f].bolt], [1, 'rgba(0,0,0,0)']])
 /** A spinal gun's charge, by faction: a white heart in its bolt colour. */
@@ -329,6 +328,10 @@ export function drawTerrainOverview(g: CanvasRenderingContext2D, map: MapDef, ox
   })
 }
 type Ping = { x: number; y: number; t: number; color: string }
+/** A modelled unit the renderer is following (see Renderer.trackModels). */
+type Tracked = { u: Unit; m: Model; det: number; st: HullState; dead: boolean[]; vis: boolean; /** When it was first found dead with no kill known yet. */ lost?: number }
+/** The battle's own fire and smoke, for a blast that is nobody's wreckage. */
+const METAL = RUBBLE
 /** A ship jumping in, on the renderer's clock: charging from `start`, dropping out at `at`. Its
  * side picks how it looks (WARP_STYLE, see warpfx.ts); `rift`: a Confederacy crack's shape. */
 type Warp = { x: number; y: number; a: number; size: number; unit: string; faction: FactionId; glow: string; start: number; at: number; rift?: Rift }
@@ -511,6 +514,12 @@ export class Renderer {
   private patterns: (CanvasPattern | null)[] = []
   private clock = 0
   private smokeT = 0
+  /** How many puffs of smoke there are now (see TRAIL_SMOKE). */
+  private smokeN = 0
+  /** Warships breaking up in view (see Dying). */
+  private dying: Dying[] = []
+  /** Debris on screen this frame, by colour, so each colour is one path and one fill (reused). */
+  private shardGroups = new Map<string, Particle[]>()
   private terrain: TerrainArt | null = null
   /** Where each turret points, eased towards its target: by unit id * 64 + hardpoint. */
   private aims = new Map<number, number>()
@@ -535,7 +544,7 @@ export class Renderer {
   private fx = new ModelFx()
   /** Every modelled unit seen last frame, with what had come off it then, so a part that comes
    * off (or a unit that dies) shows the moment it happens. */
-  private tracked = new Map<number, { u: Unit; m: Model; det: number; st: HullState; dead: boolean[]; vis: boolean }>()
+  private tracked = new Map<number, Tracked>()
   /** Modelled warships that just died where we could see, until their wreck shows up: what had
    * already come off them carries over to the hulk. */
   private deaths: { x: number; y: number; det: number; at: number }[] = []
@@ -595,32 +604,119 @@ export class Renderer {
     if (this.parts.length > 2500) return
     const life = p.life ?? 0.5
     // Every field set here, in one order, so every particle has the same shape.
-    this.parts.push({ kind: p.kind ?? 'spark', x: p.x, y: p.y, vx: p.vx ?? 0, vy: p.vy ?? 0, life, max: life, size: p.size ?? 3, grow: p.grow ?? 0, color: p.color ?? '#fff', rot: p.rot ?? Math.random() * 6.28, vr: p.vr ?? 0, glow: undefined })
+    this.parts.push({ kind: p.kind ?? 'spark', x: p.x, y: p.y, vx: p.vx ?? 0, vy: p.vy ?? 0, life, max: life, size: p.size ?? 3, grow: p.grow ?? 0, color: p.color ?? '#fff', rot: p.rot ?? Math.random() * 6.28, vr: p.vr ?? 0, var: p.var ?? 0, glow: undefined })
   }
 
-  private blast(x: number, y: number, size: number) {
-    const n = Math.min(26, 5 + size / 8)
-    this.add({ kind: 'flash', x, y, life: 0.25, size: size * 1.4, color: '#fff3d0' })
+  /**
+   * One blast, `size` across, in a side's colours (`wk`; the battle's own fire when left out): a
+   * flash, a burst of fire and sparks, and a few big soft puffs of smoke that bloom as the fire dies
+   * and drift off. No shock wave: a ship's last blast throws that (see finale). A living ship's
+   * bursts in its own ichor, with mist for smoke.
+   */
+  private blast(x: number, y: number, size: number, wk: Wreckage = METAL) {
+    const n = Math.min(22, 5 + size / 8)
+    const own = wk.organic ? 1 : 0
+    this.add({ kind: 'flash', x, y, life: 0.25, size: size * (own ? 1 : 1.4), color: wk.flash, var: own })
     for (let i = 0; i < n; i++) {
       const a = Math.random() * 6.28
       const v = (0.4 + Math.random()) * (60 + size * 1.6)
-      this.add({ kind: 'fire', x: x + Math.cos(a) * size * 0.1, y: y + Math.sin(a) * size * 0.1, vx: Math.cos(a) * v * 0.35, vy: Math.sin(a) * v * 0.35, life: 0.5 + Math.random() * 0.6, size: size * (0.18 + Math.random() * 0.22), grow: size * 0.5, color: Math.random() < 0.5 ? '#ffb347' : '#ff6a2a' })
-      this.add({ kind: 'spark', x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, life: 0.4 + Math.random() * 0.5, size: 1.5 + Math.random() * 1.5, color: '#ffe9b0' })
+      this.add({ kind: 'fire', x: x + Math.cos(a) * size * 0.1, y: y + Math.sin(a) * size * 0.1, vx: Math.cos(a) * v * 0.35, vy: Math.sin(a) * v * 0.35, life: 0.5 + Math.random() * 0.6, size: size * (0.18 + Math.random() * 0.22), grow: size * 0.5, color: wk.fire[i & 1], var: own })
+      this.add({ kind: 'spark', x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, life: 0.4 + Math.random() * 0.5, size: 1.5 + Math.random() * 1.5, color: wk.spark })
     }
-    for (let i = 0; i < n / 2; i++) {
+    const puffs = Math.min(5, 2 + Math.round(size / 50))
+    for (let i = 0; i < puffs; i++) {
       const a = Math.random() * 6.28
-      const v = (0.2 + Math.random()) * (20 + size * 0.6)
-      this.add({ kind: 'smoke', x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, life: 1.2 + Math.random() * 1.4, size: size * 0.25, grow: size * 0.6, color: 'rgba(60,60,70,1)' })
+      const d = Math.random() * size * 0.3
+      const v = (0.3 + Math.random()) * (8 + size * 0.22)
+      this.add({ kind: 'smoke', x: x + Math.cos(a) * d, y: y + Math.sin(a) * d, vx: Math.cos(a) * v, vy: Math.sin(a) * v, life: 1.5 + Math.random() * 1.5 + size * 0.004, size: size * (0.24 + Math.random() * 0.14), grow: size * (0.45 + Math.random() * 0.4), color: wk.smoke, var: i, vr: (Math.random() - 0.5) * 0.7 })
     }
-    if (size > 40) this.add({ kind: 'ring', x, y, life: 0.6, size: size * 0.3, grow: size * 3, color: '#ffd9a0' })
   }
 
-  private debris(x: number, y: number, size: number, color: string) {
-    for (let i = 0; i < Math.min(18, size / 10); i++) {
+  /**
+   * Wreckage thrown out from a blast: `n` shards of plating in the hull's own colours, tumbling off
+   * and shrinking away (a living ship's: wet drops of it instead, flung further and soon gone).
+   */
+  private shards(x: number, y: number, size: number, n: number, wk: Wreckage, speed = 1) {
+    for (let i = 0; i < n; i++) {
       const a = Math.random() * 6.28
-      const v = 20 + Math.random() * 90
-      this.add({ kind: 'debris', x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, life: 2 + Math.random() * 2, size: 2 + Math.random() * size * 0.05, color, vr: (Math.random() - 0.5) * 6 })
+      const v = (25 + Math.random() * (70 + size * 0.5)) * speed
+      const d = Math.random() * size * 0.15
+      const color = wk.fills[(Math.random() * wk.fills.length) | 0]
+      if (wk.organic) this.add({ kind: 'glob', x: x + Math.cos(a) * d, y: y + Math.sin(a) * d, vx: Math.cos(a) * v * 1.4, vy: Math.sin(a) * v * 1.4, life: 0.7 + Math.random() * 0.9, size: 1.4 + Math.random() * (1.5 + size * 0.022), color })
+      else this.add({ kind: 'debris', x: x + Math.cos(a) * d, y: y + Math.sin(a) * d, vx: Math.cos(a) * v, vy: Math.sin(a) * v, life: 1.8 + Math.random() * 2.2, size: 1.6 + Math.random() * (1.5 + size * 0.03), color, vr: (Math.random() - 0.5) * 7, var: (Math.random() * SHARDS.length) | 0 })
     }
+  }
+
+  /**
+   * A ship's last blast, on top of the blast itself: a wide flash, a shock wave (a ring thinning out and fading
+   * as it spreads; a living ship's: a soft warbling one), its
+   * wreckage, embers drifting off, and smoke that hangs over the spot for a few seconds. All of it
+   * grows with the ship.
+   */
+  private finale(p: Pending) {
+    const { x, y, size, wk } = p
+    this.add({ kind: 'flash', x, y, life: 0.4, size: size * 0.95, grow: size * 0.35, color: wk.flash, var: wk.organic ? 1 : 0 })
+    this.add({ kind: 'ring', x, y, life: 0.85, size: size * 0.3, grow: size * 3.2, color: wk.ring, var: wk.organic ? 1 : 0 })
+    this.shards(x, y, size, Math.min(46, 8 + size / 9), wk, 1.5)
+    const embers = Math.min(40, 8 + size / 10)
+    for (let i = 0; i < embers; i++) {
+      const a = Math.random() * 6.28
+      const v = 20 + Math.random() * (60 + size * 0.5)
+      this.add({ kind: 'spark', x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, life: 0.9 + Math.random() * 1.5, size: 1.2 + Math.random() * 1.2, color: wk.fire[i & 1] })
+    }
+    const puffs = Math.min(7, 3 + Math.round(size / 90))
+    for (let i = 0; i < puffs; i++) {
+      const a = Math.random() * 6.28
+      const d = (0.15 + Math.random() * 0.3) * size
+      const v = (0.4 + Math.random()) * (8 + size * 0.12)
+      this.add({ kind: 'smoke', x: x + Math.cos(a) * d, y: y + Math.sin(a) * d, vx: Math.cos(a) * v, vy: Math.sin(a) * v, life: 2.6 + Math.random() * 2.2, size: size * (0.16 + Math.random() * 0.1), grow: size * (0.22 + Math.random() * 0.2), color: wk.smoke, var: i, vr: (Math.random() - 0.5) * 0.4 })
+    }
+  }
+
+  /**
+   * A ship bigger than a gunship (or a structure) coming apart: a chain of blasts walking along its
+   * hull from one end, then the last and biggest in its middle. A warship we were following keeps
+   * its hull in view while they go (see Dying). Where they fall and when comes from the spot it
+   * died on, so every player sees the same break-up.
+   */
+  private breakUp(e: Extract<SimEvent, { k: 'boom' }>, tr: Tracked | undefined, wk: Wreckage, w: World) {
+    const r = seeded(hash(Math.round(e.x), Math.round(e.y), 0xb007))
+    // More blasts, bigger and further apart in time, the bigger the ship: a frigate is gone in a
+    // second, a flagship takes three.
+    const n = Math.min(12, Math.round(3 + e.size / 45))
+    const each = Math.min(e.size * 0.32, 50 + e.size * 0.11)
+    const slow = 1 + e.size / 1200
+    const rot = tr ? tr.u.a + Math.PI / 2 : 0
+    const [sw, sh] = tr ? dims(tr.u.t) : [e.size * 0.6, e.size * 0.6]
+    const c = Math.cos(rot)
+    const s = Math.sin(rot)
+    const dir = r() < 0.5 ? 1 : -1
+    const dy: Dying | undefined = tr && tr.vis && BREAK_WEIGHTS[e.tier] ? { u: tr.u, m: tr.m, st: tr.st, x: e.x, y: e.y, rot, size: e.size, born: this.clock, end: 0, wreck: -1, shed: [], jolt: 0, fireT: 0 } : undefined
+    let at = this.clock
+    for (let i = 0; i < n; i++) {
+      const lx = (r() - 0.5) * 0.5 * sw
+      const ly = ((i + r()) / n - 0.5) * 0.8 * sh * dir
+      this.pending.push({ at, x: e.x + lx * c - ly * s, y: e.y + lx * s + ly * c, size: each * (0.6 + r() * 0.6), final: false, wk, dy })
+      at += (0.09 + r() * 0.1) * slow
+    }
+    at += 0.1 * slow
+    this.pending.push({ at, x: e.x, y: e.y, size: e.size, final: true, wk, dy })
+    if (dy) {
+      dy.end = at
+      this.dying.push(dy)
+      // (Its wreck is usually anchored on the next draw, see trackModels; one already there waits.)
+      const h = w.wrecks.find((q) => Math.abs(q.x - e.x) < 1 && Math.abs(q.y - e.y) < 1)
+      if (h && this.fx.has(h.id)) this.wreckOf(dy, h.id)
+    }
+  }
+
+  /** Ties a hull breaking up to the wreck the battle left for it: the wreck holds together until the
+   * last blast, and what it is missing comes off the hull on the way there. */
+  private wreckOf(dy: Dying, id: number) {
+    dy.wreck = id
+    this.fx.hold(id, Math.max(0, dy.end - this.clock))
+    const gone = this.fx.hulkState(id)?.detached ?? 0
+    for (let i = 0; i < dy.m.detachable.length; i++) if (gone & (1 << i) && !(dy.st.detached & (1 << i))) dy.shed.push(i)
   }
 
   /** Turns the sim's events into effects. Only what the viewer can see makes sparks. */
@@ -643,25 +739,20 @@ export class Renderer {
       } else if (e.k === 'boom') {
         this.kills.push({ x: e.x, y: e.y, at: this.clock })
         if (!seen(e.x, e.y)) continue
-        const color = e.owner === undefined ? '#888' : FACTIONS[w.players[e.owner].faction].debris
-        // A unit we saw breaks into its own fragments (see trackModels); flecks of debris for one we
-        // weren't following. The battle's event doesn't say which unit it was, so it is the one we
-        // were following that died on that spot.
-        const modelled = [...this.tracked.values()].some((tr) => tr.u.dead && Math.abs(tr.u.x - e.x) < 1 && Math.abs(tr.u.y - e.y) < 1)
-        if (e.tier === 'fighter' || e.tier === 'gunship') {
-          this.blast(e.x, e.y, e.size * 1.2)
-          if (!modelled) this.debris(e.x, e.y, e.size * 2, color)
-        } else {
-          // Big ships come apart in a chain of blasts before the final one.
-          const n = Math.round(3 + e.size / 40)
-          for (let i = 0; i < n; i++) {
-            const a = Math.random() * 6.28
-            const r = Math.random() * e.size * 0.4
-            this.pending.push({ at: this.clock + i * (0.12 + Math.random() * 0.1), x: e.x + Math.cos(a) * r, y: e.y + Math.sin(a) * r, size: e.size * (0.25 + Math.random() * 0.2), final: false })
+        const wk = e.owner === undefined ? RUBBLE : wreckageOf(w.players[e.owner].faction)
+        // The battle's event doesn't say which unit it was: it is the one we were following that
+        // died on that spot (it breaks into its own fragments too, see trackModels).
+        let tr: Tracked | undefined
+        for (const q of this.tracked.values())
+          if (q.u.dead && Math.abs(q.u.x - e.x) < 1 && Math.abs(q.u.y - e.y) < 1) {
+            tr = q
+            break
           }
-          this.pending.push({ at: this.clock + n * 0.17, x: e.x, y: e.y, size: e.size, final: true })
-          if (!modelled) this.debris(e.x, e.y, e.size, color)
-        }
+        if (e.tier === 'fighter' || e.tier === 'gunship') {
+          // Small craft go in one blast, a puff and a few shards.
+          this.blast(e.x, e.y, e.size * 1.2, wk)
+          this.shards(e.x, e.y, e.size, tr ? 3 : 6, wk)
+        } else this.breakUp(e, tr, wk, w)
       } else if (e.k === 'warp') {
         if (e.owner !== me && !seen(e.x, e.y)) continue
         const t = UNIT[e.unit]
@@ -707,12 +798,40 @@ export class Renderer {
   private step(dt: number, w: World) {
     this.clock += dt
     this.fx.step(dt)
+    let fired = false
     for (const p of this.pending) {
       if (p.at > this.clock) continue
-      this.blast(p.x, p.y, p.size)
-      if (p.final) this.add({ kind: 'ring', x: p.x, y: p.y, life: 1, size: p.size * 0.4, grow: p.size * 4, color: '#ffe6b0' })
+      fired = true
+      // (The last one's fire is spread by its wreckage and shock wave rather than one great ball.)
+      this.blast(p.x, p.y, p.final ? p.size * 0.6 : p.size, p.wk)
+      const dy = p.dy
+      if (p.final) this.finale(p)
+      else this.shards(p.x, p.y, p.size, 2 + p.size / 26, p.wk)
+      if (!dy) continue
+      // The hull jolts, and sheds a part its wreck won't have (the last blast: all that are left).
+      dy.jolt = this.clock
+      while (dy.shed.length) {
+        const i = dy.shed.pop()!
+        this.fx.flyPart(dy.m, dy.m.detachable[i], dy.x, dy.y, dy.rot, dy.size, 0, 0, dy.u.id * 977 + i)
+        dy.st = { ...dy.st, detached: dy.st.detached | (1 << i) }
+        if (!p.final) break
+      }
     }
-    this.pending = this.pending.filter((p) => p.at > this.clock)
+    if (fired) this.pending = this.pending.filter((p) => p.at > this.clock)
+    // A hull breaking up burns between its blasts: small fires breaking out along it.
+    for (const dy of this.dying) {
+      dy.fireT -= dt
+      if (dy.fireT > 0 || this.clock >= dy.end) continue
+      dy.fireT = 0.07
+      const [sw, sh] = dims(dy.u.t)
+      const lx = (Math.random() - 0.5) * 0.5 * sw
+      const ly = (Math.random() - 0.5) * 0.8 * sh
+      const c = Math.cos(dy.rot)
+      const s = Math.sin(dy.rot)
+      const wk = wreckageOf(dy.m.faction)
+      this.add({ kind: 'fire', x: dy.x + lx * c - ly * s, y: dy.y + lx * s + ly * c, life: 0.3 + Math.random() * 0.3, size: dy.size * 0.03, grow: dy.size * 0.07, color: wk.fire[Math.random() < 0.5 ? 0 : 1] })
+    }
+    if (this.dying.length && this.dying.some((dy) => this.clock >= dy.end + XFADE)) this.dying = this.dying.filter((dy) => this.clock < dy.end + XFADE)
     // Burning ships and wrecked hardpoints trail smoke.
     this.smokeT -= dt
     if (this.smokeT <= 0) {
@@ -730,36 +849,52 @@ export class Renderer {
           this.add({ kind: 'spark', x, y, vx: Math.cos(b) * v, vy: Math.sin(b) * v, life: 0.3 + Math.random() * 0.3, size: 1.2, color: '#ffd27a' })
         }
       }
+      // (Only on and near the screen: a trail is gone in a couple of seconds, so one that starts as
+      // the camera gets there is soon whole. Fewer, softer, longer puffs than discs would need.)
+      // And thinner the more smoke there already is: a puff is a bitmap drawn, and a fleet battle has
+      // a hundred ships burning at once (see TRAIL_SMOKE).
+      const v = this.seen
+      const thin = Math.max(0, 1 - this.smokeN / TRAIL_SMOKE)
       for (const u of w.units) {
-        u.hps.forEach((h, i) => {
+        if (u.x < v.l - 400 || u.x > v.r + 400 || u.y < v.t - 400 || u.y > v.b + 400) continue
+        const smoke = wreckageOf(u.t.faction).smoke
+        for (let i = 0; i < u.hps.length; i++) {
           // A rush-launched ship's parts not yet installed are scaffolding, not wreckage.
-          if (h.hp > 0 || Math.random() > 0.5 || u.rush?.parts.includes(i)) return
+          if (u.hps[i].hp > 0 || Math.random() > 0.4 || u.rush?.parts.includes(i)) continue
           const p = hpPos(u, i)
-          this.add({ kind: 'smoke', x: p.x, y: p.y, vx: (Math.random() - 0.5) * 20, vy: (Math.random() - 0.5) * 20, life: 1.4, size: 5, grow: 26, color: 'rgba(50,50,58,1)' })
-          if (Math.random() < 0.4) this.add({ kind: 'fire', x: p.x, y: p.y, life: 0.3, size: 4, grow: 6, color: '#ff8a3a' })
-        })
-        if (u.hull < hullCap(u) * 0.4 && u.t.tier !== 'fighter' && Math.random() < 0.5) {
+          if (Math.random() < 0.45 * thin) this.add({ kind: 'smoke', x: p.x, y: p.y, vx: (Math.random() - 0.5) * 16, vy: (Math.random() - 0.5) * 16, life: 1.8 + Math.random() * 0.8, size: 5, grow: 30, color: smoke, var: i, vr: (Math.random() - 0.5) * 0.8 })
+          if (Math.random() < 0.5) this.add({ kind: 'fire', x: p.x, y: p.y, life: 0.3, size: 4, grow: 6, color: '#ff8a3a' })
+        }
+        if (u.hull < hullCap(u) * 0.4 && u.t.tier !== 'fighter' && Math.random() < 0.22 * thin) {
           const p = shipPoint(u, 2 + Math.random() * 6, 2 + Math.random() * 6)
-          this.add({ kind: 'smoke', x: p.x, y: p.y, vx: 0, vy: 0, life: 1.2, size: 4, grow: radius(u.t) * 0.3, color: 'rgba(55,55,62,1)' })
+          this.add({ kind: 'smoke', x: p.x, y: p.y, vx: (Math.random() - 0.5) * 8, vy: (Math.random() - 0.5) * 8, life: 1.8 + Math.random() * 0.8, size: 4, grow: radius(u.t) * 0.34, color: smoke, var: u.id, vr: (Math.random() - 0.5) * 0.6 })
         }
       }
     }
     // Moved on, and the spent ones dropped in place (no new array every frame).
+    // (Their drag is per sixtieth of a second, whatever the frame rate.)
+    const f60 = dt * 60
+    const dragSmoke = 0.97 ** f60
+    const dragDebris = 0.995 ** f60
+    const dragRest = 0.94 ** f60
     const ps = this.parts
     let n = 0
+    let smoke = 0
     for (let i = 0; i < ps.length; i++) {
       const p = ps[i]
       p.life -= dt
       if (p.life <= 0) continue
       p.x += p.vx * dt
       p.y += p.vy * dt
-      const drag = p.kind === 'smoke' ? 0.97 : p.kind === 'debris' ? 0.995 : 0.94
+      const drag = p.kind === 'smoke' || p.kind === 'glob' ? dragSmoke : p.kind === 'debris' ? dragDebris : dragRest
       p.vx *= drag
       p.vy *= drag
       p.rot += p.vr * dt
+      if (p.kind === 'smoke') smoke++
       ps[n++] = p
     }
     ps.length = n
+    this.smokeN = smoke
   }
 
   draw(ctx: CanvasRenderingContext2D, w: World, cam: Camera, vw: number, vh: number, view: View, dt: number) {
@@ -929,7 +1064,11 @@ export class Renderer {
     const myTeamW = w.players[view.me].team
     for (const h of w.wrecks) {
       if (!onScreen(h.x, h.y, h.size)) continue
-      const fade = Math.min(1, h.decay / 20)
+      // A ship still breaking up here: its wreck (and what it's worth) shows once it has, fading in.
+      const dy = this.dying.length ? this.dying.find((q) => q.wreck === h.id) : undefined
+      const show = dy ? Math.min(1, (this.clock - dy.end) / XFADE) : 1
+      if (show <= 0) continue
+      const fade = Math.min(1, h.decay / 20) * show
       // The warship's hull lies here as it broke.
       this.fx.setAlpha(h.id, fade)
       this.fx.drawHulk(ctx, h.id, zdpr)
@@ -963,6 +1102,7 @@ export class Renderer {
     }
     // Hulks whose wreck was just salvaged or drifted off, fading out.
     this.fx.drawFading(ctx, zdpr)
+    this.drawDying(ctx, zdpr, onScreen)
     this.drawRuins(ctx, w, view, z, zdpr, onScreen)
 
     // Ore, with its survey ring: dashed while unclaimed, in the holder's colour once surveyed, and
@@ -1441,6 +1581,24 @@ export class Renderer {
       ctx.stroke()
     }
 
+    // Smoke first, under the fire: soft puffs (battlefx smokePuff) turning slowly, each blooming as
+    // its fire dies, swelling fast and then slowly, and thinning out.
+    for (const q of this.parts) {
+      if (q.kind !== 'smoke') continue
+      const t = 1 - q.life / q.max
+      const size = q.size + q.grow * (1 - (1 - t) * (1 - t))
+      if (size * z < 1.5 || !onScreen(q.x, q.y, size)) continue
+      ctx.globalAlpha = SMOKE_ALPHA * Math.min(1, t / 0.14) * (1 - t) ** 1.4
+      const img = (q.glow ??= smokePuff(q.color, q.var))
+      ctx.translate(q.x, q.y)
+      ctx.rotate(q.rot)
+      ctx.drawImage(img, -size, -size, size * 2, size * 2)
+      ctx.rotate(-q.rot)
+      ctx.translate(-q.x, -q.y)
+    }
+    ctx.globalAlpha = 1
+    this.drawShards(ctx, z, onScreen)
+
     // Bolts.
     ctx.globalCompositeOperation = 'lighter'
     ctx.lineCap = 'round'
@@ -1512,20 +1670,29 @@ export class Renderer {
     }
     ctx.lineCap = 'butt'
 
-    // Effects.
+    // Effects that are light: fire, flashes, sparks and shock waves, over the smoke.
     for (const q of this.parts) {
+      if (q.kind === 'smoke' || q.kind === 'debris' || q.kind === 'glob') continue
       if (!onScreen(q.x, q.y, q.size + q.grow)) continue
       const t = 1 - q.life / q.max
       const size = q.size + q.grow * t
-      if (q.kind === 'smoke' || q.kind === 'debris') continue
-      ctx.globalAlpha = Math.max(0, q.life / q.max) * (q.kind === 'fire' ? 0.8 : 1)
+      const k = Math.max(0, q.life / q.max)
       if (q.kind === 'ring') {
+        // A shock wave thins out and fades as it spreads, rather than a hoop growing.
+        const fade = k * Math.sqrt(k)
         ctx.strokeStyle = q.color
-        ctx.lineWidth = Math.max(1.5 / z, size * 0.06)
+        ctx.globalAlpha = fade * (q.var ? 0.7 : 1)
+        ctx.lineWidth = Math.max(1 / z, (q.size * 0.12 + q.grow * 0.012) * fade * (q.var ? 1.7 : 1))
         ctx.beginPath()
-        ctx.arc(q.x, q.y, size, 0, Math.PI * 2)
+        if (q.var) {
+          const wob = 0.07 * Math.sin(this.clock * 9 + q.rot)
+          ctx.ellipse(q.x, q.y, size * (1 + wob), size * (1 - wob), q.rot, 0, TAU)
+        } else ctx.arc(q.x, q.y, size, 0, TAU)
         ctx.stroke()
-      } else if (q.kind === 'spark') {
+        continue
+      }
+      ctx.globalAlpha = k * (q.kind === 'fire' ? 0.62 : 1)
+      if (q.kind === 'spark') {
         ctx.strokeStyle = q.color
         ctx.lineWidth = Math.max(1 / z, q.size)
         ctx.beginPath()
@@ -1535,27 +1702,6 @@ export class Renderer {
       } else if (size > 0) ctx.drawImage(particleGlow(q), q.x - size, q.y - size, size * 2, size * 2)
     }
     ctx.globalCompositeOperation = 'source-over'
-    for (const q of this.parts) {
-      if (q.kind !== 'smoke' && q.kind !== 'debris') continue
-      if (!onScreen(q.x, q.y, q.size + q.grow)) continue
-      const t = 1 - q.life / q.max
-      const size = q.size + q.grow * t
-      if (q.kind === 'smoke') {
-        ctx.globalAlpha = 0.28 * (q.life / q.max)
-        ctx.fillStyle = q.color
-        ctx.beginPath()
-        ctx.arc(q.x, q.y, size, 0, Math.PI * 2)
-        ctx.fill()
-      } else {
-        ctx.globalAlpha = Math.min(1, q.life)
-        ctx.fillStyle = q.color
-        ctx.save()
-        ctx.translate(q.x, q.y)
-        ctx.rotate(q.rot)
-        ctx.fillRect(-q.size, -q.size * 0.6, q.size * 2, q.size * 1.2)
-        ctx.restore()
-      }
-    }
     ctx.globalAlpha = 1
 
     // Move markers.
@@ -1806,9 +1952,13 @@ export class Renderer {
     }
     for (const [id, tr] of this.tracked) {
       if (w.byId.get(id) === tr.u && !tr.u.dead) continue
-      this.tracked.delete(id)
       const u = tr.u
-      if (!u.dead || !tr.vis || !this.kills.some((q) => Math.abs(q.x - u.x) < 1 && Math.abs(q.y - u.y) < 1)) continue
+      const killed = u.dead && this.kills.some((q) => Math.abs(q.x - u.x) < 1 && Math.abs(q.y - u.y) < 1)
+      // Dead, and the battle hasn't said how yet (its event comes with its next tick): kept a moment,
+      // so the kill finds the unit it was (see consume).
+      if (u.dead && !killed && (tr.lost ??= this.clock) > this.clock - 0.2) continue
+      this.tracked.delete(id)
+      if (!killed || !tr.vis) continue
       if (BREAK_WEIGHTS[u.t.tier]) this.deaths.push({ x: u.x, y: u.y, det: tr.det, at: this.clock })
       else this.fx.shatter(tr.m, u.t.tier, u.x, u.y, u.a + Math.PI / 2, u.t.size, Math.cos(u.a) * u.v, Math.sin(u.a) * u.v, u.id, hullState(tr.m, u, u.t.tier))
     }
@@ -1819,11 +1969,87 @@ export class Renderer {
       const t = unitForSprite(h.sprite)
       if (!t) continue
       const d = this.deaths.find((q) => Math.abs(q.x - h.x) < 1 && Math.abs(q.y - h.y) < 1)
+      // One breaking up in view: its wreck starts drifting apart at its last blast, and what the
+      // wreck is missing comes off the hull on the way there.
+      const dy = this.dying.find((q) => q.wreck < 0 && Math.abs(q.x - h.x) < 1 && Math.abs(q.y - h.y) < 1)
       this.fx.anchor(h.id, modelFor(t)!, t.tier, h.x, h.y, h.rot, h.size, w.map.seed, d?.det)
+      if (dy) this.wreckOf(dy, h.id)
     }
     for (const id of this.fx.anchored()) if (!listed.has(id)) this.fx.release(id)
     if (this.deaths.length) this.deaths = this.deaths.filter((q) => this.clock - q.at < 1)
     if (this.kills.length) this.kills = this.kills.filter((q) => this.clock - q.at < 1)
+  }
+
+  /**
+   * Debris, over the smoke and under the fire: shards of plating (battlefx SHARDS) tumbling off, each
+   * colour's in one path with one fill and, close up, one dark line round them; and a living ship's
+   * wet drops, stretched the way they fly. Both shrink away at the end of their lives rather than
+   * fade, so a colour needs no more than that one fill.
+   */
+  private drawShards(ctx: CanvasRenderingContext2D, z: number, onScreen: (x: number, y: number, r?: number) => boolean) {
+    const groups = this.shardGroups
+    let any = false
+    for (const q of this.parts) {
+      if ((q.kind !== 'debris' && q.kind !== 'glob') || !onScreen(q.x, q.y, q.size)) continue
+      let g = groups.get(q.color)
+      if (!g) groups.set(q.color, (g = []))
+      g.push(q)
+      any = true
+    }
+    if (!any) return
+    const min = 1.1 / z
+    const edged = z >= 0.45
+    if (edged) {
+      ctx.strokeStyle = SHARD_EDGE
+      ctx.lineWidth = Math.max(0.7 / z, 0.6)
+      ctx.lineJoin = 'round'
+    }
+    for (const [color, g] of groups) {
+      if (!g.length) continue
+      ctx.fillStyle = color
+      ctx.beginPath()
+      let plates = false
+      for (const q of g) {
+        const size = Math.max(min, q.size) * Math.min(1, q.life / 0.5)
+        if (q.kind === 'glob') {
+          const sp = Math.hypot(q.vx, q.vy)
+          const a = Math.atan2(q.vy, q.vx)
+          const rx = size * (1 + Math.min(1.6, sp / 80))
+          ctx.moveTo(q.x + Math.cos(a) * rx, q.y + Math.sin(a) * rx)
+          ctx.ellipse(q.x, q.y, rx, size, a, 0, TAU)
+          continue
+        }
+        plates = true
+        const pts = SHARDS[q.var % SHARDS.length]
+        const c = Math.cos(q.rot) * size
+        const s = Math.sin(q.rot) * size
+        ctx.moveTo(q.x + pts[0] * c - pts[1] * s, q.y + pts[0] * s + pts[1] * c)
+        for (let i = 2; i < pts.length; i += 2) ctx.lineTo(q.x + pts[i] * c - pts[i + 1] * s, q.y + pts[i] * s + pts[i + 1] * c)
+        ctx.closePath()
+      }
+      ctx.fill()
+      if (edged && plates) ctx.stroke()
+      g.length = 0
+    }
+  }
+
+  /**
+   * Warships breaking up (see Dying): each hull where it died, as it was, jolting with every blast
+   * and burnt black partway through, its guns where they last pointed; after the last blast it
+   * fades out over the wreck fading in.
+   */
+  private drawDying(ctx: CanvasRenderingContext2D, zdpr: number, onScreen: (x: number, y: number, r?: number) => boolean) {
+    for (const dy of this.dying) {
+      if (!onScreen(dy.x, dy.y, dy.size)) continue
+      const alpha = 1 - Math.max(0, (this.clock - dy.end) / XFADE)
+      if (alpha <= 0) continue
+      if (dy.st.scorch < 3 && this.clock - dy.born > (dy.end - dy.born) * 0.3) dy.st = { ...dy.st, scorch: 3 }
+      const j = dy.size * 0.012 * Math.exp(-(this.clock - dy.jolt) * 10)
+      const x = dy.x + Math.sin(this.clock * 71 + dy.u.id) * j
+      const y = dy.y + Math.cos(this.clock * 59 + dy.u.id) * j
+      drawHull(ctx, dy.m, x, y, dy.rot, dy.size, zdpr, dy.st, { alpha })
+      if (dy.m.mounts.length) drawMounts(ctx, dy.m, x, y, dy.rot, dy.size, zdpr, dy.u.hps, (i) => this.aims.get(dy.u.id * 64 + i) ?? dy.rot, alpha)
+    }
   }
 
   /** The flash of a ship dropping out of hyperspace: a white burst, a shockwave, a spray of sparks
@@ -1835,8 +2061,8 @@ export class Renderer {
     if (style === 'hyperspace') this.hyperspaceArrival(x, y, a, size, FACTIONS[faction].glow)
     else this.arrivalBurst(x, y, a, size, faction, style === 'rift')
     if (field) {
-      for (let i = 0; i < 4; i++) this.pending.push({ at: this.clock + i * 0.08, x: x + (Math.random() - 0.5) * size * 0.6, y: y + (Math.random() - 0.5) * size * 0.6, size: size * 0.35, final: false })
-      this.debris(x, y, size * 1.4, '#7a6a5a')
+      for (let i = 0; i < 4; i++) this.pending.push({ at: this.clock + i * 0.08, x: x + (Math.random() - 0.5) * size * 0.6, y: y + (Math.random() - 0.5) * size * 0.6, size: size * 0.35, final: false, wk: RUBBLE })
+      this.shards(x, y, size * 1.4, Math.min(18, size / 7), RUBBLE)
     }
   }
 

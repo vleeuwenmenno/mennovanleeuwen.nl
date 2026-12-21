@@ -7736,8 +7736,8 @@ brood chambers) drawn in [`swarm/mounts.ts`](src/apps/games/empires/models/swarm
   show broken. All of it follows from the battle's own state.
 - **Death and wrecks** ([`fx.ts`](src/apps/games/empires/models/fx.ts)): fighters, gunships
   and structures burst into fragments that fade (a station's and a platform's slabs tumble slowly
-  and linger); flecks of debris are only drawn for a unit that died out of sight. Frigates,
-  cruisers and flagships leave the battle's wreck as before (`leaveWreck`, salvage, decay are
+  and linger), with a few shards of their own plating. Frigates,
+  cruisers and flagships break up in view first (see "Empires At War battle effects") and leave the battle's wreck as before (`leaveWreck`, salvage, decay are
   unchanged), and the hull lies there
   in one scorched piece, broken in half or in several pieces drifting slowly apart, until the wreck
   is salvaged or drifts off. Which one is picked from the wreck's id and the map's seed with
@@ -7848,6 +7848,40 @@ sound is on.
 ```sh
 pnpm check:empires-models   # every unit has a model that builds, its mounts match the hardpoints, parts come off soundly, breaks are deterministic and weighted, small craft and structures burst into real fragments
 ```
+
+## Empires At War battle effects
+
+What moves and reacts in a battle is drawn by [`render.ts`](src/apps/games/empires/render.ts), with
+its bitmaps and shapes in [`battlefx.ts`](src/apps/games/empires/battlefx.ts). All of it is on
+screen only: the battle (sim.ts) knows nothing of it and is never held up for it, and what an effect
+picks at random never comes from the battle's own random numbers (a break-up is laid out from the
+spot the ship died on, so every player sees the same one). Nothing of it is saved: a battle
+restored mid-fight simply starts with no effects running.
+
+**Explosions.**
+
+- **Smoke** is a soft, lumpy puff painted once per colour (`smokePuff`, three shapes), drawn turned
+  and growing, under the fire: it blooms as its fire dies, swells fast and then slowly, drifts off
+  and thins out. Each side's smoke is its palette's; the Swarm's is a violet mist. Burning ships and
+  parts flying off trail it too, less the more smoke is already about (`TRAIL_SMOKE` in render.ts,
+  `TRAIL_PUFFS` in fx.ts), so a fleet battle's smoke costs about the same to draw as a duel's.
+- **Shock waves** thin out and fade as they spread (the stroke's width and alpha both fall), and
+  only a ship's last blast throws one.
+- **Debris** is shards of plating (`SHARDS`) in the dead ship's own hull colours (`wreckageOf`),
+  tumbling off and shrinking away; each colour's shards are one path and one fill.
+- **Breaking up.** Strike craft and gunships go in one blast. A frigate, cruiser or flagship (or a
+  structure) goes in a chain of blasts that walks along its hull from one end, then a last, biggest
+  one in its middle: more blasts, bigger and slower, the bigger the ship (about a second for a
+  frigate, three for a flagship; `breakUp`). A warship that was in view keeps its hull through it
+  (`Dying`): as it died, jolting with each blast, burnt black partway, small fires breaking out
+  along it, and shedding the parts its wreck will be missing one blast at a time (the models' own
+  detachable parts, `flyPart`). After the last blast the hull fades into the wreck, which holds
+  together until then (`ModelFx.hold`) and only then starts to drift apart; the wreck's salvage
+  ring and credits fade in with it. Salvage itself is the battle's and starts when it always did.
+- **The Swarm tears wetly.** A living ship bursts in its own ichor (green and violet, no white-hot
+  fire), throws wet drops instead of plating, leaves mist instead of smoke and a soft, warbling
+  ring instead of a shock wave; and the pieces of its wreck stay joined for a few seconds by
+  strands that stretch, thin and snap (`drawStrands` in fx.ts).
 
 ## Empires At War launching from the yards and reinforcements
 

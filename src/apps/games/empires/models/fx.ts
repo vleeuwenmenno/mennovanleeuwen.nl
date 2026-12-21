@@ -4,6 +4,7 @@ import { PALETTES } from './palettes.ts'
 import { drawHull, drawMount, drawPart, drawPiece } from './paint.ts'
 import type { BreakKind, HullState, Model } from './types.ts'
 import type { Tier } from '../data.ts'
+import { ORGANIC, hotGlow, smokePuff } from '../battlefx.ts'
 
 // What happens to procedural models when they come apart, all of it on screen only (the battle
 // never knows): parts shot off fly away tumbling and smoking, then fade; small craft burst into a
@@ -49,9 +50,20 @@ type Hulk = {
   gone: number
   alpha: number
   emberT: number
+  /** A living hull torn apart: the strands between its pieces (see Strand). */
+  strands: Strand[]
 }
-/** Smoke, embers and flashes: drawn flat, cartoon style. */
-type Puff = { kind: 'smoke' | 'ember' | 'flash' | 'fire'; x: number; y: number; vx: number; vy: number; life: number; max: number; size: number; grow: number; color: string }
+/** Smoke (a soft puff, battlefx smokePuff: `rot` how it's turned), embers, flashes and fire (soft glows). */
+type Puff = { kind: 'smoke' | 'ember' | 'flash' | 'fire'; x: number; y: number; vx: number; vy: number; life: number; max: number; size: number; grow: number; color: string; rot: number; /** A glow's heart, when it isn't fire's (a living ship's ichor is its own colour all through). */ heart?: string }
+/** A strand of a living hull still holding two of its pieces together: the same point of the break
+ * line on both (`q`, model units), stretching as they part until it snaps. */
+type Strand = { a: number; b: number; q: readonly [number, number]; snap: number }
+/** Seconds a living hull's strands hold, at most (each snaps at its own moment before that). */
+const STRAND_LIFE = 4.5
+/** Things flying off stop trailing smoke and fire once this many puffs are about. */
+const TRAIL_PUFFS = 150
+/** What burns off a side's wreckage: fire, or a living ship's ichor in its own colours. */
+const fireOf = (f: Model['faction']): readonly [string, string] => (ORGANIC[f] ? [PALETTES[f].ember[2], PALETTES[f].accent[2]] : ['#ffb347', '#ff6a2a'])
 
 /** Where a point of a hulk's piece is in the world, at `age` seconds. */
 function pieceAt(h: Hulk, i: number, age: number) {
@@ -62,6 +74,8 @@ function pieceAt(h: Hulk, i: number, age: number) {
   const s = Math.sin(h.rot)
   const ox = (p.cx * c - p.cy * s) * k
   const oy = (p.cx * s + p.cy * c) * k
+  // (A hull still breaking up, see hold: its pieces hold together until it has.)
+  if (age < 0) age = 0
   const e = 1 - Math.exp(-age / 2.4)
   const sep = Math.min(h.size * 0.5, d.drift * e + d.slow * age)
   return { x: h.x + ox + d.dx * sep, y: h.y + oy + d.dy * sep, a: h.rot + d.spin * e + d.spinSlow * age }
@@ -73,9 +87,10 @@ export class ModelFx {
   private hulks = new Map<number, Hulk>()
   private puffs: Puff[] = []
   /** Smoke and fire from the fx itself; the battle has its own explosions, the Codex uses these. */
-  private puff(p: Omit<Puff, 'max'>) {
-    if (this.puffs.length < 900) this.puffs.push({ ...p, max: p.life })
+  private puff(p: Omit<Puff, 'max' | 'rot' | 'heart'>, f?: Model['faction']) {
+    if (this.puffs.length < 900) this.puffs.push({ ...p, max: p.life, rot: (this.puffN++ * 2.399) % TAU, heart: f && ORGANIC[f] ? p.color : undefined })
   }
+  private puffN = 0
 
   /** Throws a flier off with a random kick, spin and life. */
   private fling(f: Omit<Flier, 'vx' | 'vy' | 'va' | 'life' | 'max' | 'smokeT'>, vx: number, vy: number, speed: number, life: number, r: () => number, away?: number) {
@@ -108,7 +123,7 @@ export class ModelFx {
     const r = rng(seed)
     const away = Math.atan2(wy - y, wx - x) + (r() - 0.5) * 1.2
     this.fling({ draw: (ctx, fx, fy, a, zdpr, alpha) => drawPart(ctx, m, index, fx, fy, a, size, zdpr, alpha), x: wx, y: wy, a: rot, r: size * 0.12, palette: m.faction }, vx, vy, 30 + size * 0.5, 3.5, r, away)
-    this.sparks(wx, wy, size * 0.08, r)
+    this.sparks(wx, wy, size * 0.08, r, m.faction)
   }
 
   /** A turret or module blown off its socket: the wrecked mount flies away. */
@@ -123,15 +138,16 @@ export class ModelFx {
     const away = Math.atan2(wy - y, wx - x) + (r() - 0.5) * 1.6
     const rad = mt.r * k
     this.fling({ draw: (ctx, fx, fy, a, zdpr, alpha) => drawMount(ctx, m.faction, mt.design, true, fx, fy, a, rad, zdpr, alpha), x: wx, y: wy, a: aim, r: rad, palette: m.faction }, vx, vy, 40 + size * 0.4, 3.2, r, away)
-    this.sparks(wx, wy, rad, r)
+    this.sparks(wx, wy, rad, r, m.faction)
   }
 
-  private sparks(x: number, y: number, size: number, r: () => number) {
-    this.puff({ kind: 'flash', x, y, vx: 0, vy: 0, life: 0.18, size: size * 1.2, grow: size, color: '#fff2c8' })
+  private sparks(x: number, y: number, size: number, r: () => number, f: Model['faction']) {
+    const [c0, c1] = fireOf(f)
+    this.puff({ kind: 'flash', x, y, vx: 0, vy: 0, life: 0.18, size: size * 1.2, grow: size, color: ORGANIC[f] ? c0 : '#fff2c8' }, f)
     for (let i = 0; i < 4; i++) {
       const a = r() * TAU
       const v = 20 + r() * 50
-      this.puff({ kind: 'fire', x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, life: 0.4 + r() * 0.4, size: size * 0.4, grow: size * 0.5, color: r() < 0.5 ? '#ffb347' : '#ff6a2a' })
+      this.puff({ kind: 'fire', x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, life: 0.4 + r() * 0.4, size: size * 0.4, grow: size * 0.5, color: r() < 0.5 ? c0 : c1 }, f)
     }
   }
 
@@ -200,8 +216,26 @@ export class ModelFx {
         ? { dx: ndx, dy: ndy, drift: 0, slow: 0, spin: 0, spinSlow: (id % 2 ? 1 : -1) * 0.012 }
         : { dx: ndx, dy: ndy, drift: size * (0.08 + r() * 0.08), slow: 0.4 + r() * 0.8, spin: (r() - 0.5) * 0.7, spinSlow: (r() - 0.5) * 0.024 }
     })
-    this.hulks.set(id, { id, m, kind, variant: out.variant, pieces, drifts, state: wreckState(m, id, detached), x, y, rot, size, born: this.clock, gone: 0, alpha: 1, emberT: 0 })
+    // A living hull tears: strands hold neighbouring pieces together where they share a break line,
+    // a few along its middle, each snapping at its own moment.
+    const strands: Strand[] = []
+    if (ORGANIC[m.faction] && kind !== 'intact')
+      for (let a = 0; a < pieces.length && strands.length < 9; a++)
+        for (let b = a + 1; b < pieces.length; b++)
+          for (const cut of pieces[a].cuts) {
+            if (!pieces[b].cuts.includes(cut) || cut.length < 4) continue
+            for (const f of [0.38, 0.5, 0.62]) strands.push({ a, b, q: cut[Math.floor(cut.length * f)], snap: STRAND_LIFE * (0.35 + r() * 0.65) })
+          }
+    this.hulks.set(id, { id, m, kind, variant: out.variant, pieces, drifts, state: wreckState(m, id, detached), x, y, rot, size, born: this.clock, gone: 0, alpha: 1, emberT: 0, strands })
   }
+  /** Holds a wreck together for `delay` seconds more: the battle shows its ship breaking up first,
+   * and the pieces start to drift apart at its last blast. */
+  hold(id: number, delay: number) {
+    const h = this.hulks.get(id)
+    if (h) h.born = this.clock + delay
+  }
+  /** What a wreck's hull has lost (see wreckState), once it is anchored. */
+  hulkState = (id: number) => this.hulks.get(id)?.state
   /** How a wreck broke, for the Codex. */
   hulkKind = (id: number) => this.hulks.get(id)?.kind
   /** Whether a battle wreck has its hull here. */
@@ -251,16 +285,19 @@ export class ModelFx {
       // Burning as it goes: smoke puffs while it's fresh.
       f.smokeT -= dt
       if (f.smokeT <= 0 && f.life > f.max * 0.3) {
-        f.smokeT = 0.09
-        this.puff({ kind: 'smoke', x: f.x, y: f.y, vx: 0, vy: 0, life: 0.9, size: f.r * 0.5, grow: f.r * 1.3, color: PALETTES[f.palette].smoke })
-        if (Math.random() < 0.35) this.puff({ kind: 'fire', x: f.x, y: f.y, vx: 0, vy: 0, life: 0.25, size: f.r * 0.4, grow: f.r * 0.3, color: '#ff8a3a' })
+        f.smokeT = 0.14
+        // (Less of it the more there is: a puff is a bitmap drawn, and a fleet battle has a hundred
+        // things flying off at once.)
+        const thin = 1 - this.puffs.length / TRAIL_PUFFS
+        if (Math.random() < thin) this.puff({ kind: 'smoke', x: f.x, y: f.y, vx: 0, vy: 0, life: 1.1, size: f.r * 0.5, grow: f.r * 1.4, color: PALETTES[f.palette].smoke })
+        if (Math.random() < 0.35 * thin) this.puff({ kind: 'fire', x: f.x, y: f.y, vx: 0, vy: 0, life: 0.25, size: f.r * 0.4, grow: f.r * 0.3, color: fireOf(f.palette)[0] }, f.palette)
       }
     }
     this.fliers = this.fliers.filter((f) => f.life > 0)
     // Fresh breaks smoulder: embers off the torn edges for the first half minute.
     for (const h of this.hulks.values()) {
       const age = this.clock - h.born
-      if (h.gone || h.kind === 'intact' || age > 30) continue
+      if (h.gone || h.kind === 'intact' || age < 0 || age > 30) continue
       h.emberT -= dt
       if (h.emberT > 0) continue
       h.emberT = 0.12 + age * 0.02
@@ -303,11 +340,53 @@ export class ModelFx {
       drawHull(ctx, h.m, h.x, h.y, h.rot + d.spinSlow * age, h.size, zdpr, h.state, { alpha, wreck: true })
       return true
     }
+    if (h.strands.length && age < STRAND_LIFE) this.drawStrands(ctx, h, age, zdpr, alpha)
     h.pieces.forEach((p, i) => {
       const at = pieceAt(h, i, age)
       drawPiece(ctx, h.m, p, `${h.id}.${h.kind}.${h.variant}.${i}`, h.state, at.x, at.y, at.a, h.size, zdpr, alpha)
     })
     return true
+  }
+
+  /** A living hull's strands, under its pieces: each a sagging thread from one piece to the next,
+   * thinner the further it's stretched, in the hull's flesh with its ichor along it, until it snaps. */
+  private drawStrands(ctx: CanvasRenderingContext2D, h: Hulk, age: number, zdpr: number, alpha: number) {
+    const pal = PALETTES[h.m.faction]
+    const k = h.size / h.m.long
+    const end = (i: number, q: readonly [number, number]) => {
+      const p = h.pieces[i]
+      const at = pieceAt(h, i, age)
+      const lx = (q[0] - p.cx) * k
+      const ly = (q[1] - p.cy) * k
+      const c = Math.cos(at.a)
+      const s = Math.sin(at.a)
+      return [at.x + lx * c - ly * s, at.y + lx * s + ly * c]
+    }
+    ctx.lineCap = 'round'
+    for (let i = 0; i < h.strands.length; i++) {
+      const st = h.strands[i]
+      if (age >= st.snap) continue
+      const [x0, y0] = end(st.a, st.q)
+      const [x1, y1] = end(st.b, st.q)
+      const len = Math.hypot(x1 - x0, y1 - y0)
+      if (len * zdpr < 1.5) continue
+      const left = 1 - age / st.snap
+      const wide = Math.max(0.8 / zdpr, (h.size * 0.014) / (1 + len / (h.size * 0.05))) * (0.4 + 0.6 * left)
+      const sag = len * 0.22 * Math.sin(i * 2.1 + age * 1.3)
+      const mx = (x0 + x1) / 2 - ((y1 - y0) / len) * sag
+      const my = (y0 + y1) / 2 + ((x1 - x0) / len) * sag
+      ctx.globalAlpha = alpha * Math.min(1, left * 3)
+      ctx.strokeStyle = pal.accent[2]
+      ctx.lineWidth = wide * 1.8
+      ctx.beginPath()
+      ctx.moveTo(x0, y0)
+      ctx.quadraticCurveTo(mx, my, x1, y1)
+      ctx.stroke()
+      ctx.strokeStyle = pal.ember[1]
+      ctx.lineWidth = wide * 0.6
+      ctx.stroke()
+    }
+    ctx.globalAlpha = 1
   }
   /** Hulks whose battle wreck is gone, fading out (the battle no longer lists them). */
   drawFading(ctx: CanvasRenderingContext2D, zdpr: number) {
@@ -319,11 +398,14 @@ export class ModelFx {
     for (const p of this.puffs) {
       if (p.kind !== 'smoke' || !onScreen(p.x, p.y, p.size + p.grow)) continue
       const t = 1 - p.life / p.max
-      ctx.globalAlpha = 0.3 * (p.life / p.max)
-      ctx.fillStyle = p.color
-      ctx.beginPath()
-      ctx.arc(p.x, p.y, p.size + p.grow * t, 0, TAU)
-      ctx.fill()
+      const size = (p.size + p.grow * t) * 1.5
+      if (size * zdpr < 1) continue
+      ctx.globalAlpha = 0.55 * Math.min(1, t / 0.12) * (1 - t)
+      ctx.translate(p.x, p.y)
+      ctx.rotate(p.rot)
+      ctx.drawImage(smokePuff(p.color, Math.floor(p.rot * 7)), -size, -size, size * 2, size * 2)
+      ctx.rotate(-p.rot)
+      ctx.translate(-p.x, -p.y)
     }
     ctx.globalAlpha = 1
     for (const f of this.fliers) {
@@ -335,10 +417,16 @@ export class ModelFx {
       if (p.kind === 'smoke' || !onScreen(p.x, p.y, p.size + p.grow)) continue
       const t = 1 - p.life / p.max
       ctx.globalAlpha = Math.max(0, p.life / p.max) * (p.kind === 'fire' ? 0.75 : 1)
-      ctx.fillStyle = p.color
-      ctx.beginPath()
-      ctx.arc(p.x, p.y, Math.max(p.size + p.grow * t, p.kind === 'ember' ? 1 / zdpr : 0), 0, TAU)
-      ctx.fill()
+      if (p.kind === 'ember') {
+        ctx.fillStyle = p.color
+        ctx.beginPath()
+        ctx.arc(p.x, p.y, Math.max(p.size, 1 / zdpr), 0, TAU)
+        ctx.fill()
+        continue
+      }
+      // Fire and flashes: soft glows, a little wider than the flat discs they were.
+      const r = (p.size + p.grow * t) * 1.5
+      ctx.drawImage(hotGlow(p.heart ?? (p.kind === 'flash' ? '#ffffff' : '#fff2c0'), 0.35, p.color), p.x - r, p.y - r, r * 2, r * 2)
     }
     ctx.globalCompositeOperation = 'source-over'
     ctx.globalAlpha = 1
