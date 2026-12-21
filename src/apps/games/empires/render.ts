@@ -226,7 +226,8 @@ type Squad = {
   us: Unit[]
   own: number[]
 }
-/** A hot spot where a shot hit a hull: stuck to the hull (`u`, offset `dx`, `dy`) while it lives. */
+/** A hot spot where a shot hit a hull: stuck to the hull (`u`; `dx` along its heading and `dy`
+ * across it, so it turns with the hull) while it lives. */
 type Hot = { u: Unit; dx: number; dy: number; life: number; max: number; size: number; glow: HTMLCanvasElement }
 /** An undamaged hull. */
 const FRESH: HullState = { detached: 0, scorch: 0, variant: 0 }
@@ -796,7 +797,12 @@ export class Renderer {
     })
     if (!hit) return
     const life = FIRE.hot * (heavy ? 1 : 0.7)
-    this.hots.push({ u: hit, dx: x - hit.x, dy: y - hit.y, life, max: life, size, glow: hotGlow('#ffffff', 0.25, ORGANIC[hit.t.faction] ? wreckageOf(hit.t.faction).fire[0] : '#ff8a3a') })
+    // (Kept in the hull's own frame, so it turns with the hull.)
+    const c = Math.cos(hit.a)
+    const s = Math.sin(hit.a)
+    const ox = x - hit.x
+    const oy = y - hit.y
+    this.hots.push({ u: hit, dx: ox * c + oy * s, dy: oy * c - ox * s, life, max: life, size, glow: hotGlow('#ffffff', 0.25, ORGANIC[hit.t.faction] ? wreckageOf(hit.t.faction).fire[0] : '#ff8a3a') })
   }
 
   /**
@@ -1039,7 +1045,7 @@ export class Renderer {
       const c = Math.cos(dy.rot)
       const s = Math.sin(dy.rot)
       const wk = wreckageOf(dy.m.faction)
-      this.add({ kind: 'fire', x: dy.x + lx * c - ly * s, y: dy.y + lx * s + ly * c, life: 0.3 + Math.random() * 0.3, size: dy.size * 0.03, grow: dy.size * 0.07, color: wk.fire[Math.random() < 0.5 ? 0 : 1] })
+      this.add({ kind: 'fire', x: dy.x + lx * c - ly * s, y: dy.y + lx * s + ly * c, life: 0.3 + Math.random() * 0.3, size: dy.size * 0.03, grow: dy.size * 0.07, color: wk.fire[Math.random() < 0.5 ? 0 : 1], var: wk.organic ? 1 : 0 })
     }
     if (this.dying.length && this.dying.some((dy) => this.clock >= dy.end + XFADE)) this.dying = this.dying.filter((dy) => this.clock < dy.end + XFADE)
     // Burning ships and wrecked hardpoints trail smoke.
@@ -1859,8 +1865,10 @@ export class Renderer {
     this.drawMuzzles(ctx, w, z, onScreen)
     // Hot spots on hulls just hit, cooling.
     for (const h of this.hots) {
-      const x = h.u.x + h.dx
-      const y = h.u.y + h.dy
+      const c = Math.cos(h.u.a)
+      const s = Math.sin(h.u.a)
+      const x = h.u.x + h.dx * c - h.dy * s
+      const y = h.u.y + h.dx * s + h.dy * c
       if (!onScreen(x, y, h.size)) continue
       const k = h.life / h.max
       const r = h.size * (0.55 + 0.45 * k)

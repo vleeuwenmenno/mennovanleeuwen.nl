@@ -275,12 +275,15 @@ export class ModelFx {
 
   step(dt: number) {
     this.clock += dt
+    // (Drag is per sixtieth of a second, whatever the frame rate.)
+    const dragFlier = 0.985 ** (dt * 60)
+    const dragPuff = 0.95 ** (dt * 60)
     for (const f of this.fliers) {
       f.life -= dt
       f.x += f.vx * dt
       f.y += f.vy * dt
-      f.vx *= 0.985
-      f.vy *= 0.985
+      f.vx *= dragFlier
+      f.vy *= dragFlier
       f.a += f.va * dt
       // Burning as it goes: smoke puffs while it's fresh.
       f.smokeT -= dt
@@ -322,8 +325,8 @@ export class ModelFx {
       p.life -= dt
       p.x += p.vx * dt
       p.y += p.vy * dt
-      p.vx *= 0.95
-      p.vy *= 0.95
+      p.vx *= dragPuff
+      p.vy *= dragPuff
     }
     this.puffs = this.puffs.filter((p) => p.life > 0)
   }
