@@ -201,6 +201,24 @@ const SLIVER_FILL: Record<string, string> = { [MISSILE_TRAIL]: 'rgb(255,200,140)
 const FLAK = '#ffcf70'
 /** A shield hit: how long the cells stay lit (seconds), and their alpha as they fade (thirds of that). */
 const SHIELD = { time: 0.42, alpha: [0.8, 0.5, 0.22] }
+/**
+ * What marks the selection (and the unit under the pointer). Corner brackets round each hull, not a
+ * circle of its radius. Hardpoint markers on one selected ship, on the hovered one, and on every
+ * selected ship once the camera is at least `hpZoom` close (and the hull is big enough to read
+ * them, as before): a fleet selected from afar isn't buried in icons. Below `squadZoom`, strike
+ * craft that fly together (a squadron, or a station's defense wing) share one bracket and one bar,
+ * while they are within `squadPx` pixels of each other on screen.
+ */
+const MARK = { hpZoom: 0.9, squadZoom: 0.9, squadPx: 110, pad: 5, arm: 0.32, minArm: 5, maxArm: 22 }
+/** Strike craft flying together, as drawn this frame: the box round them (world units), their hull
+ * and shields added up, and whether any of them is selected, hovered or showing its bars. */
+type Squad = {
+  x0: number; y0: number; x1: number; y1: number; hull: number; hullMax: number; shield: number; full: number; cap: number; sel: boolean; hov: boolean; bars: boolean; rel: string; seen: number
+  /** Its craft, with what each would show by itself (1 selected, 2 hovered, 4 its bars): spread
+   * too far apart to be one mark, each gets its own after all. */
+  us: Unit[]
+  own: number[]
+}
 /** A hot spot where a shot hit a hull: stuck to the hull (`u`, offset `dx`, `dy`) while it lives. */
 type Hot = { u: Unit; dx: number; dy: number; life: number; max: number; size: number; glow: HTMLCanvasElement }
 /** An undamaged hull. */
@@ -555,6 +573,13 @@ export class Renderer {
   private flash = { a: 0, color: '#fff2dc', t: 0 }
   /** How many puffs of smoke there are now (see TRAIL_SMOKE). */
   private smokeN = 0
+  /** This frame's brackets, by colour and whether selected ('1') or only hovered ('0'): each a box
+   * as its middle and half its width and height (reused). */
+  private brackets = new Map<string, number[]>()
+  /** Strike craft flying together this frame, by squadron (or by the station whose wing they are,
+   * negative), and a count of frames, to tell this frame's from stale ones (reused). */
+  private squads = new Map<number, Squad>()
+  private frame = 0
   /** Hot spots on hulls that were just hit (see Hot). */
   private hots: Hot[] = []
   /** Shots fired in the last moments, by the unit that fired them, for its turrets' recoil (reused). */
@@ -1631,8 +1656,18 @@ export class Renderer {
     if (view.ranges === 'hover' && view.hover && !view.box) this.drawRanges(ctx, w, view, z, view.hover, true, view.hoverHp)
     else if (view.ranges === 'selected') {
       // A big selection would bury the field in rings: the first few only.
+      // (And strike craft that fly together share their rings: one of a squadron or wing stands for it.)
       let n = 0
-      for (const id of view.selected) if (n++ < 6) this.drawRanges(ctx, w, view, z, id, view.selected.size === 1, view.turretPick?.unit === id ? view.turretPick.hp : -1)
+      let last = 0
+      for (const id of view.selected) {
+        if (n >= 6) break
+        const u = w.byId.get(id)
+        const group = u && u.t.tier === 'fighter' ? u.squad || (u.t.kind === 'wing' && u.parent ? -u.parent : 0) : 0
+        if (group && group === last) continue
+        last = group
+        n++
+        this.drawRanges(ctx, w, view, z, id, view.selected.size === 1, view.turretPick?.unit === id ? view.turretPick.hp : -1)
+      }
     }
 
     // Fire-control auras and shield projectors, under the ships.
@@ -1651,6 +1686,7 @@ export class Renderer {
       list.push(s)
     }
     this.shielded.length = 0
+    this.frame++
     this.launchingFrom.clear()
     for (const u of w.units) if (u.launch && u.launch.t <= u.launch.spool) this.launchingFrom.add(u.launch.from)
     const shown = w.units.filter((u) => u.seen[myTeam] && u.owner !== view.hideOwner && onScreen(u.x, u.y, u.t.size))
@@ -1671,6 +1707,7 @@ export class Renderer {
     }
     hulls.length = 0
     this.drawShields(ctx, z)
+    this.drawMarks(ctx, z)
     // Selected escorts: a faint tether to the middle of the ship each rides over.
     if (tethers.length) {
       ctx.strokeStyle = 'rgba(95,230,208,0.5)'
@@ -2057,6 +2094,69 @@ export class Renderer {
     for (const id of this.fx.anchored()) if (!listed.has(id)) this.fx.release(id)
     if (this.deaths.length) this.deaths = this.deaths.filter((q) => this.clock - q.at < 1)
     if (this.kills.length) this.kills = this.kills.filter((q) => this.clock - q.at < 1)
+  }
+
+  /** A bracket to draw this frame (see drawMarks): round the box at (x, y), `ex` by `ey` half across. */
+  private bracket(rel: string, sel: boolean, x: number, y: number, ex: number, ey: number) {
+    const key = rel + (sel ? '1' : '0')
+    let at = this.brackets.get(key)
+    if (!at) this.brackets.set(key, (at = []))
+    at.push(x, y, ex, ey)
+  }
+
+  /**
+   * What marks the selection, over the ships (see MARK): the brackets gathered while they were drawn,
+   * four corners each, all of one colour in one path and one stroke (selected ones bright, a hovered
+   * one fainter and thinner); and for strike craft flying together, their one bracket and one bar,
+   * the squadron's hull and shields added up.
+   */
+  private drawMarks(ctx: CanvasRenderingContext2D, z: number) {
+    for (const q of this.squads.values()) {
+      if (q.seen !== this.frame) continue
+      // Scattered (a wing spread round its station, a squadron in a dogfight): each its own mark.
+      if (q.us.length < 2 || Math.max(q.x1 - q.x0, q.y1 - q.y0) * z > MARK.squadPx) {
+        for (let i = 0; i < q.us.length; i++) {
+          const u = q.us[i]
+          const r = Math.max(...dims(u.t)) * 0.46 * Math.max(1, 9 / z / u.t.size)
+          if (q.own[i] & 3) this.bracket(q.rel, !!(q.own[i] & 1), u.x, u.y, r, r)
+          if (q.own[i] & 4) this.unitBar(ctx, u, z)
+        }
+        continue
+      }
+      const cx = (q.x0 + q.x1) / 2
+      if (q.sel || q.hov) this.bracket(q.rel, q.sel, cx, (q.y0 + q.y1) / 2, (q.x1 - q.x0) / 2, (q.y1 - q.y0) / 2)
+      if (!q.bars) continue
+      const bw = Math.max(30 / z, (q.x1 - q.x0) * 0.8)
+      this.bar(ctx, cx - bw / 2, q.y0 - 12 / z, bw, z, q.hull / Math.max(1, q.hullMax), q.full ? q.shield / q.full : -1, q.full ? q.cap / q.full : 1)
+    }
+    const pad = MARK.pad / z
+    ctx.lineCap = 'square'
+    ctx.lineJoin = 'miter'
+    for (const [key, at] of this.brackets) {
+      if (!at.length) continue
+      const sel = key.endsWith('1')
+      ctx.strokeStyle = key.slice(0, -1)
+      ctx.globalAlpha = sel ? 0.95 : 0.55
+      ctx.lineWidth = (sel ? 1.8 : 1.3) / z
+      ctx.beginPath()
+      for (let i = 0; i < at.length; i += 4) {
+        const x = at[i]
+        const y = at[i + 1]
+        const ex = Math.max(at[i + 2], 7 / z) + pad
+        const ey = Math.max(at[i + 3], 7 / z) + pad
+        const arm = Math.min(MARK.maxArm / z, Math.max(MARK.minArm / z, Math.min(ex, ey) * MARK.arm))
+        for (const sx of [-1, 1])
+          for (const sy of [-1, 1]) {
+            ctx.moveTo(x + sx * (ex - arm), y + sy * ey)
+            ctx.lineTo(x + sx * ex, y + sy * ey)
+            ctx.lineTo(x + sx * ex, y + sy * (ey - arm))
+          }
+      }
+      ctx.stroke()
+      at.length = 0
+    }
+    ctx.globalAlpha = 1
+    ctx.lineCap = 'butt'
   }
 
   /**
@@ -3580,15 +3680,42 @@ export class Renderer {
       ctx.globalAlpha = 1
     }
 
-    // Selection ring underneath.
-    if (sel || hov) {
-      ctx.strokeStyle = rel
-      ctx.globalAlpha = sel ? 0.9 : 0.5
-      ctx.lineWidth = 1.6 / z
-      ctx.beginPath()
-      ctx.ellipse(u.x, u.y, Math.max(sw, sh) * 0.55 * k + 4 / z, Math.max(sw, sh) * 0.55 * k + 4 / z, 0, 0, Math.PI * 2)
-      ctx.stroke()
-      ctx.globalAlpha = 1
+    // Strike craft flying together, seen from afar: one bracket and one bar for the lot (drawMarks).
+    const group = t.tier === 'fighter' && z < MARK.squadZoom ? u.squad || (t.kind === 'wing' && u.parent ? -u.parent : 0) : 0
+    let squad: Squad | undefined
+    if (group) {
+      const r = Math.max(sw, sh) * 0.5 * k
+      squad = this.squads.get(group)
+      if (!squad) this.squads.set(group, (squad = { x0: 0, y0: 0, x1: 0, y1: 0, hull: 0, hullMax: 0, shield: 0, full: 0, cap: 0, sel: false, hov: false, bars: false, rel, seen: 0, us: [], own: [] }))
+      if (squad.seen !== this.frame) {
+        squad.seen = this.frame
+        squad.x0 = squad.y0 = Infinity
+        squad.x1 = squad.y1 = -Infinity
+        squad.hull = squad.hullMax = squad.shield = squad.full = squad.cap = 0
+        squad.sel = squad.hov = squad.bars = false
+        squad.rel = rel
+        squad.us.length = squad.own.length = 0
+      }
+      squad.us.push(u)
+      squad.own.push((sel ? 1 : 0) | (hov ? 2 : 0))
+      squad.x0 = Math.min(squad.x0, u.x - r)
+      squad.y0 = Math.min(squad.y0, u.y - r)
+      squad.x1 = Math.max(squad.x1, u.x + r)
+      squad.y1 = Math.max(squad.y1, u.y + r)
+      squad.hull += u.hull
+      squad.hullMax += u.hullMax
+      if (t.shield) {
+        squad.shield += u.shield
+        squad.full += shieldFull(u)
+        squad.cap += shieldMax(u)
+      }
+      squad.sel ||= sel
+      squad.hov ||= hov
+    } else if (sel || hov) {
+      // Its bracket: the box its hull fills as it is turned, a little inside its corners (hulls taper).
+      const ca = Math.abs(Math.cos(u.a))
+      const sa = Math.abs(Math.sin(u.a))
+      this.bracket(rel, sel, u.x, u.y, (ca * sh + sa * sw) * 0.46 * k, (sa * sh + ca * sw) * 0.46 * k)
     }
 
     // A defense wing craft far from its station fights at a fraction of its strength: drawn faded.
@@ -3644,7 +3771,7 @@ export class Renderer {
     // Hardpoint markers on selected or hovered warships, once they're big enough to read: a dark
     // disc with the part's icon, ringed in its colour as far round as its health goes, centred on
     // the part.
-    if ((sel || hov) && u.hps.length && t.size * z > 90) {
+    if ((hov || (sel && (view.selected.size === 1 || z >= MARK.hpZoom))) && u.hps.length && t.size * z > 90) {
       t.hardpoints.forEach((h, i) => {
         const p = hpPos(u, i)
         const st = u.hps[i]
@@ -3698,41 +3825,56 @@ export class Renderer {
     }
 
     // Health and shield bars: selected and hovered ships, plus recently hit ones (or every one).
-    const barsOn = sel || hov || (view.bars === 'always' ? isShip(t) || u.hull < u.hullMax : view.bars === 'damaged' && w.time - u.lastHit < 3)
-    if (barsOn && !(t.tier === 'fighter' && !sel && !hov && z < 0.6)) {
-      const bw = Math.max(26 / z, Math.min(sw, sh) * 0.8 * k)
-      const bh = 3.2 / z
-      const by = u.y - Math.max(sw, sh) * 0.55 * k - 10 / z
-      const bx = u.x - bw / 2
-      ctx.fillStyle = 'rgba(0,0,0,0.6)'
-      ctx.fillRect(bx - 1 / z, by - 1 / z, bw + 2 / z, bh * (t.shield ? 2 : 1) + 3 / z)
-      // Veterancy: a gold chevron per rank, just left of the bar.
-      if (u.rank > 0) {
-        ctx.strokeStyle = '#f2c14a'
-        ctx.lineWidth = 1.6 / z
-        const cw = 5 / z
-        for (let i = 0; i < u.rank; i++) {
-          const cx = bx - 5 / z - cw / 2
-          const cy = by + bh * (t.shield ? 1 : 0.5) - (i - (u.rank - 1) / 2) * 3.4 / z
-          ctx.beginPath()
-          ctx.moveTo(cx - cw / 2, cy + cw * 0.35)
-          ctx.lineTo(cx, cy - cw * 0.15)
-          ctx.lineTo(cx + cw / 2, cy + cw * 0.35)
-          ctx.stroke()
-        }
+    const barsOn = (sel || hov || (view.bars === 'always' ? isShip(t) || u.hull < u.hullMax : view.bars === 'damaged' && w.time - u.lastHit < 3)) && !(t.tier === 'fighter' && !sel && !hov && z < 0.6)
+    if (squad) {
+      squad.bars ||= barsOn
+      if (barsOn) squad.own[squad.own.length - 1] |= 4
+    } else if (barsOn) this.unitBar(ctx, u, z)
+  }
+
+  /** One unit's own bars, over it: hull, shields under it, and its rank's chevrons beside them. */
+  private unitBar(ctx: CanvasRenderingContext2D, u: Unit, z: number) {
+    const t = u.t
+    const minPx = t.tier === 'fighter' ? 9 : t.tier === 'gunship' ? 14 : 0
+    const k = Math.max(1, minPx / z / t.size)
+    const [sw, sh] = dims(t)
+    const bw = Math.max(26 / z, Math.min(sw, sh) * 0.8 * k)
+    this.bar(ctx, u.x - bw / 2, u.y - Math.max(sw, sh) * 0.55 * k - 10 / z, bw, z, u.hull / u.hullMax, t.shield ? u.shield / Math.max(1, shieldFull(u)) : -1, t.shield ? shieldMax(u) / shieldFull(u) : 1, u.rank)
+  }
+
+  /**
+   * Health bars with their left end at (bx, by), `bw` wide, a fixed height on screen: hull (green,
+   * amber below 60%, red below 30%) and, with shields (`shield` 0 to 1, -1 for none), the shield
+   * under it, the part it can't recharge to (`cap`) marked red. Veterancy: a gold chevron per rank,
+   * just left of the bars.
+   */
+  private bar(ctx: CanvasRenderingContext2D, bx: number, by: number, bw: number, z: number, hull: number, shield: number, cap: number, rank = 0) {
+    const bh = 3.2 / z
+    const two = shield >= 0
+    ctx.fillStyle = 'rgba(0,0,0,0.6)'
+    ctx.fillRect(bx - 1 / z, by - 1 / z, bw + 2 / z, bh * (two ? 2 : 1) + 3 / z)
+    if (rank > 0) {
+      ctx.strokeStyle = '#f2c14a'
+      ctx.lineWidth = 1.6 / z
+      const cw = 5 / z
+      for (let i = 0; i < rank; i++) {
+        const cx = bx - 5 / z - cw / 2
+        const cy = by + bh * (two ? 1 : 0.5) - (i - (rank - 1) / 2) * 3.4 / z
+        ctx.beginPath()
+        ctx.moveTo(cx - cw / 2, cy + cw * 0.35)
+        ctx.lineTo(cx, cy - cw * 0.15)
+        ctx.lineTo(cx + cw / 2, cy + cw * 0.35)
+        ctx.stroke()
       }
-      const hf = u.hull / u.hullMax
-      ctx.fillStyle = hf > 0.6 ? '#6fe08a' : hf > 0.3 ? '#f2c14a' : '#ff5a50'
-      ctx.fillRect(bx, by, bw * hf, bh)
-      if (t.shield) {
-        ctx.fillStyle = '#59c8ff'
-        ctx.fillRect(bx, by + bh + 1 / z, (bw * u.shield) / Math.max(1, shieldFull(u)), bh)
-        const cap = shieldMax(u) / shieldFull(u)
-        if (cap < 1) {
-          ctx.fillStyle = 'rgba(255,80,70,0.5)'
-          ctx.fillRect(bx + bw * cap, by + bh + 1 / z, bw * (1 - cap), bh)
-        }
-      }
+    }
+    ctx.fillStyle = hull > 0.6 ? '#6fe08a' : hull > 0.3 ? '#f2c14a' : '#ff5a50'
+    ctx.fillRect(bx, by, bw * hull, bh)
+    if (!two) return
+    ctx.fillStyle = '#59c8ff'
+    ctx.fillRect(bx, by + bh + 1 / z, bw * shield, bh)
+    if (cap < 1) {
+      ctx.fillStyle = 'rgba(255,80,70,0.5)'
+      ctx.fillRect(bx + bw * cap, by + bh + 1 / z, bw * (1 - cap), bh)
     }
   }
 
