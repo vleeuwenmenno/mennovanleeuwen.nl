@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
-import { adminStats, adminUser, adminUsers, banUser, clearUserLimits, deleteUser, getLimitDefaults, getSttAdmin, setAdminSettings, setLimitDefaults, setSttAdmin, setUserLimits, signOutUser, testSttAdmin, unbanUser, type AdminStats, type AdminUser, type LimitPatch, type SttAdmin } from '../data/admin'
+import { adminStats, adminUser, adminUsers, banUser, clearUserLimits, deleteUser, getLimitDefaults, getSttAdmin, runnerHealth, setAdminSettings, setLimitDefaults, setSttAdmin, setUserLimits, setUserPython, signOutUser, testSttAdmin, unbanUser, type AdminStats, type AdminUser, type LimitPatch, type SttAdmin } from '../data/admin'
 import { fileSize } from '../data/agents'
 import { checkLimitValue, formatLimit, LIMITS, limitDef, type EffectiveLimit, type LimitDefaults, type LimitId, type LimitTier } from '../data/limits'
 import { timeAgo } from '../data/recents'
-import { useAccount } from '../os/account'
+import { loadAccount, useAccount } from '../os/account'
 import { ask } from '../os/Dialogs'
 
 // Settings → Users, only for admins (ADMIN_GITHUB_IDS on the server, which checks every request
@@ -70,7 +70,7 @@ export function UsersSettings() {
     refreshStats()
   }
 
-  if (open) return <UserDetail u={open} onBack={() => setOpen(null)} onChange={(u) => changed(u, open.id)} />
+  if (open) return <UserDetail u={open} runner={!!stats?.runner} self={open.id === account.user.id} onBack={() => setOpen(null)} onChange={(u) => changed(u, open.id)} />
 
   const submitCap = (e: FormEvent) => {
     e.preventDefault()
@@ -152,7 +152,7 @@ export function UsersSettings() {
   )
 }
 
-function UserDetail({ u: listed, onBack, onChange }: { u: AdminUser; onBack: () => void; onChange: (u: AdminUser | null) => void }) {
+function UserDetail({ u: listed, runner, self, onBack, onChange }: { u: AdminUser; /** RUNNER_SOCKET is set on the server */ runner: boolean; /** The admin's own account */ self: boolean; onBack: () => void; onChange: (u: AdminUser | null) => void }) {
   // The list's entry first, then the account in full (with its limits).
   const [full, setFull] = useState<AdminUser | null>(null)
   useEffect(() => {
@@ -251,6 +251,15 @@ function UserDetail({ u: listed, onBack, onChange }: { u: AdminUser; onBack: () 
         )}
       </ul>
 
+      <ul className="set-list">
+        <PythonRow u={u} runner={runner} busy={busy} onToggle={(on) => void run(async () => {
+          const next = await setUserPython(u.id, on)
+          // The admin's own account: the Agents tool list follows at once.
+          if (self) void loadAccount()
+          setFull(next)
+          return next
+        })} />
+      </ul>
       {u.limits && <UserLimits u={u} onChange={(x) => (setFull(x), onChange(x))} />}
 
       {u.admin ? (
@@ -586,5 +595,37 @@ function SpeechToText() {
       </form>
       {said && <p className={said.ok ? 'muted' : 't-red copyable'}>{said.message}</p>}
     </section>
+  )
+}
+
+/**
+ * The Python runner for one account (README "Python runner"): off for everyone until an admin
+ * switches it on here, admins included. The server checks it on every run; this only asks.
+ */
+function PythonRow({ u, runner, busy, onToggle }: { u: AdminUser; runner: boolean; busy: boolean; onToggle: (on: boolean) => void }) {
+  const [health, setHealth] = useState<string>('')
+  useEffect(() => {
+    if (!runner) return
+    let alive = true
+    runnerHealth().then((h) => alive && setHealth(h.ok ? '' : h.message), () => {})
+    return () => {
+      alive = false
+    }
+  }, [runner])
+  const hint = !runner
+    ? 'Not set up on this server: start the runner (COMPOSE_PROFILES=runner) and set RUNNER_SOCKET. It can be switched on now and works once it is.'
+    : health
+      ? `The runner doesn't answer: ${health}`
+      : 'Agents can write and run Python scripts in a sandbox with no network, to make PDFs, documents, spreadsheets and charts.'
+  return (
+    <li className="set-row">
+      <span className="set-row-text">
+        <strong>Python runner</strong>
+        <span className="muted">{hint}</span>
+      </span>
+      <span className={busy ? 'is-busy' : undefined}>
+        <Toggle on={u.python} onChange={(on) => !busy && onToggle(on)} label="Python runner" />
+      </span>
+    </li>
   )
 }

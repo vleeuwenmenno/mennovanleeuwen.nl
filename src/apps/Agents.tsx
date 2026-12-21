@@ -148,6 +148,7 @@ import { MoneyThread } from '../os/MoneyAmount'
 import { TaskEditDialog, TasksView, type TasksFocus } from './AgentsTasks'
 import { Artifacts } from './Artifacts'
 import { AgentsArtifactCard } from './AgentsArtifactCard'
+import { PythonFiles, PythonResult, pythonAnswer, pythonStatus } from './AgentsPythonResult'
 import { useTaskBadge, useTasksChanged } from '../data/agentTasks'
 import { ParentMessage, SubagentResult, SubagentStrip, TaskQuietLine, TaskRunBlock, TaskRunStrip } from './AgentsSubagents'
 import type { TaskSpec } from '../data/agentTaskPolicy'
@@ -2105,7 +2106,7 @@ export function Conversation({ embedded, id, draftProject, projects, listThread,
   const toolMenu = (e: React.MouseEvent) =>
     openMenuAt(e.currentTarget, [
       ...TOOL_CATEGORIES.map((c) => {
-        const groups = c.groups.flatMap((id) => TOOL_GROUPS.find((g) => g.id === id) ?? [])
+        const groups = c.groups.flatMap((id) => TOOL_GROUPS.find((g) => g.id === id && (!g.python || account.user?.python)) ?? [])
         const enabled = groups.filter((g) => tools.includes(g.id)).length
         return {
           label: c.name,
@@ -2184,7 +2185,7 @@ export function Conversation({ embedded, id, draftProject, projects, listThread,
   const compact = phone && !embedded
   const toolItems = (): SheetItem[] => [
     ...TOOL_CATEGORIES.map((c) => {
-      const groups = c.groups.flatMap((id) => TOOL_GROUPS.find((g) => g.id === id) ?? [])
+      const groups = c.groups.flatMap((id) => TOOL_GROUPS.find((g) => g.id === id && (!g.python || account.user?.python)) ?? [])
       const enabled = groups.filter((g) => tools.includes(g.id)).length
       return {
         label: c.name,
@@ -2963,7 +2964,8 @@ function ToolCard({ tag, call, result, checked, pending, approval, inTerminal, s
   }
   const failed = !!parsed && typeof parsed === 'object' && !Array.isArray(parsed) && 'error' in parsed
   // A finished successful artifact step's saved id, to show its card under the step.
-  const artifactId = (call.name === 'artifact_create' || call.name === 'artifact_update') && !pending && parsed && typeof parsed === 'object' && !Array.isArray(parsed) && !('error' in parsed) && typeof (parsed as { id?: unknown }).id === 'string' && /^[0-9a-f]{16}$/.test((parsed as { id: string }).id) ? (parsed as { id: string }).id : ''
+  const python = call.name === 'python_run' ? pythonAnswer(parsed) : null
+  const artifactId = (call.name === 'artifact_create' || call.name === 'artifact_update') && !pending && parsed && typeof parsed === 'object' && !Array.isArray(parsed) && !('error' in parsed) && typeof (parsed as { id?: unknown }).id === 'string' && /^[0-9a-f]{16}$/.test((parsed as { id: string }).id) ? (parsed as { id: string }).id : python?.artifact && /^[0-9a-f]{16}$/.test(python.artifact.id) ? python.artifact.id : ''
   const readFailed = !!failedWebRead(call, result)
   const hits = call.name === 'web_search' && Array.isArray(parsed) ? (parsed as SearchHit[]) : null
   const events = call.name === 'calendar_list_events' && parsed && typeof parsed === 'object' && Array.isArray((parsed as { events?: unknown }).events) ? (parsed as { events: CalendarHit[]; more?: number }) : null
@@ -3025,6 +3027,7 @@ function ToolCard({ tag, call, result, checked, pending, approval, inTerminal, s
           </span>
         )}
         {hits && <span className="muted"> · {hits.length} results</span>}
+        {python && <span className="muted"> · {pythonStatus(python)}</span>}
         {found && <span className="muted"> · {found.length} {found.length === 1 ? 'picture' : 'pictures'}</span>}
         {events && (
           <span className="muted">
@@ -3038,7 +3041,7 @@ function ToolCard({ tag, call, result, checked, pending, approval, inTerminal, s
             · {mails.length} {mails.length === 1 ? 'conversation' : 'conversations'}
           </span>
         )}
-        {failed && <span className="t-red"> · {readFailed ? READ_FAILED : String((parsed as { error: unknown }).error)}</span>}
+        {failed && !python && <span className="t-red"> · {readFailed ? READ_FAILED : String((parsed as { error: unknown }).error)}</span>}
       </summary>
       {readFailed ? (
         <WebFetchRecovery call={call} result={result} paste={paste} />
@@ -3099,12 +3102,15 @@ function ToolCard({ tag, call, result, checked, pending, approval, inTerminal, s
           ))}
           {!!events.more && <li className="muted">and {events.more} more</li>}
         </ul>
+      ) : call.name === 'python_run' && (python || !result) ? (
+        <PythonResult code={typeof call.arguments?.code === 'string' ? call.arguments.code : ''} r={python} pending={pending} />
       ) : call.name === 'terminal' && parsed && typeof parsed === 'object' && typeof (parsed as { stdout?: unknown }).stdout === 'string' ? (
         <TerminalResult call={call} r={parsed as TerminalAnswer} />
       ) : (
         <pre className="agt-tool-body">{[`${call.name}(${JSON.stringify(call.arguments)})`, result ? (typeof parsed === 'string' ? parsed : JSON.stringify(parsed, null, 2)).slice(0, 6000) : pending ? 'Running…' : 'No result (the turn stopped).'].join('\n\n')}</pre>
       )}
     </details>
+    {python && <PythonFiles r={python} />}
     {artifactId && onOpenArtifact && <AgentsArtifactCard id={artifactId} onOpen={onOpenArtifact} />}
     </>
   )

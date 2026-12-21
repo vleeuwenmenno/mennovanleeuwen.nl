@@ -1,0 +1,19 @@
+/* A python_run step (src/apps/AgentsPythonResult.tsx). Theme colours only. */
+.agt-py { min-width: 0; }
+.agt-py-code { margin: 6px 0 2px; }
+.agt-py-code > summary { cursor: pointer; color: var(--fg); opacity: 0.8; font-size: 12px; }
+.agt-py-stderr { color: var(--fg); opacity: 0.8; }
+.agt-py-files { max-width: 760px; margin: 4px 0 6px; }
+.agt-py-files ul { display: flex; flex-wrap: wrap; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.agt-py-files li { min-width: 0; max-width: 100%; }
+.agt-py-chip { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; min-width: 0; padding: 4px 10px; border: 1px solid var(--line); background: var(--bg-dark); color: var(--fg-bright); font: inherit; font-size: 12px; cursor: pointer; }
+.agt-py-chip:hover, .agt-py-chip:focus-visible { border-color: var(--accent); }
+.agt-py-chip:disabled { opacity: 0.6; cursor: progress; }
+.agt-py-chip-icon { flex: none; color: var(--accent); }
+.agt-py-chip-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.agt-py-chip-size { flex: none; color: var(--fg); opacity: 0.65; font-variant-numeric: tabular-nums; }
+
+@media (pointer: coarse) {
+  .agt-py-chip { min-height: 40px; padding: 6px 12px; }
+  .agt-py-code > summary { padding: 6px 0; }
+}

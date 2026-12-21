@@ -4,6 +4,7 @@ import { database, setAppSetting } from './db.ts'
 import { HttpError } from './http.ts'
 import { effectiveLimits, limitDefaults, setLimitDefaults } from './limits.ts'
 import { usedBytes } from './quota.ts'
+import { runnerSocket, setPythonEnabled } from './agentPython.ts'
 import { ban, deleteUser, signOutEverywhere, unban } from './users.ts'
 
 // Settings → Users, for admins (ADMIN_GITHUB_IDS): every account with what it links and how much it
@@ -27,9 +28,11 @@ export type AdminUser = {
   threads: number
   /** Only for one account (GET /api/admin/users/:id): every limit, where it comes from, and its use. */
   limits?: EffectiveLimit[]
+  /** Whether the Python runner is switched on for the account (server/agentPython.ts) */
+  python: boolean
 }
 
-type Row = { id: number; github_id: number | null; login: string; name: string | null; avatar: string | null; created_at: number; last_seen_at: number | null; banned_at: number | null; ban_reason: string | null }
+type Row = { id: number; github_id: number | null; login: string; name: string | null; avatar: string | null; created_at: number; last_seen_at: number | null; banned_at: number | null; ban_reason: string | null; python_runner: number | null }
 
 function describe(r: Row): AdminUser {
   const db = database()
@@ -53,10 +56,11 @@ function describe(r: Row): AdminUser {
     storageBytes: usedBytes(r.id),
     // Chat threads: not a task run's hidden transcript (quick = 3) nor a subagent's (quick = 4).
     threads: count('SELECT COUNT(*) AS n FROM agent_threads WHERE user_id = ? AND quick NOT IN (3, 4)'),
+    python: !!r.python_runner,
   }
 }
 
-const COLS = 'id, github_id, login, name, avatar, created_at, last_seen_at, banned_at, ban_reason'
+const COLS = 'id, github_id, login, name, avatar, created_at, last_seen_at, banned_at, ban_reason, python_runner'
 
 /** A page of accounts, most recently seen first, searched by login or name. */
 export function listUsers(q: string | null, cursor: string | null): { users: AdminUser[]; next: string | null } {
@@ -73,7 +77,7 @@ export function adminStats() {
   const { count, max, open } = registration()
   const banned = (database().prepare('SELECT COUNT(*) AS n FROM users WHERE banned_at IS NOT NULL').get() as { n: number }).n
   // The regular accounts' Storage default (null: Unlimited), for clients from before per-tier limits.
-  return { count, max, open, banned, storageMb: limitDefaults().user.storageMb.value }
+  return { count, max, open, banned, storageMb: limitDefaults().user.storageMb.value, runner: !!runnerSocket() }
 }
 
 /**
@@ -130,4 +134,16 @@ export function signOutUser(admin: User, raw: string) {
 
 export async function removeUser(admin: User, raw: string) {
   await deleteUser(target(admin, raw))
+}
+
+/**
+ * Switches the Python runner on or off for an account (Settings → Users). Unlike the actions above,
+ * this works on the admin's own account and other admins' too: nobody has it until an admin says so.
+ */
+export function setPythonRunner(raw: string, body: { on?: unknown }) {
+  if (typeof body.on !== 'boolean') throw new HttpError(400, 'on must be true or false')
+  const row = database().prepare('SELECT id FROM users WHERE id = ?').get(Number(raw)) as { id: number } | undefined
+  if (!row) throw new HttpError(404, 'No such user')
+  setPythonEnabled(row.id, body.on)
+  return adminUser(raw)
 }

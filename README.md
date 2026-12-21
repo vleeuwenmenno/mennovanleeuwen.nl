@@ -2347,7 +2347,7 @@ resolution, the admin-only routes, limits applying at once, the storage parts an
 Over the cap, or with sign-up closed, a new account gets a "We're full" (or
 "Sign-up is closed") dialog instead; existing accounts and admins can always sign in. GitHub accounts whose numeric id is in
 `ADMIN_GITHUB_IDS` (comma-separated, default `46482143`) are admins (the id never changes, a login can be renamed and taken by someone else; the old `ADMIN_USERS` is retired and grants nothing): Settings → Users lists the accounts (counts and
-sizes only, never their contents), sets their limits, bans, signs out and deletes them, and opens or closes sign-up.
+sizes only, never their contents), sets their limits, bans, signs out and deletes them, opens or closes sign-up, and switches the [Python runner](#python-runner) on per account (admins' own included).
 Keys set on the server (`OLLAMA_API_KEY`, `UPDOWN_API_KEY`, `OPENAI_API_KEY`) are only used for admins; everyone
 else saves their own in Settings → Integrations.
 
@@ -3004,7 +3004,7 @@ asks for holds the same block, so the Notebook draws it too, and the answer is t
 line on what was saved. Memory holds a short pointer to the note, not the visual JSON. Ticks are kept in the open view only, not saved. This is prompt guidance: a
 model can still ignore it, and `pnpm check:visual` and `pnpm check:agents-find-image` only check the
 example and that the prompt reaches the model, not a live model's behaviour. The
-composer holds the mode, the model, which tools the thread may use (the Web and Skills tools are always on in chat threads and are not in the Tools menu; a task's policy still allows, asks or blocks them per task) and attachments: text files, PDFs (their text, read in the browser with
+composer holds the mode, the model, which tools the thread may use (the Web and Skills tools are always on in chat threads and are not in the Tools menu; a task's policy still allows, asks or blocks them per task; the *Python* group is listed only for accounts an admin gave the [Python runner](#python-runner)) and attachments: text files, PDFs (their text, read in the browser with
 pdf.js) and pictures, from Seafile, Photos, this computer, a drop (from the computer, Files or the desktop) or a paste.
 **From Photos…** opens a read-only picker for connected Seafile and Immich libraries: browse albums
 and months, search album names, select photos, then Attach. It reads the original PNG, JPEG, WebP,
@@ -5234,7 +5234,7 @@ still open the web page in a new tab.
 
 Artifacts are small web projects (HTML, CSS, JavaScript and assets) that you or an agent make, kept per version and shown in the **Artifacts** app. Think of a small game, a chart, a simulation or a three.js scene.
 
-- **Making one.** In Agents, the *Artifacts* tool group (on by default) gives the agent `artifact_list`, `artifact_read`, `artifact_create` and `artifact_update`. Every change is a new version, so nothing an agent does overwrites what was there. Plan mode refuses the writes; in every other mode they run without a card, since they only ever add a version within your own quota. In the app, **New** starts from a one-page template and **Import .zip** reads a zip with a root `index.html` (one wrapping folder is fine).
+- **Making one.** In Agents, the *Artifacts* tool group (on by default) gives the agent `artifact_list`, `artifact_read`, `artifact_create` and `artifact_update`. Every change is a new version, so nothing an agent does overwrites what was there. Plan mode refuses the writes; in every other mode they run without a card, since they only ever add a version within your own quota. In the app, **New** starts from a one-page template and **Import .zip** reads a zip with a root `index.html` (one wrapping folder is fine). A [Python run](#python-runner) (`python_run`) keeps the files its script wrote as an artifact too, or as a new version of an earlier one.
 - **Viewing and editing.** The viewer shows a version in a sandboxed frame, with a version picker. **Edit** opens a minimal editor (file list, text editing, uploads, delete) that saves a new version, with an optional note. In Agents, a finished artifact step shows a card under it with its title, version and Open, and the sidebar's **Artifacts** button opens the gallery as a pane of the app (`/agents/artifacts`), with **← Agents** back to the thread.
 - **Install as app.** *More… → Install as app…* makes a launcher for the artifact (`X-MvL-App=artifacts`, `X-MvL-Props=installed=<id>`), so it is in All apps and Spotlight and can go in the dock. It opens in its own window (one per artifact) that shows only the frame, at the current version; the window menu's *Open in Artifacts* opens it in the app to edit or share. Settings → Launchers removes it.
 - **Export.** *More… → Download .zip* gives the files plus `mvlos-artifact.json` (title, icon, network switch, version), so the zip imports back. *Save to Files…* writes the plain files into a folder you pick, in Seafile or this browser's files. An imported manifest never turns the network on by itself.
@@ -5248,6 +5248,118 @@ A render token is `<id>.<version>.<mac>`, an HMAC with the server's secret over 
 **A separate host (optional).** Setting `ARTIFACTS_ORIGIN` (for example `https://artifacts.mennovanleeuwen.nl`) moves artifact files to a host of their own: only `/a/r/…` is served there (everything else, `/api` and share pages included, is a plain 404), the main host stops serving `/a/r/…`, and frames and share links point at the artifacts origin. It needs `PUBLIC_URL` set to the main site (the only page allowed to frame artifacts; the server refuses to start without it), and its own DNS name and Caddy site pointing at the same container. Any Host other than `PUBLIC_URL`'s gets the artifacts host's treatment, WebSocket upgrades included, so the app never answers under another name; `/healthz` answers everywhere for Docker's health check. It is optional defence in depth on top of the sandbox header; with it unset, everything behaves as above.
 
 **Storage.** File bytes are content-addressed blobs in `DATA_DIR/artifacts/blobs` (`server/artifactBlobs.ts`). The versions, file lists and shares live in SQLite (`server/artifactStore.ts`), and blobs nothing refers to any more are removed. Checks: `pnpm check:artifacts-paths`, `-headers`, `-tokens`, `-blobs`, `-store`, `-render`, `-api`, `-shares`, `-agent` and `-export`.
+
+## Python runner
+
+Agents can write a Python script and run it in a locked-down sandbox to make files: PDFs
+(reportlab, fpdf2, pypdf), Word (python-docx), PowerPoint (python-pptx), Excel (openpyxl), charts
+(matplotlib) and data work (pandas, numpy, pillow), much like file creation in Claude.ai. The
+script writes what the user should get into `./out/`; those files come back as an
+[artifact](#artifacts), shown under the step as download chips and an artifact card (**Open**
+shows the set in the Artifacts view, with a page listing every file, pictures shown).
+
+**Who can use it.** Nobody, until an admin says so: **Settings → Users → (an account) → Python
+runner** switches it on per account, admins' own included (an admin isn't switched on by being an
+admin). It is stored in `users.python_runner` (default off). The server checks it, and that
+`RUNNER_SOCKET` is set, when it lists the tools (without both, `python_run` isn't offered at all,
+not merely failing) and again on every call; the switch's route (`PUT /api/admin/users/<id>/python`)
+is admins only. In a thread it is the **Python** tool group (in *Files & code*, listed only for
+accounts that have it). Plan mode doesn't offer it and refuses a stale call; in the other modes it
+runs without a card, like an artifact write, since it is sandboxed and only adds an artifact. Task
+runs don't get it (yet). Each account may start `RUNNER_RUNS_PER_HOUR` runs an hour (default 30)
+and one at a time, and the site sends the runner one run at a time with at most 8 waiting; the
+budget is kept in memory, so a restart forgets it.
+
+**The tool.** `python_run({ code, files?, timeout_s?, title?, artifact_id? })`
+([`server/agentPython.ts`](server/agentPython.ts)). `files` puts input files in the working
+folder: inline text or base64, a file of one of the user's artifacts (`artifact_id`,
+`artifact_path`, `version?`), or a file the user attached in the thread (`attachment`, by name), up
+to 20 MB together. The result is the exit code, whether it timed out, the time it took, stdout and
+stderr (12,000 characters each for the model), and the saved files. `title` names the new
+artifact; `artifact_id` saves the run's files as a new version of an earlier output instead (files
+that aren't made again are left out of that version). The tool's description tells the model the
+libraries, that there is no network, the limits and to write into `./out/`. A file of over 10 MB
+(the artifact store's limit per file) or with a path the artifact store refuses is not kept, and the
+result says so. Saving checks the account's room (`server/quota.ts`) and the artifact store's own
+100 MB.
+
+**Running it.** The runner is a separate container, not part of the site's image: [`runner/`](runner)
+(CPython 3.12 on Debian slim with pinned libraries, DejaVu fonts, nsjail built from a pinned tag,
+and [`runner/server.py`](runner/server.py), a small standard-library server). Releases publish it
+as `ghcr.io/vleeuwenmenno/mennovanleeuwen.nl-runner`; `docker compose build runner` builds it
+locally. To switch it on:
+
+```sh
+# .env next to compose.yml
+COMPOSE_PROFILES=runner          # add to any profiles you already use, comma-separated
+RUNNER_SOCKET=/run/runner/runner.sock
+```
+
+then `docker compose up -d`, and switch it on for the accounts in Settings → Users (the Python
+runner row also says when the runner doesn't answer). The site and the runner share only the
+`runner_socket` volume, a 1 MB tmpfs owned by the runner's user, where the runner listens: HTTP on
+a Unix socket, `GET /health` and `POST /run` with JSON (the script, base64 input files and the
+timeout in; exit code, signal, timed out, stdout and stderr cut to 64 KB, and the output files as
+base64 out).
+
+**How it is contained, layer by layer.**
+
+1. *The container* (compose.yml `runner`): `network_mode: none` (no network interface but
+   loopback), a read-only root, tmpfs for `/jobs` (256 MB) and `/tmp`, its own non-root user
+   (10001), `cap_drop: [ALL]`, `no-new-privileges`, and `pids_limit: 64`, `mem_limit: 1g` (no swap)
+   and `cpus: 1`. Runs take turns, so these are also each run's limits as a whole.
+2. *Seccomp for the container*: [`runner/seccomp.json`](runner/seccomp.json) is Docker's default
+   profile plus `clone`, `unshare`, `mount`, `umount2`, `pivot_root`, `sethostname` and
+   `setdomainname` without conditions. Docker's default allows those only with `CAP_SYS_ADMIN`,
+   and nsjail needs them to build each run's namespaces. The trade-off: the runner's own server
+   could make user namespaces (the kernel attack surface that comes with them), rather than
+   granting the container `CAP_SYS_ADMIN`, running it privileged or with `seccomp=unconfined`, all
+   of which would be far wider. The code a run executes never gets them: nsjail's filter (layer 4)
+   refuses them again, and both filters apply to it.
+3. *nsjail around every run*: new user, mount, PID, network, UTS, IPC and cgroup namespaces (the
+   network one has only a down loopback). The root is an empty tmpfs with read-only binds of
+   `/usr` (Python and its libraries), the fonts and the loader cache, `/dev/null`, `/dev/zero` and
+   `/dev/urandom`; the script read-only at `/code`; and two writable folders made fresh for the
+   run, `/work` (the working folder, with `out/`) and `/tmp`. No `/proc`, no `/jobs`, no socket, no
+   other run. Limits: address space 512 MB plus 128 MB headroom (`RUNNER_MEMORY_MB`; numpy and
+   pandas map more than they use), CPU time and wall clock both the timeout (default 60 s,
+   `timeout_s` up to `RUNNER_MAX_TIMEOUT_S`, 120), 32 processes (`RUNNER_PIDS`), 50 MB per file
+   (`RUNNER_FILE_MB`), 128 open files, one CPU, no core dumps, `no_new_privs`. The runner's server
+   kills nsjail too if it hangs ten seconds past the timeout, and makes a run the first thing the
+   kernel kills when the container runs out of memory.
+4. *Seccomp for the run* (nsjail's own, `SECCOMP` in `runner/server.py`): refuses `ptrace`,
+   mounts, `unshare`, `setns`, new namespaces through `clone` (and `clone3`, so glibc uses `clone`),
+   BPF, perf, keyrings, `userfaultfd`, io_uring, modules and the like, on top of layer 2.
+5. *Output*: only regular files from `out/` (never a link), at most 50 files and 25 MB together
+   (`RUNNER_OUTPUT_FILES`, `RUNNER_OUTPUT_MB`); the run's folder is deleted afterwards, whatever
+   happened, and at the runner's start. Nothing persists between runs.
+
+cgroup v2 limits per run are not used: inside a hardened container the cgroup tree is read-only,
+and delegating it would need more privilege; the container's own cgroup (layer 1) plays that part,
+since only one run is ever in it. **Hosts with AppArmor** (Ubuntu 23.10 and later) may block user
+namespaces in containers: the run then fails with "the sandbox could not start" and nsjail's
+`clone(...) failed: Operation not permitted`. The fixes, both a deliberate loosening: allow it for
+the host with `sysctl kernel.apparmor_restrict_unprivileged_userns=0`, or give the runner
+container `apparmor=unconfined` (commented out in compose.yml). Arch and Debian hosts don't need
+either.
+
+**gVisor (optional, recommended where available).** With [gVisor](https://gvisor.dev) installed on
+the host and registered with Docker as `runsc`, uncommenting `runtime: runsc` in compose.yml runs
+the whole runner on gVisor's user-space kernel, so a kernel bug reachable from the sandbox no
+longer reaches the host's kernel. It isn't on by default because most hosts don't have it.
+`RUNNER_RUNTIME=runsc pnpm check:python-runner` tests it.
+
+**Checks.** `pnpm check:agents-python` (no Docker: a stand-in runner) checks that the tool is
+offered only with the runner configured, the account switched on and the group on, never in Plan
+mode, that a call is refused on the server without the switch, the inputs, the artifact the files
+become, and the budget. `pnpm check:python-runner` starts the runner image with compose.yml's
+hardening (`RUNNER_IMAGE`, default the released tag; it skips with a message when Docker or the
+image is missing, or uses `RUNNER_SOCKET` to test a runner already running) and checks that a PDF,
+a Word file, a workbook and a chart come back; that there is no network or DNS; that nothing
+outside the run's folders is writable, the socket and `/proc` aren't there and nothing persists;
+that new namespaces are refused; that a fork bomb, a memory hog, an infinite loop and a sleeper are
+each stopped within their limits; that output and stdout are capped; and that the runner still
+answers afterwards.
 
 ## Image Studio
 

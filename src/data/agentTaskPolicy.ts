@@ -82,6 +82,8 @@ export const TASK_TOOLS: Record<string, TaskTool> = {
   seafile_rename: { group: 'seafile_write', class: 'write', label: 'Rename in Seafile', default: 'block' },
   seafile_move: { group: 'seafile_write', class: 'write', label: 'Move or copy in Seafile', default: 'block' },
   seafile_delete: { group: 'seafile_write', class: 'write', label: 'Delete in Seafile', default: 'block' },
+  // The Python runner (server/agentPython.ts): chat threads only, for the accounts an admin switched it on for.
+  python_run: { group: 'chat', class: 'lasting', label: 'Run a Python script in the sandbox', default: 'block', unavailable: 'Not in task runs (yet): Python scripts run only in chat threads' },
   save_generated_image: { group: 'seafile_write', class: 'write', label: 'Save a generated picture to Seafile', default: 'block', unavailable: NO_IMAGES },
   remember: { group: 'memory', class: 'lasting', label: 'Remember facts', default: 'block' },
   update_memory: { group: 'memory', class: 'lasting', label: 'Change a memory', default: 'block' },
