@@ -81,9 +81,11 @@ type LayoutProps = {
   onContextMenu: (e: React.MouseEvent) => void
   onSideMenu: (e: React.MouseEvent) => void
   children: ReactNode
+  /** The artifact panel, beside (or over) the whole page */
+  panel?: ReactNode
 }
 
-export const AgentsPageLayout = forwardRef<HTMLDivElement, LayoutProps>(function AgentsPageLayout({ ctx, phone, collapsed, drawer, onDrawer, onContextMenu, onSideMenu, children }, ref) {
+export const AgentsPageLayout = forwardRef<HTMLDivElement, LayoutProps>(function AgentsPageLayout({ ctx, phone, collapsed, drawer, onDrawer, onContextMenu, onSideMenu, children, panel }, ref) {
   const side = phone ? drawer : !collapsed
   const { sidebarStyle } = useAgentSettings()
   // Esc closes the drawer (a field or menu that has Esc of its own keeps it).
@@ -102,6 +104,7 @@ export const AgentsPageLayout = forwardRef<HTMLDivElement, LayoutProps>(function
         </aside>
       )}
       <main className="agp-main nb-main">{children}</main>
+      {panel}
     </div>
   )
 })

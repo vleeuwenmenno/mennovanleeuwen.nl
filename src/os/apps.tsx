@@ -6,6 +6,8 @@ import { Contact } from '../apps/Contact'
 import { Cv } from '../apps/Cv'
 import { gameLinkItems, Games } from '../apps/games/Games'
 import { gameInfo } from '../apps/games/catalog'
+import { installedLauncher } from '../data/artifactApps'
+import { getLaunchers } from '../data/launchers'
 import { KeysNote } from '../apps/KeysNote'
 import { Notebook } from '../apps/Notebook'
 import { Notes } from '../apps/Notes'
@@ -112,7 +114,10 @@ export const APP_META: Record<AppId, AppMeta> = {
     blurb: 'Small web projects you or an agent make, run in a sandbox',
     size: [1100, 740],
     // A run from Xed names the version on show (written back by the window as `shown`).
-    titleOf: (w) => (w.props.installed && w.props.title ? (w.props.run && w.props.shown ? `${w.props.title} · v${w.props.shown}` : w.props.title) : undefined),
+    titleOf: (w) => {
+      const title = installedLauncher(getLaunchers(), w.props.installed)?.label ?? w.props.title
+      return w.props.installed && title ? (w.props.run && w.props.shown ? `${title} · v${w.props.shown}` : title) : undefined
+    },
     render: (w) => <Artifacts win={w} />,
     // An installed artifact's window (one per artifact): its menu opens it in the Artifacts app itself, to edit or share.
     menu: (w, wm) => (w.props.installed ? [{ label: 'Open in Artifacts', onSelect: () => wm.open('artifacts', { artifact: w.props.installed!, t: String(Date.now()) }) }] : []),

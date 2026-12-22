@@ -1,0 +1,580 @@
+// The artifact panel beside an Agents chat, and Back from an artifact to its chat, end to end in
+// the repository's muted headless Chromium against its own Vite dev server, with a scratch
+// DATA_DIR, a test account (no GitHub), made-up chats and a stand-in model:
+//
+//   pnpm check:agents-artifact-panel          (ARTIFACT_PANEL_PORT=5283 by default)
+//
+// ARTIFACT_PANEL_SHOTS=<folder outside the repo> saves screenshots.
+//
+// The artifact's own page reports, through the storage messages it saves with, when it was born
+// (a new value means it loaded again), a counter, and its innerWidth and innerHeight.
+
+import { randomBytes, randomUUID } from 'node:crypto'
+import { spawn } from 'node:child_process'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { createServer } from 'node:http'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
+const WT = process.env.WT ?? process.cwd()
+const PORT = Number(process.env.ARTIFACT_PANEL_PORT ?? 5283)
+if (PORT < 5170 || PORT > 5299) throw new Error('Use a port in 5170–5299')
+const SHOTS = process.env.ARTIFACT_PANEL_SHOTS
+const data = mkdtempSync(join(tmpdir(), 'mvlos-art-panel-'))
+process.env.DATA_DIR = data
+const { database, encrypt, sha256 } = await import(`${WT}/server/db.ts`)
+const { launch, newPage, sleep } = await import(`${WT}/scripts/perf/cdp.ts`)
+
+let failed = 0
+const check = (what: string, ok: boolean, extra?: unknown) => {
+  console.log(ok ? 'PASS' : 'FAIL', what, ok || extra === undefined ? '' : JSON.stringify(extra))
+  if (!ok) failed++
+}
+
+const page1 = (label: string) => `<!doctype html><meta name="viewport" content="width=device-width, initial-scale=1"><body style="margin:0;font:16px sans-serif;background:#246;color:#fff"><h1>${label}</h1><p id="s"></p><script>
+const born = Math.random().toString(36).slice(2); let ticks = 0
+function report() { const s = { born, ticks: ++ticks, w: innerWidth, h: innerHeight, label: ${JSON.stringify(label)} }; document.getElementById('s').textContent = s.w + ' × ' + s.h + ' · tick ' + s.ticks; parent.postMessage({ mvl: 'storage', op: 'set', key: 'state', value: JSON.stringify(s) }, '*') }
+setInterval(report, 100); addEventListener('resize', report)
+</script>`
+
+// --- the stand-in model: "UPDATE <id> <label>" changes that artifact, anything else is answered slowly
+type Msg = { role: string; content: string }
+const ollama = createServer((req, res) => {
+  let raw = ''
+  req.on('data', (d) => (raw += d))
+  req.on('end', async () => {
+    const path = new URL(req.url ?? '/', 'http://x').pathname
+    const json = (body: unknown) => res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(body))
+    if (path === '/api/me') return json({ ok: true })
+    if (path === '/api/tags') return json({ models: [{ name: 'fixture' }] })
+    if (path === '/api/show') return json({ capabilities: ['completion', 'tools'], model_info: { 'x.context_length': 100000 } })
+    if (path !== '/api/chat') return res.writeHead(404).end()
+    const body = JSON.parse(raw) as { stream?: boolean; messages: Msg[] }
+    const last = body.messages.map((m) => m.role).lastIndexOf('user')
+    const asked = body.messages[last]?.content ?? ''
+    const update = /UPDATE ([0-9a-f]{16}) (\w+)/.exec(asked)
+    if (!body.stream) return json({ message: { role: 'assistant', content: 'A title' }, done: true })
+    res.writeHead(200, { 'Content-Type': 'application/x-ndjson' })
+    const say = (message: unknown, done = false) => res.write(JSON.stringify({ message, done, ...(done ? { prompt_eval_count: 10, eval_count: 10 } : {}) }) + '\n')
+    if (update && !body.messages.slice(last).some((m) => m.role === 'tool')) {
+      say({ role: 'assistant', content: '', tool_calls: [{ function: { name: 'artifact_update', arguments: { id: update[1], files: [{ path: 'index.html', content: page1(update[2]) }] } } }] })
+    } else if (asked.startsWith('STREAM')) {
+      for (let i = 0; i < 40; i++) {
+        say({ role: 'assistant', content: `Streamed paragraph ${i + 1}, long enough to wrap onto more than one line in a narrow chat beside the panel.\n\n` })
+        await sleep(100)
+      }
+    } else say({ role: 'assistant', content: 'Done.' })
+    say({ role: 'assistant', content: '' }, true)
+    res.end()
+  })
+})
+await new Promise<void>((r) => ollama.listen(0, '127.0.0.1', r))
+
+const now = Date.now()
+const U = { id: 1, login: 'art-panel', sid: randomBytes(24).toString('hex') }
+const db = database()
+db.prepare('INSERT INTO users (id, github_id, login, github_token, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)').run(U.id, U.id, U.login, encrypt('none'), now, now)
+db.prepare('INSERT INTO sessions (id, user_id, created_at, expires_at) VALUES (?, ?, ?, ?)').run(sha256(U.sid), U.id, now, now + 86400_000)
+db.prepare('INSERT INTO integrations (user_id, name, secret, created_at) VALUES (?, ?, ?, ?)').run(U.id, 'ollama', encrypt('fixture-key'), now)
+
+const vite = spawn(`${WT}/node_modules/.bin/vite`, ['--port', String(PORT), '--strictPort'], {
+  cwd: WT,
+  env: { ...process.env, DATA_DIR: data, GITHUB_CLIENT_ID: 'x', GITHUB_CLIENT_SECRET: 'x', ADMIN_USERS: 'nobody', MC_WATCH: 'off', OLLAMA_URL: `http://127.0.0.1:${(ollama.address() as { port: number }).port}` },
+  stdio: ['ignore', 'pipe', 'pipe'],
+  detached: true,
+})
+const stopVite = () => {
+  try {
+    process.kill(-vite.pid!, 'SIGTERM')
+  } catch {
+    vite.kill()
+  }
+}
+let log = ''
+vite.stdout.on('data', (d) => (log += d))
+vite.stderr.on('data', (d) => (log += d))
+const origin = `http://127.0.0.1:${PORT}`
+for (let i = 0; i < 150 && !log.includes('ready') && vite.exitCode === null; i++) await sleep(200)
+if (!log.includes('ready') || vite.exitCode !== null) {
+  stopVite()
+  throw new Error(`vite did not start:\n${log}`)
+}
+for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) process.on(sig, () => (stopVite(), process.exit(1)))
+
+const api = (p: string, init: { method?: string; json?: unknown } = {}) =>
+  fetch(origin + p, { method: init.method ?? 'GET', headers: { Cookie: `mvlos_sid=${U.sid}`, Origin: origin, 'Content-Type': 'application/json', 'X-MvL-Account': String(U.id) }, body: init.json === undefined ? undefined : JSON.stringify(init.json) }).then(async (r) => {
+    const body = await r.json()
+    if (!r.ok) throw new Error(`${p}: ${r.status} ${JSON.stringify(body)}`)
+    return body
+  })
+
+/** What every page starts with: it remembers what the artifact's page last said. */
+const INJECT = `
+window.__page = null; window.__borns = new Set()
+try { Object.defineProperty(document, 'cookie', { configurable: true, get: () => 'mvlos_login=art-panel; mvlos_uid=1', set: () => {} }) } catch {}
+addEventListener('message', (e) => {
+  if (e.data?.mvl !== 'storage' || e.data.op !== 'set' || e.data.key !== 'state') return
+  window.__page = JSON.parse(e.data.value); window.__borns.add(window.__page.born)
+})
+document.addEventListener('DOMContentLoaded', () => { const s = document.createElement('style'); s.textContent = '.notices{display:none!important}'; document.head.append(s) })
+`
+
+let browser: Awaited<ReturnType<typeof launch>> | null = null
+try {
+  browser = await launch(1440, 900)
+  const artifact: string = (await api('/api/artifacts', { method: 'POST', json: { title: 'Bouncing clock', files: [{ path: 'index.html', text: page1('V1') }] } })).id
+
+  const seed = (title: string, withArtifact: boolean) => {
+    const id = randomUUID()
+    db.prepare("INSERT INTO agent_threads (id, user_id, title, mode, model, archived, quick, created_at, updated_at, tools, title_source) VALUES (?, ?, ?, 'quick', 'fixture', 0, 0, ?, ?, ?, 'user')").run(id, U.id, title, now, now, JSON.stringify(['artifacts']))
+    const add = db.prepare('INSERT INTO agent_messages (thread_id, role, content, tool_calls, tool_name, created_at) VALUES (?, ?, ?, ?, ?, ?)')
+    const talk = (n: number, from: number) => {
+      for (let i = from; i < from + n; i++) {
+        add.run(id, 'user', `Question ${i}: tell me more`, null, null, now)
+        add.run(id, 'assistant', `Answer ${i}.\n\nA paragraph that is long enough to take a couple of lines in any width, so the chat has something to scroll through.\n\nAnd a second one.`, null, null, now)
+      }
+    }
+    talk(6, 1)
+    if (withArtifact) {
+      add.run(id, 'user', 'Make me a clock', null, null, now)
+      add.run(id, 'assistant', '', JSON.stringify([{ name: 'artifact_create', arguments: { title: 'Bouncing clock' } }]), null, now)
+      add.run(id, 'tool', JSON.stringify({ id: artifact, version: 1, title: 'Bouncing clock' }), null, 'artifact_create', now)
+      add.run(id, 'assistant', `Here it is, or [open it](/?open=artifacts&artifact=${artifact}).`, null, null, now)
+    }
+    talk(6, 7)
+    return id
+  }
+  const thread = seed('The clock', true)
+  const other = seed('Something else', false)
+
+  type P = Awaited<ReturnType<typeof newPage>>
+  async function open(path: string, width = 1440, height = 900, phone = false) {
+    const page = await newPage(browser!, width, height, INJECT)
+    if (phone) {
+      await page.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 2, mobile: true })
+      await page.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 })
+    }
+    // The session goes with every request and the page reads who it is, whatever the cookie jar
+    // does: some headless builds empty it half a minute in.
+    await page.send('Network.setExtraHTTPHeaders', { headers: { Cookie: `mvlos_sid=${U.sid}; mvlos_login=${U.login}; mvlos_uid=${U.id}; mvlos_cache_purge=2` } })
+    await page.send('Page.navigate', { url: `${origin}${path}` })
+    await ready(page)
+    return page
+  }
+  async function ready(page: P) {
+    await page.waitFor(`document.readyState === 'complete' && !!document.querySelector('.desktop, .phone, #root > *')`, 90_000)
+    for (let i = 0; i < 40 && (await page.eval(`!!document.querySelector('.boot')`)); i++) {
+      for (const type of ['keyDown', 'keyUp']) await page.send('Input.dispatchKeyEvent', { type, key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 })
+      await sleep(250)
+    }
+    await page.waitFor(`import('/src/os/account.ts').then(m => m.getAccount().status === 'user')`, 30_000)
+  }
+  const reload = async (page: P) => {
+    await page.eval(`window.__old = true`)
+    await page.send('Page.reload')
+    await page.waitFor(`!window.__old`, 30_000)
+    await ready(page)
+  }
+  const shot = async (page: P, name: string) => {
+    if (!SHOTS) return
+    mkdirSync(SHOTS, { recursive: true })
+    await sleep(400)
+    const { data: png } = await page.send('Page.captureScreenshot', { format: 'png' })
+    writeFileSync(join(SHOTS, `${name}.png`), Buffer.from(png, 'base64'))
+  }
+  const SCROLL = `document.querySelector('.agt-chat .agt-scroll')`
+  const top = (page: P) => page.eval<number>(`Math.round(${SCROLL}.scrollTop)`)
+  const atEnd = (page: P) => page.eval<boolean>(`(() => { const s = ${SCROLL}; return s.scrollHeight - s.clientHeight - s.scrollTop < 4 })()`)
+  const chatReady = async (page: P) => {
+    await page.waitFor(`!!${SCROLL} && !!document.querySelector('.agt-art-head')`, 30_000)
+    await sleep(600)
+  }
+  /** Scrolls up to the artifact's card, as someone reading would. */
+  const toCard = async (page: P) => {
+    await page.eval(`document.querySelector('.agt-art').scrollIntoView({ block: 'center' })`)
+    await sleep(500)
+    return top(page)
+  }
+  const type = async (page: P, text: string) => {
+    await page.eval(`document.querySelector('.agt-composer textarea').focus()`)
+    await page.send('Input.insertText', { text })
+  }
+  const box = (page: P) => page.eval<string>(`document.querySelector('.agt-composer textarea').value`)
+  const openFull = async (page: P) => {
+    await page.clickText('.agt-art-menu')
+    await page.waitFor(`!!document.querySelector('.ctx-menu')`)
+    await page.clickText('.ctx-item', 'Open in Artifacts')
+    await page.waitFor(`!!document.querySelector('.art-viewer iframe')`, 20_000)
+  }
+  const inApp = (page: P) => page.clickText('.art-viewer .art-bar button[aria-label="Back"]')
+  const browserBack = (page: P) => page.eval(`history.back()`)
+  const backInChat = async (page: P) => {
+    await page.waitFor(`!document.querySelector('.art-viewer, .art-gallery') && !!${SCROLL} && getComputedStyle(${SCROLL}).visibility === 'visible' && !!document.querySelector('.agt-art-head')`, 20_000)
+    await sleep(700)
+  }
+  const near = (a: number, b: number) => Math.abs(a - b) <= 2
+
+  // --- Back from the Artifacts view ---------------------------------------------------------------
+  async function backs(page: P, where: string, pageMode: boolean, restart: () => Promise<void>) {
+    for (const how of ['button', 'browser back', 'reload, then the button', 'reload, then browser back'] as const) {
+      const reloads = how.startsWith('reload')
+      await chatReady(page)
+      const was = await toCard(page)
+      if (!reloads) await type(page, 'half written')
+      await openFull(page)
+      if (reloads) await restart()
+      if (how.endsWith('button')) await inApp(page)
+      else await browserBack(page)
+      await backInChat(page)
+      const at = await top(page)
+      check(`${where}: ${how} returns to the chat where it was`, near(at, was) && (await page.eval<string>(`document.querySelector('.agt-title').textContent`)).includes('The clock'), { was, at })
+      if (!reloads) check(`${where}: ${how} keeps the message box`, (await box(page)) === 'half written', await box(page))
+      if (pageMode) check(`${where}: ${how} is at the chat's address`, (await page.eval<string>(`location.pathname`)) === `/agents/${thread}`, await page.eval(`location.pathname`))
+      await page.eval(`(() => { const t = document.querySelector('.agt-composer textarea'); Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(t, ''); t.dispatchEvent(new Event('input', { bubbles: true })) })()`)
+    }
+  }
+  const agents = await open(`/agents/${thread}`)
+  await backs(agents, 'page', true, async () => {
+    await reload(agents)
+    await agents.waitFor(`!!document.querySelector('.art-viewer iframe')`, 20_000)
+  })
+  // From the gallery, Back still goes to the gallery.
+  await chatReady(agents)
+  await agents.clickText('.agp-nav button', 'Artifacts')
+  await agents.waitFor(`!!document.querySelector('.art-card')`)
+  await agents.clickText('.art-card')
+  await agents.waitFor(`!!document.querySelector('.art-viewer iframe')`)
+  await inApp(agents)
+  await agents.waitFor(`!!document.querySelector('.art-gallery')`)
+  check('opened from the gallery, Back goes to the gallery', true)
+
+  // --- the panel ----------------------------------------------------------------------------------
+  await agents.send('Page.navigate', { url: `${origin}/agents/${thread}` })
+  await ready(agents)
+  await chatReady(agents)
+  await agents.eval(`localStorage.removeItem('mvlos.agents.artifactWidth')`)
+  const PANEL = `document.querySelector('.agt-artpanel')`
+  const pageState = () => agents.eval<{ born: string; ticks: number; w: number; h: number; label: string }>(`window.__page`)
+  const settle = () => sleep(600)
+  const chatWas = await toCard(agents)
+  await agents.clickText('.agt-art-head .btn', 'Open')
+  await agents.waitFor(`!!${PANEL}?.querySelector('iframe') && !!window.__page`, 20_000)
+  await settle()
+  const rects = await agents.eval<{ chat: number; panel: number; left: number; chatRight: number }>(`(() => { const c = ${SCROLL}.getBoundingClientRect(), p = ${PANEL}.getBoundingClientRect(); return { chat: c.width, panel: p.width, left: p.left, chatRight: c.right } })()`)
+  check('Open shows the artifact beside the chat', rects.chat >= 320 && rects.panel >= 300 && rects.chatRight <= rects.left + 1, rects)
+  check('the chat keeps its place as the panel opens (scrolled up)', Math.abs((await top(agents)) - chatWas) < 200 && !(await atEnd(agents)), { chatWas, at: await top(agents) })
+  await type(agents, 'still typing')
+  check('the chat stays usable', (await box(agents)) === 'still typing')
+  const born = (await pageState()).born
+  const same = async (what: string) => {
+    await settle()
+    const s = await pageState()
+    check(`${what}: the page did not load again`, s.born === born && (await agents.eval<number>(`window.__borns.size`)) === 1, { born, s, borns: await agents.eval(`[...window.__borns]`) })
+    return s
+  }
+  const readout = () => agents.eval<string>(`document.querySelector('.agt-artpanel-dims').textContent`)
+  let s = await pageState()
+  check('the size shown is the page’s', (await readout()) === `${s.w} × ${s.h}`, { shown: await readout(), s })
+  await shot(agents, 'desktop-side-by-side-dark')
+
+  // Drag the edge, over the frame, with the mouse.
+  const handle = () => agents.eval<{ x: number; y: number }>(`(() => { const r = document.querySelector('.agt-artpanel-resize').getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 } })()`)
+  const width = () => agents.eval<number>(`Math.round(${PANEL}.getBoundingClientRect().width)`)
+  const mouse = (t: string, x: number, y: number, buttons: number) => agents.send('Input.dispatchMouseEvent', { type: t, x, y, button: 'left', buttons, clickCount: 1 })
+  let at = await handle()
+  let w = await width()
+  await mouse('mouseMoved', at.x, at.y, 0)
+  await mouse('mousePressed', at.x, at.y, 1)
+  for (const dx of [40, 120, 200]) await mouse('mouseMoved', at.x + dx, at.y, 1)
+  await mouse('mouseReleased', at.x + 200, at.y, 0)
+  await settle()
+  check('mouse drag to the right, over the frame, narrows the panel', Math.abs((await width()) - Math.max(300, w - 200)) <= 2, { w, now: await width() })
+  at = await handle()
+  w = await width()
+  await mouse('mousePressed', at.x, at.y, 1)
+  for (const dx of [-60, -150, -250]) await mouse('mouseMoved', at.x + dx, at.y, 1)
+  await mouse('mouseReleased', at.x - 250, at.y, 0)
+  await settle()
+  check('and to the left widens it', Math.abs((await width()) - (w + 250)) <= 2, { w, now: await width() })
+  s = await same('mouse drag')
+  check('the page saw the new width', (await readout()) === `${s.w} × ${s.h}` && Math.abs(s.w - (await width())) <= 2, { s, w: await width() })
+
+  // The same with a finger.
+  await agents.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 })
+  at = await handle()
+  w = await width()
+  await agents.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: at.x, y: at.y }] })
+  for (const dx of [30, 80, 140]) await agents.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: at.x + dx, y: at.y }] })
+  await agents.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
+  await settle()
+  check('touch drag resizes too', Math.abs((await width()) - (w - 140)) <= 2, { w, now: await width() })
+  await agents.send('Emulation.setTouchEmulationEnabled', { enabled: false })
+  await same('touch drag')
+
+  // Keyboard.
+  const key = async (k: string, vk: number) => {
+    for (const t of ['keyDown', 'keyUp']) await agents.send('Input.dispatchKeyEvent', { type: t, key: k, code: k, windowsVirtualKeyCode: vk })
+  }
+  await agents.eval(`document.querySelector('.agt-artpanel-resize').focus()`)
+  w = await width()
+  await key('ArrowLeft', 37)
+  check('Arrow Left widens by a step', (await width()) === w + 16, { w, now: await width() })
+  await key('ArrowRight', 39)
+  await key('ArrowRight', 39)
+  check('Arrow Right narrows', (await width()) === w - 16, { w, now: await width() })
+  await key('Home', 36)
+  const aria = () => agents.eval<{ min: number; max: number; now: number }>(`(() => { const e = document.querySelector('.agt-artpanel-resize'); return { min: +e.getAttribute('aria-valuemin'), max: +e.getAttribute('aria-valuemax'), now: +e.getAttribute('aria-valuenow') } })()`)
+  check('Home: the narrowest, told in aria values', (await width()) === (await aria()).min && (await aria()).now === (await aria()).min, await aria())
+  await key('End', 35)
+  check('End: the widest leaves the chat its minimum', (await width()) === (await aria()).max && (await agents.eval<number>(`${SCROLL}.getBoundingClientRect().width`)) >= 319, await aria())
+  await key('Enter', 13)
+  const usual = await width()
+  await key('ArrowLeft', 37)
+  at = await handle()
+  for (const t of ['mousePressed', 'mouseReleased', 'mousePressed', 'mouseReleased'].entries())
+    await agents.send('Input.dispatchMouseEvent', { type: t[1], x: at.x, y: at.y, button: 'left', clickCount: t[0] < 2 ? 1 : 2 })
+  await sleep(300)
+  check('double click: the usual width', (await width()) === usual, { usual, now: await width() })
+  await same('keyboard and double click')
+
+  // Presets.
+  const preset = async (id: string) => {
+    await agents.eval(`(() => { const e = document.querySelector('.agt-artpanel-preset'); Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(e, ${JSON.stringify(id)}); e.dispatchEvent(new Event('change', { bubbles: true })) })()`)
+    await settle()
+  }
+  const inStage = () => agents.eval<boolean>(`(() => { const a = document.querySelector('.agt-artpanel-stage').getBoundingClientRect(), b = document.querySelector('.agt-artpanel-page').getBoundingClientRect(); return b.left >= a.left - 1 && b.right <= a.right + 1 && b.top >= a.top - 1 && b.bottom <= a.bottom + 1 })()`)
+  for (const [id, pw, ph] of [['phone', 390, 844], ['tablet', 820, 1180], ['desktop', 1440, 900], ['square', 1000, 1000]] as const) {
+    await preset(id)
+    s = await same(`${id} preset`)
+    check(`${id}: the page is ${pw} × ${ph}`, s.w === pw && s.h === ph, s)
+    const text = await readout()
+    check(`${id}: says its size${text.includes('%') ? ' and scale' : ''}, and fits the panel`, text.startsWith(`${pw} × ${ph}`) && (await inStage()), text)
+    if (id === 'phone') await shot(agents, 'panel-phone-preset')
+  }
+  check('the desktop preset is scaled down', await preset('desktop').then(readout).then((t) => /· \d+%$/.test(t)), await readout())
+  await agents.clickText('.agt-artpanel-bar button[aria-label="Rotate"]')
+  s = await same('rotate')
+  check('rotate swaps width and height', s.w === 900 && s.h === 1440, s)
+  await agents.clickText('.agt-artpanel-bar button[aria-label="Rotate"]')
+  await preset('fit')
+
+  // Full screen and back.
+  const sideWidth = await width()
+  await agents.clickText('.agt-artpanel-bar button[aria-label="Full screen"]')
+  s = await same('full screen')
+  check('full screen fills the app', s.w === 1440, { s, width: await width() })
+  await shot(agents, 'full-screen')
+  await key('Escape', 27)
+  await settle()
+  check('Escape leaves it', (await width()) === sideWidth, { sideWidth, now: await width() })
+  await agents.clickText('.agt-artpanel-bar button[aria-label="Full screen"]')
+  await sleep(300)
+  await agents.clickText('.agt-artpanel-bar button[aria-label="Leave full screen"]')
+  await same('full screen and back')
+  check('the button leaves it too', (await width()) === sideWidth)
+  check('the counter kept going', (await pageState()).ticks > 50, await pageState())
+
+  // Saves work from the panel.
+  let saved: unknown = null
+  for (let i = 0; i < 40 && !saved; i++, await sleep(500)) saved = (await api(`/api/artifacts/${artifact}/saves`)).saves?.length ? true : null
+  check('what the page saves reaches the server', !!saved)
+
+  // A chat at its end stays there: open, resize, close, and while an answer streams.
+  await agents.eval(`${SCROLL}.scrollTop = ${SCROLL}.scrollHeight`)
+  await sleep(400)
+  await type(agents, ' STREAM')
+  await agents.eval(`(() => { const t = document.querySelector('.agt-composer textarea'); Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(t, 'STREAM please'); t.dispatchEvent(new Event('input', { bubbles: true })) })()`)
+  await sleep(200)
+  await agents.clickText('.agt-send')
+  await agents.waitFor(`document.querySelector('.agt-chat').textContent.includes('Streamed paragraph 3')`, 20_000)
+  await agents.eval(`document.querySelector('.agt-artpanel-resize').focus()`)
+  await key('End', 35)
+  await sleep(500)
+  check('streaming: at the end after widening the panel', await atEnd(agents))
+  await key('Home', 36)
+  await sleep(500)
+  check('streaming: at the end after narrowing it', await atEnd(agents))
+  await agents.clickText('.agt-artpanel-bar button[aria-label="Close the artifact"]')
+  await sleep(500)
+  check('streaming: at the end after closing it', await atEnd(agents))
+  await agents.waitFor(`document.querySelector('.agt-chat').textContent.includes('Streamed paragraph 40') && !document.querySelector('.agt-send.is-stop')`, 30_000)
+  await sleep(500)
+  check('and when the answer is in', await atEnd(agents))
+
+  // Scrolled up: resizing and closing leave the reader where they are.
+  await toCard(agents)
+  await agents.clickText('.agt-art-head .btn', 'Open')
+  await agents.waitFor(`!!${PANEL}?.querySelector('iframe')`)
+  await settle()
+  const firstShown = () => agents.eval<string>(`(() => { const s = ${SCROLL}, t = s.getBoundingClientRect().top; const e = [...s.querySelectorAll('.agt-user-wrap, .agt-art, .agt-answer')].find((e) => e.getBoundingClientRect().bottom > t + 40); return e?.textContent.slice(0, 40) })()`)
+  const reading = await firstShown()
+  await agents.eval(`document.querySelector('.agt-artpanel-resize').focus()`)
+  await key('End', 35)
+  await settle()
+  await key('Enter', 13)
+  await settle()
+  check('scrolled up: resizing does not jump to the end', !(await atEnd(agents)) && (await firstShown()) === reading, { reading, now: await firstShown() })
+
+  // Closing: the panel goes, focus returns to what opened it.
+  await agents.clickText('.agt-artpanel-bar button[aria-label="Close the artifact"]')
+  await sleep(400)
+  check('Close removes the panel', !(await agents.eval<boolean>(`!!${PANEL}`)))
+  check('and gives focus back to Open', (await agents.eval<string>(`document.activeElement?.textContent`)) === 'Open', await agents.eval(`document.activeElement?.outerHTML.slice(0, 80)`))
+  check('no history entry is left behind', !(await agents.eval<unknown>(`history.state?.agArt`)) && (await agents.eval<string>(`location.pathname`)) === `/agents/${thread}`)
+
+  // The browser's Back closes the panel.
+  await agents.clickText('.agt-art-head .btn', 'Open')
+  await agents.waitFor(`!!${PANEL}`)
+  await sleep(300)
+  await browserBack(agents)
+  await agents.waitFor(`!${PANEL}`, 5000)
+  check('browser Back closes the panel, on the same chat', (await agents.eval<string>(`location.pathname`)) === `/agents/${thread}`)
+
+  // A link in an answer opens the panel too.
+  await agents.clickText('.agt-answer a', 'open it')
+  await agents.waitFor(`!!${PANEL}?.querySelector('iframe')`, 10_000)
+  check('a link to the artifact opens it in the panel', true)
+
+  // Each chat keeps its own panel; a reload keeps it.
+  await agents.clickText('.agp-side .agp-item', 'Something else')
+  await agents.waitFor(`document.querySelector('.agt-title')?.textContent.includes('Something else')`)
+  await sleep(500)
+  check('another chat has no panel', !(await agents.eval<boolean>(`!!${PANEL}`)) && (await agents.eval<string>(`location.pathname`)) === `/agents/${other}`)
+  await agents.clickText('.agp-side .agp-item', 'The clock')
+  await agents.waitFor(`!!${PANEL}?.querySelector('iframe')`, 10_000)
+  check('coming back has it again', true)
+  await reload(agents)
+  await agents.waitFor(`!!${PANEL}?.querySelector('iframe')`, 20_000)
+  check('a reload keeps the panel', true)
+
+  // Open in Artifacts from the panel, and back to chat and panel.
+  await chatReady(agents)
+  await agents.clickText('.agt-artpanel-bar button[aria-label="Menu"]')
+  await agents.clickText('.ctx-item', 'Open in Artifacts')
+  await agents.waitFor(`!!document.querySelector('.art-viewer iframe') && !${PANEL}`, 10_000)
+  await inApp(agents)
+  await agents.waitFor(`!!${PANEL}?.querySelector('iframe') && !document.querySelector('.art-viewer')`, 10_000)
+  check('Open in Artifacts from the panel, and Back: chat and panel again', true)
+
+  // A new version from an agent turn shows by itself.
+  const ask = async (text: string) => {
+    await agents.waitFor(`!document.querySelector('.agt-send.is-stop')`, 30_000)
+    await type(agents, text)
+    await sleep(200)
+    await agents.clickText('.agt-send')
+  }
+  await ask(`UPDATE ${artifact} V2`)
+  await agents.waitFor(`window.__page?.label === 'V2'`, 30_000).catch(async (e) => {
+    console.log('DBG', (await api(`/api/artifacts/${artifact}`)).currentVersion, db.prepare('SELECT role, substr(content,1,200) c, tool_name FROM agent_messages WHERE thread_id = ? ORDER BY id DESC LIMIT 5').all(thread), await agents.eval(`JSON.stringify([location.pathname, window.__page, !!document.querySelector('.agt-artpanel'), document.querySelector('.agt-artpanel .art-version')?.textContent, document.querySelector('.agt-composer textarea')?.value])`))
+    throw e
+  })
+  await agents.waitFor(`document.querySelector('.agt-artpanel-note').textContent === 'Updated to v2'`, 5000)
+  check('a new version shows by itself, and says so', (await agents.eval<string>(`${PANEL}.querySelector('.art-version').textContent`)).startsWith('v2'))
+  // An older version the user picked stays.
+  await agents.eval(`(() => { const e = ${PANEL}.querySelector('.art-version select'); Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(e, '1'); e.dispatchEvent(new Event('change', { bubbles: true })) })()`)
+  await agents.waitFor(`window.__page?.label === 'V1'`, 10_000)
+  const pickedBorn = (await pageState()).born
+  await ask(`UPDATE ${artifact} V3`)
+  await agents.waitFor(`[...${PANEL}.querySelectorAll('.art-version option')].length === 3`, 30_000)
+  await sleep(1000)
+  s = await pageState()
+  check('a picked older version stays when a new one is made', s.label === 'V1' && s.born === pickedBorn && (await agents.eval<string>(`${PANEL}.querySelector('.art-version').textContent`)).startsWith('v1'), s)
+
+  // Light theme.
+  await agents.eval(`import('/src/os/theme.ts').then((m) => m.toggleMode())`)
+  await sleep(600)
+  await shot(agents, 'desktop-side-by-side-light')
+  await agents.eval(`import('/src/os/theme.ts').then((m) => m.toggleMode())`)
+  check('no page errors (page)', agents.errors.length === 0, agents.errors)
+  await agents.close()
+
+  // --- phone --------------------------------------------------------------------------------------
+  const phone = await open(`/agents/${thread}`, 390, 844, true)
+  await backs(phone, 'phone', true, async () => {
+    await reload(phone)
+    await phone.waitFor(`!!document.querySelector('.art-viewer iframe')`, 20_000)
+  })
+  await chatReady(phone)
+  const phoneWas = await toCard(phone)
+  await type(phone, 'on the phone')
+  await phone.clickText('.agt-art-head .btn', 'Open')
+  await phone.waitFor(`!!document.querySelector('.agt-artpanel.is-cover iframe') && window.__page?.w === 390`, 20_000)
+  check('phone: the panel covers the chat full width', (await phone.eval<number>(`document.querySelector('.agt-artpanel').getBoundingClientRect().width`)) === 390 && !(await phone.eval<boolean>(`!!document.querySelector('.agt-artpanel-resize')`)))
+  const targets = await phone.eval<number[]>(`[...document.querySelectorAll('.agt-artpanel-bar button, .agt-artpanel-bar select, .agt-artpanel-bar label')].map((e) => Math.round(e.getBoundingClientRect().height)).filter(Boolean)`)
+  check('phone: touch-sized controls, all on screen', Math.min(...targets) >= 36 && (await phone.eval<boolean>(`[...document.querySelectorAll('.agt-artpanel-bar > *')].every((e) => { const r = e.getBoundingClientRect(); return r.right <= 391 && r.left >= -1 })`)), targets)
+  await shot(phone, 'phone-panel')
+  await phone.clickText('.agt-artpanel-back')
+  await sleep(500)
+  check('phone: Back to the chat keeps place and text', near(await top(phone), phoneWas) && (await box(phone)) === 'on the phone' && !(await phone.eval<boolean>(`!!document.querySelector('.agt-artpanel')`)), { phoneWas, now: await top(phone), box: await box(phone) })
+  await shot(phone, 'phone-chat')
+  await phone.clickText('.agt-art-head .btn', 'Open')
+  await phone.waitFor(`!!document.querySelector('.agt-artpanel')`)
+  await sleep(300)
+  await browserBack(phone)
+  await phone.waitFor(`!document.querySelector('.agt-artpanel')`, 5000)
+  check('phone: the browser’s Back closes the panel too', near(await top(phone), phoneWas))
+  await phone.eval(`(() => { const t = document.querySelector('.agt-composer textarea'); Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(t, ''); t.dispatchEvent(new Event('input', { bubbles: true })) })()`)
+  check('no page errors (phone)', phone.errors.length === 0, phone.errors)
+  await phone.close()
+
+  // --- the window on the desktop ------------------------------------------------------------------
+  const desk = await open('/')
+  const openAgents = () => desk.eval(`window.dispatchEvent(new CustomEvent('mvlos:open', { detail: { app: 'agents', props: { thread: ${JSON.stringify(thread)}, t: String(Date.now()) } } }))`)
+  await openAgents()
+  await chatReady(desk)
+  // A real click first: the guard that catches the browser's Back is armed by one.
+  await desk.clickText('.window[data-app="agents"] .agt-toolbar')
+  await backs(desk, 'window', false, async () => {
+    await sleep(1500)
+    await reload(desk)
+    await desk.waitFor(`!!document.querySelector('.art-viewer iframe')`, 30_000)
+    await desk.clickText('.window[data-app="artifacts"], .window[data-app="agents"] .art-title')
+  })
+  await chatReady(desk)
+  await desk.clickText('.agt-art-head .btn', 'Open')
+  await desk.waitFor(`!!document.querySelector('.window[data-app="agents"] .agt-artpanel iframe') && !!window.__page`, 20_000)
+  await sleep(600)
+  check('window: the panel is beside the chat at the usual window size', await desk.eval<boolean>(`!!document.querySelector('.agt-artpanel:not(.is-cover)')`))
+  check('window: the sidebar stays beside it', await desk.eval<boolean>(`document.querySelector('.window[data-app="agents"] .agt-side').offsetWidth > 100`))
+  await shot(desk, 'window-side-by-side')
+  const winBorn = await desk.eval<string>(`window.__page.born`)
+  await browserBack(desk)
+  await desk.waitFor(`!document.querySelector('.agt-artpanel')`, 5000)
+  check('window: the browser’s Back closes the panel', true)
+  await desk.clickText('.agt-art-head .btn', 'Open')
+  await desk.waitFor(`!!document.querySelector('.agt-artpanel iframe') && window.__page.born !== ${JSON.stringify(winBorn)}`, 20_000)
+  await sleep(500)
+  const born2 = await desk.eval<string>(`window.__page.born`)
+  // A window too narrow for both: the panel covers the chat, and widening it again does not reload.
+  const resizeWindow = async (by: number) => {
+    const at = await desk.eval<{ x: number; y: number }>(`(() => { const r = document.querySelector('.window[data-app="agents"] .rz-e').getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 } })()`)
+    const send = (t: string, x: number, buttons: number) => desk.send('Input.dispatchMouseEvent', { type: t, x, y: at.y, button: 'left', buttons, clickCount: 1 })
+    await send('mouseMoved', at.x, 0)
+    await send('mousePressed', at.x, 1)
+    for (const k of [0.3, 0.7, 1]) await send('mouseMoved', at.x + by * k, 1)
+    await send('mouseReleased', at.x + by, 0)
+    await sleep(700)
+  }
+  await resizeWindow(-400)
+  const narrowOk = await desk.eval<boolean>(`(() => { const p = document.querySelector('.agt-artpanel.is-cover'); const w = document.querySelector('.window[data-app="agents"] .agt'); return !!p && Math.abs(p.getBoundingClientRect().width - w.getBoundingClientRect().width) <= 2 })()`)
+  check('window: narrowed, the panel covers the chat', narrowOk, await desk.eval(`document.querySelector('.window[data-app="agents"] .agt').getBoundingClientRect().width`))
+  await shot(desk, 'window-narrow')
+  await resizeWindow(400)
+  check('window: widened again, side by side, the page not loaded again', (await desk.eval<boolean>(`!!document.querySelector('.agt-artpanel:not(.is-cover)')`)) && (await desk.eval<string>(`window.__page.born`)) === born2)
+  check('no page errors (window)', desk.errors.length === 0, desk.errors)
+  await desk.close()
+} catch (e) {
+  failed++
+  console.log('FAIL', (e as Error).message)
+} finally {
+  await browser?.close()
+  stopVite()
+  ollama.close()
+  rmSync(data, { recursive: true, force: true })
+}
+if (failed) {
+  console.log(`\n${failed} failed`)
+  process.exit(1)
+}
+console.log('\nagents artifact panel: all passed')
+process.exit(0)

@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { openSticky } from '../apps/Sticky'
 import { GAME_CATALOG } from '../apps/games/catalog'
+import { isArtifactGame } from '../data/artifactApps'
 import { launch as launchLink, launcherImage, useLaunchers, type Launcher } from '../data/launchers'
+import { LauncherMark } from './LauncherMark'
 import { startNativeDrag, type DragItem } from './dnd'
 import { createNote } from '../data/notes'
 import { addWidget, widgetDefsHere } from '../widgets/registry'
@@ -137,6 +139,21 @@ export function Launchpad() {
 
   useEffect(() => input.current?.focus(), [])
 
+  const entryOf = (l: Launcher): Entry => ({
+    label: l.label,
+    icon:
+      l.app === 'artifacts' ? (
+        <LauncherMark glyph={l.glyph} image={l.image} size={16} />
+      ) : l.glyph || !launcherImage(l) ? (
+        <span className="om-glyph">{l.glyph ?? '▦'}</span>
+      ) : (
+        <img className="al-fav" src={launcherImage(l)} alt="" onError={(e) => (e.currentTarget.style.visibility = 'hidden')} />
+      ),
+    run: () => launchLink(l, wm),
+    dockId: launcherDockId(l.id),
+    drag: launcherDrag(l),
+  })
+
   const root = useMemo<Entry[]>(
     () => [
       {
@@ -154,19 +171,13 @@ export function Launchpad() {
           })),
       },
       // Your own links (Settings → Launchers), when there are any.
-      ...(launchers.length
+      ...(launchers.some((l) => !isArtifactGame(l))
         ? [
             {
               label: 'Launchers',
               icon: ICONS.launchers,
               children: () =>
-                launchers.map((l) => ({
-                  label: l.label,
-                  icon: l.glyph || !launcherImage(l) ? <span className="om-glyph">{l.glyph ?? '▦'}</span> : <img className="al-fav" src={launcherImage(l)} alt="" onError={(e) => (e.currentTarget.style.visibility = 'hidden')} />,
-                  run: () => launchLink(l, wm),
-                  dockId: launcherDockId(l.id),
-                  drag: launcherDrag(l),
-                })),
+                launchers.filter((l) => !isArtifactGame(l)).map(entryOf),
             },
           ]
         : []),
@@ -178,7 +189,11 @@ export function Launchpad() {
       {
         label: 'Games',
         icon: ICONS.games,
-        children: () => GAME_CATALOG.map((g) => ({ label: g.name, icon: <span className="om-glyph">{g.glyph}</span>, run: () => wm.openNew('games', { game: g.id }) })),
+        children: () => [
+          ...GAME_CATALOG.map((g) => ({ label: g.name, icon: <span className="om-glyph">{g.glyph}</span>, run: () => wm.openNew('games', { game: g.id }) })),
+          // Artifacts installed as apps and marked as games.
+          ...launchers.filter(isArtifactGame).map(entryOf),
+        ],
       },
       ...(cvMode()
         ? [

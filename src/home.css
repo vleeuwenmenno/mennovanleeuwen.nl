@@ -368,6 +368,23 @@
   grid-template-columns: var(--agt-side-w, minmax(200px, 270px)) 1fr;
   grid-template-rows: minmax(0, 1fr);
 }
+/* The chat in its own box, so it can stay where it is, unseen, under an Artifacts view opened from
+   it (Agents.tsx): same size, same scroll position. */
+.agt-chat {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+.agt-chat.is-kept {
+  position: absolute;
+  inset: 0;
+  visibility: hidden;
+}
+.nb.agt > .nb-main {
+  position: relative;
+}
 .nb.agt > .nb-side {
   position: relative;
   border-right: 1px solid var(--line);

@@ -1,8 +1,9 @@
-import { addLauncher, getLaunchers, useLaunchers } from '../data/launchers'
+import { installedLauncher } from '../data/artifactApps'
+import { addLauncher, getLaunchers, useLaunchers, type Launcher } from '../data/launchers'
 import { appForAccount, signedIn, useAccount } from './account'
 import { appHere } from './cvMode'
 import { synced } from './synced'
-import type { AppId } from './wm'
+import type { AppId, WinState } from './wm'
 
 // What the dock shows between "All apps" and Trash: apps and your own launchers
 // ("launcher:<id>"), in your order. Everyone can reorder; signed in, you can also take things
@@ -35,6 +36,13 @@ const store = synced<DockState>('dock', null, { legacyKey: 'mvlos.dock.v1', norm
 
 export const isLauncherId = (id: string): id is `launcher:${string}` => id.startsWith('launcher:')
 export const launcherDockId = (launcherId: string): DockId => `launcher:${launcherId}`
+
+/** The dock item a window belongs to: an installed artifact's window has its launcher's, so it
+ * shows with its own icon and name; every other window has its app's. */
+export function windowDockId(w: Pick<WinState, 'app' | 'props'>, launchers: readonly Launcher[], pinned: readonly DockId[]): DockId {
+  const own = w.app === 'artifacts' ? installedLauncher(launchers, w.props.installed, pinned) : undefined
+  return own ? launcherDockId(own.id) : w.app
+}
 
 /** The dock's items right now: your order (minus anything gone), then default apps you kept. */
 export function resolveDock(state: DockState = store.get(), launchers = getLaunchers()): DockId[] {

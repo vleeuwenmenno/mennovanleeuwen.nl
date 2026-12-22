@@ -1,5 +1,6 @@
 import type { MouseEvent } from 'react'
-import { ARTIFACT_LIMITS, type ArtifactDetail } from '../data/artifacts'
+import { artifactLauncher } from '../data/artifactApps'
+import { ARTIFACT_LIMITS, artifactIconType, type ArtifactDetail, type UpdateArtifactRequest } from '../data/artifacts'
 import { loadArtifactList } from '../data/artifactfs'
 import { createShare, deleteArtifact, renderUrl, updateArtifact } from '../data/artifactsClient'
 import { downloadArtifact, exportToFolder } from '../data/artifactExport'
@@ -86,9 +87,26 @@ async function rename(d: ArtifactDetail, onDetail?: (next: ArtifactDetail) => vo
     validate: (text) => (!text ? 'Type a title.' : text.length > ARTIFACT_LIMITS.titleChars ? `Use at most ${ARTIFACT_LIMITS.titleChars} characters.` : null),
   })
   if (title === null) return
-  const next = await updateArtifact(d.id, { title })
-  onDetail?.(next)
+  await change(d, { title }, onDetail)
+}
+
+/** A change to what the artifact is called or looks like; installed, its launcher follows. */
+async function change(d: ArtifactDetail, patch: UpdateArtifactRequest, onDetail?: (next: ArtifactDetail) => void) {
+  onDetail?.(await updateArtifact(d.id, patch))
   void loadArtifactList(true).catch(() => {})
+}
+
+async function changeIcon(d: ArtifactDetail, onDetail?: (next: ArtifactDetail) => void) {
+  const icon = await askText({
+    title: 'Change icon',
+    label: 'Icon',
+    body: 'An emoji, icon:name from your icon library, or a picture file in the artifact such as icon.svg. Empty for the default icon.',
+    value: d.icon ?? '',
+    confirm: 'Change',
+    validate: (text) => (!text || artifactIconType(text) ? null : 'Use an emoji, icon:name or a picture file’s path.'),
+  })
+  if (icon === null) return
+  await change(d, { icon: icon || null }, onDetail)
 }
 
 async function remove(d: ArtifactDetail, onDeleted?: () => void) {
@@ -147,8 +165,8 @@ export function artifactMenuItems(ctx: ArtifactMenuCtx): MenuItem[] {
       : {
           label: 'Install as app…',
           onSelect: act(async () => {
-            addLauncher({ label: d.title, url: '', app: 'artifacts', props: { installed: d.id, title: d.title }, desktop: false, ...(d.icon ? { glyph: d.icon } : {}) })
-            await tell({ title: 'Installed', body: `“${d.title}” is in All apps and Spotlight. You can put it in the dock, and remove it in Settings → Launchers.` })
+            addLauncher({ ...artifactLauncher(d), url: '', app: 'artifacts', desktop: false })
+            await tell({ title: 'Installed', body: `“${d.title}” is in ${d.kind === 'game' ? 'Games, ' : ''}All apps and Spotlight. You can put it in the dock, and remove it in Settings → Launchers.` })
           }),
         },
     { label: 'Download .zip', onSelect: act(() => downloadArtifact(d, v)) },
@@ -162,6 +180,8 @@ export function artifactMenuItems(ctx: ArtifactMenuCtx): MenuItem[] {
     { label: d.network ? 'Turn network off' : 'Allow network…', onSelect: act(() => toggleNetwork(ctx)) },
     { separator: true },
     { label: 'Rename…', onSelect: act(() => rename(d, ctx.onDetail)) },
+    { label: 'Change icon…', onSelect: act(() => changeIcon(d, ctx.onDetail)) },
+    { label: d.kind === 'game' ? 'Not a game' : 'Mark as game', onSelect: act(() => change(d, { kind: d.kind === 'game' ? 'normal' : 'game' }, ctx.onDetail)) },
     ...(saved > 0 ? [{ label: 'Clear saved data…', hint: `${sizeText(saved)} saved by the artifact`, onSelect: act(() => clearSaves(d, ctx.onDetail)) }] : []),
     { label: 'Delete…', danger: true, onSelect: act(() => remove(d, ctx.onDeleted)) },
   ]

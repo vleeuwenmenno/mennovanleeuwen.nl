@@ -1,6 +1,6 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { User } from './auth.ts'
-import { ARTIFACT_LIMITS, type ArtifactDetail, type ArtifactFileInput } from '../src/data/artifacts.ts'
+import { ARTIFACT_LIMITS, type ArtifactDetail, type ArtifactFileInput, type ArtifactKind } from '../src/data/artifacts.ts'
 import {
   addVersion,
   createArtifact,
@@ -9,13 +9,14 @@ import {
   listArtifacts,
   listFiles,
   readFile,
+  readIconPicture,
   renderInfo,
   rotateEpoch,
   setPinned,
   updateArtifact,
   usage,
 } from './artifactStore.ts'
-import { artifactsOrigin } from './artifactHeaders.ts'
+import { artifactsOrigin, contentTypeFor } from './artifactHeaders.ts'
 import { renderToken } from './artifactTokens.ts'
 import { createShare, deleteShare, listShares } from './artifactShares.ts'
 import { clearSaves, listSaves, putSave, SAVE_BODY } from './artifactSaves.ts'
@@ -35,6 +36,7 @@ const R_VERSIONS = new RegExp(`^/api/artifacts/${ID}/versions$`)
 const R_VERSION = new RegExp(`^/api/artifacts/${ID}/versions/${VERSION}$`)
 const R_FILES = new RegExp(`^/api/artifacts/${ID}/versions/${VERSION}/files$`)
 const R_RAW = new RegExp(`^/api/artifacts/${ID}/versions/${VERSION}/raw$`)
+const R_ICON = new RegExp(`^/api/artifacts/${ID}/icon$`)
 const R_RENDER = new RegExp(`^/api/artifacts/${ID}/render$`)
 const R_ROTATE = new RegExp(`^/api/artifacts/${ID}/rotate$`)
 const R_SHARES = new RegExp(`^/api/artifacts/${ID}/shares$`)
@@ -72,6 +74,7 @@ async function createFromRequest(userId: number, req: IncomingMessage): Promise<
   if (typeof b.title !== 'string') bad()
   if (b.icon !== undefined && b.icon !== null && typeof b.icon !== 'string') bad()
   if (b.note !== undefined && typeof b.note !== 'string') bad()
+  if (b.kind !== undefined && typeof b.kind !== 'string') bad()
   const files = fileInputs(b.files)
   return createArtifact(userId, {
     title: b.title,
@@ -79,6 +82,7 @@ async function createFromRequest(userId: number, req: IncomingMessage): Promise<
     author: 'user',
     ...(b.icon !== undefined ? { icon: b.icon as string | null } : {}),
     ...(b.note !== undefined ? { note: b.note as string } : {}),
+    ...(b.kind !== undefined ? { kind: b.kind as ArtifactKind } : {}),
   })
 }
 
@@ -87,11 +91,13 @@ async function updateFromRequest(userId: number, id: string, req: IncomingMessag
   if (b.title !== undefined && typeof b.title !== 'string') bad()
   if (b.icon !== undefined && b.icon !== null && typeof b.icon !== 'string') bad()
   if (b.network !== undefined && typeof b.network !== 'boolean') bad()
+  if (b.kind !== undefined && typeof b.kind !== 'string') bad()
   if (b.currentVersion !== undefined && !isInt(b.currentVersion)) bad()
   return updateArtifact(userId, id, {
     ...(b.title !== undefined ? { title: b.title as string } : {}),
     ...(b.icon !== undefined ? { icon: b.icon as string | null } : {}),
     ...(b.network !== undefined ? { network: b.network as boolean } : {}),
+    ...(b.kind !== undefined ? { kind: b.kind as ArtifactKind } : {}),
     ...(b.currentVersion !== undefined ? { currentVersion: b.currentVersion as number } : {}),
   })
 }
@@ -185,6 +191,21 @@ export async function handleArtifactsApi(req: IncomingMessage, res: ServerRespon
       return true
     }
     throw new HttpError(405, 'Method not allowed')
+  }
+
+  // The icon's picture, for this site's own <img> (launchers keep this address): owner only, and
+  // sandboxed by header, so an SVG runs nothing even when opened by itself.
+  m = R_ICON.exec(path)
+  if (m) {
+    if (method !== 'GET' && method !== 'HEAD') throw new HttpError(405, 'Method not allowed')
+    const picture = await readIconPicture(user.id, m[1])
+    const type = picture && contentTypeFor(picture.name)
+    if (!picture || !type) notFound()
+    const tag = `"${picture.tag}"`
+    const headers = { ETag: tag, 'Cache-Control': 'private, no-cache', ...SECURITY, 'Content-Security-Policy': "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:", 'Cross-Origin-Resource-Policy': 'same-origin' }
+    if (req.headers['if-none-match'] === tag) return res.writeHead(304, headers).end(), true
+    res.writeHead(200, { 'Content-Type': type, 'Content-Length': String(picture.bytes.length), ...headers }).end(method === 'HEAD' ? undefined : picture.bytes)
+    return true
   }
 
   m = R_RENDER.exec(path)

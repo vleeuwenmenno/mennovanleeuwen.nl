@@ -122,6 +122,31 @@ try {
   assert.equal(otherList.artifacts.length, 0)
   console.log('isolation: user 2 gets an error and sees no artifacts')
 
+  // Games and icons: set on create and by a metadata-only update, which makes no version.
+  const game = await call('artifact_create', { title: 'Game', kind: 'game', icon: 'icon.svg', files: [{ path: 'index.html', content: '<h1>Play</h1>' }, { path: 'icon.svg', content: '<svg xmlns="http://www.w3.org/2000/svg"/>' }] })
+  assert.equal(game.version, 1, JSON.stringify(game))
+  assert.deepEqual([(await call('artifact_read', { id: game.id })).kind, (await call('artifact_read', { id: game.id })).icon], ['game', 'icon.svg'])
+  const entry = (await call('artifact_list')).artifacts.find((a: J) => a.id === game.id)
+  assert.deepEqual([entry.kind, entry.icon], ['game', 'icon.svg'])
+  const meta = await call('artifact_update', { id: game.id, title: 'Better game', icon: '🎲', kind: 'normal' })
+  assert.deepEqual(meta, { id: game.id, version: 1, title: 'Better game', kind: 'normal', icon: '🎲' })
+  assert.equal((await call('artifact_list')).artifacts.find((a: J) => a.id === game.id).versions, 1)
+  const both = await call('artifact_update', { id: game.id, kind: 'game', icon: 'pic/i.svg', files: [{ path: 'pic/i.svg', content: '<svg/>' }] })
+  assert.equal(both.version, 2, JSON.stringify(both))
+  assert.equal((await call('artifact_read', { id: game.id })).icon, 'pic/i.svg')
+  for (const bad of ['rocket', 'nothere.png', 'icon:missing', 'https://example.com/a.png', '../x.svg', 'app.js', 5]) {
+    const refused = await call('artifact_update', { id: game.id, icon: bad })
+    assert.ok(typeof refused.error === 'string', `${bad}: ${JSON.stringify(refused)}`)
+  }
+  assert.ok((await call('artifact_update', { id: game.id, kind: 'toy' })).error)
+  // Refused before anything is written: no version is made.
+  assert.ok((await call('artifact_update', { id: game.id, icon: 'no.svg', files: [{ path: 'a.txt', content: 'a' }] })).error)
+  assert.equal((await call('artifact_read', { id: game.id })).version, 2)
+  assert.equal((await call('artifact_update', { id: game.id, icon: '' })).icon, null)
+  assert.ok((await call('artifact_update', { id: game.id, kind: 'normal' }, user2)).error)
+  assert.equal((await call('artifact_read', { id: game.id })).kind, 'game')
+  console.log('games: kind and icon set, metadata-only update makes no version, bad values refused')
+
   // Bad args give errors, not throws.
   const badFiles = await call('artifact_create', { title: 'Bad', files: 'nope' })
   assert.ok(typeof badFiles.error === 'string' && badFiles.error.includes('files'))

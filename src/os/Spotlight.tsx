@@ -4,7 +4,9 @@ import { openSticky } from '../apps/Sticky'
 import { MarkdownPreview } from '../apps/Zed'
 import { isCodeQuery, type BranchHit, type Hit, type IssueHit, type RepoHit } from '../data/code'
 import { forgetHit, hitKey, rememberHit, useRecentHits, weight } from '../data/spotlightRecent'
+import { isArtifactGame } from '../data/artifactApps'
 import { faviconOf, launch, launcherImage, useLaunchers } from '../data/launchers'
+import { LauncherMark } from './LauncherMark'
 import { importFileOf } from '../data/fileOps'
 import { openImport, pimAppFor } from '../data/pimFiles'
 import { createNote, noteTitle, NOTE_COLORS, useAllNotes } from '../data/notes'
@@ -870,17 +872,26 @@ export function Spotlight() {
     }
 
     // Your launchers
-    for (const l of launchers)
+    for (const l of launchers) {
+      const game = isArtifactGame(l)
       out.push({
         id: `launcher-${l.id}`,
-        group: 'Links',
+        group: game ? 'Games' : 'Links',
         title: l.label,
-        subtitle: l.url.replace(/^https?:\/\//, '').replace(/\/$/, ''),
-        keywords: `launcher link bookmark ${l.url}`,
-        icon: l.glyph ? <Glyph>{l.glyph}</Glyph> : <Glyph><img className="sp-fav" src={launcherImage(l)} alt="" onError={(e) => (e.currentTarget.style.visibility = 'hidden')} /></Glyph>,
+        subtitle: game ? 'Game · installed artifact' : l.url.replace(/^https?:\/\//, '').replace(/\/$/, ''),
+        keywords: game ? 'game play arcade fun artifact' : `launcher link bookmark ${l.url}`,
+        icon:
+          l.app === 'artifacts' ? (
+            <Glyph><LauncherMark glyph={l.glyph} image={l.image} size={22} /></Glyph>
+          ) : l.glyph ? (
+            <Glyph>{l.glyph}</Glyph>
+          ) : (
+            <Glyph><img className="sp-fav" src={launcherImage(l)} alt="" onError={(e) => (e.currentTarget.style.visibility = 'hidden')} /></Glyph>
+          ),
         run: () => launch(l, wm),
-        alt: { label: 'Copy link', run: () => copy(l.url, 'link') },
+        alt: l.url ? { label: 'Copy link', run: () => copy(l.url, 'link') } : undefined,
       })
+    }
 
     // Menno's links, on his CV page
     if (cvMode())

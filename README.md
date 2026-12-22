@@ -531,7 +531,8 @@ are not involved: locks are per browser.
 
 The dock keeps the pinned apps and launchers, and every open app that isn't pinned gets an item of
 its own after them, past a thin divider, like macOS ([`src/os/Shell.tsx`](src/os/Shell.tsx),
-`Dock`). So a minimized window can always be brought back, on a phone too, where the dock comes
+`Dock`). An installed artifact's window counts as its launcher's, not Artifacts' (`windowDockId`).
+So a minimized window can always be brought back, on a phone too, where the dock comes
 back with the bar at the bottom. An app's dots show how many windows it has (with a count when
 there is more than one), on every workspace. Clicking an app opens it or brings its most recent
 window back, switching to that window's workspace; clicking again minimizes it, or with several
@@ -3098,6 +3099,9 @@ bookmarked, opened in another tab or come back to after signing in:
   `/agents/settings/general` opens Providers; the address then becomes the new one. Thread ids are
   UUIDs, so they never clash with those words; an address the page doesn't know opens a new chat (an
   unknown section, the settings' overview).
+- The artifact panel beside a chat ([Beside the chat](#beside-the-chat)) is a step of its own at the
+  chat's address, so Back closes it; an artifact opened in **`/agents/artifacts`** from a chat goes
+  Back to that chat.
 - The address follows what is on screen, and Back and Forward step between threads and panels. A new
   thread getting its id from its first message, another settings section or another project's memory
   replace the address instead of adding a step.
@@ -5691,11 +5695,18 @@ still open the web page in a new tab.
 Artifacts are small web projects (HTML, CSS, JavaScript and assets) that you or an agent make, kept per version and shown in the **Artifacts** app. Think of a small game, a chart, a simulation or a three.js scene.
 
 - **Making one.** In Agents, the *Artifacts* tool group (on by default) gives the agent `artifact_list`, `artifact_read`, `artifact_create` and `artifact_update`, and, where the server has its browser set up, `artifact_view` ([Looking at artifacts](#looking-at-artifacts)). Every change is a new version, so nothing an agent does overwrites what was there. Plan mode refuses the writes; in every other mode they run without a card, since they only ever add a version within your own quota. In the app, **New** starts from a one-page template and **Import .zip** reads a zip with a root `index.html` (one wrapping folder is fine). A [Python run](#python-runner) (`python_run`) keeps the files its script wrote as an artifact too, or as a new version of an earlier one.
-- **Viewing and editing.** The viewer shows a version in a sandboxed frame, with a version picker. **Edit** (in its ≡ menu) opens a minimal editor (file list, text editing, uploads, delete) that saves a new version, with an optional note. In Agents, a finished artifact step shows a card under it with its title, version, **Open** and a menu button (≡): *Preview here* (the artifact in the card, which used to be its own button) and then the same actions as the viewer's menu below, from one builder ([`src/apps/artifactMenu.tsx`](src/apps/artifactMenu.tsx)); and the sidebar's **Artifacts** button opens the gallery as a pane of the app (`/agents/artifacts`), with **← Agents** back to the thread.
+- **Viewing and editing.** The viewer shows a version in a sandboxed frame, with a version picker. **Edit** (in its ≡ menu) opens a minimal editor (file list, text editing, uploads, delete) that saves a new version, with an optional note. In Agents, a finished artifact step shows a card under it with its title, version, **Open** and a menu button (≡): **Open** shows it [beside the chat](#beside-the-chat), and the menu has **Open in Artifacts** (the viewer above, as a pane of the app) and then the same actions as the viewer's menu below, from one builder ([`src/apps/artifactMenu.tsx`](src/apps/artifactMenu.tsx)). The viewer's **Back** returns to the chat it was opened from, where it was scrolled to and with what was in the message box, and so does the browser's Back or swipe, also after a reload. The sidebar's **Artifacts** button opens the gallery as a pane of the app (`/agents/artifacts`), with **← Agents** back to the thread, and Back from an artifact opened there goes to the gallery.
+- <a id="beside-the-chat"></a>**Beside the chat** ([`src/apps/AgentsArtifactPanel.tsx`](src/apps/AgentsArtifactPanel.tsx)). **Open** on a card, or a link in an answer to `/?open=artifacts&artifact=<id>`, shows the artifact in a panel on the right of the chat, which stays usable. Its bar has the title, full screen, the ≡ menu (Reload, Open in Artifacts and the actions above), Close, the version and the page's size.
+  - **Width.** Drag the left edge (mouse, finger or pen), or focus it and use the arrow keys (Shift for bigger steps, Home and End for the narrowest and widest). Double click or Enter gives the usual width, half of the room. The width is remembered in this browser; the chat keeps at least 320 px and the panel 300 px.
+  - **Size.** The bar shows the page's size in CSS pixels. **Fit** fills the panel; **Phone** 390×844, **Tablet** 820×1180, **Desktop** 1440×900 and **Square** 1000×1000 (the sizes of `artifact_view`, [`src/data/viewSizes.ts`](src/data/viewSizes.ts)) give the page that viewport, scaled down where it is larger than the panel (the bar says by how much). **Rotate** swaps width and height.
+  - **No reloads.** Resizing, choosing a size and going full screen keep the running page: it is one element the whole time. **Full screen** fills the Agents window or page; Escape (when the keyboard is not in the artifact) or the same button brings it back.
+  - **New versions** show by themselves, with *Updated to v5* for a moment, unless you picked an older version. A different artifact never replaces the one on show by itself.
+  - **Each chat has its own** for as long as the app is open: switching chats hides it, coming back brings it again (the page starts fresh then). On the Agents page it is a step in history, so Back closes it and a reload keeps it; in the window, Back closes it too.
+  - **Phones and narrow windows** (under 620 px beside the sidebar): the panel covers the chat, with **‹ Chat** back to it; the chat keeps its place and your text.
 - **The viewer's bar** is one row, on phones too: Back, the version (`v2 ▾`, the system picker,
   each version with its note), the title, and a menu button (≡) with Reload, Open in new tab,
   Edit/Preview, **Open in Xed**, Share (admins), Install as app, Download .zip, Save to Files,
-  the network switch, Rename and Delete. The menu is the OS's own (touch, keyboard, Escape or a
+  the network switch, Rename, Change icon, Mark as game and Delete. The menu is the OS's own (touch, keyboard, Escape or a
   tap outside closes it).
 - **In ~/Artifacts: Files, Xed and the terminal.** The account's artifacts are mounted on
   `~/Artifacts` ([`src/data/artifactfs.ts`](src/data/artifactfs.ts), wired into
@@ -5729,8 +5740,13 @@ Artifacts are small web projects (HTML, CSS, JavaScript and assets) that you or 
   (`~/Artifacts` itself, an artifact's own folder, an older version `<title>@v<N>`), the items
   are there but disabled, saying why.
 - **Install as app.** *≡ → Install as app…* makes a launcher for the artifact (`X-MvL-App=artifacts`, `X-MvL-Props=installed=<id>`), so it is in All apps and Spotlight and can go in the dock. It opens in its own window (one per artifact) that shows only the frame, at the current version, and shows each new version once it is made; the window menu's *Open in Artifacts* opens it in the app to edit or share. Xed's **Run** uses this same window (see [Xed](#xed-msh-editing-and-debugging)). Settings → Launchers removes it.
+
+  An installed artifact is an app of its own: the launcher has its name and icon, and its window has its own dock item (not grouped under Artifacts) and title, one item when it is pinned and open. One marked as **game** is listed with the games: the Games library (*All* and search; *Played* and *Starred* stay the built-in games'), All apps' *Games* and Spotlight's *Games*, and its `.desktop` file says `Categories=Game;`. The launcher follows the artifact's name, icon and kind ([`src/data/artifactApps.ts`](src/data/artifactApps.ts), [`src/os/useArtifactApps.ts`](src/os/useArtifactApps.ts)), checked when the desktop loads, comes back into view and every minute, unless you gave the launcher a name or emoji of your own (`X-MvL-Props` records what was written from the artifact). The `~/games` folder and the terminal's `games` command list the built-in games only.
 - **Saved data.** An artifact's page can keep progress, settings or scores for you (see [below](#saved-data)). *≡ → Clear saved data…* (shown when there is some, with its size) deletes it on all your devices; deleting the artifact deletes it too.
-- **Export.** *≡ → Download .zip* gives the files plus `mvlos-artifact.json` (title, icon, network switch, version), so the zip imports back. Saved data is left out of the zip and of *Save to Files…*. *Save to Files…* writes the plain files into a folder you pick, in Seafile or this browser's files. An imported manifest never turns the network on by itself.
+- **Icon and games.** An artifact has an icon and a kind, *normal* or *game*, stored with the artifact rather than per version; changing them (or the title) makes no new version. Set them in the ≡ menu (*Change icon…*, *Mark as game* / *Not a game*) or let the agent do it (`artifact_create` and `artifact_update` take `kind` and `icon`; `artifact_list` and `artifact_read` show them). An icon is an emoji, `icon:<slug>` from the icon library, or a picture file in the artifact such as `icon.svg` or `icon.png` (SVG, PNG, JPEG, WebP, GIF, AVIF or ICO, at most 512 KB). A picture follows the current version; a missing or broken one shows the default icon. The gallery shows the icon and a *Game* badge. Marking something a game installs nothing.
+
+  Pictures are served to the signed-in owner only, from `/api/artifacts/<id>/icon?v=<tag>` on the site itself (never the render route or its tokens, which expire), with a `sandbox; default-src 'none'` policy, and shown only through `<img>`, so a script in an SVG never runs.
+- **Export.** *≡ → Download .zip* gives the files plus `mvlos-artifact.json` (title, icon, kind, network switch, version), so the zip imports back. Importing installs nothing; an icon that isn't there (another account's library picture) is left out. Saved data is left out of the zip and of *Save to Files…*. *Save to Files…* writes the plain files into a folder you pick, in Seafile or this browser's files. An imported manifest never turns the network on by itself.
 - **Sharing.** Admins can share one version publicly at `/a/s/<token>`, for a day, a week or until removed. The page has no script of its own and shows the version in a sandboxed frame under a "User-made content" bar.
 - **Limits** (`src/data/artifacts.ts`): 300 files and 25 MB per version, 10 MB per file. How many artifacts an account may have (200) and how many versions each keeps (the newest 50, plus pinned, current and shared ones) are per-account limits (Settings → Users → Limits). Artifacts count toward the account's Storage with everything else, each distinct file content once, however many versions or artifacts use it; there is no separate artifacts quota. The app shows what artifacts use next to the account's storage.
 
@@ -5748,7 +5764,7 @@ parent.postMessage({ mvl: 'storage', op: 'get', key: 'best' }, '*')
 // answered with a message event: { mvl: 'storage', key: 'best', value: '42' } (value: null when nothing is stored)
 ```
 
-The three places that show an artifact as part of the desktop answer (the viewer, an installed app's or Xed's Run window, and *Preview here* on an Agents card; [`src/apps/ArtifactFrame.tsx`](src/apps/ArtifactFrame.tsx)). A **public share page** and an artifact **opened in a tab of its own** do not: a page should give up after about 600 ms and carry on with defaults. A message only counts when it comes from that frame's own window; which artifact it is comes from the app, never from the message.
+The three places that show an artifact as part of the desktop answer (the viewer, an installed app's or Xed's Run window, and the panel beside an Agents chat; [`src/apps/ArtifactFrame.tsx`](src/apps/ArtifactFrame.tsx)). A **public share page** and an artifact **opened in a tab of its own** do not: a page should give up after about 600 ms and carry on with defaults. A message only counts when it comes from that frame's own window; which artifact it is comes from the app, never from the message.
 
 - **Scope.** Per account and artifact, so every version (older ones too) shares the same saves.
 - **Limits** (`ARTIFACT_SAVE_LIMITS`, `src/data/artifacts.ts`): keys of 1 to 128 characters without control characters, 100 keys, 256 KB per value and 2 MB per artifact (UTF-8, keys included in the 2 MB). They count toward the account's Storage, under Artifacts. A save that does not fit is kept for that visit only, you are told once, and the page gets `{ mvl: 'storage-error', key, error }` (a different `mvl`, so it is not mistaken for a value).
@@ -5848,6 +5864,10 @@ heavy 3D scene is slow there.
 5. *Everything else is refused*: other requests, also with the artifact's network switch on (the
    result says they were blocked, and that this is the viewer's limit), WebSockets, WebRTC (there
    is no interface), downloads, popups and leaving the page.
+
+`pnpm check:agents-artifact-panel` runs the panel and Back in a muted headless Chromium against its
+own Vite server, a test account and a stand-in model (`ARTIFACT_PANEL_PORT`, default 5283;
+`ARTIFACT_PANEL_SHOTS=<folder>` for screenshots).
 
 **Checks.** `pnpm check:agents-artifact-view` (no Docker: a stand-in browser and CDNs) covers who
 is offered the tool, ownership, Plan mode, models that see and don't, the bounds, the budget and the
@@ -7448,6 +7468,10 @@ out large above it, and a search and two filters (*Played*, *Starred*) over both
 titled with the game's name and grouped under Games in the dock. Each game has one window; picking
 it again (in the library, Spotlight, Launchpad, or `games tetris` and `./tetris.game` in the
 terminal) brings that window forward.
+
+Artifacts installed as apps and marked as games ([Artifacts](#artifacts)) stand after the built-in
+ones in *All* and in search, with their own icon for a cover, and open in their own window with
+their own dock item. They have no `/play` page, star or *Played* entry.
 
 A cover is drawn, not downloaded ([`covers.tsx`](src/apps/games/covers.tsx)): plain shapes over the
 game's own colour, so it costs nothing, takes the theme's colours and still reads at 130px wide. A

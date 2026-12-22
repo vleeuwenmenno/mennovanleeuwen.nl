@@ -16,6 +16,7 @@ import { agentMasks, generatedImage, getLoraDetails, IMAGE_SETTINGS_EVENT, upsca
 import { LoraDetailPane, LoraRow } from './AgentsLoraPicker'
 import { useIsMobile } from '../os/useIsMobile'
 import { useEdgeSwipe, useSideDrawer } from '../os/useEdgeSwipe'
+import { useBackButton } from '../os/backButton'
 import { useMediaQuery } from '../os/useMediaQuery'
 import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import {
@@ -150,6 +151,8 @@ import { MoneyThread } from '../os/MoneyAmount'
 import { TaskEditDialog, TasksView, type TasksFocus } from './AgentsTasks'
 import { Artifacts } from './Artifacts'
 import { AgentsArtifactCard } from './AgentsArtifactCard'
+import { AgentsArtifactPanel } from './AgentsArtifactPanel'
+import { artifactHistory, artifactInLink, parseArtifactReturn, type ArtifactReturn, type ChatScroll } from './agentsArtifacts'
 import { PythonFiles, PythonResult, pythonAnswer, pythonStatus } from './AgentsPythonResult'
 import { useTaskBadge, useTasksChanged, type TasksChange } from '../data/agentTasks'
 import { ParentMessage, SubagentResult, SubagentStrip, TaskQuietLine, TaskRunBlock, TaskRunStrip } from './AgentsSubagents'
@@ -259,20 +262,23 @@ function AgentsApp({ win, page }: { win: WinState; page: boolean }) {
   const [q, setQ] = useState('')
   // The Agents page starts where its address points (src/os/agentsPageMode.ts).
   const [route] = useState<PageRoute | null>(() => (page ? routeOf() : null))
+  // The Artifacts view opened from a chat: where its Back goes. It outlives a reload, in the
+  // page's history entry or the window's props.
+  const [from, setFrom] = useState<ArtifactReturn | null>(() => (route ? (route.kind === 'artifacts' ? artifactHistory().agFrom ?? null : null) : parseArtifactReturn(win.props.artfrom)))
   // `thread: 'new'` asks for a new thread (the Image Studio's Send to chat → New thread).
-  const [selected, setSelected] = useState<string | null>(win.props.thread && win.props.thread !== 'new' && win.props.thread !== ASSISTANT ? win.props.thread : null)
+  const [selected, setSelected] = useState<string | null>(from ? from.thread : win.props.thread && win.props.thread !== 'new' && win.props.thread !== ASSISTANT ? win.props.thread : null)
   // Opened with nothing asked for: on the assistant, when Settings → Agents → Assistant says so.
-  const [bare] = useState(() => !win.props.thread && !win.props.ask && !win.props.tab && (!route || (route.kind === 'thread' && !route.thread)) && !shareArrived)
+  const [bare] = useState(() => !from && !win.props.thread && !win.props.ask && !win.props.tab && (!route || (route.kind === 'thread' && !route.thread)) && !shareArrived)
   const [landing] = useState(() => bare && landsOnAssistant())
   // Which conversation is shown. Not the same as `selected`: a new thread gets its id from its
   // first message and keeps streaming into the same view.
   // 'assistant': the assistant is being opened (useAssistant), until its id is known.
-  const [view, setView] = useState(() => (landing ? ASSISTANT : win.props.thread || 'new'))
+  const [view, setView] = useState(() => (from ? from.thread ?? 'new' : landing ? ASSISTANT : win.props.thread || 'new'))
   // The project a new thread goes into (its + in the sidebar), until it has an id.
   const [draftProject, setDraftProject] = useState<number | null>(null)
   // In a narrow window only one side shows: the list, or the conversation.
-  const [pane, setPane] = useState<'list' | 'chat'>(win.props.thread || landing ? 'chat' : 'list')
-  const [main, setMain] = useState<Main>(() => (route ? mainOf(route) : { kind: 'thread' }))
+  const [pane, setPane] = useState<'list' | 'chat'>(win.props.thread || landing || from ? 'chat' : 'list')
+  const [main, setMain] = useState<Main>(() => (from ? { kind: 'artifacts', focus: from.id } : route ? mainOf(route) : { kind: 'thread' }))
   // A stamp in the Artifacts view's window props, so asking for the same artifact again still opens it.
   const [artifactsT, setArtifactsT] = useState(0)
   // The settings' section on screen, for the Agents page's address.
@@ -352,8 +358,9 @@ function AgentsApp({ win, page }: { win: WinState; page: boolean }) {
     shownStep.current = { view, kind: main.kind }
     if (location.pathname === herePath && !history.state?.agpDrawer) return
     const sameStep = history.state?.agpDrawer || (was.kind === main.kind && (main.kind !== 'thread' || was.view === view))
-    if (sameStep) history.replaceState(null, '', herePath)
-    else history.pushState(null, '', herePath)
+    const state = main.kind === 'artifacts' && from ? { agFrom: from } : null
+    if (sameStep) history.replaceState(state, '', herePath)
+    else history.pushState(state, '', herePath)
   }, [page, herePath, view, main.kind])
   // The phone's drawer is a step of its own, so the phone's Back gesture closes it instead of
   // leaving the place under it. Closed any other way, the step goes again (going somewhere from
@@ -373,6 +380,8 @@ function AgentsApp({ win, page }: { win: WinState; page: boolean }) {
   mainNow.current = main
   const selectedNow = useRef(selected)
   selectedNow.current = selected
+  const viewNow = useRef(view)
+  viewNow.current = view
   const assistantNow = useRef(assistant)
   assistantNow.current = assistant
   useEffect(() => {
@@ -381,13 +390,27 @@ function AgentsApp({ win, page }: { win: WinState; page: boolean }) {
       if (ownBack.current) return void (ownBack.current = false)
       if (drawerNow.current) return setDrawer(false)
       const r = routeOf()
+      const { agArt, agFrom, agScroll } = artifactHistory()
+      // Used: this entry's chat is on screen as it was, or loads with it now.
+      if (agScroll) queueMicrotask(() => history.replaceState({ ...history.state, agScroll: undefined }, ''))
       if (r.kind === 'thread') {
-        if (r.thread === ASSISTANT) assistantNow.current.go()
-        else if (r.thread !== selectedNow.current || mainNow.current.kind !== 'thread') open(r.thread)
+        const thread = r.thread === ASSISTANT ? (assistantNow.current.thread?.id ?? null) : r.thread
+        // Back to the chat already under the Artifacts view: shown as it was, not opened anew.
+        if (thread !== selectedNow.current || (thread === null && mainNow.current.kind === 'thread')) {
+          if (r.thread === ASSISTANT) assistantNow.current.go()
+          else open(r.thread)
+        } else setMain({ kind: 'thread' }), setPane('chat')
+        // The entry says whether the panel was open there.
+        const key = thread ?? viewNow.current
+        setPanels(({ [key]: _, ...rest }) => (agArt ? { ...rest, [key]: agArt } : rest))
         return
       }
       if (r.kind === 'settings') setSection(showRouteSection(r))
-      setMain(mainOf(r))
+      if (r.kind === 'artifacts' && agFrom) {
+        setFrom(agFrom)
+        setArtifactsT((n) => n + 1)
+        setMain({ kind: 'artifacts', focus: agFrom.id })
+      } else setMain(mainOf(r))
     }
     window.addEventListener('popstate', onPop)
     return () => window.removeEventListener('popstate', onPop)
@@ -631,8 +654,33 @@ function AgentsApp({ win, page }: { win: WinState; page: boolean }) {
   const narrow = page ? phone : narrowWindow
   // A swipe in from the left edge: the page's drawer on a phone (and swiped left, it closes), and in
   // the native apps a narrow window's thread list (src/os/useEdgeSwipe.ts).
-  useEdgeSwipe(root, { pid: null, enabled: page && phone, open: drawer, onOpen: () => setDrawer(true), onClose: () => setDrawer(false) })
-  useSideDrawer(win.pid, { enabled: !page && narrow, open: pane === 'list' && main.kind === 'thread', onOpen: () => (setMain({ kind: 'thread' }), setPane('list')) })
+  // The artifact panel (AgentsArtifactPanel.tsx): which artifact each chat has beside it, this session.
+  const [panels, setPanels] = useState<Record<string, string>>(() => {
+    const { agArt } = route?.kind === 'thread' ? artifactHistory() : {}
+    return agArt && route?.kind === 'thread' && route.thread && route.thread !== ASSISTANT ? { [route.thread]: agArt } : {}
+  })
+  const panelKey = selected ?? view
+  const panelId = main.kind === 'thread' && (page || !narrow || pane === 'chat') ? (panels[panelKey] ?? null) : null
+  const [panelCovering, setPanelCovering] = useState(false)
+  const panelCovers = !!panelId && panelCovering
+  const openPanel = (id: string) => setPanels((p) => ({ ...p, [panelKey]: id }))
+  const closePanel = () => setPanels(({ [panelKey]: _, ...rest }) => rest)
+  useEdgeSwipe(root, { pid: null, enabled: page && phone && !panelCovers, open: drawer, onOpen: () => setDrawer(true), onClose: () => setDrawer(false) })
+  useSideDrawer(win.pid, { enabled: !page && narrow && !panelCovers, open: pane === 'list' && main.kind === 'thread', onOpen: () => (setMain({ kind: 'thread' }), setPane('list')) })
+
+  // The panel's history entry on the page, so Back closes it (and a reload keeps it).
+  useEffect(() => {
+    if (!page) return
+    const had = artifactHistory()
+    if (panelId) {
+      const state = { ...history.state, agArt: panelId, agKey: panelKey }
+      if (!had.agArt) history.pushState(state, '', location.pathname)
+      else if (had.agArt !== panelId) history.replaceState(state, '', location.pathname)
+    } else if (had.agArt && had.agKey === panelKey && main.kind === 'thread') {
+      ownBack.current = true
+      history.back()
+    }
+  }, [page, panelId, panelKey, main.kind])
 
   const [collapsed, setCollapsed] = useState(() => {
     try {
@@ -749,12 +797,46 @@ function AgentsApp({ win, page }: { win: WinState; page: boolean }) {
     setPane('chat')
     setDrawer(false)
   }
-  const openArtifacts = (focus: string | null = null) => {
+  const openArtifacts = (focus: string | null = null, back: ArtifactReturn | null = null) => {
+    setFrom(back)
+    // Already there (the sidebar's Artifacts): the entry forgets the chat it came from.
+    if (page && !back && main.kind === 'artifacts') history.replaceState(null, '', location.pathname)
     setArtifactsT((n) => n + 1)
     setMain({ kind: 'artifacts', focus })
     setPane('chat')
     setDrawer(false)
   }
+  // From a chat: where it was scrolled to goes along, so Back finds it there.
+  const chatScroll = (): ChatScroll => {
+    const el = root.current?.querySelector<HTMLElement>('.agt-chat .agt-scroll')
+    return el ? { top: el.scrollTop, pinned: el.scrollTop >= latestTop(el) - 40 } : { top: 0, pinned: true }
+  }
+  const openInArtifacts = (id: string) => {
+    const scroll = chatScroll()
+    // On the chat's own entry too, should going back to it load the page again.
+    if (page) history.replaceState({ ...history.state, agScroll: { ...scroll, thread: selected } }, '')
+    openArtifacts(id, { id, thread: selected, ...scroll })
+  }
+  const backToChat = () => {
+    if (page && artifactHistory().agFrom) return history.back()
+    setMain({ kind: 'thread' })
+    setPane('chat')
+  }
+  useEffect(() => {
+    if (main.kind !== 'artifacts') setFrom(null)
+  }, [main.kind])
+  useEffect(() => {
+    if (!page && (win.props.artfrom ?? '') !== (from ? JSON.stringify(from) : '')) wm.setProps(win.pid, { artfrom: from ? JSON.stringify(from) : '' })
+  }, [page, from, win.pid, win.props.artfrom, wm])
+  // The window's Back (the mouse button, the browser's, a phone's): the panel, then back to the chat.
+  useBackButton(win.pid, {
+    back: () => {
+      if (page) return false
+      if (panelId) return closePanel()
+      if (main.kind === 'artifacts' && from) return backToChat()
+      return false
+    },
+  })
   // Runs going and runs waiting for an answer, for the Tasks tab's badge.
   const taskBadge = useTaskBadge()
   const newProject = () => {
@@ -871,19 +953,17 @@ function AgentsApp({ win, page }: { win: WinState; page: boolean }) {
   const pageChrome: PageChrome | undefined = page
     ? { lead: <PageLead phone={phone} collapsed={collapsed} onMenu={() => setDrawer(true)} onShow={() => fold(false)} onNew={newThread} /> }
     : undefined
-  const mainView = (
-    <>
-      {main.kind === 'settings' ? (
-        <SettingsPane onSection={setSection} onBack={() => (setMain({ kind: 'thread' }), setPane('list'), page && phone && setDrawer(true))} />
-      ) : main.kind === 'tasks' ? (
-        <TasksView focus={main.focus} fromThread={selected} onBack={() => (setMain({ kind: 'thread' }), setPane('list'), page && phone && setDrawer(true))} onOpenThread={(id) => (open(id), refresh())} />
-      ) : main.kind === 'artifacts' ? (
-        <Artifacts win={{ ...win, props: main.focus ? { artifact: main.focus, t: String(artifactsT) } : {} }} onBack={() => (setMain({ kind: 'thread' }), setPane('list'), page && phone && setDrawer(true))} />
-      ) : view === ASSISTANT ? (
-        <p className="agt-wait muted">Opening {assistant.name}…</p>
-      ) : (
+  // The chat stays mounted (hidden) under an Artifacts view opened from it: its place, the message
+  // box and an answer coming in are as they were on the way back.
+  const kept = main.kind === 'artifacts' && !!from && from.thread === selected && view !== ASSISTANT
+  const chat =
+    main.kind !== 'thread' && !kept ? null : view === ASSISTANT ? (
+      <p className="agt-wait muted">Opening {assistant.name}…</p>
+    ) : (
+      <div className={`agt-chat${kept ? ' is-kept' : ''}`}>
         <Conversation
           key={view}
+          restore={[from, artifactHistory().agScroll].find((r) => r && r.thread === selected) ?? undefined}
           listThread={threads.find((t) => t.id === selected)}
           id={selected}
           draftProject={draftProject}
@@ -898,20 +978,31 @@ function AgentsApp({ win, page }: { win: WinState; page: boolean }) {
           onArchive={archive}
           onDelete={remove}
           onOpenRun={(focus) => (setMain({ kind: 'tasks', focus }), setPane('chat'))}
-          onOpenArtifact={openArtifacts}
+          onOpenArtifact={openPanel}
+          onOpenArtifactFull={openInArtifacts}
           onOpenThread={(id) => (open(id), refresh())}
           onFullPage={page ? undefined : openFullPage}
           page={pageChrome}
         />
-      )}
-    </>
+      </div>
+    )
+  const other =
+    main.kind === 'settings' ? (
+      <SettingsPane onSection={setSection} onBack={() => (setMain({ kind: 'thread' }), setPane('list'), page && phone && setDrawer(true))} />
+    ) : main.kind === 'tasks' ? (
+      <TasksView focus={main.focus} fromThread={selected} onBack={() => (setMain({ kind: 'thread' }), setPane('list'), page && phone && setDrawer(true))} onOpenThread={(id) => (open(id), refresh())} />
+    ) : main.kind === 'artifacts' ? (
+      <Artifacts win={{ ...win, props: main.focus ? { artifact: main.focus, t: String(artifactsT) } : {} }} returnTo={from ? backToChat : undefined} onBack={() => (setMain({ kind: 'thread' }), setPane('list'), page && phone && setDrawer(true))} />
+    ) : null
+  const panel = panelId && (
+    <AgentsArtifactPanel key={`${panelKey}:${panelId}`} id={panelId} root={root} phone={phone} onClose={closePanel} onCover={setPanelCovering} onOpenInArtifacts={openInArtifacts} />
   )
-
   if (page)
     return (
-      <AgentsPageLayout ref={root} ctx={sideCtx} phone={phone} collapsed={collapsed} drawer={drawer} onDrawer={setDrawer} onContextMenu={rootMenu} onSideMenu={sideMenu}>
+      <AgentsPageLayout ref={root} ctx={sideCtx} phone={phone} collapsed={collapsed} drawer={drawer} onDrawer={setDrawer} onContextMenu={rootMenu} onSideMenu={sideMenu} panel={panel}>
+        {chat}
         {/* Settings, Tasks, Artifacts and Memory get the page's roomier look from this frame (page.css). */}
-        {main.kind === 'thread' ? mainView : <div className={`agp-panel is-${main.kind}`}>{mainView}</div>}
+        {other && <div className={`agp-panel is-${main.kind}`}>{other}</div>}
       </AgentsPageLayout>
     )
   return (
@@ -939,8 +1030,10 @@ function AgentsApp({ win, page }: { win: WinState; page: boolean }) {
         </aside>
       )}
       <section className="nb-main">
-        {mainView}
+        {chat}
+        {other}
       </section>
+      {panel}
     </div>
   )
 }
@@ -1009,8 +1102,12 @@ type ConversationProps = {
   onDelete: (t: Thread) => void
   /** Opens a task's run in the Tasks tab (a task that continues this thread) */
   onOpenRun: (focus: TasksFocus) => void
-  /** Opens an artifact in the Artifacts tab (an artifact the agent made) */
+  /** Shows an artifact beside the chat (an artifact the agent made) */
   onOpenArtifact?: (id: string) => void
+  /** Opens it in the Artifacts tab instead */
+  onOpenArtifactFull?: (id: string) => void
+  /** Where the chat was scrolled to when it was left for an artifact, should it have to load again */
+  restore?: ChatScroll
   /** Opens another thread (a subagent's work, branched) */
   onOpenThread: (id: string) => void
   /** The window's "Open in full page": this thread on the Agents page, in a new tab */
@@ -1019,7 +1116,7 @@ type ConversationProps = {
   page?: PageChrome
 }
 
-export function Conversation({ embedded, id, draftProject, projects, listThread, ask, onAsked, onBack, onCreated, onChanged, onArchive, onDelete, onOpenRun, onOpenArtifact, onOpenThread, onFullPage, page }: ConversationProps) {
+export function Conversation({ embedded, id, draftProject, projects, listThread, ask, onAsked, onBack, onCreated, onChanged, onArchive, onDelete, onOpenRun, onOpenArtifact, onOpenArtifactFull, restore, onOpenThread, onFullPage, page }: ConversationProps) {
   const wm = useWM()
   const [thread, setThread] = useState<Thread | null>(null)
   const [messages, setMessages] = useState<AgentMessage[]>([])
@@ -1451,10 +1548,22 @@ export function Conversation({ embedded, id, draftProject, projects, listThread,
   const [scrolledUp, setScrolledUp] = useState(false)
   const [queueBelow, setQueueBelow] = useState(false)
   const paneHeight = useRef(0)
+  const paneWidth = useRef(0)
+  const restoring = useRef(restore && !restore.pinned ? restore : null)
+  useLayoutEffect(() => {
+    const el = scroller.current
+    const to = restoring.current
+    if (!to || !el || !messages.length) return
+    restoring.current = null
+    pinned.current = false
+    el.scrollTop = to.top
+    setScrolledUp(true)
+  }, [messages])
   const followNow = useCallback(() => {
     const el = scroller.current
     if (!el) return
     paneHeight.current = el.clientHeight
+    paneWidth.current = el.clientWidth
     if (pinned.current) el.scrollTop = Math.max(el.scrollTop, latestTop(el))
     setQueueBelow(queuedBelow(el))
   }, [])
@@ -2557,11 +2666,18 @@ export function Conversation({ embedded, id, draftProject, projects, listThread,
         className="agt-scroll selectable"
         ref={scroller}
         onContextMenu={convMenu}
+        // A link in an answer to one of your artifacts opens it here, not in a new tab.
+        onClick={(e) => {
+          const art = onOpenArtifact && artifactInLink(e)
+          if (art) e.preventDefault(), onOpenArtifact(art)
+        }}
         onScroll={(e) => {
           const el = e.currentTarget
-          // A scroll that comes with a new height (the keyboard opening) is not someone scrolling up.
-          const resized = el.clientHeight !== paneHeight.current
+          // A scroll that comes with a new size (the keyboard opening, the artifact panel) is not
+          // someone scrolling up.
+          const resized = el.clientHeight !== paneHeight.current || el.clientWidth !== paneWidth.current
           paneHeight.current = el.clientHeight
+          paneWidth.current = el.clientWidth
           if (resized && pinned.current) return followNow()
           pinned.current = el.scrollTop >= latestTop(el) - 40
           setScrolledUp(!pinned.current)
@@ -2596,7 +2712,7 @@ export function Conversation({ embedded, id, draftProject, projects, listThread,
         )}
         <HoldPictures.Provider value={!!thread?.bank}>
         <MoneyThread currencies={threadCurrencies}>
-          <Messages newFrom={newFrom} onOpenThread={onOpenThread} switches={switches} models={models} days={!!thread?.assistant} mailAlways={!!thread?.mailReadsAlways} threadId={thread?.id ?? null} messages={messages} pending={pendingUser} answering={answering} approvals={approvals.filter((a) => !a.child)} onOpenRun={(task, run) => onOpenRun({ task, run })} onOpenArtifact={onOpenArtifact} onDecide={decide} onAnswer={respond} onRewind={(m, edit) => void rewindTo(m, edit)} onShare={(m) => thread && void openShareDialog(thread, m)} retry={retryAt !== null && !answering && !reconnecting && !dropped && !thread?.interrupted ? { at: retryAt, onRetry: () => void retry() } : undefined} actions={messageActions} onInpaint={(input) => void again(input.source_image_id, input)} onRefine={(input) => void again(input.source_image_id, input)} onUpscale={(input) => void again(input.source_image_id, input)} onAgain={(imageId) => void again(imageId)} imagesOn={tools.includes('images')} onEditPicture={tools.includes('gpt_images') ? (name, ref) => void editPicture(name, ref) : undefined} onEditImage={(name, sourceId) => {
+          <Messages newFrom={newFrom} onOpenThread={onOpenThread} switches={switches} models={models} days={!!thread?.assistant} mailAlways={!!thread?.mailReadsAlways} threadId={thread?.id ?? null} messages={messages} pending={pendingUser} answering={answering} approvals={approvals.filter((a) => !a.child)} onOpenRun={(task, run) => onOpenRun({ task, run })} onOpenArtifact={onOpenArtifact} onOpenArtifactFull={onOpenArtifactFull} onDecide={decide} onAnswer={respond} onRewind={(m, edit) => void rewindTo(m, edit)} onShare={(m) => thread && void openShareDialog(thread, m)} retry={retryAt !== null && !answering && !reconnecting && !dropped && !thread?.interrupted ? { at: retryAt, onRetry: () => void retry() } : undefined} actions={messageActions} onInpaint={(input) => void again(input.source_image_id, input)} onRefine={(input) => void again(input.source_image_id, input)} onUpscale={(input) => void again(input.source_image_id, input)} onAgain={(imageId) => void again(imageId)} imagesOn={tools.includes('images')} onEditPicture={tools.includes('gpt_images') ? (name, ref) => void editPicture(name, ref) : undefined} onEditImage={(name, sourceId) => {
             if (files.filter((f) => f.source !== 'Image-to-image source').length >= 10) { setError('Remove an attachment before selecting an image source (10 attachments maximum).'); return }
             const reference = `The user selected “${name}” as the source for an image-to-image edit. source_image_id: ${sourceId}. Use this exact owned reference with generate_image, not a URL or a new text-to-image recreation. Apply only the change requested in the user's message; this is a whole-image edit, not masked inpainting.`
             setFiles((current) => [...current.filter((f) => f.source !== 'Image-to-image source'), { name: `${name} (image source)`, source: 'Image-to-image source', kind: 'text', mime: 'text/plain', size: reference.length, text: reference }])
@@ -2905,7 +3021,7 @@ export function Conversation({ embedded, id, draftProject, projects, listThread,
 }
 
 /** The conversation, with each assistant step's tool calls shown as cards beside their results. */
-function Messages({ newFrom, switches, models, onOpenThread, days, threadId, messages, pending, answering, approvals, onDecide, onAnswer, onRewind, onShare, mailAlways, actions, onAgain, onUpscale, onRefine, onInpaint, imagesOn, retry, onEditImage, onEditPicture, onMaskSaved, onOpenRun, onOpenArtifact, paste }: { /** Where Start fresh moved a conversation with bank data */ onOpenThread?: (id: string) => void; /** Where the answering model changes, by the message the divider goes before */ switches: Map<number, ModelSwitch>; models: ModelInfo[]; /** Lines between the days (the assistant) */ days?: boolean; /** The message being sent, shown at once until its saved copy streams back */ pending?: PendingUserMessage | null; /** Where pasted page text goes (a failed web read's card) */ paste?: PastePage; /** Opens a task's run (a task that continues this thread landed here) */ onOpenRun: (task: string, run: string) => void; /** Opens an artifact the agent made in the Artifacts tab */ onOpenArtifact?: (id: string) => void; onEditImage: (name: string, sourceId: string) => void; /** Edit on a gpt_image picture (its name and id), when GPT images is on in this thread */ onEditPicture?: (name: string, ref: string) => void; /** A mask fixed by hand in the editor, handed back to the agent through the message box */ onMaskSaved: (saved: SavedMask) => void; /** Retry the last turn, offered in the row of message `at` (its last answer or image) */ retry?: { at: number; onRetry: () => void }; /** The first message that came since you last looked (the assistant): a "New" line above it */ newFrom?: number | null; actions: (m: AgentMessage, inRow?: boolean) => MenuItem[]; onAgain: (imageId: string) => void; onUpscale: (input: UpscaleImageInput) => void; onInpaint: (input: MaskedEditInput) => void; onRefine: (input: RefineImageInput) => void; imagesOn: boolean; /** Mail reads are always allowed already: their cards don't offer it again */ mailAlways?: boolean; /** For the pictures you sent, which load from the thread */ threadId: string | null; messages: AgentMessage[]; answering: boolean; approvals: PendingApproval[]; onDecide: (callId: string, allow: boolean, extra?: Parameters<typeof answerApproval>[3]) => void; onAnswer: (callId: string, answers: Record<string, unknown> | null) => void; /** Rewind to one of your messages; `edit`: then edit it (the box takes focus) */ onRewind: (m: AgentMessage, edit: boolean) => void; /** Share one answer (the dialog) */ onShare: (m: AgentMessage) => void }) {
+function Messages({ newFrom, switches, models, onOpenThread, days, threadId, messages, pending, answering, approvals, onDecide, onAnswer, onRewind, onShare, mailAlways, actions, onAgain, onUpscale, onRefine, onInpaint, imagesOn, retry, onEditImage, onEditPicture, onMaskSaved, onOpenRun, onOpenArtifact, onOpenArtifactFull, paste }: { /** Where Start fresh moved a conversation with bank data */ onOpenThread?: (id: string) => void; /** Where the answering model changes, by the message the divider goes before */ switches: Map<number, ModelSwitch>; models: ModelInfo[]; /** Lines between the days (the assistant) */ days?: boolean; /** The message being sent, shown at once until its saved copy streams back */ pending?: PendingUserMessage | null; /** Where pasted page text goes (a failed web read's card) */ paste?: PastePage; /** Opens a task's run (a task that continues this thread landed here) */ onOpenRun: (task: string, run: string) => void; /** Shows an artifact the agent made beside the chat */ onOpenArtifact?: (id: string) => void; /** Or in the Artifacts tab */ onOpenArtifactFull?: (id: string) => void; onEditImage: (name: string, sourceId: string) => void; /** Edit on a gpt_image picture (its name and id), when GPT images is on in this thread */ onEditPicture?: (name: string, ref: string) => void; /** A mask fixed by hand in the editor, handed back to the agent through the message box */ onMaskSaved: (saved: SavedMask) => void; /** Retry the last turn, offered in the row of message `at` (its last answer or image) */ retry?: { at: number; onRetry: () => void }; /** The first message that came since you last looked (the assistant): a "New" line above it */ newFrom?: number | null; actions: (m: AgentMessage, inRow?: boolean) => MenuItem[]; onAgain: (imageId: string) => void; onUpscale: (input: UpscaleImageInput) => void; onInpaint: (input: MaskedEditInput) => void; onRefine: (input: RefineImageInput) => void; imagesOn: boolean; /** Mail reads are always allowed already: their cards don't offer it again */ mailAlways?: boolean; /** For the pictures you sent, which load from the thread */ threadId: string | null; messages: AgentMessage[]; answering: boolean; approvals: PendingApproval[]; onDecide: (callId: string, allow: boolean, extra?: Parameters<typeof answerApproval>[3]) => void; onAnswer: (callId: string, answers: Record<string, unknown> | null) => void; /** Rewind to one of your messages; `edit`: then edit it (the box takes focus) */ onRewind: (m: AgentMessage, edit: boolean) => void; /** Share one answer (the dialog) */ onShare: (m: AgentMessage) => void }) {
   const [maskSource, setMaskSource] = useState<InpaintSource | null>(null)
   // Every message and card ends in the same action row (AgentsActions.tsx): its own buttons, then More.
   const row = (m: AgentMessage, label: string, own: MenuItem[] = [], buttons: ReactNode[] = []) => (
@@ -3031,7 +3147,7 @@ function Messages({ newFrom, switches, models, onOpenThread, days, threadId, mes
           )
           // Masks the agent made or listed show as tinted pictures, each with Edit mask.
           const masks = (c.name === 'make_image_mask' || c.name === 'list_image_masks') && results[j] ? agentMasks(results[j].content) : []
-          return <div key={j} className="agt-act-host" data-tool={`${m.id}:${j}`}><ToolCard tag={`${m.id}:${j}`} call={c} result={results[j]?.content} checked={results[j]?.checked} pending={!results[j] && answering} inTerminal={wait?.kind === 'client'} summary={wait?.summary} check={wait?.check} mailAlways={mailAlways} paste={paste} onOpenArtifact={onOpenArtifact} approval={wait?.kind === 'approval' ? (allow, extra) => onDecide(wait.callId, allow, extra) : undefined} />{masks.length > 0 && <MaskCards masks={masks} threadId={imagesOn ? threadId : null} disabled={answering} onSaved={onMaskSaved} />}{c.name === 'gpt_image' && !results[j] && wait?.gpt && threadId && wait.width && wait.height && <GptImageDrawing threadId={threadId} callId={wait.callId} width={wait.width} height={wait.height} drawing={wait.gpt} infographic={c.arguments?.mode === 'infographic'} />}{(c.name === 'plan_video' || c.name === 'render_video') && results[j] && <VideoStudioLink result={results[j].content} />}{c.name === 'gpt_image' && results[j] && <GptImageResult threadId={threadId} result={results[j]} onEdit={onEditPicture && !answering ? onEditPicture : undefined} />}{c.name !== 'gpt_image' && results[j] && <ToolPictures threadId={threadId} result={results[j]} />}{results[j] && row(results[j], 'Tool', [{ label: 'Copy the result', onSelect: () => copy(results[j].content) }])}</div>
+          return <div key={j} className="agt-act-host" data-tool={`${m.id}:${j}`}><ToolCard tag={`${m.id}:${j}`} call={c} result={results[j]?.content} checked={results[j]?.checked} pending={!results[j] && answering} inTerminal={wait?.kind === 'client'} summary={wait?.summary} check={wait?.check} mailAlways={mailAlways} paste={paste} onOpenArtifact={onOpenArtifact} onOpenArtifactFull={onOpenArtifactFull} approval={wait?.kind === 'approval' ? (allow, extra) => onDecide(wait.callId, allow, extra) : undefined} />{masks.length > 0 && <MaskCards masks={masks} threadId={imagesOn ? threadId : null} disabled={answering} onSaved={onMaskSaved} />}{c.name === 'gpt_image' && !results[j] && wait?.gpt && threadId && wait.width && wait.height && <GptImageDrawing threadId={threadId} callId={wait.callId} width={wait.width} height={wait.height} drawing={wait.gpt} infographic={c.arguments?.mode === 'infographic'} />}{(c.name === 'plan_video' || c.name === 'render_video') && results[j] && <VideoStudioLink result={results[j].content} />}{c.name === 'gpt_image' && results[j] && <GptImageResult threadId={threadId} result={results[j]} onEdit={onEditPicture && !answering ? onEditPicture : undefined} />}{c.name !== 'gpt_image' && results[j] && <ToolPictures threadId={threadId} result={results[j]} />}{results[j] && row(results[j], 'Tool', [{ label: 'Copy the result', onSelect: () => copy(results[j].content) }])}</div>
         })}
       </Fragment>,
     )
@@ -3186,7 +3302,7 @@ type CalendarHit = { id?: string; title: string; when: string; calendar: string 
 type MailHit = { message_id?: string; subject: string; from: string; date: string }
 
 /** One tool call: what it did in a line, and when opened, what it was given and what came back. */
-function ToolCard({ tag, call, result, checked, pending, approval, inTerminal, summary, check, mailAlways, paste, onOpenArtifact }: { /** Where pasted page text goes, for a web read that failed */ paste?: PastePage; /** Mail reads are always allowed already */ mailAlways?: boolean; tag: string; call: ToolCall; result?: string; /** Why it ran without asking (a checked web read) */ checked?: string; pending: boolean; approval?: (allow: boolean, extra?: Parameters<typeof answerApproval>[3]) => void; inTerminal?: boolean; summary?: CallSummary; /** What Auto's check said about a web read it would not clear */ check?: string; /** Opens an artifact in the Artifacts tab (absent where ToolCard is shown without one) */ onOpenArtifact?: (id: string) => void }) {
+function ToolCard({ tag, call, result, checked, pending, approval, inTerminal, summary, check, mailAlways, paste, onOpenArtifact, onOpenArtifactFull }: { /** Where pasted page text goes, for a web read that failed */ paste?: PastePage; /** Mail reads are always allowed already */ mailAlways?: boolean; tag: string; call: ToolCall; result?: string; /** Why it ran without asking (a checked web read) */ checked?: string; pending: boolean; approval?: (allow: boolean, extra?: Parameters<typeof answerApproval>[3]) => void; inTerminal?: boolean; summary?: CallSummary; /** What Auto's check said about a web read it would not clear */ check?: string; /** Shows an artifact beside the chat (absent where ToolCard is shown without one) */ onOpenArtifact?: (id: string) => void; onOpenArtifactFull?: (id: string) => void }) {
   let parsed: unknown = null
   try {
     parsed = result ? JSON.parse(result) : null
@@ -3352,7 +3468,7 @@ function ToolCard({ tag, call, result, checked, pending, approval, inTerminal, s
       )}
     </details>
     {python && <PythonFiles r={python} />}
-    {artifactId && onOpenArtifact && <AgentsArtifactCard id={artifactId} onOpen={onOpenArtifact} />}
+    {artifactId && onOpenArtifact && <AgentsArtifactCard id={artifactId} onOpen={onOpenArtifact} onOpenFull={onOpenArtifactFull} />}
     </>
   )
 }

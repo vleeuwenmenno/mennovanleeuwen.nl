@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { ARTIFACT_LIMITS, type ArtifactDetail, type ArtifactListResponse } from '../data/artifacts'
-import { createArtifact, getArtifact, listArtifacts, renderUrl } from '../data/artifactsClient'
+import { createArtifact, getArtifact, listArtifacts } from '../data/artifactsClient'
 import { importArtifact } from '../data/artifactExport'
 import { useLaunchers } from '../data/launchers'
 import { timeAgo } from '../data/recents'
@@ -10,14 +10,13 @@ import { artifactMenuItems, MenuIcon, openMenuButton } from './artifactMenu'
 import { useAccount } from '../os/account'
 import { askText, tell } from '../os/Dialogs'
 import { ArtifactsEditor } from './ArtifactsEditor'
-import { ArtifactFrame } from './ArtifactFrame'
+import { useArtifactRender, VersionPicker, ViewerFrame } from './ArtifactViewer'
 import { useIsMobile } from '../os/useIsMobile'
 import { useWM, type WinState } from '../os/wm'
 import './Artifacts.css'
 
 type ListState = { data: ArtifactListResponse | null; loading: boolean; error: string }
 type DetailState = { detail: ArtifactDetail | null; loading: boolean; error: string }
-type RenderState = { url: string; loading: boolean; error: string }
 
 const message = (e: unknown) => (e instanceof Error ? e.message : 'Something went wrong')
 
@@ -47,9 +46,16 @@ const STARTER = `<!doctype html>
 </html>
 `
 
+/** An artifact's picture, or its emoji; the default mark when it has neither or the picture won't load. */
+function GalleryIcon({ icon, url }: { icon: string | null; url: string | null }) {
+  const [broken, setBroken] = useState<string>()
+  if (url && broken !== url) return <img src={url} alt="" onError={() => setBroken(url)} />
+  return <>{(icon && !/^icon:|\.\w+$/.test(icon) && icon) || '◈'}</>
+}
+
 // The Artifacts app: the gallery of the account's artifacts and the read-only viewer (a sandboxed
 // frame per version). The server API is in src/data/artifacts.ts; the wrappers in artifactsClient.ts.
-export function Artifacts({ win, onBack }: { win: WinState; /** When shown inside another app (Agents' Artifacts view): back to it */ onBack?: () => void }) {
+export function Artifacts({ win, onBack, returnTo }: { win: WinState; /** When shown inside another app (Agents' Artifacts view): back to it */ onBack?: () => void; /** Opened from somewhere (a chat): the viewer's Back goes there, not to the gallery, for the artifact asked for */ returnTo?: () => void }) {
   const wm = useWM()
   const launchers = useLaunchers()
   const account = useAccount()
@@ -117,7 +123,7 @@ export function Artifacts({ win, onBack }: { win: WinState; /** When shown insid
         if (!alive) return
         setDetail({ detail: d, loading: false, error: '' })
         setVersion(installedId !== null && pin.current !== null && d.versionList.some((v) => v.version === pin.current) ? pin.current : d.currentVersion)
-        noteArtifactVersion(d.id, d.currentVersion)
+        noteArtifactVersion(d.id, d.currentVersion, d)
       },
       (e) => {
         if (alive) setDetail({ detail: null, loading: false, error: message(e) })
@@ -153,27 +159,7 @@ export function Artifacts({ win, onBack }: { win: WinState; /** When shown insid
     setDetailTick((n) => n + 1)
   }, [installedId, win.props.t, asked])
 
-  const [render, setRender] = useState<RenderState>({ url: '', loading: false, error: '' })
-  const [urlTick, setUrlTick] = useState(0)
-  useEffect(() => {
-    if (openId === null || version === null) {
-      setRender({ url: '', loading: false, error: '' })
-      return
-    }
-    let alive = true
-    setRender({ url: '', loading: true, error: '' })
-    renderUrl(openId, version).then(
-      (r) => {
-        if (alive) setRender({ url: r.url, loading: false, error: '' })
-      },
-      (e) => {
-        if (alive) setRender({ url: '', loading: false, error: message(e) })
-      },
-    )
-    return () => {
-      alive = false
-    }
-  }, [openId, version, urlTick])
+  const { render, again } = useArtifactRender(openId, version)
 
   // The run window's title names the version on show (titleOf in src/os/apps.tsx).
   const shownNow = runMode && detail.detail && version !== null ? String(version) : null
@@ -182,13 +168,14 @@ export function Artifacts({ win, onBack }: { win: WinState; /** When shown insid
   }, [shownNow, win.pid, win.props.shown, wm])
 
   const back = () => {
+    if (returnTo && openId === win.props.artifact) return returnTo()
     setOpenId(null)
     setListTick((n) => n + 1)
   }
 
   const reload = () => {
     if (render.url) setFrameTick((n) => n + 1)
-    else setUrlTick((n) => n + 1)
+    else again()
   }
 
   const make = async () => {
@@ -225,7 +212,7 @@ export function Artifacts({ win, onBack }: { win: WinState; /** When shown insid
       launchers,
       frameUrl: render.url || null,
       onDetail: (next) => setDetail((s) => (s.detail?.id === next.id ? { ...s, detail: next } : s)),
-      onNetwork: () => setUrlTick((n) => n + 1),
+      onNetwork: again,
       onDeleted: back,
     }),
   ]
@@ -298,22 +285,9 @@ export function Artifacts({ win, onBack }: { win: WinState; /** When shown insid
             </button>
           </div>
         )}
-        {render.url ? (
-          <div className="art-frame">
-            <ArtifactFrame key={`${d.id}:${version ?? d.currentVersion}:${frameTick}:${runTick}`} artifactId={d.id} src={render.url} title={d.title} stateClass="art-frame-state muted" />
-          </div>
-        ) : render.error ? (
-          <div className="art-frame-state">
-            <p className="art-error" role="alert">
-              {render.error}
-            </p>
-            <button type="button" className="art-btn" onClick={() => setUrlTick((n) => n + 1)}>
-              Retry
-            </button>
-          </div>
-        ) : (
-          <div className="art-frame-state muted">Loading preview…</div>
-        )}
+        <div className="art-frame">
+          <ViewerFrame d={d} render={render} tick={`${frameTick}:${runTick}`} onRetry={again} />
+        </div>
       </div>
     )
   }
@@ -343,7 +317,6 @@ export function Artifacts({ win, onBack }: { win: WinState; /** When shown insid
         </div>
       )
 
-    const versions = [...d.versionList].sort((a, b) => b.version - a.version)
     return (
       <div className={`${rootClass} art-viewer`}>
         <div className="art-bar">
@@ -353,29 +326,14 @@ export function Artifacts({ win, onBack }: { win: WinState; /** When shown insid
             </svg>
             {!mobile && <span>Back</span>}
           </button>
-          {/* A compact "v2 ▾": the select itself lies over it, so touch and keys get the system picker. */}
-          <label className="art-version" title={`Version ${version ?? d.currentVersion}${(version ?? d.currentVersion) === d.currentVersion ? ' (current)' : ''}`}>
-            <span aria-hidden>v{version ?? d.currentVersion}</span>
-            <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
-              <path d="M6 9l6 6 6-6" />
-            </svg>
-            <select
-              aria-label="Version"
-              value={version ?? d.currentVersion}
-              onChange={(e) => {
-                setVersion(Number(e.target.value))
-                setFrameTick(0)
-              }}
-            >
-              {versions.map((v) => (
-                <option key={v.version} value={v.version}>
-                  v{v.version}
-                  {v.version === d.currentVersion ? ' (current)' : ''}
-                  {v.note ? ` · ${v.note}` : ''}
-                </option>
-              ))}
-            </select>
-          </label>
+          <VersionPicker
+            d={d}
+            version={version ?? d.currentVersion}
+            onPick={(v) => {
+              setVersion(v)
+              setFrameTick(0)
+            }}
+          />
           <h2 className="art-title" title={d.title}>
             {d.title}
           </h2>
@@ -395,19 +353,8 @@ export function Artifacts({ win, onBack }: { win: WinState; /** When shown insid
               }}
               onClose={() => setEditing(false)}
             />
-          ) : render.url ? (
-            <ArtifactFrame key={`${d.id}:${version ?? d.currentVersion}:${frameTick}`} artifactId={d.id} src={render.url} title={d.title} stateClass="art-frame-state muted" />
-          ) : render.error ? (
-            <div className="art-frame-state">
-              <p className="art-error" role="alert">
-                {render.error}
-              </p>
-              <button type="button" className="art-btn" onClick={() => setUrlTick((n) => n + 1)}>
-                Retry
-              </button>
-            </div>
           ) : (
-            <div className="art-frame-state muted">Loading preview…</div>
+            <ViewerFrame d={d} render={render} tick={String(frameTick)} onRetry={again} />
           )}
         </div>
       </div>
@@ -468,10 +415,11 @@ export function Artifacts({ win, onBack }: { win: WinState; /** When shown insid
               <li key={a.id}>
                 <button type="button" className="art-card" onClick={() => setOpenId(a.id)}>
                   <span className="art-icon" aria-hidden>
-                    {a.icon || '◈'}
+                    <GalleryIcon icon={a.icon} url={a.iconUrl} />
                   </span>
                   <span className="art-card-text">
                     <span className="art-card-title">{a.title}</span>
+                    {a.kind === 'game' && <span className="art-badge">Game</span>}
                     <span className="muted art-card-meta">updated {timeAgo(new Date(a.updatedAt).toISOString())}</span>
                     <span className="muted art-card-meta">
                       {formatBytes(a.bytes)} · v{a.currentVersion}

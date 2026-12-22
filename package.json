@@ -63,6 +63,7 @@
     "check:agents-artifact-view": "node scripts/agents-artifact-view.ts",
     "check:artifact-browser": "node scripts/artifact-browser.ts",
     "check:artifacts-export": "node scripts/artifacts-export.ts",
+    "check:artifacts-games-ui": "node scripts/artifacts-games-ui.ts",
     "check:artifacts-mount": "node scripts/artifacts-mount.ts",
     "check:artifacts-storage": "node scripts/artifacts-storage.ts",
     "check:agents-threads": "node scripts/agents-threads.ts",
@@ -222,7 +223,8 @@
     "check:widget-design": "node scripts/widget-design-check.ts",
     "check:xed-buffers": "node scripts/xed-buffers-check.ts",
     "check:xed-agents-ui": "node scripts/xed-agents-ui.ts",
-    "check:xed-run-ui": "node scripts/xed-run-ui.ts"
+    "check:xed-run-ui": "node scripts/xed-run-ui.ts",
+    "check:agents-artifact-panel": "node scripts/agents-artifact-panel.ts"
   },
   "dependencies": {
     "figlet": "^1.12.0",
