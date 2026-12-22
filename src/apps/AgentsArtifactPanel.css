@@ -1,0 +1,46 @@
+/* The artifact panel beside an Agents chat (src/apps/AgentsArtifactPanel.tsx). Theme colours only.
+   The app makes room and the panel lies in it; covering the chat or full screen is the
+   same element made wider, so its frame never loads again. */
+.nb.agt, .agp { position: relative; isolation: isolate; }
+/* The window: a column of its own (not padding, which would count as a narrower app). The page: a margin. */
+.nb.agt[data-art='side'] { grid-template-columns: var(--agt-side-w, minmax(200px, 270px)) minmax(0, 1fr) var(--art-w); }
+.nb.agt.is-rail[data-art='side'] { grid-template-columns: 46px minmax(0, 1fr) var(--art-w); }
+.agp[data-art='side'] > .agp-main { margin-right: var(--art-w); }
+
+.agt-artpanel { position: absolute; top: 0; right: 0; bottom: 0; z-index: 30; display: flex; flex-direction: column; width: var(--art-w); min-width: 0; border-left: 1px solid var(--line-strong); background: var(--bg); color: var(--fg); }
+.agt-artpanel.is-cover, .agt-artpanel.is-full { left: 0; width: auto; border-left: 0; z-index: 45; }
+
+/* A wide hit area over the border, a thin accent line on hover. */
+.agt-artpanel-resize { position: absolute; top: 0; bottom: 0; left: -8px; z-index: 2; width: 16px; cursor: col-resize; touch-action: none; }
+.agt-artpanel-resize::after { content: ''; position: absolute; top: 0; bottom: 0; left: 7px; width: 2px; background: transparent; }
+.agt-artpanel-resize:hover::after, .agt-artpanel-resize:focus-visible::after, .agt-artpanel.is-dragging .agt-artpanel-resize::after { background: var(--accent); }
+.agt-artpanel-resize:focus-visible { outline: none; }
+.agt-artpanel.is-dragging { cursor: col-resize; user-select: none; }
+.agt-artpanel.is-dragging iframe { pointer-events: none; }
+
+.agt-artpanel-bar { display: flex; flex: none; align-items: center; gap: 6px; min-width: 0; padding: 5px 8px; background: var(--bg-dark); }
+.agt-artpanel-sizes { flex-wrap: wrap; padding-top: 0; border-bottom: 1px solid var(--line); font-size: 12px; }
+.agt-artpanel-title { flex: 1; min-width: 0; margin: 0; overflow: hidden; color: var(--fg-bright); font-size: 13px; text-overflow: ellipsis; white-space: nowrap; }
+.agt-artpanel .art-btn { flex: none; min-height: 28px; }
+.agt-artpanel-icon { min-width: 30px; padding: 4px 6px; }
+.agt-artpanel .art-btn:disabled { opacity: 0.4; cursor: default; }
+.agt-artpanel .art-btn[aria-pressed='true'] { border-color: var(--accent); color: var(--fg-bright); }
+.agt-artpanel .art-version { min-height: 28px; }
+.agt-artpanel-preset { min-height: 28px; max-width: 100%; padding: 2px 4px; border: 1px solid var(--line-strong); background: var(--bg); color: var(--fg-bright); font: inherit; font-size: 12px; }
+.agt-artpanel-dims { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.agt-artpanel-note { color: var(--accent); }
+
+.agt-artpanel-stage { position: relative; flex: 1; min-height: 0; overflow: hidden; background: var(--bg-dark); }
+.agt-artpanel-page { position: absolute; inset: 0; }
+/* A preset: the page really has that size, and is scaled down to fit where it is larger. */
+.agt-artpanel-stage.is-preset .agt-artpanel-page { inset: auto; top: 50%; left: 50%; outline: 1px solid var(--line-strong); }
+
+@media (pointer: coarse) {
+  .agt-artpanel .art-btn, .agt-artpanel .art-version, .agt-artpanel-preset { min-height: 40px; }
+  .agt-artpanel-icon { min-width: 40px; }
+  .agt-artpanel-resize { left: -14px; width: 28px; }
+  .agt-artpanel-resize::after { left: 13px; }
+}
+
+/* The Agents page on an iPhone: clear of the notch and the home bar. */
+.agp > .agt-artpanel.is-cover, .agp > .agt-artpanel.is-full { padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); background: var(--bg-dark); }
