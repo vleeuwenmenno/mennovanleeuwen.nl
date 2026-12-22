@@ -25,6 +25,7 @@ import { backupFor, unattended, Waiting } from './agentBackup.ts'
 import { addDays, anythingToJudge, barOf, DREAM_PROMPT, dreamInput, hashOf, isDate, messageText, morning, readDream, sift, weekdayOf, type Ask, type CardDraft, type Change, type EndRecord, type EventRecord, type Judged, type Point, type Raised, type Records, type TodoRecord } from './agentCheckinRules.ts'
 import { assistantPrefs, assistantShown, assistantThreadId, ensureAssistant } from './agentAssistant.ts'
 import { calendarConnected, prepareCalendarCall, zoneOf } from './agentCalendar.ts'
+import { MAIL_TOOLS } from './agentMail.ts'
 import { askOnce, automaticModels, createProject, createThread, deleteProject, deleteThread, postCheckin, requireTaskKey, runActive, updateThread } from './agents.ts'
 import { getTask, listTasks, tasksEnabled } from './agentTasks.ts'
 import { accounts, type User } from './auth.ts'
@@ -174,9 +175,13 @@ const readable = (userId: number, id: string) => {
   return !!t && !t.bank && !t.archived && t.quick === 0
 }
 
+const MAILS = [...MAIL_TOOLS]
+/** Whether the agent used the user's mail in a chat: its answers there can quote it, so only the user's own words are read. */
+const usedMail = (thread: string) => !!database().prepare(`SELECT 1 FROM agent_messages WHERE thread_id = ? AND role = 'tool' AND tool_name IN (${MAILS.map(() => '?').join(', ')}) LIMIT 1`).get(thread, ...MAILS)
+
 /**
  * What is new in the chats since `since`: your words and the agent's, never what a tool returned, a
- * task's report or a memory. Marked threads are left out, the assistant's own too when it is marked.
+ * task's report or a memory. A chat that used mail gives only your words. Marked threads are left out, the assistant's own too when it is marked.
  */
 function newChats(user: User, since: number, zone: string, couldNotSee: string[]): Records['chats'] {
   const db = database()
@@ -188,7 +193,8 @@ function newChats(user: User, since: number, zone: string, couldNotSee: string[]
       if (t.assistant) couldNotSee.push("the assistant's own conversation (it has bank data)")
       continue
     }
-    const rows = db.prepare("SELECT id, role, content, created_at FROM agent_messages WHERE thread_id = ? AND role IN ('user', 'assistant') AND created_at > ? AND TRIM(content) != '' ORDER BY id DESC LIMIT 20").all(t.id, since) as { id: number; role: string; content: string; created_at: number }[]
+    const mail = usedMail(t.id)
+    const rows = db.prepare(`SELECT id, role, content, created_at FROM agent_messages WHERE thread_id = ? AND role IN ('user'${mail ? '' : ", 'assistant'"}) AND created_at > ? AND TRIM(content) != '' ORDER BY id DESC LIMIT 20`).all(t.id, since) as { id: number; role: string; content: string; created_at: number }[]
     if (!rows.length) continue
     const day = (ms: number) => new Date(ms).toLocaleDateString('en-GB', { timeZone: zone, weekday: 'short', day: 'numeric', month: 'short' })
     const lines: string[] = []
@@ -202,7 +208,7 @@ function newChats(user: User, since: number, zone: string, couldNotSee: string[]
     }
     if (!lines.length) continue
     // What it was about before: the last summary, else how it started.
-    const summary = db.prepare("SELECT content FROM agent_messages WHERE thread_id = ? AND role = 'compact' AND content != '' ORDER BY id DESC LIMIT 1").get(t.id) as { content: string } | undefined
+    const summary = mail ? undefined : (db.prepare("SELECT content FROM agent_messages WHERE thread_id = ? AND role = 'compact' AND content != '' ORDER BY id DESC LIMIT 1").get(t.id) as { content: string } | undefined)
     const first = summary ? undefined : (db.prepare("SELECT content FROM agent_messages WHERE thread_id = ? AND role = 'user' AND id < ? ORDER BY id LIMIT 1").get(t.id, rows.at(-1)!.id) as { content: string } | undefined)
     const earlier = summary ? `Earlier, summarised: ${clip(summary.content, 500)}` : first ? `It started with: ${clip(first.content, 300)}` : ''
     if (earlier && room > earlier.length) (lines.unshift(earlier), (room -= earlier.length))

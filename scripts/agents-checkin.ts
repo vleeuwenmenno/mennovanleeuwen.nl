@@ -112,6 +112,9 @@ try {
     // What must never get in.
     await chat(alex, 'BANKTITLE accounts', 'BANKWORD balance', { bank: true })
     await chat(alex, 'Mail chat', 'what came in?', { more: [['tool', 'TOOLWORD from a mail'], ['report', 'REPORTWORD from a task']] })
+    // An answer about a mail quotes it, though the mail itself is never read.
+    await chat(alex, 'Quoted mail', 'anything from the school about MYWORD?', { more: [['tool', 'x'], ['assistant', 'MAILQUOTE says the trip is on Friday']] })
+    db.prepare("UPDATE agent_messages SET tool_name = 'mail_search' WHERE role = 'tool' AND content = 'x'").run()
     agents.addMemory(alex, { text: 'MEMWORD likes tea' })
     await chat(blake, 'BLAKEWORD', 'I need to BLAKEWORD by today')
     const secretTask = tasks.createTask(alex, { title: 'TASKBANK watch', instruction: 'x', schedule: { kind: 'daily', time: '09:00' }, timezone: 'Europe/Amsterdam', model: MODEL })
@@ -126,6 +129,7 @@ try {
     await tick()
     check('at night it reads the chats and keeps a loose end', model.asked.length === 1 && checkin.listEnds(alex).length === 1 && checkin.listEnds(alex)[0].source.kind === 'chat')
     check('bank threads, tool results, task reports, memories, bank tasks and other accounts never get in', /grant form/.test(inputs()) && !/BANKTITLE|BANKWORD|TOOLWORD|REPORTWORD|MEMWORD|TASKBANK|BLAKEWORD/.test(inputs()))
+    check('of a chat that used mail, only your own words are read', /MYWORD/.test(inputs()) && !/MAILQUOTE/.test(inputs()))
     check('the night posts nothing', !posted(alex).length && !notices(alex))
     check('another account’s list is its own', !checkin.listEnds(blake).length)
   }
