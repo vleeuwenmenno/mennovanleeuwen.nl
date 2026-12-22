@@ -5,6 +5,9 @@ name: Desktop app (prototype)
 # silicon needs to run it at all) and nothing is attached to a release.
 on:
   workflow_dispatch:
+  # While it is a prototype: a push to its branch builds the Mac app only.
+  push:
+    branches: [feat/agents-desktop]
 
 permissions:
   contents: read
@@ -15,6 +18,7 @@ env:
 jobs:
   # The plain program, on the oldest system that has WebKitGTK 4.1, so it runs on newer ones.
   linux:
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
@@ -40,6 +44,7 @@ jobs:
   # With its own WebKitGTK and GStreamer: from a system whose GStreamer is new enough to record
   # (1.24.9), so it needs a recent distribution (glibc) to run on too.
   appimage:
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     container: ubuntu:26.04
     env:
