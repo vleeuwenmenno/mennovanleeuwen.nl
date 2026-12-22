@@ -8,6 +8,7 @@ import { openContextMenu, type MenuItem } from '../os/ContextMenu'
 import { ask, askText, choose, tell } from '../os/Dialogs'
 import { uiScale } from '../os/uiScale'
 import type { useWM } from '../os/wm'
+import { clearSavedData, knownSavedBytes } from './ArtifactFrame'
 import './Artifacts.css'
 
 // What can be done with an artifact, as menu items: shared by the Artifacts viewer's ≡ menu
@@ -97,6 +98,14 @@ async function remove(d: ArtifactDetail, onDeleted?: () => void) {
   onDeleted?.()
 }
 
+async function clearSaves(d: ArtifactDetail, onDetail?: (next: ArtifactDetail) => void) {
+  if (!(await ask({ title: 'Clear saved data?', body: `What “${d.title}” saved for you (progress, settings, high scores) will be deleted, on all your devices. The artifact and its versions stay. This cannot be undone.`, confirm: 'Clear', danger: true }))) return
+  await clearSavedData(d.id)
+  onDetail?.({ ...d, savedBytes: 0 })
+}
+
+const sizeText = (n: number) => (n < 1024 ? `${n} B` : n < 1024 * 1024 ? `${(n / 1024).toFixed(1).replace(/\.0$/, '')} KB` : `${(n / (1024 * 1024)).toFixed(1).replace(/\.0$/, '')} MB`)
+
 async function toggleNetwork(ctx: ArtifactMenuCtx) {
   const on = !ctx.d.network
   if (on && !(await ask({ title: 'Allow network?', body: 'The artifact may then load and send data to any https address. It still cannot reach your account.', confirm: 'Allow' }))) return
@@ -107,6 +116,7 @@ async function toggleNetwork(ctx: ArtifactMenuCtx) {
 /** The actions on one artifact at version `v`, after whatever the caller puts first. */
 export function artifactMenuItems(ctx: ArtifactMenuCtx): MenuItem[] {
   const { d, v, wm } = ctx
+  const saved = knownSavedBytes(d.id) ?? d.savedBytes ?? 0
   const installed = ctx.launchers.some((l) => l.app === 'artifacts' && l.props?.installed === d.id)
   return [
     {
@@ -152,6 +162,7 @@ export function artifactMenuItems(ctx: ArtifactMenuCtx): MenuItem[] {
     { label: d.network ? 'Turn network off' : 'Allow network…', onSelect: act(() => toggleNetwork(ctx)) },
     { separator: true },
     { label: 'Rename…', onSelect: act(() => rename(d, ctx.onDetail)) },
+    ...(saved > 0 ? [{ label: 'Clear saved data…', hint: `${sizeText(saved)} saved by the artifact`, onSelect: act(() => clearSaves(d, ctx.onDetail)) }] : []),
     { label: 'Delete…', danger: true, onSelect: act(() => remove(d, ctx.onDeleted)) },
   ]
 }

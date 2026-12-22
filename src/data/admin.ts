@@ -20,10 +20,12 @@ export type AdminUser = {
   limits?: EffectiveLimit[]
   /** The Python runner is switched on for the account (server/agentPython.ts) */
   python: boolean
+  /** Looking at artifacts is switched on for the account (server/agentArtifactView.ts; admins have it anyway) */
+  viewer: boolean
 }
 
 /** `storageMb`: the regular accounts' Storage default (null: Unlimited). `runner`: whether RUNNER_SOCKET is set on the server (the Python runner is configured). */
-export type AdminStats = { count: number; max: number; open: boolean; banned: number; storageMb: number | null; runner?: boolean }
+export type AdminStats = { count: number; max: number; open: boolean; banned: number; storageMb: number | null; runner?: boolean; browser?: boolean }
 
 export const adminStats = () => api<AdminStats>('/api/admin/stats')
 export const setAdminSettings = (body: { registration?: 'open' | 'closed'; maxUsers?: number; storageMb?: number }) => api<AdminStats>('/api/admin/settings', { method: 'PUT', json: body })
@@ -46,6 +48,10 @@ export const banUser = (id: number, reason: string) => api<AdminUser>(`/api/admi
 export const unbanUser = (id: number) => api<AdminUser>(`/api/admin/users/${id}/unban`, { method: 'POST', json: {} })
 export const signOutUser = (id: number) => api<AdminUser>(`/api/admin/users/${id}/signout`, { method: 'POST', json: {} })
 export const deleteUser = (id: number) => api<{ ok: true }>(`/api/admin/users/${id}`, { method: 'DELETE' })
+/** Switches looking at artifacts on or off for an account (admins have it anyway). */
+export const setUserViewer = (id: number, on: boolean) => api<AdminUser>(`/api/admin/users/${id}/artifact-view`, { method: 'PUT', json: { on } })
+/** Whether the artifact browser answers (README "Looking at artifacts"). */
+export const browserHealth = () => api<{ configured: boolean; ok: boolean; message: string }>('/api/admin/browser')
 /** Switches the Python runner on or off for an account, the admin's own included. */
 export const setUserPython = (id: number, on: boolean) => api<AdminUser>(`/api/admin/users/${id}/python`, { method: 'PUT', json: { on } })
 /** Whether the Python runner answers (README "Python runner"). */

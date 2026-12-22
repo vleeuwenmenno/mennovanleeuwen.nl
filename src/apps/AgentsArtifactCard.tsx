@@ -5,12 +5,13 @@
 // (admins), Install as app, Download .zip, Save to Files, the network switch, Rename and Delete.
 
 import { useEffect, useState } from 'react'
-import { ARTIFACT_SANDBOX, type ArtifactDetail } from '../data/artifacts'
+import type { ArtifactDetail } from '../data/artifacts'
 import { getArtifact, renderUrl } from '../data/artifactsClient'
 import { noteArtifactVersion } from '../data/artifactfs'
 import { useLaunchers } from '../data/launchers'
 import { useAccount } from '../os/account'
 import { useWM } from '../os/wm'
+import { ArtifactFrame } from './ArtifactFrame'
 import { artifactMenuItems, MenuIcon, openMenuButton } from './artifactMenu'
 import './AgentsArtifactCard.css'
 
@@ -117,15 +118,7 @@ export function AgentsArtifactCard({ id, onOpen }: { /** 16 hex: the artifact */
       {preview && (
         <div className="agt-art-body">
           {render.url ? (
-            <iframe
-              className="agt-art-frame"
-              src={render.url}
-              sandbox={ARTIFACT_SANDBOX}
-              allow=""
-              referrerPolicy="no-referrer"
-              title={d.title}
-              loading="lazy"
-            />
+            <ArtifactFrame key={d.currentVersion} artifactId={d.id} className="agt-art-frame" src={render.url} title={d.title} stateClass="agt-art-state is-muted" loading="lazy" />
           ) : render.error ? (
             <div className="agt-art-state">
               <p className="agt-art-error" role="alert">

@@ -218,6 +218,15 @@ export function toolLines(call: ToolCall, result: string, w: number, verbose: bo
   const ok = (body: Line[]) => [header(call, 'green', w), ...body]
   const max = verbose ? 200 : 6
   switch (call.name) {
+    case 'artifact_view': {
+      // The screenshots are pictures: the Agents app shows them, the terminal says what was found.
+      const page = (obj?.page ?? {}) as { console?: unknown[]; exceptions?: unknown[]; failed_requests?: unknown[] }
+      const shots = Array.isArray(obj?.screenshots) ? (obj.screenshots as { size?: unknown; overflows?: unknown }[]) : []
+      const found = [...(page.exceptions ?? []), ...(page.console ?? []), ...(page.failed_requests ?? [])].map((x) => (typeof x === 'string' ? x : JSON.stringify(x)))
+      const head = `${shots.length} ${shots.length === 1 ? 'screenshot' : 'screenshots'} (see the Agents app) · ${found.length} console and request ${found.length === 1 ? 'message' : 'messages'}`
+      const sizes = shots.map((s) => `${String(s.size)}${s.overflows && s.overflows !== 'no' ? ` · overflows ${String(s.overflows)}` : ''}`)
+      return ok([under(head), ...[...sizes, ...found.slice(0, max)].flatMap((l) => wrap([seg(`     ${oneLine(l)}`, 'muted')], w))])
+    }
     case 'generate_image': {
       // Learning evidence shown instead of a job: one plain line, not the raw evidence.
       if (isImageReview(result)) return [header(call, 'yellow', w), under(IMAGE_REVIEW_LABEL)]

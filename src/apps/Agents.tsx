@@ -3196,6 +3196,8 @@ function ToolCard({ tag, call, result, checked, pending, approval, inTerminal, s
   const failed = !!parsed && typeof parsed === 'object' && !Array.isArray(parsed) && 'error' in parsed
   // A finished successful artifact step's saved id, to show its card under the step.
   const python = call.name === 'python_run' ? pythonAnswer(parsed) : null
+  // artifact_view's screenshots: their sizes, said on the step.
+  const viewed = call.name === 'artifact_view' && parsed && typeof parsed === 'object' && Array.isArray((parsed as { screenshots?: unknown }).screenshots) ? (parsed as { screenshots: { size?: unknown }[] }).screenshots.flatMap((s) => (typeof s?.size === 'string' ? [s.size] : [])) : []
   const artifactId = (call.name === 'artifact_create' || call.name === 'artifact_update') && !pending && parsed && typeof parsed === 'object' && !Array.isArray(parsed) && !('error' in parsed) && typeof (parsed as { id?: unknown }).id === 'string' && /^[0-9a-f]{16}$/.test((parsed as { id: string }).id) ? (parsed as { id: string }).id : python?.artifact && /^[0-9a-f]{16}$/.test(python.artifact.id) ? python.artifact.id : ''
   const readFailed = !!failedWebRead(call, result)
   const hits = call.name === 'web_search' && Array.isArray(parsed) ? (parsed as SearchHit[]) : null
@@ -3266,6 +3268,7 @@ function ToolCard({ tag, call, result, checked, pending, approval, inTerminal, s
         )}
         {hits && <span className="muted"> · {hits.length} results</span>}
         {python && <span className="muted"> · {pythonStatus(python)}</span>}
+        {viewed.length > 0 && <span className="muted"> · {[...new Set(viewed)].join('; ')}</span>}
         {found && <span className="muted"> · {found.length} {found.length === 1 ? 'picture' : 'pictures'}</span>}
         {events && (
           <span className="muted">

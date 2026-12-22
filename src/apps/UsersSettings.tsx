@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
-import { adminStats, adminUser, adminUsers, banUser, clearUserLimits, deleteUser, getLimitDefaults, getSttAdmin, runnerHealth, setAdminSettings, setLimitDefaults, setSttAdmin, setUserLimits, setUserPython, signOutUser, testSttAdmin, unbanUser, type AdminStats, type AdminUser, type LimitPatch, type SttAdmin } from '../data/admin'
+import { adminStats, adminUser, adminUsers, banUser, clearUserLimits, deleteUser, getLimitDefaults, getSttAdmin, runnerHealth, setAdminSettings, setLimitDefaults, setSttAdmin, setUserLimits, setUserPython, setUserViewer, browserHealth, signOutUser, testSttAdmin, unbanUser, type AdminStats, type AdminUser, type LimitPatch, type SttAdmin } from '../data/admin'
 import { fileSize } from '../data/agents'
 import { checkLimitValue, formatLimit, LIMITS, limitDef, type EffectiveLimit, type LimitDefaults, type LimitId, type LimitTier } from '../data/limits'
 import { timeAgo } from '../data/recents'
@@ -70,7 +70,7 @@ export function UsersSettings() {
     refreshStats()
   }
 
-  if (open) return <UserDetail u={open} runner={!!stats?.runner} self={open.id === account.user.id} onBack={() => setOpen(null)} onChange={(u) => changed(u, open.id)} />
+  if (open) return <UserDetail u={open} runner={!!stats?.runner} browser={!!stats?.browser} self={open.id === account.user.id} onBack={() => setOpen(null)} onChange={(u) => changed(u, open.id)} />
 
   const submitCap = (e: FormEvent) => {
     e.preventDefault()
@@ -152,7 +152,7 @@ export function UsersSettings() {
   )
 }
 
-function UserDetail({ u: listed, runner, self, onBack, onChange }: { u: AdminUser; /** RUNNER_SOCKET is set on the server */ runner: boolean; /** The admin's own account */ self: boolean; onBack: () => void; onChange: (u: AdminUser | null) => void }) {
+function UserDetail({ u: listed, runner, browser, self, onBack, onChange }: { u: AdminUser; /** RUNNER_SOCKET is set on the server */ runner: boolean; /** BROWSER_SOCKET is set on the server */ browser: boolean; /** The admin's own account */ self: boolean; onBack: () => void; onChange: (u: AdminUser | null) => void }) {
   // The list's entry first, then the account in full (with its limits).
   const [full, setFull] = useState<AdminUser | null>(null)
   useEffect(() => {
@@ -252,6 +252,11 @@ function UserDetail({ u: listed, runner, self, onBack, onChange }: { u: AdminUse
       </ul>
 
       <ul className="set-list">
+        <ViewerRow u={u} browser={browser} busy={busy} onToggle={(on) => void run(async () => {
+          const next = await setUserViewer(u.id, on)
+          setFull(next)
+          return next
+        })} />
         <PythonRow u={u} runner={runner} busy={busy} onToggle={(on) => void run(async () => {
           const next = await setUserPython(u.id, on)
           // The admin's own account: the Agents tool list follows at once.
@@ -595,6 +600,38 @@ function SpeechToText() {
       </form>
       {said && <p className={said.ok ? 'muted' : 't-red copyable'}>{said.message}</p>}
     </section>
+  )
+}
+
+/**
+ * Looking at artifacts for one account (README "Looking at artifacts"): admins have it, anyone else
+ * once an admin switches it on here. The server checks it on every view; this only asks.
+ */
+function ViewerRow({ u, browser, busy, onToggle }: { u: AdminUser; browser: boolean; busy: boolean; onToggle: (on: boolean) => void }) {
+  const [health, setHealth] = useState<string>('')
+  useEffect(() => {
+    if (!browser) return
+    let alive = true
+    browserHealth().then((h) => alive && setHealth(h.ok ? '' : h.message), () => {})
+    return () => {
+      alive = false
+    }
+  }, [browser])
+  const hint = !browser
+    ? 'Not set up on this server: start the browser (COMPOSE_PROFILES=browser) and set BROWSER_SOCKET. It can be switched on now and works once it is.'
+    : health
+      ? `The browser doesn't answer: ${health}`
+      : `Agents can look at this account's own artifacts in a sandboxed browser with no network, to check what they made.${u.admin ? ' Admins always have it.' : ''}`
+  return (
+    <li className="set-row">
+      <span className="set-row-text">
+        <strong>Agents can look at artifacts</strong>
+        <span className="muted">{hint}</span>
+      </span>
+      <span className={busy ? 'is-busy' : undefined}>
+        <Toggle on={u.admin || u.viewer} onChange={(on) => !busy && !u.admin && onToggle(on)} label="Agents can look at artifacts" />
+      </span>
+    </li>
   )
 }
 

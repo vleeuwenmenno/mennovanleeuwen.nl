@@ -2333,7 +2333,7 @@ Anyone with a GitHub account can sign up for a desktop of their own, up to `MAX_
 default for regular accounts (`USER_STORAGE_MB` changes that starting value), Unlimited for admins
 ([`server/quota.ts`](server/quota.ts)). Storage covers synced desktop state, Agents threads with
 their attachments, generated images and memories, the Video Studio's projects, keyframes and
-videos, artifacts (each distinct file once), the Tasks app's lists kept on this site, shared links'
+videos, artifacts (each distinct file once, and what their pages saved), the Tasks app's lists kept on this site, shared links'
 snapshots, notifications, background tasks with their runs and waiting mail, and Agents plugins
 with their call log. Over it, reading and deleting keep working and a save is refused with a 413
 that names the limit, so the account can free space first.
@@ -5690,7 +5690,7 @@ still open the web page in a new tab.
 
 Artifacts are small web projects (HTML, CSS, JavaScript and assets) that you or an agent make, kept per version and shown in the **Artifacts** app. Think of a small game, a chart, a simulation or a three.js scene.
 
-- **Making one.** In Agents, the *Artifacts* tool group (on by default) gives the agent `artifact_list`, `artifact_read`, `artifact_create` and `artifact_update`. Every change is a new version, so nothing an agent does overwrites what was there. Plan mode refuses the writes; in every other mode they run without a card, since they only ever add a version within your own quota. In the app, **New** starts from a one-page template and **Import .zip** reads a zip with a root `index.html` (one wrapping folder is fine). A [Python run](#python-runner) (`python_run`) keeps the files its script wrote as an artifact too, or as a new version of an earlier one.
+- **Making one.** In Agents, the *Artifacts* tool group (on by default) gives the agent `artifact_list`, `artifact_read`, `artifact_create` and `artifact_update`, and, where the server has its browser set up, `artifact_view` ([Looking at artifacts](#looking-at-artifacts)). Every change is a new version, so nothing an agent does overwrites what was there. Plan mode refuses the writes; in every other mode they run without a card, since they only ever add a version within your own quota. In the app, **New** starts from a one-page template and **Import .zip** reads a zip with a root `index.html` (one wrapping folder is fine). A [Python run](#python-runner) (`python_run`) keeps the files its script wrote as an artifact too, or as a new version of an earlier one.
 - **Viewing and editing.** The viewer shows a version in a sandboxed frame, with a version picker. **Edit** (in its ≡ menu) opens a minimal editor (file list, text editing, uploads, delete) that saves a new version, with an optional note. In Agents, a finished artifact step shows a card under it with its title, version, **Open** and a menu button (≡): *Preview here* (the artifact in the card, which used to be its own button) and then the same actions as the viewer's menu below, from one builder ([`src/apps/artifactMenu.tsx`](src/apps/artifactMenu.tsx)); and the sidebar's **Artifacts** button opens the gallery as a pane of the app (`/agents/artifacts`), with **← Agents** back to the thread.
 - **The viewer's bar** is one row, on phones too: Back, the version (`v2 ▾`, the system picker,
   each version with its note), the title, and a menu button (≡) with Reload, Open in new tab,
@@ -5729,7 +5729,8 @@ Artifacts are small web projects (HTML, CSS, JavaScript and assets) that you or 
   (`~/Artifacts` itself, an artifact's own folder, an older version `<title>@v<N>`), the items
   are there but disabled, saying why.
 - **Install as app.** *≡ → Install as app…* makes a launcher for the artifact (`X-MvL-App=artifacts`, `X-MvL-Props=installed=<id>`), so it is in All apps and Spotlight and can go in the dock. It opens in its own window (one per artifact) that shows only the frame, at the current version, and shows each new version once it is made; the window menu's *Open in Artifacts* opens it in the app to edit or share. Xed's **Run** uses this same window (see [Xed](#xed-msh-editing-and-debugging)). Settings → Launchers removes it.
-- **Export.** *≡ → Download .zip* gives the files plus `mvlos-artifact.json` (title, icon, network switch, version), so the zip imports back. *Save to Files…* writes the plain files into a folder you pick, in Seafile or this browser's files. An imported manifest never turns the network on by itself.
+- **Saved data.** An artifact's page can keep progress, settings or scores for you (see [below](#saved-data)). *≡ → Clear saved data…* (shown when there is some, with its size) deletes it on all your devices; deleting the artifact deletes it too.
+- **Export.** *≡ → Download .zip* gives the files plus `mvlos-artifact.json` (title, icon, network switch, version), so the zip imports back. Saved data is left out of the zip and of *Save to Files…*. *Save to Files…* writes the plain files into a folder you pick, in Seafile or this browser's files. An imported manifest never turns the network on by itself.
 - **Sharing.** Admins can share one version publicly at `/a/s/<token>`, for a day, a week or until removed. The page has no script of its own and shows the version in a sandboxed frame under a "User-made content" bar.
 - **Limits** (`src/data/artifacts.ts`): 300 files and 25 MB per version, 10 MB per file. How many artifacts an account may have (200) and how many versions each keeps (the newest 50, plus pinned, current and shared ones) are per-account limits (Settings → Users → Limits). Artifacts count toward the account's Storage with everything else, each distinct file content once, however many versions or artifacts use it; there is no separate artifacts quota. The app shows what artifacts use next to the account's storage.
 
@@ -5737,9 +5738,125 @@ Artifacts are small web projects (HTML, CSS, JavaScript and assets) that you or 
 
 A render token is `<id>.<version>.<mac>`, an HMAC with the server's secret over the artifact's *epoch* (`server/artifactTokens.ts`). Rotating the epoch, or deleting the artifact, kills every old URL. A public share's frame loads through the share itself (`/a/r/s-<share token>/…`), so a removed or expired share stops at once and never exposes the owner's token. The service worker never caches `/a/`.
 
+### Saved data
+
+`localStorage` and the other browser stores do not work in the sandbox. A page asks the desktop instead:
+
+```js
+parent.postMessage({ mvl: 'storage', op: 'set', key: 'best', value: '42' }, '*') // value: a string; no reply
+parent.postMessage({ mvl: 'storage', op: 'get', key: 'best' }, '*')
+// answered with a message event: { mvl: 'storage', key: 'best', value: '42' } (value: null when nothing is stored)
+```
+
+The three places that show an artifact as part of the desktop answer (the viewer, an installed app's or Xed's Run window, and *Preview here* on an Agents card; [`src/apps/ArtifactFrame.tsx`](src/apps/ArtifactFrame.tsx)). A **public share page** and an artifact **opened in a tab of its own** do not: a page should give up after about 600 ms and carry on with defaults. A message only counts when it comes from that frame's own window; which artifact it is comes from the app, never from the message.
+
+- **Scope.** Per account and artifact, so every version (older ones too) shares the same saves.
+- **Limits** (`ARTIFACT_SAVE_LIMITS`, `src/data/artifacts.ts`): keys of 1 to 128 characters without control characters, 100 keys, 256 KB per value and 2 MB per artifact (UTF-8, keys included in the 2 MB). They count toward the account's Storage, under Artifacts. A save that does not fit is kept for that visit only, you are told once, and the page gets `{ mvl: 'storage-error', key, error }` (a different `mvl`, so it is not mistaken for a value).
+- **Never from unknown data.** The frame is only started once the saves have loaded (three attempts, 8 s each). If they can't be, the artifact does not start: **Retry**, or **Open without saving** (every `get` answers `null` and nothing is stored). So a page can't take "not loaded" for "no save" and write over the real one, and a `get` is answered from memory.
+- **Writing.** A `set` is in memory at once and goes to the server one request at a time, the newest value of each key, at most once per 2 s per key (the server takes 600 a minute per account). Closing a frame or hiding the tab sends what is waiting. What is not sent yet when the tab is hidden (a phone may end it there), can't be sent (offline) or is too big for a request while the page closes waits in the account's browser storage for the next time the artifact opens here; with storage blocked, such a write can be lost when the page closes.
+- **Several windows and devices.** The newest write wins: each carries how long ago the page made it, so a late retry never replaces something newer, and a window that sets nothing writes nothing. Windows of one tab share the values, other tabs of the browser hear of them once saved, and another device sees them the next time the artifact opens there.
+- **Containment, honestly.** A frame can navigate itself (a link without `target="_blank"`, or its own script), and the desktop cannot tell: the window and its opaque origin stay the same. A page it lands on can therefore ask for and change **that artifact's** saves (never another's) until the frame is reloaded or closed. The artifact itself could send the same data along in the address, so this adds nothing against a hostile artifact; it matters for a well-meant one that links to another site. It is not prevented, because the only reliable way found would be a `frame-src` policy on the whole desktop.
+
 **A separate host (optional).** Setting `ARTIFACTS_ORIGIN` (for example `https://artifacts.mennovanleeuwen.nl`) moves artifact files to a host of their own: only `/a/r/…` is served there (everything else, `/api` and share pages included, is a plain 404), the main host stops serving `/a/r/…`, and frames and share links point at the artifacts origin. It needs `PUBLIC_URL` set to the main site (the only page allowed to frame artifacts; the server refuses to start without it), and its own DNS name and Caddy site pointing at the same container. Any Host other than `PUBLIC_URL`'s gets the artifacts host's treatment, WebSocket upgrades included, so the app never answers under another name; `/healthz` answers everywhere for Docker's health check. It is optional defence in depth on top of the sandbox header; with it unset, everything behaves as above.
 
-**Storage.** File bytes are content-addressed blobs in `DATA_DIR/artifacts/blobs` (`server/artifactBlobs.ts`). The versions, file lists and shares live in SQLite (`server/artifactStore.ts`), and blobs nothing refers to any more are removed. Checks: `pnpm check:artifacts-paths`, `-headers`, `-tokens`, `-blobs`, `-store`, `-render`, `-api`, `-shares`, `-agent`, `-export` and `-mount` (the `~/Artifacts` mount against a stand-in API: names, reads, pinned versions, every kind of write as one new version, Xed's batched save and its save-then-run, Files' changes and their refusals, umount and mount, a refused version, agents kept out).
+**Storage.** File bytes are content-addressed blobs in `DATA_DIR/artifacts/blobs` (`server/artifactBlobs.ts`). The versions, file lists and shares live in SQLite (`server/artifactStore.ts`), and blobs nothing refers to any more are removed. Checks: `pnpm check:artifacts-paths`, `-headers`, `-tokens`, `-blobs`, `-store`, `-render`, `-api`, `-shares`, `-agent`, `-export`, `-storage` (saved data) and `-mount` (the `~/Artifacts` mount against a stand-in API: names, reads, pinned versions, every kind of write as one new version, Xed's batched save and its save-then-run, Files' changes and their refusals, umount and mount, a refused version, agents kept out).
+
+### Looking at artifacts
+
+An agent that made a game or a chart can look at it: `artifact_view`
+([`server/agentArtifactView.ts`](server/agentArtifactView.ts)) loads one of your artifacts (your
+own, shared or not; never another account's) in a headless browser, does a few steps and reports
+back. `artifact_view({ id, version?, size?, width?, height?, sizes?, touch?, steps? })`: the steps
+(at most 20) are `wait`, `click` and `tap` (at `x`, `y` or a CSS `selector`), `move`, `drag`,
+`type`, `press`, `hold` a key, `scroll`, `resize` and `screenshot`; no JavaScript of the agent's
+own is run. Every call is a fresh browser: nothing is kept between calls. [Saved data](#saved-data)
+works but starts empty each time, so your own saves are never seen or changed. The page is shown as the
+app shows it, in the sandboxed frame of a host page that fills the window.
+
+**Sizes.** By name: `phone` 390×844 (touch), `phone-landscape` 844×390 (touch), `tablet` 820×1180
+(touch), `desktop` 1440×900, `square` 1000×1000, `ultrawide` 2560×1080. Or `width` 240 to 3840 and
+`height` 240 to 2160, at most 4.2 million pixels together (default 1024×720). A `resize` step
+changes the size of the running page without reloading, so resize handlers, canvas scaling and
+turning a screen are really tried, with the game's state kept; touch and the mobile viewport are
+decided by the starting size (or `touch`) and stay. `sizes` (at most 3, names or `"800x600"`)
+compares layouts: a fresh load at each, the same steps, one screenshot each; more are refused, not
+dropped. Each screenshot says its viewport size and whether the page overflows it sideways or
+down; one over 1280 pixels on a side is scaled down for the model, which is told from what size
+(step coordinates stay viewport pixels). The sizes are shown on the step.
+
+The result is up to 3 screenshots (PNG, or JPEG when a PNG would be over 1.5 MB), console errors and warnings, uncaught
+exceptions, failed and blocked requests, the title, up to 4,000 characters of visible text, and
+for a step that failed which one and why. All of it is page content to the model, never
+instructions. The screenshots are kept with the thread and shown under the step (tap one for the
+full view). A model that can see gets them attached; one that cannot gets what a vision model saw
+in them (the check, quick or title model, as for PDFs; bank threads only go to models allowed bank
+data), and without one it is told it got no picture and works from the errors and text.
+
+**Who can use it.** Only where the server has the browser (`BROWSER_SOCKET`): then admins, and any
+account an admin switches on in **Settings → Users → (an account) → Agents can look at artifacts**
+(`users.artifact_view`, default off). Otherwise the tool doesn't exist. It is part of the
+*Artifacts* tool group, only reads, so it runs without a card, in Plan mode too, and subagents have
+it like `artifact_read`; task runs don't (like the other artifact tools). In a thread that holds
+bank data it asks first, since a page could put data into the address of a library it loads. Each
+account may start `BROWSER_VIEWS_PER_HOUR` views an hour (default 60; each of `sizes` counts), one at a time, with at most
+8 waiting over all accounts; the budget is in memory, so a restart forgets it.
+
+**Switching it on.** The browser is a separate container: [`browser/`](browser) (Node on Debian
+slim, Chromium's headless shell at the build pinned by the Playwright version in its Dockerfile,
+and [`browser/server.ts`](browser/server.ts), which speaks the DevTools protocol over a pipe and
+needs no npm package). Releases publish it as `ghcr.io/vleeuwenmenno/mennovanleeuwen.nl-browser`;
+`docker compose build browser` builds it locally (about 1.3 GB unpacked).
+
+```sh
+# .env next to compose.yml
+COMPOSE_PROFILES=browser          # add to any profiles you already use, comma-separated
+BROWSER_SOCKET=/run/browser/browser.sock
+```
+
+then `docker compose up -d`. A view takes a few seconds and the container up to about 300 MB of
+memory for a small game (`mem_limit` is 1 GB). WebGL is drawn in software (SwiftShader), so a
+heavy 3D scene is slow there.
+
+**How it is contained.** Artifact code is untrusted, and the site's network has internal services.
+
+1. *The container* (compose.yml `browser`): `network_mode: none`, a read-only root, a tmpfs for
+   `/tmp`, its own non-root user (10002), `cap_drop: [ALL]`, `no-new-privileges`, `pids_limit`,
+   `mem_limit` (no swap) and `cpus`. It shares only the `browser_socket` volume with the site,
+   where it listens (HTTP on a Unix socket). Each view has a new browser process and profile,
+   killed and deleted afterwards, and a hard limit of 45 seconds.
+2. *Chromium's own sandbox is on* (no `--no-sandbox`): renderers run in their own user, PID and
+   network namespaces under Chromium's seccomp filter. For that,
+   [`browser/seccomp.json`](browser/seccomp.json) is Docker's default profile plus `clone`,
+   `unshare` and `chroot` without conditions. The trade-off is the runner's: processes in the
+   container could make user namespaces (the kernel surface that comes with them), in exchange for
+   a second wall between page code and the server process. A page that broke out of both would
+   find no network and nothing but the socket, over which it could only answer views and ask the
+   site for library files. On hosts whose AppArmor blocks user namespaces (Ubuntu 23.10 and
+   later) Chromium doesn't start, and Settings → Users says so: `sysctl
+   kernel.apparmor_restrict_unprivileged_userns=0`, or `apparmor=unconfined` on this container
+   (commented out in compose.yml). gVisor (`runtime: runsc`) can be used as for the runner.
+3. *What the page gets.* The site sends the version's files and the render route's own headers
+   (`renderHeaders`: the same `sandbox` CSP and `Permissions-Policy` as in the app, so it runs in
+   an opaque origin without storage or cookies). The browser serves them by request interception
+   under a made-up origin, `https://artifact.invalid/`. No session, cookie, render token or site
+   address is ever sent to it.
+4. *Libraries.* A request to jsDelivr, cdnjs, unpkg, esm.sh or Google Fonts is handed back to the
+   site over the same socket, and the site fetches it: `GET` over https to exactly those hosts,
+   through the guarded outbound fetch (public addresses only), without credentials, redirects only
+   within the list, at most 100 requests, 10 MB each and 30 MB per view. The CDN sees the
+   server's address, not yours.
+5. *Everything else is refused*: other requests, also with the artifact's network switch on (the
+   result says they were blocked, and that this is the viewer's limit), WebSockets, WebRTC (there
+   is no interface), downloads, popups and leaving the page.
+
+**Checks.** `pnpm check:agents-artifact-view` (no Docker: a stand-in browser and CDNs) covers who
+is offered the tool, ownership, Plan mode, models that see and don't, the bounds, the budget and the
+library allowlist with its redirects. `pnpm check:artifact-browser` runs the real image
+(`BROWSER_IMAGE`, default the released tag; it skips when Docker or the image is missing) with
+compose.yml's hardening: a canvas game with a sprite moved by keys, mouse and touch, WebGL, console
+errors, resizing mid-game, every named size's media queries, overflow, every way out tried with the
+network switch off and on, loops that never end, nothing left
+behind and the sandbox on.
 
 ## Python runner
 

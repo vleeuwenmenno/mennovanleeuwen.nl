@@ -256,6 +256,7 @@ export function database(): DatabaseSync {
   if (!cols('users').includes('github_scopes')) db.exec('ALTER TABLE users ADD COLUMN github_scopes TEXT')
   // Added later: whether an admin switched the Python runner on for the account (server/agentPython.ts). Off by default.
   if (!cols('users').includes('python_runner')) db.exec('ALTER TABLE users ADD COLUMN python_runner INTEGER NOT NULL DEFAULT 0')
+  if (!cols('users').includes('artifact_view')) db.exec('ALTER TABLE users ADD COLUMN artifact_view INTEGER NOT NULL DEFAULT 0')
   db.exec('CREATE TABLE IF NOT EXISTS app_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)')
   // Per-account limits an admin set (server/limits.ts): one row per account and limit; value NULL is Unlimited.
   // No row: the account follows its tier's default.

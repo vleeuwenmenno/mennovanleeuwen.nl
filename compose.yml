@@ -74,10 +74,17 @@ services:
       RUNNER_SOCKET: ${RUNNER_SOCKET:-}
       RUNNER_RUNS_PER_HOUR: ${RUNNER_RUNS_PER_HOUR:-}
       RUNNER_MAX_TIMEOUT_S: ${RUNNER_MAX_TIMEOUT_S:-}
+      # Looking at artifacts (server/agentArtifactView.ts; README "Looking at artifacts"). Set
+      # BROWSER_SOCKET=/run/browser/browser.sock and COMPOSE_PROFILES=browser to run the `browser`
+      # service below. Unset: the artifact_view tool doesn't exist. Admins have it; other accounts
+      # once switched on in Settings → Users. BROWSER_VIEWS_PER_HOUR (default 60) is each account's budget.
+      BROWSER_SOCKET: ${BROWSER_SOCKET:-}
+      BROWSER_VIEWS_PER_HOUR: ${BROWSER_VIEWS_PER_HOUR:-}
     # Sign-in sessions, linked Gitea/Forgejo instances and synced notes; and the runner's socket.
     volumes:
       - site_data:/app/data
       - runner_socket:/run/runner
+      - browser_socket:/run/browser
 
   # Speech-to-text (Speaches: faster-whisper behind an OpenAI-compatible API), only with
   # COMPOSE_PROFILES=stt. CPU, int8: Systran/faster-whisper-small writes down a few seconds of
@@ -155,6 +162,45 @@ services:
       interval: 30s
       timeout: 3s
 
+  # The browser that lets agents look at artifacts (browser/; README "Looking at artifacts"), only
+  # with COMPOSE_PROFILES=browser: headless Chromium, which runs untrusted page code. Its only way in
+  # is the Unix socket on the browser_socket volume; it has no network at all, and what a page loads
+  # from a library CDN is fetched by the site. Chromium's own sandbox is on; this container is the
+  # outer wall. Views take turns, so its limits below are also each view's.
+  browser:
+    image: ghcr.io/vleeuwenmenno/mennovanleeuwen.nl-browser:latest
+    build: ./browser
+    profiles: ["browser"]
+    restart: unless-stopped
+    network_mode: none
+    read_only: true
+    user: "10002:10002"
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+      # Docker's default seccomp profile plus clone/unshare/chroot, which Chromium's own sandbox
+      # needs to put its renderers in namespaces of their own (README explains the trade-off).
+      - seccomp=./browser/seccomp.json
+      # On hosts whose AppArmor blocks user namespaces in containers (Ubuntu 23.10 and later),
+      # Chromium doesn't start: see README "Looking at artifacts" first.
+      # - apparmor=unconfined
+    # gVisor, if the host has it installed: see the runner above.
+    # runtime: runsc
+    pids_limit: 256
+    mem_limit: 1g
+    memswap_limit: 1g
+    cpus: 2
+    shm_size: 256m
+    tmpfs:
+      # Each view's browser profile (deleted after it).
+      - /tmp:size=256m,mode=1777
+    volumes:
+      - browser_socket:/run/browser
+    healthcheck:
+      test: ["CMD", "node", "-e", "require('node:net').connect('/run/browser/browser.sock').on('connect', () => process.exit(0)).on('error', () => process.exit(1))"]
+      interval: 30s
+      timeout: 3s
+
 volumes:
   site_data:
   stt_models:
@@ -164,3 +210,9 @@ volumes:
       type: tmpfs
       device: tmpfs
       o: "size=1m,uid=10001,gid=10001,mode=0755"
+  # The browser's socket, shared by the site and the browser only.
+  browser_socket:
+    driver_opts:
+      type: tmpfs
+      device: tmpfs
+      o: "size=1m,uid=10002,gid=10002,mode=0755"
