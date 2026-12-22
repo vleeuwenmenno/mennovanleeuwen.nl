@@ -12,7 +12,7 @@ import { ban, deleteUser, signOutEverywhere, unban } from './users.ts'
 
 const PAGE = 50
 /** Integrations shown by name; settings rows (Agents, web search) are not services. */
-const SERVICES: Record<string, string> = { seafile: 'Seafile', onlyoffice: 'OnlyOffice', ollama: 'Ollama', updown: 'updown.io' }
+const SERVICES: Record<string, string> = { seafile: 'Seafile', onlyoffice: 'OnlyOffice', ollama: 'Ollama', anthropic: 'Claude', updown: 'updown.io' }
 
 export type AdminUser = {
   id: number

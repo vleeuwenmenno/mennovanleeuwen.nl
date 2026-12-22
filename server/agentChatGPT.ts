@@ -7,6 +7,7 @@ import { onUserGone } from './db.ts'
 import { HttpError } from './http.ts'
 import { openaiChatAccess as access } from './agentOpenAI.ts'
 import { meter, responsesStats, type CallStats } from './agentStats.ts'
+import { claudeReady } from './agentClaude.ts'
 
 // OpenAI's models as a chat provider for the Agents app, next to Ollama Cloud (server/agents.ts).
 // A thread runs here when its model id carries a provider prefix:
@@ -25,8 +26,8 @@ import { meter, responsesStats, type CallStats } from './agentStats.ts'
 // and handed back in the shape Ollama's chat gives, so the turn loop does not care which it was.
 // Tokens and keys stay on the server. CHATGPT_CODEX_URL and OPENAI_URL point at stand-ins for tests.
 
-export type ChatProvider = 'ollama' | 'chatgpt' | 'openai' | 'custom'
-export const providerOf = (model: string): ChatProvider => (model.startsWith('chatgpt/') ? 'chatgpt' : model.startsWith('openai/') ? 'openai' : model.startsWith('custom/') ? 'custom' : 'ollama')
+export type ChatProvider = 'ollama' | 'chatgpt' | 'openai' | 'anthropic' | 'custom'
+export const providerOf = (model: string): ChatProvider => (model.startsWith('chatgpt/') ? 'chatgpt' : model.startsWith('openai/') ? 'openai' : model.startsWith('anthropic/') ? 'anthropic' : model.startsWith('custom/') ? 'custom' : 'ollama')
 const slugOf = (model: string) => model.slice(model.indexOf('/') + 1)
 
 /** Thinking effort levels any provider may list, lowest first. Ollama's boolean thinking uses off and on. */
@@ -94,7 +95,7 @@ function cached(key: string, load: () => Promise<ProviderModel[]>): Promise<Prov
 }
 
 /** Whether a thread on this provider can run for the account now (custom endpoints are checked per endpoint in server/agentCustomOpenAI.ts). */
-export const chatProviderReady = (user: User, p: ChatProvider) => (p === 'chatgpt' ? access.signedIn(user) : p === 'openai' ? !!access.apiKey(user) : p === 'ollama')
+export const chatProviderReady = (user: User, p: ChatProvider) => (p === 'chatgpt' ? access.signedIn(user) : p === 'openai' ? !!access.apiKey(user) : p === 'anthropic' ? claudeReady(user) : p === 'ollama')
 
 /** The OpenAI models this account can chat with: ChatGPT's when signed in, the API's with a key. Never throws. */
 export async function openaiModels(user: User): Promise<ProviderModel[]> {
@@ -341,7 +342,7 @@ async function responsesChatInner(
   onDelta: (d: { content?: string; thinking?: string }) => void,
 ): Promise<Reply> {
   const provider = providerOf(req.model)
-  if (provider === 'ollama' || provider === 'custom') throw new HttpError(500, 'Not an OpenAI model')
+  if (provider !== 'chatgpt' && provider !== 'openai') throw new HttpError(500, 'Not an OpenAI model')
   const info = (await openaiModels(user)).find((m) => m.name === req.model)
   const effort = clampEffort(req.effort ?? info?.defaultEffort, info?.efforts)
   const { input } = responsesInput(req.messages)

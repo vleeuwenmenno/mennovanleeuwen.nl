@@ -433,3 +433,40 @@
     min-height: 44px;
   }
 }
+
+/* A default on Settings → Agents → Models: its model and how hard it thinks, side by side, and under
+   the text when there is no room for both beside it. */
+.agt-model-row {
+  flex-wrap: wrap;
+  row-gap: 8px;
+}
+.agt-model-row > .set-row-text {
+  flex: 1 1 220px;
+}
+.agt-model-row > .set-row-text > * {
+  overflow: visible;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.agt-model-row-picks {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+  margin-left: auto;
+}
+.agt-model-row-picks > .ui-select {
+  flex: none;
+  max-width: none;
+}
+/* Only a long model name gives way. */
+.agt-model-row-picks > .amp-select {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+@media (pointer: coarse) {
+  .agt-model-row-picks > .ui-select {
+    min-height: 44px;
+  }
+}

@@ -61,6 +61,8 @@ COPY src/data/vocabulary.ts src/data/commonWords.ts ./src/data/
 COPY src/data/artifacts.ts src/data/artifactPaths.ts ./src/data/
 # Per-account limits (server/limits.ts): which there are, their defaults and how values are checked.
 COPY src/data/limits.ts ./src/data/
+# Thinking effort levels (server/agents.ts, server/agentClaude.ts): the same resolution as the app's.
+COPY src/data/agentModelNames.ts ./src/data/
 # PDF attachment caps (server/agentPdf.ts).
 COPY src/data/pdfLimits.ts ./src/data/
 # Sign-in sessions, linked instances and synced notes live here (a volume in compose.yml).

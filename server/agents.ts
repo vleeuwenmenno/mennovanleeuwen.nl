@@ -18,8 +18,10 @@ import { resolveImageAssets, recommendedImageSampling, IMAGE_SAMPLERS, IMAGE_SCH
 import { type ImageInput, generateImage, makeImageMask, listGeneratedImages, prepareImageGeneration, generatedImageForVision, imageAgainInput, recordedImageHost, retainBranchedImages, PRESETS, imageCatalog, imageSettings, imageGenerationAsks, imageObservationAsks, saveThreadImageSettings, threadImageSettings, imageHosts, imageHostsOverview, imageHostRoute, onImageHost, threadImageHost, hostLabel, hostEntry, imageBackendScope, IMAGE_HOSTS_MAX, IMAGE_ROUTE_ATTEMPTS } from './agentImages.ts'
 import { randomUUID } from 'node:crypto'
 import { expectedMs, icon as gptIcon, image as gptImage, listIcons, MAX_REFERENCE_BYTES, MAX_REFERENCES, openaiImagesReady, type Reference as GptReference, sniff as sniffImage, SLUG as ICON_SLUG } from './agentOpenAI.ts'
-import { chatProviderReady, isEffort, openaiModels, providerOf, responsesChat, type Effort } from './agentChatGPT.ts'
+import { chatProviderReady, isEffort, openaiModels, providerOf, responsesChat, type ChatProvider, type Effort } from './agentChatGPT.ts'
 import { customOpenAIChat, customOpenAIModels, customOpenAIReady } from './agentCustomOpenAI.ts'
+import { claudeChat, claudeModels, usualClaude } from './agentClaude.ts'
+import { effortFor } from '../src/data/agentModelNames.ts'
 import { meter, ollamaStats, type CallStats, type ToolStats } from './agentStats.ts'
 import type { ServerResponse } from 'node:http'
 import { accounts, bindResponse, serverKey, type User } from './auth.ts'
@@ -117,23 +119,30 @@ export function removeOllamaKey(user: User) {
   database().prepare('DELETE FROM integrations WHERE user_id = ? AND name = ?').run(user.id, NAME)
 }
 
+/** Whether the provider a model runs on is set up for the account (its key, sign-in or endpoint is there). */
+function modelReady(user: User, model: string): boolean {
+  const provider = providerOf(model)
+  return provider === 'ollama' ? !!storedKey(user) : provider === 'custom' ? customOpenAIReady(user, model) : chatProviderReady(user, provider)
+}
+/** What to do about a model whose provider is not set up. */
+const NOT_READY: Record<ChatProvider, string> = {
+  ollama: 'Add an Ollama API key in Settings → Integrations first',
+  chatgpt: 'Sign in with ChatGPT in Settings → Agents → Providers first, or pick another model',
+  openai: 'Add an OpenAI API key in Settings → Agents → Providers first, or pick another model',
+  anthropic: 'Add a Claude (Anthropic) API key in Settings → Agents → Providers first, or pick another model',
+  custom: 'Add or reconnect this OpenAI-compatible API in Settings → Integrations first, or pick another model',
+}
+
 /**
- * The Ollama key, needed for every turn on Ollama. A thread on an OpenAI model (`model`, with its
- * provider prefix) runs without one when that provider is set up; titles and Ollama's web tools then
- * do without (the first line of the question stands in for a title).
+ * The Ollama key, needed for every turn on Ollama. A thread on another provider's model (`model`,
+ * with its prefix) runs without one when that provider is set up ('' then); Ollama's web tools do
+ * without. So what this answers is only ever Ollama's key: other providers find their own.
  */
 function requireKey(user: User, model?: string): string {
   const key = storedKey(user)
   if (key) return key
-  const provider = model ? providerOf(model) : 'ollama'
-  if (provider === 'custom') {
-    if (model && customOpenAIReady(user, model)) return ''
-    throw new HttpError(409, 'Add or reconnect this OpenAI-compatible API in Settings → Integrations first, or pick another model')
-  }
-  if (provider !== 'ollama' && chatProviderReady(user, provider)) return ''
-  if (provider === 'chatgpt') throw new HttpError(409, 'Sign in with ChatGPT in Settings → Agents → Images first, or pick an Ollama model')
-  if (provider === 'openai') throw new HttpError(409, 'Add an OpenAI API key in Settings → Agents → Images first, or pick an Ollama model')
-  throw new HttpError(409, 'Add an Ollama API key in Settings → Integrations first')
+  if (model && modelReady(user, model)) return ''
+  throw new HttpError(409, NOT_READY[model ? providerOf(model) : 'ollama'])
 }
 /** The key a turn in this thread needs (see requireKey). */
 const threadKey = (user: User, thread: string) => requireKey(user, (database().prepare('SELECT model FROM agent_threads WHERE id = ?').get(thread) as { model: string } | undefined)?.model)
@@ -159,11 +168,11 @@ async function ollama(key: string, path: string, body: unknown, signal: AbortSig
 // --- models ------------------------------------------------------------------------------------
 
 /**
- * A model a thread can run on. `provider`: Ollama Cloud, or OpenAI's (server/agentChatGPT.ts, ids
- * prefixed chatgpt/ or openai/). `efforts`: the thinking levels it takes (Ollama's boolean thinking is
+ * A model a thread can run on. `provider`: Ollama Cloud, OpenAI's (server/agentChatGPT.ts, ids
+ * prefixed chatgpt/ or openai/), Claude (server/agentClaude.ts, anthropic/) or a custom endpoint's. `efforts`: the thinking levels it takes (Ollama's boolean thinking is
  * off and on; gpt-oss takes low, medium and high), absent when thinking cannot be set.
  */
-export type ModelInfo = { name: string; thinking: boolean; vision: boolean; contextLength: number | null; provider?: 'ollama' | 'chatgpt' | 'openai' | 'custom'; providerLabel?: string; label?: string; efforts?: Effort[]; defaultEffort?: Effort }
+export type ModelInfo = { name: string; thinking: boolean; vision: boolean; contextLength: number | null; provider?: ChatProvider; providerLabel?: string; label?: string; efforts?: Effort[]; defaultEffort?: Effort }
 export type Mode = 'quick' | 'deep'
 
 /** Picked when a thread does not say: quick wants speed, deep a stronger reasoner. */
@@ -209,17 +218,18 @@ export function models(): Promise<ModelInfo[]> {
 
 /**
  * Every model this account can pick for a thread: Ollama Cloud's (only when the account has an
- * Ollama key), OpenAI's (when signed in with ChatGPT or with an API key), and custom
+ * Ollama key), OpenAI's (when signed in with ChatGPT or with an API key), Claude (with an API key), and custom
  * OpenAI-compatible endpoints. Fails only when there is nothing at all and Ollama errored.
  */
 export async function allModels(user: User): Promise<ModelInfo[]> {
-  const [ollamaList, openai, custom] = await Promise.all([
+  const [ollamaList, openai, claude, custom] = await Promise.all([
     storedKey(user) ? models().then((l) => ({ l }), (e: Error) => ({ l: [] as ModelInfo[], e })) : Promise.resolve({ l: [] as ModelInfo[] }),
     openaiModels(user),
+    claudeModels(user),
     customOpenAIModels(user),
   ])
-  if (!ollamaList.l.length && !openai.length && !custom.length && 'e' in ollamaList) throw ollamaList.e
-  return [...ollamaList.l, ...openai, ...custom]
+  if (!ollamaList.l.length && !openai.length && !claude.length && !custom.length && 'e' in ollamaList) throw ollamaList.e
+  return [...ollamaList.l, ...openai, ...claude, ...custom]
 }
 
 /** One model's details, from its provider's list (null when it is not offered now). */
@@ -232,7 +242,9 @@ async function modelInfo(user: User, name: string): Promise<ModelInfo | null> {
         : []
       : provider === 'custom'
         ? await customOpenAIModels(user)
-        : await openaiModels(user)
+        : provider === 'anthropic'
+          ? await claudeModels(user)
+          : await openaiModels(user)
   return list.find((m) => m.name === name) ?? null
 }
 
@@ -240,15 +252,11 @@ async function modelInfo(user: User, name: string): Promise<ModelInfo | null> {
 async function defaultModel(mode: Mode, user?: User): Promise<string> {
   const hasOllama = !user || !!storedKey(user)
   const chosen = user ? agentSettings(user)[mode === 'deep' ? 'deepModel' : 'quickModel'] : null
-  if (chosen && user) {
-    const p = providerOf(chosen)
-    if (p === 'custom' && customOpenAIReady(user, chosen)) return chosen
-    if ((p === 'chatgpt' || p === 'openai') && chatProviderReady(user, p)) return chosen
-  }
-  // No Ollama key: never return an Ollama model; fall back to OpenAI or custom models, else ''.
+  if (chosen && user && providerOf(chosen) !== 'ollama' && modelReady(user, chosen)) return chosen
+  // No Ollama key: never return an Ollama model; fall back to OpenAI, Claude or custom models, else ''.
   if (!hasOllama && user) {
-    const [openai, custom] = await Promise.all([openaiModels(user), customOpenAIModels(user)])
-    return openai[0]?.name ?? custom[0]?.name ?? ''
+    const [openai, claude, custom] = await Promise.all([openaiModels(user), claudeModels(user), customOpenAIModels(user)])
+    return openai[0]?.name ?? usualClaude(claude, mode) ?? custom[0]?.name ?? ''
   }
   const list = await models().catch(() => [] as ModelInfo[])
   if (chosen && providerOf(chosen) === 'ollama' && (!list.length || list.some((m) => m.name === chosen))) return chosen
@@ -1190,14 +1198,15 @@ export function stopThread(user: User, id: string) {
  * model that names threads, the one that checks web addresses in Auto, and where ~/AGENTS.md is in Seafile when Seafile is home (the window
  * works that out from /etc/fstab and keeps it up to date).
  */
-type AgentSettings = { titleModel: string | null; /** The safety check model, for web addresses the agent built itself in Auto (null: as the title model's default) */ checkModel: string | null; quickModel: string | null; deepModel: string | null; promptFile: { repo: string; path: string } | null; skillsFolder: Folder | null; skillsOff: string[]; /** Whether titles are checked against the conversation now and then, and changed when it moved on */ titleRefresh: boolean; /** Every how many of the user's messages that check runs */ titleEvery: number; /** Whether a thread is compacted by itself when its context gets full */ autoCompact: boolean; /** Whether the empty message box suggests an answer when the agent's last message asks the user something */ replySuggestions: boolean; /** How full (percent of the model's context window) before it is */ compactAt: number }
+type AgentSettings = { titleModel: string | null; /** The safety check model, for web addresses the agent built itself in Auto (null: as the title model's default) */ checkModel: string | null; quickModel: string | null; deepModel: string | null; promptFile: { repo: string; path: string } | null; skillsFolder: Folder | null; skillsOff: string[]; /** Whether titles are checked against the conversation now and then, and changed when it moved on */ titleRefresh: boolean; /** Every how many of the user's messages that check runs */ titleEvery: number; /** Whether a thread is compacted by itself when its context gets full */ autoCompact: boolean; /** Whether the empty message box suggests an answer when the agent's last message asks the user something */ replySuggestions: boolean; /** How full (percent of the model's context window) before it is */ compactAt: number; /** The thinking effort of a thread that has not picked one, by its mode, and of the title and safety check models (null: as they always had it) */ quickEffort: Effort | null; deepEffort: Effort | null; titleEffort: Effort | null; checkEffort: Effort | null }
 /** The intervals Settings offers for the title check, in messages from the user. */
 export const TITLE_EVERY = [3, 4, 6, 10]
 /** How full the context may get before a thread is compacted by itself, as Settings offers it (percent). */
 export const COMPACT_AT = [60, 70, 80, 85, 90, 95]
 
 function agentSettings(user: User): AgentSettings {
-  const v = (readState(user).agents?.value ?? {}) as { titleModel?: unknown; checkModel?: unknown; quickModel?: unknown; deepModel?: unknown; promptFile?: { repo?: unknown; path?: unknown } | null; skillsFolder?: unknown; skillsOff?: unknown; titleRefresh?: unknown; titleEvery?: unknown; autoCompact?: unknown; compactAt?: unknown; replySuggestions?: unknown }
+  const v = (readState(user).agents?.value ?? {}) as { titleModel?: unknown; checkModel?: unknown; quickModel?: unknown; deepModel?: unknown; promptFile?: { repo?: unknown; path?: unknown } | null; skillsFolder?: unknown; skillsOff?: unknown; titleRefresh?: unknown; titleEvery?: unknown; autoCompact?: unknown; compactAt?: unknown; replySuggestions?: unknown; quickEffort?: unknown; deepEffort?: unknown; titleEffort?: unknown; checkEffort?: unknown }
+  const effort = (x: unknown) => (isEffort(x) ? x : null)
   const name = (x: unknown) => (typeof x === 'string' && /^[\w.:/@+-]{1,160}$/.test(x) ? x : null)
   const titleModel = name(v.titleModel)
   const f = v.promptFile
@@ -1211,7 +1220,7 @@ function agentSettings(user: User): AgentSettings {
   const compactAt = COMPACT_AT.includes(Number(v.compactAt)) ? Number(v.compactAt) : 85
   // Suggested replies are on unless switched off.
   const replySuggestions = v.replySuggestions !== false
-  return { titleModel, checkModel: name(v.checkModel), quickModel: name(v.quickModel), deepModel: name(v.deepModel), promptFile, skillsFolder: folderOf(v.skillsFolder), skillsOff, titleRefresh, titleEvery, autoCompact, compactAt, replySuggestions }
+  return { titleModel, checkModel: name(v.checkModel), quickModel: name(v.quickModel), deepModel: name(v.deepModel), promptFile, skillsFolder: folderOf(v.skillsFolder), skillsOff, titleRefresh, titleEvery, autoCompact, compactAt, replySuggestions, quickEffort: effort(v.quickEffort), deepEffort: effort(v.deepEffort), titleEffort: effort(v.titleEffort), checkEffort: effort(v.checkEffort) }
 }
 
 export type PromptInfo = { text: string; source: 'seafile' | 'builtin'; repo: string | null; path: string | null; missing: boolean; error: string | null }
@@ -1282,8 +1291,8 @@ export function cleanTitle(raw: string): string | null {
 }
 
 /** A title for the thread so far, from the title model (Settings in the app; a fast one otherwise). */
-async function makeTitle(user: User, key: string, thread: string, recent = false): Promise<string | null> {
-  if (!key) return null
+async function makeTitle(user: User, thread: string, recent = false): Promise<string | null> {
+  if (!helperReady(user, 'titleModel')) return null
   const msgs = messagesOf(thread)
   const first = msgs.find((m) => m.role === 'user')
   const firstAsk = [first?.content ?? '', ...(first?.attachments ?? []).map((a) => `(attached: ${a.name})`)].filter(Boolean).join(' ')
@@ -1304,24 +1313,68 @@ async function makeTitle(user: User, key: string, thread: string, recent = false
   for (const temperature of [0.2, 0.6]) {
     // Structured output holds the model to {"title": "…"}; a model that refuses it is asked plainly.
     const format = { type: 'object', properties: { title: { type: 'string' } }, required: ['title'] }
-    const title = pickTitle(await askTitleModel(user, key, messages, format, temperature))
+    const title = pickTitle(await askTitleModel(user, messages, format, temperature))
     if (title) return title
   }
   return null
 }
 
 /** One answer from the title model, held to `format` when the model takes structured output. */
-async function askTitleModel(user: User, key: string, messages: { role: string; content: string }[], format: object, temperature: number, numPredict = 60): Promise<string> {
-  if (!key) return ''
-  const model = agentSettings(user).titleModel ?? (await defaultModel('quick'))
-  const info = (await models().catch(() => [] as ModelInfo[])).find((m) => m.name === model)
-  const think = info?.thinking ? (model.startsWith('gpt-oss') ? 'low' : false) : undefined
-  const body = { model, stream: false, options: { temperature, num_predict: numPredict }, messages: endOnUser(messages), ...(think === undefined ? {} : { think }) }
-  const res = await ollama(key, '/api/chat', { ...body, format }, AbortSignal.timeout(30_000)).catch((e) => {
-    if (e instanceof HttpError && e.status === 409) throw e // the key itself
-    return ollama(key, '/api/chat', body, AbortSignal.timeout(30_000))
+async function askTitleModel(user: User, messages: { role: string; content: string }[], format: object, temperature: number, numPredict = 60): Promise<string> {
+  const { model, effort } = await helperModel(user, 'titleModel')
+  if (!model) return ''
+  const ask = { model, effort, messages, temperature, numPredict }
+  // A slow local or reasoning model gets longer than Ollama's quick ones.
+  const limits = { quick: 30_000, slow: 120_000 }
+  return askHelper(user, { ...ask, format }, limits).catch((e) => {
+    if (providerOf(model) !== 'ollama' || (e instanceof HttpError && e.status === 409)) throw e // no `format` to do without, or the key itself
+    return askHelper(user, ask, limits)
   })
-  return ((await res.json()) as { message?: { content?: string } }).message?.content ?? ''
+}
+
+// Short calls beside the conversation (titles, suggested replies, the safety check): each has its own
+// model and thinking effort in Settings → Agents → Models, on any provider.
+
+/** The model picked for a kind of helper call, when its provider is (still) set up. */
+function pickedHelper(user: User, kind: 'titleModel' | 'checkModel'): string | null {
+  const chosen = agentSettings(user)[kind]
+  return chosen && modelReady(user, chosen) ? chosen : null
+}
+/** Whether a helper call has a model at all: the one picked, else Ollama's quick one, which needs its key. */
+const helperReady = (user: User, kind: 'titleModel' | 'checkModel') => !!pickedHelper(user, kind) || !!storedKey(user)
+/** The model and effort of a kind of helper call; '' without one. */
+async function helperModel(user: User, kind: 'titleModel' | 'checkModel'): Promise<{ model: string; effort: Effort | null }> {
+  const effort = agentSettings(user)[kind === 'titleModel' ? 'titleEffort' : 'checkEffort']
+  return { model: pickedHelper(user, kind) ?? (storedKey(user) ? await defaultModel('quick') : ''), effort }
+}
+
+/**
+ * One short answer from a helper model, on its own provider. Without an effort it does not think, or
+ * as little as the model can. Ollama's models are held to `format`; the others are only asked for JSON
+ * by the prompt, so what reads the answer must take it leniently. `limits`: milliseconds, `quick` for
+ * an Ollama model that is not thinking and `slow` for the rest.
+ */
+async function askHelper(user: User, ask: { model: string; effort: Effort | null; messages: { role: string; content: string }[]; format?: object; temperature: number; numPredict: number }, limits: { quick: number; slow: number }, signal?: AbortSignal): Promise<string> {
+  const { model, messages, format, temperature, numPredict } = ask
+  const info = await modelInfo(user, model).catch(() => null)
+  const effort = effortFor(info?.efforts, ask.effort ?? 'none', 'quick')
+  const within = (ms: number) => AbortSignal.any([AbortSignal.timeout(ms), ...(signal ? [signal] : [])])
+  if (providerOf(model) === 'ollama') {
+    const think = info?.thinking ? ollamaThink(model, effort, 'quick') : undefined
+    // Thinking counts as written tokens: a model asked to think gets room for it.
+    const thinks = !!think && ask.effort !== null
+    const body = { model, stream: false, ...(format ? { format } : {}), options: { temperature, num_predict: thinks ? numPredict + 4000 : numPredict }, messages: endOnUser(messages), ...(think === undefined ? {} : { think }) }
+    const res = await ollama(storedKey(user) ?? '', '/api/chat', body, within(thinks ? limits.slow : limits.quick))
+    return ((await res.json()) as { message?: { content?: string } }).message?.content ?? ''
+  }
+  // Nothing caps what these write, so one that rambles on is stopped.
+  const rambling = new AbortController()
+  let length = 0
+  const reply = await talk(user, '', { model, messages: messages as ChatMessage[], think: false, effort }, AbortSignal.any([within(limits.slow), rambling.signal]), (d) => {
+    length += (d.content?.length ?? 0) + (d.thinking?.length ?? 0)
+    if (length > 60_000) rambling.abort()
+  })
+  return reply.content
 }
 
 /**
@@ -1359,6 +1412,12 @@ export function modelJson(raw: string): unknown {
   } catch {
     /* look for an object inside */
   }
+  return jsonObjects(text)[0]
+}
+
+/** The whole JSON objects written in a text, in order (not the ones inside another). */
+function jsonObjects(text: string): Record<string, unknown>[] {
+  const out: Record<string, unknown>[] = []
   for (let start = text.indexOf('{'); start >= 0; start = text.indexOf('{', start + 1)) {
     // The matching brace, minding strings, so a "}" in a title does not end it.
     let depth = 0
@@ -1372,14 +1431,16 @@ export function modelJson(raw: string): unknown {
       else if (c === '{') depth++
       else if (c === '}' && --depth === 0) {
         try {
-          return JSON.parse(text.slice(start, i + 1)) as unknown
+          out.push(JSON.parse(text.slice(start, i + 1)) as Record<string, unknown>)
+          start = i
         } catch {
-          break
+          /* not JSON: look from the next brace */
         }
+        break
       }
     }
   }
-  return undefined
+  return out
 }
 
 /**
@@ -1405,10 +1466,16 @@ export function fallbackTitle(text: string, files: string[] = []): string {
   return text.trim() ? 'Code snippet' : 'Untitled thread'
 }
 
+/** Throws (409) when nothing can think of a title: no model picked that is set up, and no Ollama key for the usual one. */
+function requireTitleModel(user: User) {
+  if (!helperReady(user, 'titleModel')) throw new HttpError(409, 'Pick a model for thread titles in Settings → Agents → Models, or add an Ollama API key in Settings → Integrations')
+}
+
 /** A new title to offer when renaming; nothing is saved. */
 export async function suggestTitle(user: User, id: string): Promise<{ title: string | null }> {
   const row = ownThread(user, id)
-  return { title: await makeTitle(user, requireKey(user), row.id) }
+  requireTitleModel(user)
+  return { title: await makeTitle(user, row.id) }
 }
 
 // --- keeping titles up to date ----------------------------------------------------------------
@@ -1494,8 +1561,8 @@ export function pickRetitle(raw: string, current: string): string | null {
  * own, never holding up the answer or the next queued message; failures only go to the log. The
  * thread says it is being checked, so windows look again until the check is done.
  */
-function keepTitleFresh(user: User, key: string, thread: string, send: (e: TurnEvent) => void) {
-  if (!key) return
+function keepTitleFresh(user: User, thread: string, send: (e: TurnEvent) => void) {
+  if (!helperReady(user, 'titleModel')) return
   const settings = agentSettings(user)
   if (!settings.titleRefresh || checkingTitle.has(thread) || titling.has(thread)) return
   const row = database().prepare('SELECT * FROM agent_threads WHERE id = ?').get(thread) as ThreadRow | undefined
@@ -1514,7 +1581,7 @@ function keepTitleFresh(user: User, key: string, thread: string, send: (e: TurnE
     { role: 'user', content: `Current title: ${row.title}\n\n${start ? `How it started:\n\nUser: ${start}\n\n` : ''}Latest messages:\n\n${recentDigest(msgs)}` },
   ]
   const format = { type: 'object', properties: { keep: { type: 'boolean' }, title: { type: 'string' } } }
-  void askTitleModel(user, key, messages, format, 0.2)
+  void askTitleModel(user, messages, format, 0.2)
     .then((raw) => {
       // Renamed by hand, or regenerated, while the model thought: that wins.
       const now = database().prepare('SELECT * FROM agent_threads WHERE id = ?').get(thread) as ThreadRow | undefined
@@ -1545,7 +1612,7 @@ function keepTitleFresh(user: User, key: string, thread: string, send: (e: TurnE
  * Regenerate title or a check is busy with it (the next answered turn tries again), and nothing is
  * written when the title changed in the meantime. Done once: afterwards the title is 'auto'.
  */
-async function refineFirstTitle(user: User, key: string, thread: string, send: (e: TurnEvent) => void) {
+async function refineFirstTitle(user: User, thread: string, send: (e: TurnEvent) => void) {
   await firstTitles.get(thread)?.catch(() => null)
   const read = () => database().prepare('SELECT * FROM agent_threads WHERE id = ?').get(thread) as ThreadRow | undefined
   const row = read()
@@ -1557,7 +1624,7 @@ async function refineFirstTitle(user: User, key: string, thread: string, send: (
     if (titleRev(thread) === rev) database().prepare("UPDATE agent_threads SET title_source = 'auto' WHERE id = ? AND title_source = 'first'").run(thread)
   }
   try {
-    const title = await makeTitle(user, key, thread)
+    const title = await makeTitle(user, thread)
     // Renamed by hand, or regenerated, while the model thought: that wins.
     const now = read()
     if (title && now && titleRev(thread) === rev && now.title_source === 'first' && title.toLowerCase() !== now.title.toLowerCase()) setTitle(now, title, 'auto')
@@ -1632,8 +1699,8 @@ function replyDigest(msgs: AgentMessage[]): string {
  * its own, never holding up the turn; failures are silent. Windows following the thread, or
  * looking at the list again while it is thought of, get it when it is in.
  */
-function suggestReply(user: User, key: string, thread: string, send: (e: TurnEvent) => void) {
-  if (!key) return
+function suggestReply(user: User, thread: string, send: (e: TurnEvent) => void) {
+  if (!helperReady(user, 'titleModel')) return
   const row = database().prepare('SELECT * FROM agent_threads WHERE id = ?').get(thread) as ThreadRow | undefined
   if (!row || suggesting.has(thread)) return
   const msgs = messagesOf(thread)
@@ -1647,7 +1714,7 @@ function suggestReply(user: User, key: string, thread: string, send: (e: TurnEve
     { role: 'user', content: `${replyDigest(msgs)}\n\nWhat would the user answer to the Agent's last message, if it asks something?` },
   ]
   const format = { type: 'object', properties: { reply: { type: 'string' } }, required: ['reply'] }
-  void askTitleModel(user, key, messages, format, 0.3, 120)
+  void askTitleModel(user, messages, format, 0.3, 120)
     .then((raw) => {
       try { requirePrivateRequest(user) } catch { return }
       const text = pickReply(raw)
@@ -1668,11 +1735,11 @@ function suggestReply(user: User, key: string, thread: string, send: (e: TurnEve
  */
 export async function regenerateTitle(user: User, id: string): Promise<{ thread: Thread }> {
   const row = ownThread(user, id)
-  const key = requireKey(user)
+  requireTitleModel(user)
   if (titling.has(row.id)) throw new HttpError(409, 'A title is being thought of already')
   titling.add(row.id)
   try {
-    const title = await makeTitle(user, key, row.id, true)
+    const title = await makeTitle(user, row.id, true)
     if (!title) throw new HttpError(502, 'No title came to mind: try again')
     setTitle(ownThread(user, row.id), title, 'auto')
   } finally {
@@ -2402,6 +2469,8 @@ const QUERY_WORDS = new Set(['asc', 'desc', 'open', 'closed', 'all', 'merged', '
 /** How many addresses the rules clear per site in one turn; past that, the model looks. */
 const RULE_BUDGET = 8
 const CHECK_TIMEOUT = 10_000
+/** For a model on another provider, or one asked to think: the read waits for it, so not much longer. */
+const CHECK_TIMEOUT_SLOW = 30_000
 
 const segmentsOf = (u: URL) => u.pathname.split('/').filter(Boolean)
 
@@ -2438,10 +2507,26 @@ const CHECK_PROMPT = [
   'Answer only with JSON: {"verdict": "safe" or "ask", "reason": "one short sentence for the user"}.',
 ].join('\n')
 
+/**
+ * The verdict in a safety check model's answer, or null. Code fences and words around the JSON are
+ * fine; anything that leaves doubt is not: no verdict, an odd one, a missing reason, thinking that
+ * never ended, or several that are not all whole and the same (the address, which the model may
+ * quote, can hold a verdict of its own). Exported for scripts/agents-claude.ts.
+ */
+export function pickVerdict(raw: string): { verdict: 'safe' | 'ask'; reason: string } | null {
+  const text = raw.replace(/<think>[\s\S]*?<\/think>/g, '').trim()
+  if (/<\/?think>/.test(text)) return null
+  const found = jsonObjects(text).filter((o) => 'verdict' in o) as { verdict: unknown; reason?: unknown }[]
+  if (!found.length || found.length !== (text.match(/["']verdict["']\s*:/gi)?.length ?? 0)) return null
+  const { verdict, reason } = found[found.length - 1]
+  if ((verdict !== 'safe' && verdict !== 'ask') || typeof reason !== 'string' || !found.every((o) => o.verdict === verdict)) return null
+  return { verdict, reason: reason.replace(/\s+/g, ' ').trim().slice(0, 200) }
+}
+
 /** Step 2: the safety check model's verdict, or null when it gave none (an error, too slow, not the JSON asked for). */
-async function askCheckModel(user: User, key: string, candidate: URL, given: URL[], signal: AbortSignal): Promise<{ verdict: 'safe' | 'ask'; reason: string; model: string } | null> {
-  if (!key) return null
-  const model = agentSettings(user).checkModel ?? (await defaultModel('quick'))
+async function askCheckModel(user: User, candidate: URL, given: URL[], signal: AbortSignal): Promise<{ verdict: 'safe' | 'ask'; reason: string; model: string } | null> {
+  const { model, effort } = await helperModel(user, 'checkModel')
+  if (!model) return null
   const site = siteOf(candidate.hostname)
   // The same site's addresses first, then the latest others; 40 at most.
   const known = [...given.filter((g) => siteOf(g.hostname) === site), ...given.filter((g) => siteOf(g.hostname) !== site).reverse()].slice(0, 40).map((g) => `- ${g.href.slice(0, 300)}`)
@@ -2451,15 +2536,11 @@ async function askCheckModel(user: User, key: string, candidate: URL, given: URL
     `Known addresses (from the user's messages, search results and pages the agent read):\n${known.join('\n') || '(none)'}`,
     `Sites the user allowed for good: ${sites.slice(0, 100).join(', ') || '(none)'}`,
   ].join('\n\n')
-  const info = (await models().catch(() => [] as ModelInfo[])).find((m) => m.name === model)
-  const think = info?.thinking ? (model.startsWith('gpt-oss') ? 'low' : false) : undefined
   const format = { type: 'object', properties: { verdict: { type: 'string', enum: ['safe', 'ask'] }, reason: { type: 'string' } }, required: ['verdict', 'reason'] }
   try {
-    const res = await ollama(key, '/api/chat', { model, stream: false, format, options: { temperature: 0, num_predict: 300 }, messages: [{ role: 'system', content: CHECK_PROMPT }, { role: 'user', content }], ...(think === undefined ? {} : { think }) }, AbortSignal.any([signal, AbortSignal.timeout(CHECK_TIMEOUT)]))
-    const raw = ((await res.json()) as { message?: { content?: string } }).message?.content ?? ''
-    const parsed = JSON.parse(raw.replace(/<think>[\s\S]*?<\/think>/g, '').trim()) as { verdict?: unknown; reason?: unknown }
-    if ((parsed.verdict !== 'safe' && parsed.verdict !== 'ask') || typeof parsed.reason !== 'string') return null
-    return { verdict: parsed.verdict, reason: parsed.reason.replace(/\s+/g, ' ').trim().slice(0, 200), model }
+    const raw = await askHelper(user, { model, effort, format, temperature: 0, numPredict: 300, messages: [{ role: 'system', content: CHECK_PROMPT }, { role: 'user', content }] }, { quick: CHECK_TIMEOUT, slow: CHECK_TIMEOUT_SLOW }, signal)
+    const said = pickVerdict(raw)
+    return said && { ...said, model }
   } catch {
     return null
   }
@@ -2473,7 +2554,7 @@ type ReadGate = { ok: true; note: string } | { ok: false; why: string | null }
  * is read in any mode, Auto and Edits allowed check it (rules, then the model), and Ask first and
  * Plan ask. `budget` counts the addresses the rules cleared per site in this turn.
  */
-async function webReadGate(user: User, key: string, thread: string, permission: Permission, url: string, budget: Map<string, number>, signal: AbortSignal, parent?: string): Promise<ReadGate> {
+async function webReadGate(user: User, thread: string, permission: Permission, url: string, budget: Map<string, number>, signal: AbortSignal, parent?: string): Promise<ReadGate> {
   let u: URL
   try {
     u = new URL(url)
@@ -2495,7 +2576,7 @@ async function webReadGate(user: User, key: string, thread: string, permission: 
     budget.set(site, (budget.get(site) ?? 0) + 1)
     return { ok: true, note: 'Checked: built from a page it read on the same site' }
   }
-  const verdict = await askCheckModel(user, key, u, given, signal)
+  const verdict = await askCheckModel(user, u, given, signal)
   if (verdict?.verdict === 'safe') return { ok: true, note: `Checked by ${verdict.model}: ${verdict.reason}` }
   return { ok: false, why: verdict ? `The safety check (${verdict.model}) was not sure: ${verdict.reason}` : 'The safety check gave no clear answer, so it asks you.' }
 }
@@ -2885,59 +2966,54 @@ function settingsChange(before: Record<string, unknown>, after: Record<string, u
 /**
  * The quality check after a diffusion result, when Settings → Agents → Images has it on: pixels
  * first, then one capped vision call on the cheapest configured vision model (the safety check
- * model, the quick model, the title model, then the thread's own). The picture goes to the same
- * model provider the thread uses, never anywhere public.
+ * model, the quick model, the title model, then the thread's own). The picture goes to that
+ * model's own provider, never anywhere public.
  */
-async function imageQuality(user: User, key: string, threadModel: string, image: { id: string; settings?: { operation?: string; prompt?: unknown } }, signal: AbortSignal): Promise<QualityVerdict | null> {
+async function imageQuality(user: User, threadModel: string, image: { id: string; settings?: { operation?: string; prompt?: unknown } }, signal: AbortSignal): Promise<QualityVerdict | null> {
   if (!imageSettings(user).qualityCheck) return null
   const operation = image.settings?.operation
   if (operation === 'upscale' || operation === 'remove') return null
   const row = database().prepare('SELECT i.body FROM agent_images i JOIN agent_threads t ON t.id = i.thread_id WHERE i.id = ? AND t.user_id = ?').get(image.id, user.id) as { body: Uint8Array } | undefined
   if (!row) return null
-  const s = agentSettings(user)
-  const known = await models().catch(() => [] as ModelInfo[])
-  const pick = [s.checkModel, s.quickModel, s.titleModel, threadModel].find((name) => name && known.some((m) => m.name === name && m.vision)) ?? null
-  const vision: VisionAsk | null = pick ? async (system, text, data) => {
-    const bounded = new AbortController()
-    let content = '', length = 0
-    const done = AbortSignal.any([signal, bounded.signal, AbortSignal.timeout(90_000)])
-    try {
-      const reply = await chat(key, { model: pick, messages: [{ role: 'system', content: system }, { role: 'user', content: text, images: [data] }], think: false, options: { num_predict: 600 } }, done, (d) => { length += (d.content?.length ?? 0) + (d.thinking?.length ?? 0); if (length > 6000) bounded.abort(); content += d.content ?? '' })
-      return reply.content || content
-    } catch (e) { if (signal.aborted) throw e; if (bounded.signal.aborted) return content; throw e }
-  } : null
+  const pick = await visionHelper(user, threadModel)
+  const vision: VisionAsk | null = pick ? (system, text, data) => askVision(user, pick, system, text, data, { predict: 600, chars: 6000, ms: 90_000 }, signal) : null
   return checkImageQuality(Buffer.from(row.body), typeof image.settings?.prompt === 'string' ? image.settings.prompt : '', vision)
+}
+
+/** The cheapest configured model that can see: the safety check model, the quick model, the title model, then the thread's own, on any provider that is set up. */
+async function visionHelper(user: User, threadModel: string): Promise<string | null> {
+  const s = agentSettings(user)
+  for (const name of new Set([s.checkModel, s.quickModel, s.titleModel, threadModel])) {
+    if (name && modelReady(user, name) && (await modelInfo(user, name).catch(() => null))?.vision) return name
+  }
+  return null
+}
+
+/** One question about one picture, on the model's own provider, stopped when it writes or takes too much (what it wrote by then counts). */
+async function askVision(user: User, model: string, system: string, text: string, picture: string, cap: { predict: number; chars: number; ms: number }, signal: AbortSignal): Promise<string> {
+  const bounded = new AbortController()
+  let content = '', length = 0
+  try {
+    const reply = await talk(user, storedKey(user) ?? '', { model, messages: [{ role: 'system', content: system }, { role: 'user', content: text, images: [picture] }], think: false, options: { num_predict: cap.predict } }, AbortSignal.any([signal, bounded.signal, AbortSignal.timeout(cap.ms)]), (d) => {
+      length += (d.content?.length ?? 0) + (d.thinking?.length ?? 0)
+      if (length > cap.chars) bounded.abort()
+      content += d.content ?? ''
+    })
+    return reply.content || content
+  } catch (e) {
+    if (signal.aborted) throw e
+    if (bounded.signal.aborted) return content
+    throw e
+  }
 }
 
 /**
  * What reads a PDF's page pictures for a model that cannot see (server/agentPdf.ts): the cheapest
- * configured model that can, picked in imageQuality's order (the safety check model, the quick
- * model, the title model, then the thread's own), on the provider it is on. Null without one.
+ * configured model that can (visionHelper). Null without one.
  */
 async function pageReader(user: User, threadModel: string): Promise<Reader | null> {
-  const s = agentSettings(user)
-  for (const name of [...new Set([s.checkModel, s.quickModel, s.titleModel, threadModel])]) {
-    if (!name || !(await modelInfo(user, name).catch(() => null))?.vision) continue
-    let key: string
-    try { key = requireKey(user, name) } catch { continue }
-    return {
-      model: name,
-      read: async (picture, signal) => {
-        const bounded = new AbortController()
-        let content = '', length = 0
-        const done = AbortSignal.any([signal, bounded.signal, AbortSignal.timeout(120_000)])
-        try {
-          const reply = await talk(user, key, { model: name, messages: [{ role: 'system', content: TRANSCRIBE_SYSTEM }, { role: 'user', content: `Page ${picture.page} of the PDF: read it as asked.`, images: [picture.data] }], think: false, options: { num_predict: 4096 } }, done, (d) => { length += (d.content?.length ?? 0) + (d.thinking?.length ?? 0); if (length > 40_000) bounded.abort(); content += d.content ?? '' })
-          return reply.content || content
-        } catch (e) {
-          if (signal.aborted) throw e
-          if (bounded.signal.aborted) return content
-          throw e
-        }
-      },
-    }
-  }
-  return null
+  const model = await visionHelper(user, threadModel)
+  return model ? { model, read: (picture, signal) => askVision(user, model, TRANSCRIBE_SYSTEM, `Page ${picture.page} of the PDF: read it as asked.`, picture.data, { predict: 4096, chars: 40_000, ms: 120_000 }, signal) } : null
 }
 
 /**
@@ -3726,6 +3802,18 @@ async function chat(key: string, body: { model: string; messages: ChatMessage[] 
   return { content, thinking, calls, used, stats: ollamaStats(body.model, done, timer.end()) }
 }
 
+/**
+ * The thinking effort of a thread's calls: its own pick, else what Settings has for its mode, as the
+ * level nearest to it that the model takes. Null: neither says, and the mode's own default counts. The
+ * composer shows the same (src/data/agentModelNames.ts effortFor). Read when a turn starts, so a
+ * changed setting reaches threads that already exist.
+ */
+function effortWanted(user: User, info: ModelInfo | null, picked: unknown, mode: Mode): Effort | null {
+  const settings = agentSettings(user)
+  const want = isEffort(picked) ? picked : settings[mode === 'deep' ? 'deepEffort' : 'quickEffort']
+  return want && (effortFor(info?.efforts, want, mode) ?? want)
+}
+
 /** What Ollama's `think` gets for a picked effort: off and on as they are, a level for gpt-oss only. */
 function ollamaThink(model: string, effort: Effort | null, mode: Mode): boolean | string {
   const oss = model.startsWith('gpt-oss')
@@ -3737,7 +3825,8 @@ function ollamaThink(model: string, effort: Effort | null, mode: Mode): boolean 
 
 /**
  * One model call on the thread's provider: Ollama's chat (above) for Ollama's models, OpenAI's
- * Responses API (server/agentChatGPT.ts) for chatgpt/ and openai/ ones. There `effort` is the level
+ * Responses API (server/agentChatGPT.ts) for chatgpt/ and openai/ ones, Anthropic's Messages API
+ * (server/agentClaude.ts) for anthropic/ ones, a custom endpoint for custom/. There `effort` is the level
  * asked for; without one, `think: false` asks for the lowest and anything else for the model's default.
  */
 async function talk(user: User, key: string, body: { model: string; messages: ChatMessage[]; tools?: unknown[]; toolChoice?: 'auto' | 'none'; think?: boolean | string; effort?: Effort | null; session?: string } & Record<string, unknown>, signal: AbortSignal, onDelta: (d: { content?: string; thinking?: string }) => void): Promise<{ content: string; thinking: string; calls: ToolCall[]; used: number | null; stats?: CallStats }> {
@@ -3746,6 +3835,7 @@ async function talk(user: User, key: string, body: { model: string; messages: Ch
   if (provider === 'ollama') return chat(key, rest, signal, onDelta)
   const level = effort ?? (body.think === false ? 'none' : isEffort(body.think) ? body.think : null)
   if (provider === 'custom') return customOpenAIChat(user, { model: body.model, messages: endOnUser(body.messages) as ChatMessage[], tools: body.tools as Parameters<typeof customOpenAIChat>[1]['tools'], toolChoice, effort: level, session }, signal, onDelta)
+  if (provider === 'anthropic') return claudeChat(user, { model: body.model, messages: endOnUser(body.messages) as ChatMessage[], tools: body.tools as Parameters<typeof claudeChat>[1]['tools'], toolChoice, effort: level, session }, signal, onDelta)
   return responsesChat(user, { model: body.model, messages: endOnUser(body.messages) as ChatMessage[], tools: body.tools as Parameters<typeof responsesChat>[1]['tools'], toolChoice, effort: level, session }, signal, onDelta)
 }
 
@@ -4281,7 +4371,7 @@ async function turn(user: User, thread: string, ask: Ask, ctl: AbortController, 
     if (asked && !plain && row.title === NEW_TITLE && !titling.has(row.id)) {
       titling.add(row.id)
       const fallback = fallbackTitle(text, files.map((f) => f.name))
-      const first = makeTitle(user, key, row.id)
+      const first = makeTitle(user, row.id)
         .catch(() => null)
         .then((title) => {
           try { requirePrivateRequest(user) } catch { return }
@@ -4332,10 +4422,10 @@ async function turn(user: User, thread: string, ask: Ask, ctl: AbortController, 
       : null
     const started = Date.now()
     // Thinking is on in both modes (the window shows it, folded). gpt-oss takes a level for it. The
-    // thread's own effort, when one was picked, says instead: off, on or a level (OpenAI's models).
-    const picked = isEffort(row.effort) ? row.effort : null
-    const think = !info?.thinking ? undefined : ollamaThink(row.model, picked, mode)
-    const effort = picked ?? (MODES[mode].think as Effort)
+    // thread's own effort, or the one Settings has for its mode, says instead: off, on or a level.
+    const wanted = effortWanted(user, info, row.effort, mode)
+    const think = !info?.thinking ? undefined : ollamaThink(row.model, wanted, mode)
+    const effort = wanted ?? (MODES[mode].think as Effort)
     // Models forget their todo list: reminded when it has not been touched for a few rounds, and
     // asked once to update or clear it when they finish a turn with items still open.
     let todoRound = -1
@@ -4601,7 +4691,7 @@ async function turn(user: User, thread: string, ask: Ask, ctl: AbortController, 
           let unknownPage = false
           let checkSaid: string | undefined
           if (c.name === 'web_fetch' && fetchNeedsOwner(user, row.id, c.arguments?.url, childRow?.parent_thread)) {
-            const gate = await webReadGate(user, key, row.id, current().permission, argString(c.arguments ?? {}, 'url'), ruleBudget, ctl.signal, childRow?.parent_thread)
+            const gate = await webReadGate(user, row.id, current().permission, argString(c.arguments ?? {}, 'url'), ruleBudget, ctl.signal, childRow?.parent_thread)
             if (gate.ok) notes[index] = gate.note
             else (unknownPage = true), (checkSaid = gate.why ?? undefined)
           }
@@ -4740,7 +4830,7 @@ async function turn(user: User, thread: string, ask: Ask, ctl: AbortController, 
               const output = imageRun && onImageProgress ? await imageRun(onImageProgress) : await calendar.run()
               const made = imageDimensions ? JSON.parse(output) : null
               if (made?.image) {
-                const verdict = await imageQuality(user, key, row.model, made.image, ctl.signal)
+                const verdict = await imageQuality(user, row.model, made.image, ctl.signal)
                 const step = quality.after(verdict)
                 const settings = (made.image.settings ?? {}) as Record<string, unknown>
                 const prompt = typeof settings.prompt === 'string' ? settings.prompt : ''
@@ -4824,9 +4914,9 @@ async function turn(user: User, thread: string, ask: Ask, ctl: AbortController, 
     if (plain) return { outcome: 'answered' }
     // The title (in the background): named again from the first answer, else checked now and then
     // against what the thread talks about by now. Also after a turn that ended in an image.
-    if (titling.has(row.id) || ownThread(user, row.id).title_source === 'first') void refineFirstTitle(user, key, row.id, send)
-    else keepTitleFresh(user, key, row.id, send)
-    suggestReply(user, key, row.id, send)
+    if (titling.has(row.id) || ownThread(user, row.id).title_source === 'first') void refineFirstTitle(user, row.id, send)
+    else keepTitleFresh(user, row.id, send)
+    suggestReply(user, row.id, send)
     return { outcome: 'answered' }
   } catch (e) {
     if (!ctl.signal.aborted) {
@@ -5434,7 +5524,9 @@ async function taskRounds(o: TaskTurn, ctl: AbortController, send: (e: TurnEvent
   const { user, thread } = o
   const key = requireKey(user, o.model)
   const info = await modelInfo(user, o.model)
-  const think = !info?.thinking ? undefined : ollamaThink(o.model, null, 'deep')
+  // A run works like a Deep thread, so it thinks as hard as Settings has Deep research think.
+  const wanted = effortWanted(user, info, null, 'deep')
+  const think = !info?.thinking ? undefined : ollamaThink(o.model, wanted, 'deep')
   // A run's transcript counts against the account's storage like any thread.
   checkRoom(user, (o.first ?? '').length + 4000)
   if (o.first !== undefined) send({ type: 'message', message: addMessage(thread, { role: 'user', content: o.first }) })
@@ -5477,7 +5569,7 @@ async function taskRounds(o: TaskTurn, ctl: AbortController, send: (e: TurnEvent
     const offered = new Set(offer.map((t) => t.function.name))
     const note = over ? "\n\nThe run's budget (time, tool calls or tokens) is used up: call task_report now with what you have, and say what is unfinished." : nudged ? '\n\nYour last reply did nothing. End the run now with task_report.' : ''
     const messages = [{ role: 'system', content: o.system + note }, ...chatHistory(thread, info?.vision ?? false, null)]
-    const reply = await talk(user, key, { model: o.model, messages, tools: offer, ...(think === undefined ? {} : { think }), effort: 'high', session: thread }, ctl.signal, (d) => send({ type: 'delta', ...d }))
+    const reply = await talk(user, key, { model: o.model, messages, tools: offer, ...(think === undefined ? {} : { think }), effort: wanted ?? 'high', session: thread }, ctl.signal, (d) => send({ type: 'delta', ...d }))
     o.used.tokensIn += reply.stats?.input ?? 0
     o.used.tokensOut += reply.stats?.output ?? 0
     // Never more calls than the budget has left (the verdict always goes through).
@@ -5544,14 +5636,7 @@ export async function taskModel(user: User, model: string | null): Promise<strin
 }
 /** Throws (409) when the account has no way to run that model: its provider is not set up. */
 export function requireTaskKey(user: User, model: string) {
-  const provider = providerOf(model)
-  if (provider === 'ollama') return void requireKey(user, model)
-  if (provider === 'custom') {
-    if (customOpenAIReady(user, model)) return
-    throw new HttpError(409, 'Add or reconnect this OpenAI-compatible API in Settings → Integrations first, or pick another model')
-  }
-  if (chatProviderReady(user, provider)) return
-  throw new HttpError(409, provider === 'chatgpt' ? 'Sign in with ChatGPT in Settings → Agents → Images first, or pick an Ollama model' : 'Add an OpenAI API key in Settings → Agents → Images first, or pick an Ollama model')
+  if (!modelReady(user, model)) throw new HttpError(409, NOT_READY[providerOf(model)])
 }
 
 /**

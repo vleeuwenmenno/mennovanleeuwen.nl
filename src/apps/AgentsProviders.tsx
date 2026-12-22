@@ -1,16 +1,17 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react'
 import { forgetAgentModels } from '../data/agents'
 import { cancelChatGPTSignIn, finishChatGPTSignIn, getOpenAIImages, removeOpenAIKey, setOpenAIKey, signOutChatGPT, startChatGPTSignIn, testOpenAIKey, type OpenAIImagesView } from '../data/openaiImages'
-import { loadAccount, removeOllamaKey, setOllamaKey, testOllamaKey, useAccount } from '../os/account'
+import { loadAccount, removeClaudeKey, removeOllamaKey, setClaudeKey, setOllamaKey, testClaudeKey, testOllamaKey, useAccount } from '../os/account'
 import { ask } from '../os/Dialogs'
 import { SecretInput } from '../os/SecretInput'
 import { AgentsCustomOpenAISettings } from './AgentsCustomOpenAISettings'
 
 // Settings → Agents → Providers: where the agents' models come from. Ollama Cloud, an OpenAI API
-// key, Sign in with ChatGPT and each custom OpenAI-compatible API are a card each, of one shape:
+// key, Sign in with ChatGPT, a Claude API key and each custom OpenAI-compatible API are a card each, of one shape:
 // the name, a badge (Connected, Not set, Error), one line on how, and the same buttons (Test, Edit,
 // Remove, or Sign in and Sign out). Everything is set here, also on the Agents page where there is
-// no Settings app; the keys stay where they always were (server/agents.ts, server/agentOpenAI.ts).
+// no Settings app; the keys stay where they always were (server/agents.ts, server/agentOpenAI.ts,
+// server/agentClaude.ts).
 
 export type ProviderState = 'connected' | 'unset' | 'error' | 'busy'
 const BADGE: Record<ProviderState, string> = { connected: 'Connected', unset: 'Not set', error: 'Error', busy: 'Checking…' }
@@ -42,6 +43,7 @@ export function ProvidersSettings() {
       <ul className="agt-provs">
         <OllamaCard />
         <OpenAIKeyCard />
+        <ClaudeCard />
       </ul>
       <AgentsCustomOpenAISettings heading cards />
       <p className="muted set-help">Keys are checked when saved, stored encrypted on this server and never sent back to the browser or the agent. Pictures from OpenAI are set in Images.</p>
@@ -50,8 +52,44 @@ export function ProvidersSettings() {
 }
 
 function OllamaCard() {
-  const account = useAccount()
-  const source = account.integrations.ollama
+  return (
+    <KeyCard
+      name="Ollama Cloud"
+      keyName="Ollama API key"
+      source={useAccount().integrations.ollama}
+      env="OLLAMA_API_KEY"
+      connected="Key set"
+      unset="Models, web search and reading pages"
+      page={{ url: 'https://ollama.com/settings/keys', label: 'ollama.com → Settings → Keys' }}
+      set={setOllamaKey}
+      test={testOllamaKey}
+      forget={removeOllamaKey}
+      warning={{ title: 'Remove the Ollama key?', body: 'Ollama Cloud models, web search and reading pages stop until a key is added again. So do thread titles and the safety check, unless you picked a model from another provider for them.' }}
+      first
+    />
+  )
+}
+
+function ClaudeCard() {
+  return (
+    <KeyCard
+      name="Claude (Anthropic) API key"
+      keyName="Claude API key"
+      source={useAccount().integrations.claude ?? null}
+      env="ANTHROPIC_API_KEY"
+      connected="Key set · billed to that Anthropic account"
+      unset="Claude models, billed to your Anthropic account"
+      page={{ url: 'https://platform.claude.com/settings/keys', label: 'platform.claude.com → Settings → API keys' }}
+      set={setClaudeKey}
+      test={testClaudeKey}
+      forget={removeClaudeKey}
+      warning={{ title: 'Remove the Claude key?', body: 'Claude models stop until a key is added again.' }}
+    />
+  )
+}
+
+/** A provider that is only an API key: its card, with the form to set one. `first`: Add key stands out while there is none. */
+function KeyCard({ name, keyName, source, env, connected, unset, page, set, test, forget, warning, first }: { name: string; keyName: string; source: 'settings' | 'server' | null; env: string; connected: string; unset: string; page: { url: string; label: string }; set: (key: string) => Promise<void>; test: () => Promise<{ ok: boolean; error?: string }>; forget: () => Promise<void>; warning: { title: string; body: string }; first?: boolean }) {
   const [editing, setEditing] = useState(false)
   const [key, setKey] = useState('')
   const [busy, setBusy] = useState<'save' | 'test' | 'remove' | null>(null)
@@ -71,7 +109,7 @@ function OllamaCard() {
   const save = (e: FormEvent) => {
     e.preventDefault()
     void run('save', async () => {
-      await setOllamaKey(key.trim())
+      await set(key.trim())
       setKey('')
       setEditing(false)
       setTested({ ok: true })
@@ -79,28 +117,28 @@ function OllamaCard() {
     })
   }
   const remove = async () => {
-    if (!(await ask({ title: 'Remove the Ollama key?', body: 'Ollama Cloud models, titles and web search stop until a key is added again.', confirm: 'Remove', danger: true }))) return
+    if (!(await ask({ ...warning, confirm: 'Remove', danger: true }))) return
     void run('remove', async () => {
-      await removeOllamaKey()
+      await forget()
       setTested(null)
       forgetAgentModels()
     })
   }
   const state: ProviderState = busy === 'test' ? 'busy' : tested && !tested.ok ? 'error' : source ? 'connected' : 'unset'
-  const detail = tested && !tested.ok ? tested.error : source === 'server' ? 'Key set on the server (OLLAMA_API_KEY)' : source ? 'Key set' : 'Models, thread titles, web search and reading pages'
+  const detail = tested && !tested.ok ? tested.error : source === 'server' ? `Key set on the server (${env})` : source ? connected : unset
   return (
     <ProviderCard
-      name="Ollama Cloud"
+      name={name}
       state={state}
       detail={detail}
       actions={
         <>
           {source && (
-            <button type="button" className="btn btn-small" disabled={!!busy} onClick={() => void run('test', async () => setTested(await testOllamaKey()))}>
+            <button type="button" className="btn btn-small" disabled={!!busy} onClick={() => void run('test', async () => setTested(await test()))}>
               Test
             </button>
           )}
-          <button type="button" className={`btn btn-small ${source ? '' : 'btn-primary'}`} disabled={!!busy} onClick={() => setEditing((on) => !on)} aria-expanded={editing}>
+          <button type="button" className={`btn btn-small ${first && !source ? 'btn-primary' : ''}`} disabled={!!busy} onClick={() => setEditing((on) => !on)} aria-expanded={editing}>
             {source ? 'Edit' : 'Add key'}
           </button>
           {source === 'settings' && (
@@ -114,13 +152,13 @@ function OllamaCard() {
       {editing && (
         <form className="set-form agt-prov-form" onSubmit={save}>
           <label>
-            <span>Ollama API key</span>
-            <SecretInput value={key} onChange={(e) => setKey(e.target.value)} placeholder={source === 'settings' ? 'Saved; paste a new one to replace it' : 'Ollama API key'} required disabled={!!busy} />
+            <span>{keyName}</span>
+            <SecretInput value={key} onChange={(e) => setKey(e.target.value)} placeholder={source === 'settings' ? 'Saved; paste a new one to replace it' : keyName} required disabled={!!busy} />
           </label>
           <p className="muted set-help">
             Make one at{' '}
-            <a href="https://ollama.com/settings/keys" target="_blank" rel="noopener noreferrer">
-              ollama.com → Settings → Keys
+            <a href={page.url} target="_blank" rel="noopener noreferrer">
+              {page.label}
             </a>
             .{source === 'server' ? ' A key saved here is used instead of the server’s.' : ''}
           </p>

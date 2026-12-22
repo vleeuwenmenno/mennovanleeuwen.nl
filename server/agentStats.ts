@@ -11,13 +11,13 @@ import type { ChatProvider } from './agentChatGPT.ts'
 export type CallStats = {
   provider: ChatProvider
   model: string
-  /** Prompt tokens (Ollama: prompt_eval_count; OpenAI: input_tokens) */
+  /** Prompt tokens (Ollama: prompt_eval_count; OpenAI: input_tokens; Claude: input_tokens with the cached ones) */
   input?: number
-  /** Of those, read from the provider's prompt cache (OpenAI's cached_tokens); left out when not reported */
+  /** Of those, read from the provider's prompt cache (OpenAI's cached_tokens, Claude's cache_read_input_tokens); left out when not reported */
   cached?: number
   /** Tokens written (thinking included) */
   output?: number
-  /** Of those, reasoning (OpenAI's reasoning_tokens) */
+  /** Of those, reasoning (OpenAI's reasoning_tokens, Claude's thinking_tokens) */
   reasoning?: number
   /** Milliseconds from sending the request to the first thing streamed back (text, thinking or a tool call) */
   ttft?: number
@@ -85,6 +85,23 @@ export function responsesStats(provider: ChatProvider, model: string, usage: Usa
     cached: count(usage?.input_tokens_details?.cached_tokens),
     output: count(usage?.output_tokens),
     reasoning: count(usage?.output_tokens_details?.reasoning_tokens),
+    ttft: measured.ttft,
+    gen: measured.gen,
+    ms: measured.ms,
+  })
+}
+
+/** A Messages API usage block (Claude). `input_tokens` leaves out what the prompt cache read or wrote: here they count. */
+export type ClaudeUsage = { input_tokens?: number; output_tokens?: number; cache_read_input_tokens?: number | null; cache_creation_input_tokens?: number | null; output_tokens_details?: { thinking_tokens?: number } | null }
+export function claudeStats(model: string, usage: ClaudeUsage | null, measured: { ms: number; ttft?: number; gen?: number }): CallStats {
+  const input = count(usage?.input_tokens)
+  return tidy({
+    provider: 'anthropic',
+    model,
+    input: input === undefined ? undefined : input + (count(usage?.cache_read_input_tokens) ?? 0) + (count(usage?.cache_creation_input_tokens) ?? 0),
+    cached: count(usage?.cache_read_input_tokens),
+    output: count(usage?.output_tokens),
+    reasoning: count(usage?.output_tokens_details?.thinking_tokens),
     ttft: measured.ttft,
     gen: measured.gen,
     ms: measured.ms,

@@ -1,6 +1,7 @@
 // Pretty names for the Agents app's model ids, and who made each model, for the model picker and
 // Settings. Ollama Cloud names models like "deepseek-v4.1-flash:1017" or "gpt-oss:120b", OpenAI's
-// come as "chatgpt/gpt-5.5" or "openai/gpt-4o" (server/agentChatGPT.ts): this turns them into
+// come as "chatgpt/gpt-5.5" or "openai/gpt-4o" (server/agentChatGPT.ts), Claude's as
+// "anthropic/claude-…" with a name of their own (server/agentClaude.ts): this turns them into
 // "DeepSeek V4.1 Flash" with a small "1017" variant tag, "GPT-OSS" with "120B", "GPT-5.5", and
 // files each under its maker. Recognised by patterns, so new versions of known families need no
 // change here; anything else is filed under Other with its raw id as the name.
@@ -57,9 +58,9 @@ const GLUED = new Set(['qwen', 'phi'])
 const SIZE = /^\d+(\.\d+)?[bmkt]$/i
 const word = (t: string) => WORDS[t] ?? (/^[a-z]\d/.test(t) ? t.toUpperCase() : /^\d/.test(t) ? t.toUpperCase() : t[0].toUpperCase() + t.slice(1))
 
-export type Provider = 'ollama' | 'chatgpt' | 'openai' | 'custom'
-export const PROVIDER_NAMES: Record<Provider, string> = { ollama: 'Ollama Cloud', chatgpt: 'ChatGPT', openai: 'OpenAI API', custom: 'Custom API' }
-export const providerOfModel = (raw: string): Provider => (raw.startsWith('chatgpt/') ? 'chatgpt' : raw.startsWith('openai/') ? 'openai' : raw.startsWith('custom/') ? 'custom' : 'ollama')
+export type Provider = 'ollama' | 'chatgpt' | 'openai' | 'anthropic' | 'custom'
+export const PROVIDER_NAMES: Record<Provider, string> = { ollama: 'Ollama Cloud', chatgpt: 'ChatGPT', openai: 'OpenAI API', anthropic: 'Claude API', custom: 'Custom API' }
+export const providerOfModel = (raw: string): Provider => (raw.startsWith('chatgpt/') ? 'chatgpt' : raw.startsWith('openai/') ? 'openai' : raw.startsWith('anthropic/') ? 'anthropic' : raw.startsWith('custom/') ? 'custom' : 'ollama')
 
 /** The model ID without its provider (or custom endpoint) prefix. */
 export function modelRawId(raw: string): string {
@@ -155,14 +156,15 @@ export function modelMatch(n: ModelName, query: string, providerLabel?: string):
 
 /**
  * Thinking effort levels, lowest first (server/agentChatGPT.ts has the same). Ollama's models think
- * or not (off, on), gpt-oss takes low to high, OpenAI's take what their list says.
+ * or not (off, on), gpt-oss takes low to high, OpenAI's and Claude's take what their list says.
  */
 export const EFFORTS = ['off', 'on', 'none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra'] as const
 export type Effort = (typeof EFFORTS)[number]
 export const EFFORT_NAMES: Record<Effort, string> = { off: 'Off', on: 'On', none: 'Off', minimal: 'Minimal', low: 'Low', medium: 'Medium', high: 'High', xhigh: 'XHigh', max: 'Max', ultra: 'Ultra' }
 /**
  * The effort a thread runs with: its own pick when the model takes it (else the nearest the model
- * has), or what the mode means (quick low, deep high; Ollama's on/off models: on).
+ * has), or what the mode means (quick low, deep high; Ollama's on/off models: on). `picked` may also
+ * be what Settings has for the mode or the helper. The server resolves with this too (server/agents.ts).
  */
 export function effortFor(list: Effort[] | undefined, picked: Effort | null | undefined, mode: 'quick' | 'deep'): Effort | null {
   if (!list?.length) return null

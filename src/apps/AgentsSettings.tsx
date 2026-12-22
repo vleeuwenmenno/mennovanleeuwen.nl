@@ -14,7 +14,7 @@ import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from
 import { AGENTS_MD } from '../data/agentsPrompt'
 import { allowSite, getMailReads, installSkills, listSites, listSkills, MAIL_READS_EVENT, removeSite, removeSkill, setMailReads, setSkillEnabled, type AllowedSite, type MailReadsMode, type Skill } from '../data/agents'
 import { ask } from '../os/Dialogs'
-import { modelName } from '../data/agentModelNames'
+import { EFFORT_NAMES, effortFor, modelName, type Effort } from '../data/agentModelNames'
 import { ModelSelect } from './AgentsModelPicker'
 import { TASK_KEEP } from '../data/agents'
 import { MAIL_BUDGET_RUNS, MAIL_BUDGET_TOKENS } from '../data/agentTaskMail'
@@ -78,10 +78,10 @@ const icon = (d: ReactNode) => (
 )
 const SECTIONS: { id: SectionId; label: string; blurb: string; icon: ReactNode }[] = [
   { id: 'overview', label: 'Overview', blurb: 'What is set up, at a glance. Pick a card to change it.', icon: icon(<><rect x="3" y="3" width="7" height="7" /><rect x="14" y="3" width="7" height="7" /><rect x="3" y="14" width="7" height="7" /><rect x="14" y="14" width="7" height="7" /></>) },
-  { id: 'providers', label: 'Providers', blurb: 'Where the models come from: Ollama Cloud, an OpenAI API key, Sign in with ChatGPT, and your own OpenAI-compatible APIs. Add, test, change or remove each one here.', icon: icon(<><circle cx="7" cy="12" r="3" /><circle cx="17" cy="12" r="3" /><path d="M10 12h4" /></>) },
+  { id: 'providers', label: 'Providers', blurb: 'Where the models come from: Ollama Cloud, an OpenAI API key, Sign in with ChatGPT, a Claude (Anthropic) API key, and your own OpenAI-compatible APIs. Add, test, change or remove each one here.', icon: icon(<><circle cx="7" cy="12" r="3" /><circle cx="17" cy="12" r="3" /><path d="M10 12h4" /></>) },
   { id: 'sidebar', label: 'Sidebar', blurb: 'How the thread list looks, in the Agents window and on the Agents page. It follows your account.', icon: icon(<><rect x="3" y="4" width="18" height="16" /><path d="M9 4v16" /></>) },
   { id: 'notifications', label: 'Notifications', blurb: 'What tells you when an answer comes in, a thread needs you, or a background task reports back: on this device and as push.', icon: icon(<><path d="M6 16V11a6 6 0 0 1 12 0v5l2 2H4z" /><path d="M10 21h4" /></>) },
-  { id: 'models', label: 'Models', blurb: 'Which model a new Quick or Deep thread gets, which one names threads and keeps their titles up to date, and which one checks web addresses in Auto.', icon: icon(<><rect x="4" y="4" width="16" height="16" /><path d="M9 9h6v6H9zM9 1v3M15 1v3M9 20v3M15 20v3M20 9h3M20 14h3M1 9h3M1 14h3" /></>) },
+  { id: 'models', label: 'Models', blurb: 'Which model a new Quick or Deep thread gets, which one names threads and keeps their titles up to date, and which one checks web addresses in Auto; and how hard each one thinks.', icon: icon(<><rect x="4" y="4" width="16" height="16" /><path d="M9 9h6v6H9zM9 1v3M15 1v3M9 20v3M15 20v3M20 9h3M20 14h3M1 9h3M1 14h3" /></>) },
   { id: 'threads', label: 'New threads', blurb: 'The mode and tools a new thread starts with, and how a long thread makes room in the model’s context window.', icon: icon(<path d="M4 5h16v11H9l-5 4z" />) },
   { id: 'tasks', label: 'Tasks', blurb: 'Background tasks: the model they run on unless a task names its own, where a new task’s reports go, how many runs each one keeps, and the budget of tasks started by new mail.', icon: icon(<><circle cx="12" cy="13" r="8" /><path d="M12 9v4l3 2M9 2h6" /></>) },
   { id: 'permissions', label: 'Permissions', blurb: 'What the agent may do without asking you: mail reads, and the web sites you allowed for good. Each thread picks its own mode in its toolbar (Ask first, Auto, Edits allowed, Plan, Bypass).', icon: icon(<path d="M12 3l7 3v5c0 5-3.5 8.5-7 10-3.5-1.5-7-5-7-10V6z" />) },
@@ -227,11 +227,39 @@ export function AgentsSettings({ layout = 'tabs', onSection }: { layout?: 'sideb
 
   /**
    * A model choice: "Automatic" (with what that is now) or one of the models, in the composer's
-   * searchable picker (AgentsModelPicker.tsx ModelSelect). Titles and the safety check run on Ollama only.
+   * searchable picker (AgentsModelPicker.tsx ModelSelect).
    */
-  const modelSelect = (value: string | null, fallback: string | undefined, onChange: (v: string | null) => void, label: string, ollamaOnly = false) => (
-    <ModelSelect models={ollamaOnly ? models.filter((m) => (m.provider ?? 'ollama') === 'ollama') : models} value={value} automatic={fallback} onChange={onChange} label={label} />
-  )
+  const modelSelect = (value: string | null, fallback: string | undefined, onChange: (v: string | null) => void, label: string) => <ModelSelect models={models} value={value} automatic={fallback} onChange={onChange} label={label} />
+  /**
+   * One default on the Models page: the model, and beside it how hard it thinks, when the model it
+   * comes down to can be told. `usual` is the effort Automatic stands for; a saved level the model
+   * does not take shows as the one used instead, as the server has it (effortFor).
+   */
+  const modelRow = (o: { title: string; help: string; about: string; model: 'quickModel' | 'deepModel' | 'titleModel' | 'checkModel'; effort: 'quickEffort' | 'deepEffort' | 'titleEffort' | 'checkEffort'; auto: string | undefined; mode: Mode; usual: Effort | null }) => {
+    const efforts = (models.find((m) => m.name === settings[o.model]) ?? models.find((m) => m.name === o.auto))?.efforts
+    const saved = settings[o.effort]
+    const usual = effortFor(efforts, o.usual, o.mode)
+    return (
+      <li className="set-row agt-model-row">
+        <span className="set-row-text">
+          <strong>{o.title}</strong>
+          <span className="muted">{o.help}</span>
+        </span>
+        <span className="agt-model-row-picks">
+          {modelSelect(settings[o.model], o.auto, (v) => setAgentSettings({ [o.model]: v }), `Model for ${o.about}`)}
+          {!!efforts?.length && usual && (
+            <Select<Effort | ''>
+              className="set-select"
+              value={saved ? effortFor(efforts, saved, o.mode) : ''}
+              onChange={(v) => setAgentSettings({ [o.effort]: v || null })}
+              aria-label={`Thinking effort for ${o.about}`}
+              options={[{ value: '', label: `Automatic (${EFFORT_NAMES[usual]})` }, ...efforts.map((e) => ({ value: e, label: EFFORT_NAMES[e] }))]}
+            />
+          )}
+        </span>
+      </li>
+    )
+  }
 
   const status = !prompt
     ? 'Reading…'
@@ -278,36 +306,12 @@ export function AgentsSettings({ layout = 'tabs', onSection }: { layout?: 'sideb
     models: (
       <>
       <ul className="set-list">
-        <li className="set-row">
-          <span className="set-row-text">
-            <strong>Quick</strong>
-            <span className="muted">Fast answers: a small, quick model</span>
-          </span>
-          {modelSelect(settings.quickModel, auto?.quick, (quickModel) => setAgentSettings({ quickModel }), 'Model for Quick threads')}
-        </li>
-        <li className="set-row">
-          <span className="set-row-text">
-            <strong>Deep research</strong>
-            <span className="muted">Many rounds of searching and reading: a strong reasoner</span>
-          </span>
-          {modelSelect(settings.deepModel, auto?.deep, (deepModel) => setAgentSettings({ deepModel }), 'Model for Deep threads')}
-        </li>
-        <li className="set-row">
-          <span className="set-row-text">
-            <strong>Thread titles</strong>
-            <span className="muted">Names new threads and suggests names when renaming</span>
-          </span>
-          {modelSelect(settings.titleModel, auto?.title, (titleModel) => setAgentSettings({ titleModel }), 'Model for thread titles', true)}
-        </li>
-        <li className="set-row">
-          <span className="set-row-text">
-            <strong>Safety check</strong>
-            <span className="muted">In Auto, looks at web addresses the agent built itself and says whether they are safe to read. It sees only the address and the addresses the thread was given, never your memories or files</span>
-          </span>
-          {modelSelect(settings.checkModel, auto?.check, (checkModel) => setAgentSettings({ checkModel }), 'Model for the safety check', true)}
-        </li>
+        {modelRow({ title: 'Quick', help: 'Fast answers: a small, quick model', about: 'Quick threads', model: 'quickModel', effort: 'quickEffort', auto: auto?.quick, mode: 'quick', usual: null })}
+        {modelRow({ title: 'Deep research', help: 'Many rounds of searching and reading: a strong reasoner', about: 'Deep threads', model: 'deepModel', effort: 'deepEffort', auto: auto?.deep, mode: 'deep', usual: null })}
+        {modelRow({ title: 'Thread titles', help: 'Names new threads, suggests names when renaming, and suggests replies', about: 'thread titles', model: 'titleModel', effort: 'titleEffort', auto: auto?.title, mode: 'quick', usual: 'none' })}
+        {modelRow({ title: 'Safety check', help: 'In Auto, looks at web addresses the agent built itself and says whether they are safe to read. It sees only the address and the addresses the thread was given, never your memories or files', about: 'the safety check', model: 'checkModel', effort: 'checkEffort', auto: auto?.check, mode: 'quick', usual: 'none' })}
       </ul>
-      <p className="muted set-help">Ollama Cloud's models (when an Ollama API key is set), OpenAI's (when signed in with ChatGPT or with an OpenAI API key in Images), and any custom OpenAI-compatible APIs (in General or Integrations), by name and maker, with their context window. Titles and the safety check always run on Ollama. A thread keeps the model it started with; change it, and its thinking effort, in the thread's composer.</p>
+      <p className="muted set-help">Every model of the providers you set up in Providers, by name and maker, with their context window. The second choice is how hard the model thinks, for models that can be told; Automatic is Low for Quick, High for Deep research, and as little as the model can for titles and the safety check. A thread keeps the model it started with, and follows the thinking effort set here unless you pick one in its composer. Automatic titles and safety checks use a quick Ollama model and need an Ollama key; without one, pick a model for them here.</p>
 
       <h4 className="set-subhead">Thread titles</h4>
       <ul className="set-list">
@@ -679,6 +683,7 @@ function AgentsOverview({ pick, models, auto, prompt, memories }: { pick: (id: S
   const providers = [
     account.integrations.ollama ? 'Ollama Cloud' : '',
     account.integrations.openai ? 'OpenAI / ChatGPT' : '',
+    account.integrations.claude ? 'Claude' : '',
     (account.integrations.customOpenAI ?? 0) > 0 ? plural(account.integrations.customOpenAI!, 'custom API') : '',
   ].filter(Boolean)
   const images = useRead(getImageSettings)
@@ -706,7 +711,7 @@ function AgentsOverview({ pick, models, auto, prompt, memories }: { pick: (id: S
   const cards: Card[] = [
     {
       id: 'providers',
-      summary: canChat ? providers.join(' · ') : 'No model provider connected: add Ollama Cloud, OpenAI/ChatGPT, or a custom API',
+      summary: canChat ? providers.join(' · ') : 'No model provider connected: add Ollama Cloud, OpenAI/ChatGPT, Claude, or a custom API',
       ...(canChat ? {} : { fix: 'Set up', tone: 'error' as const }),
     },
     { id: 'models', summary: canChat && !models.length && !auto ? loading : `Quick: ${model(settings.quickModel, auto?.quick)} · Deep: ${model(settings.deepModel, auto?.deep)}` },
