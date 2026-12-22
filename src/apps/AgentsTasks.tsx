@@ -7,6 +7,8 @@ import { ask, tell } from '../os/Dialogs'
 import { hasCalendar, useAccount } from '../os/account'
 import { agentModels, followThread, getThread, listThreads, useAgentModelsVersion, type AgentMessage, type ModelInfo, type Thread, type TurnEvent } from '../data/agents'
 import { ModelSelect } from './AgentsModelPicker'
+import { useHiddenNames } from '../data/agentHidden'
+import { shownModels } from '../data/agentModelSet'
 import { approveRun, cancelRun, clearPastTasks, continueRun, createTask, deleteTask, getRun, getTask, listRuns, listTasks, runTask, taskOptions, updateTask, useTasksChanged, type TaskOptionsInfo, type TasksChange } from '../data/agentTasks'
 import {
   askArgLines,
@@ -317,12 +319,10 @@ function useModelInfos(): ModelInfo[] {
   }, [modelsVersion])
   return models
 }
-/** The models the account can pick, by name. */
-const useModelNames = (): string[] => useModelInfos().map((m) => m.name)
-
 /** Run now on another model, this once: a picker that runs as soon as one is picked. */
 function RunOnModel({ task, disabled, onRun }: { task: Task; disabled: boolean; onRun: (model: string) => void }) {
-  const models = useModelNames()
+  // Those the pickers show (hidden models left out).
+  const models = shownModels(useModelInfos(), useHiddenNames()).map((m) => m.name)
   if (!models.length) return null
   return <Select className="agt-tk-runon" value="" disabled={disabled} onChange={(m) => m && onRun(m)} aria-label="Run now on another model" options={[{ value: '', label: 'Run on…' }, ...models.filter((m) => m !== task.model).map((m) => ({ value: m, label: m }))]} />
 }

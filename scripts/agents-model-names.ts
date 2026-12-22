@@ -1,12 +1,14 @@
 // Checks the Agents app's pretty model names and makers (src/data/agentModelNames.ts) against the
-// ids Ollama Cloud and OpenAI give, the search over them, and the thinking effort a thread gets.
+// ids Ollama Cloud and OpenAI give, the search over them, the thinking effort a thread gets, the
+// pickers' provider groups and the hidden models (src/data/agentModelSet.ts).
 //
 //   node scripts/agents-model-names.ts
 //
 // Exits 1 on any failure.
 
 import { check, finish } from './empires-harness.ts'
-import { effortFor, modelMatch, modelName, type Effort, type MakerId } from '../src/data/agentModelNames.ts'
+import { effortFor, groupName, groupOfModel, modelMatch, modelName, type Effort, type MakerId } from '../src/data/agentModelNames.ts'
+import { EMPTY_SET, mergeSets, normalizeSet, onNames, shownModels, withEntries } from '../src/data/agentModelSet.ts'
 
 type ModelInfo = { name: string; thinking: boolean; vision: boolean; contextLength: number | null; provider?: string; efforts?: Effort[] }
 const effectiveEffort = (m: ModelInfo, picked: Effort | null, mode: 'quick' | 'deep') => effortFor(m.efforts, picked, mode)
@@ -72,5 +74,27 @@ check('a level the model lacks goes to the nearest', effectiveEffort(gpt, 'minim
 check('off on a model without off is its lowest', effectiveEffort(gpt, 'off', 'quick') === 'low')
 check('a level on an on/off model is on', effectiveEffort(glm, 'high', 'quick') === 'on')
 check('no effort for a model that cannot think', effectiveEffort(plain, 'high', 'quick') === null)
+
+// Provider groups: what a model runs on, and what each is called.
+const named = (...names: string[]) => names.map((name) => ({ name }))
+check('groups come from the provider, not the maker', ['chatgpt/gpt-5.5', 'openai/gpt-4o', 'anthropic/claude-x', 'gpt-oss:120b', 'custom/e1/claude'].map(groupOfModel).join() === 'openai,openai,claude,ollama,local')
+check('ChatGPT with only the sign-in, OpenAI with a key', groupName('openai', named('chatgpt/gpt-5.5')) === 'ChatGPT' && groupName('openai', named('chatgpt/gpt-5.5', 'openai/gpt-4o')) === 'OpenAI')
+check('one endpoint names the local group, two are Local AI', groupName('local', [{ name: 'custom/e1/a', providerLabel: 'Strata' }, { name: 'custom/e1/b', providerLabel: 'Strata' }]) === 'Strata' && groupName('local', [{ name: 'custom/e1/a', providerLabel: 'Strata' }, { name: 'custom/e2/a', providerLabel: 'vLLM' }]) === 'Local AI')
+check('search by local ai', modelMatch(modelName('custom/e1/foo'), 'local') > 0)
+
+// Hidden models: merged model by model, new ones shown, the one in use kept.
+const MAX = 2000
+const phone = withEntries(EMPTY_SET, ['a', 'b'], true, MAX, 100)
+const laptop = withEntries(EMPTY_SET, ['c'], true, MAX, 100)
+const both = mergeSets(phone, laptop, MAX)
+check('hidden on two devices: both kept, either way round', onNames(both).join() === 'a,b,c' && onNames(mergeSets(laptop, phone, MAX)).join() === 'a,b,c')
+const reshown = withEntries(both, ['a'], false, MAX, 50)
+check('showing again beats an older copy, even with a slow clock', onNames(mergeSets(both, reshown, MAX)).join() === 'b,c' && onNames(mergeSets(reshown, both, MAX)).join() === 'b,c')
+check('nothing to change keeps the same set', withEntries(both, ['a', 'b'], true, MAX) === both && withEntries(both, ['new'], false, MAX) === both)
+check('junk reads as nothing hidden', onNames(normalizeSet('x', MAX)).length === 0)
+const offered = named('a', 'b', 'c', 'new')
+check('hidden ones are left out, new ones show', shownModels(offered, ['a', 'b']).map((m) => m.name).join() === 'c,new')
+check('the one in use stays', shownModels(offered, ['a', 'b'], 'b').map((m) => m.name).join() === 'b,c,new')
+check('all hidden leaves only the one in use', shownModels(offered, ['a', 'b', 'c', 'new'], 'c').length === 1 && shownModels(offered, ['a', 'b', 'c', 'new'], '').length === 0)
 
 finish()

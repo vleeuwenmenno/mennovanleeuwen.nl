@@ -1,4 +1,6 @@
 import { ClientCalls } from './lifecycle'
+import { hiddenNames } from '../../data/agentHidden'
+import { shownModels } from '../../data/agentModelSet'
 import { localPref } from '../../os/localPref'
 import { accountGuard, TAB_ACCOUNT } from '../../os/accountSpace'
 import { artMode, artBytes, decodeArt, ART_BYTES } from './imageArt'
@@ -2013,7 +2015,9 @@ export class Session {
           this.say(`Model: ${name}`)
         }
         if (arg) return await choose(arg), true
-        const picked = await this.choose('Model', models.map((m) => ({ value: m.name, label: m.name, hint: [m.thinking ? 'thinks' : '', m.vision ? 'sees' : '', m.contextLength ? `${count(m.contextLength)} context` : ''].filter(Boolean).join(' · '), checked: m.name === current })))
+        const hidden = hiddenNames()
+        const listed = shownModels(models, hidden, current)
+        const picked = await this.choose('Model', listed.map((m) => ({ value: m.name, label: m.name, hint: [hidden.includes(m.name) ? 'hidden' : '', m.thinking ? 'thinks' : '', m.vision ? 'sees' : '', m.contextLength ? `${count(m.contextLength)} context` : ''].filter(Boolean).join(' · '), checked: m.name === current })))
         if (picked) await choose(picked[0])
         return true
       }

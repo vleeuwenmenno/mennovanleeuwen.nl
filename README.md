@@ -3850,15 +3850,21 @@ pnpm check:agents-terminal-exec   # the agents' terminal tool: fresh shell per c
 **Models, makers and thinking effort.** The model pill in the composer opens a picker
 ([`src/apps/AgentsModelPicker.tsx`](src/apps/AgentsModelPicker.tsx)): a search box (*Search models…*,
 matching the pretty name, the raw id, the maker and the provider or custom endpoint name, also with gaps, like `dsv41`), a
-rail of makers on the left (★ Favourites first, then All models, then each maker that has models),
-and the models as rows: the pretty name, a small variant tag (a size such as `120B`, or a dated
+rail on the left (★ Favourites first, then All models, then each provider that has models),
+and the models as rows: the provider's icon, the pretty name, a small variant tag (a size such as `120B`, or a dated
 build such as `1017`), the provider under it (*Ollama Cloud*, *ChatGPT*, *OpenAI API*, *Claude API*, or the custom endpoint's name) with the
-raw id, badges (*sees* for vision, *thinks*, the context window) and a star. Ollama Cloud models only appear when the account has an Ollama Cloud API key (or `OLLAMA_API_KEY` on the server for admins); removing the key removes them from `/api/agents/models`, `/api/agents/defaults` and the picker immediately. Pretty names and makers
+raw id, badges (*sees* for vision, *thinks*, the context window) and a star. The providers are
+**ChatGPT** (the sign-in and the OpenAI API key together; called *OpenAI* when an API key's models are
+among them), **Claude**, **Ollama** and the custom endpoints (named after the endpoint when there is
+one, else **Local AI** with a heading per endpoint). A long Ollama list has a plain heading per maker.
+The icons ([`src/apps/ProviderIcon.tsx`](src/apps/ProviderIcon.tsx), also on the provider cards) are
+the OpenAI, Claude and Ollama logos from [lobe-icons](https://github.com/lobehub/lobe-icons) (MIT) and
+our own computer for local models, drawn in the text colour. Ollama Cloud models only appear when the account has an Ollama Cloud API key (or `OLLAMA_API_KEY` on the server for admins); removing the key removes them from `/api/agents/models`, `/api/agents/defaults` and the picker immediately. Pretty names and makers
 come from patterns in [`src/data/agentModelNames.ts`](src/data/agentModelNames.ts): `deepseek-v4.1-flash:1017`
 is DeepSeek's "DeepSeek V4.1 Flash" with `1017`, `glm-5.3-flash` Z.ai's "GLM 5.3 Flash", `kimi-*`
 Moonshot AI, `minimax-*` MiniMax, `mistral-*`/`devstral-*` Mistral, `nemotron-*` NVIDIA, `gemma*`
 Google, `gpt-oss` and `gpt-*` OpenAI, `qwen*` Alibaba, `llama*` Meta; anything else is *Other*
-under its raw id. Makers are drawn as letter marks in the text colour, not logos. Stars follow the account
+under its raw id. Stars follow the account
 across devices and tabs, as a set of their own merged model by model
 ([`src/data/agentFavourites.ts`](src/data/agentFavourites.ts), key `agents:favourites`): stars and
 unstars made on two devices at once are both kept, and an older tab saving the agents settings no
@@ -3867,11 +3873,12 @@ check:agents-favourites` covers it). Ctrl+1…9 picks the first nine
 favourites while the picker or the composer has focus (Alt+1…9 stays the workspaces'). Arrow keys
 and Enter pick from the list, Esc closes it. The picker opens on ★ Favourites when there are any
 (else All models). The closed pill shows the full name and tag when the composer's bottom row has
-room, and steps down as it narrows: name without tag, "DS V4.1 Flash", the maker's mark alone (the
-full name stays in its tooltip). On a phone or a touch screen the picker is a bottom sheet
+room, after the provider's icon, and steps down as it narrows: the name without its tag, then a short
+form without the family where the rest still says which model it is ("V4.1 Flash", "Opus 5.5"; "GLM
+5.3" stays), cut off with … if even that does not fit (the full name stays in its tooltip). On a phone or a touch screen the picker is a bottom sheet
 ([`src/apps/AgentsSheet.tsx`](src/apps/AgentsSheet.tsx); a drag handle, a tap on the backdrop or a
-drag down closes it): a narrow rail of icons on the left (★ Favourites, all models, then each maker
-as its letter mark), the group's heading, big rows with the name, a *Default* badge on the model the
+drag down closes it): a narrow rail of icons on the left (★ Favourites, all models, then each
+provider), the group's heading, big rows with the name, a *Default* badge on the model the
 usual one is now, ✓ on the current one and ☆ to star, *Show more* after eight rows, an **Options**
 panel under the list with the thinking effort (*Auto* or a level; changing it keeps the sheet open,
 picking a model closes it), and the search at the bottom as a *Find a model* pill. *The usual one*
@@ -3879,6 +3886,19 @@ is the first row, shown once. Settings → Agents → Models (Quick, Deep resear
 Thread titles, Safety check) and a task's model use the same picker (`ModelSelect`), with a search
 box (name, provider or model id), *Automatic* pinned on top, the current one marked, at most 400 px
 tall beside its row and a sheet on a phone. All four take any model you have, from any provider.
+
+**Hiding models.** Settings → Agents → Models → **Shown models** lists every model by provider, in
+groups that open to a switch per model, each with how many are shown, *Show all* and *Hide all* (on a
+phone once the group is open), and a search over all of them. A hidden model is left out of every
+picker: the composer's (with its search and Ctrl+1…9), the model choices in Settings and on tasks, and
+`/model` in the terminal's agents command. A hidden favourite keeps its star. A model already chosen
+for a thread or a setting stays in that list, marked *hidden*, and running threads and *Automatic* are
+not affected. A provider with everything hidden loses its rail entry. *Manage models* in the picker
+opens the section. What is hidden is stored, so new models show by themselves; it follows the account
+like the stars, merged model by model
+([`src/data/agentHidden.ts`](src/data/agentHidden.ts), key `agents:hidden-models`). It is about the
+lists only: the server still takes any model. `node scripts/agents-model-names.ts` covers the merging
+and filtering.
 
 **Titles, suggested replies and the safety check on any model.** These are short calls beside the
 conversation (`askHelper` in `server/agents.ts`), made on the picked model's own provider, with or
@@ -5262,7 +5282,7 @@ keep up to date (and how often they are checked), what a new thread starts with,
 home, otherwise a read-only built-in one ([`src/data/agentsPrompt.ts`](src/data/agentsPrompt.ts)).
 It is one component everywhere (the Agents window, the Agents page and Settings → Apps → Agents), and opens on an *Overview*: one card per section with a line on how it is set up (ComfyUI not connected, Ollama Cloud missing a key and failed checks are marked), and a card opens its section. The sections are grouped: **Models** (Providers, Models), **Chats** (New threads, Sidebar, System prompt, Memory, Archived), **Tools** (Plugins, Images, Web search, Skills, Dictation), **Automation** (Tasks) and **Safety & sharing** (Permissions, Shared links, Notifications). With room they are a list on the left; on a phone or in a narrow window the groups are tabs that scroll sideways, a group's sections a list under them, and a section opens over that list with a way back.
 - **Providers**: Ollama Cloud, the OpenAI API key, Sign in with ChatGPT, the Claude (Anthropic) API key and each custom API are cards of one shape (name, a *Connected* / *Not set* / *Error* badge, one line, and Test, Edit, Remove or Sign in / Sign out), set right there (`POST /api/integrations/ollama/test`, `POST /api/integrations/claude/test` and `POST /api/agents/openai/key/test` check the key in use). Agents with no provider yet shows these cards on its start screen. Settings → Integrations keeps its own Ollama form.
-- **Models**: the model and the thinking effort for Quick, Deep research, thread titles and the safety check (see *Models, makers and thinking effort*).
+- **Models**: the model and the thinking effort for Quick, Deep research, thread titles and the safety check, and which models the pickers show (see *Models, makers and thinking effort*).
 - **Memory**: what the agent remembers, yours or a project's, as a tree to search, add to, edit, move and forget (a project's *Project memory* opens it at that project).
 - **Archived**: archived threads, each to open, restore or delete (after asking). Archiving stays in a thread's menu and the selection bar; the window's sidebar buttons for Archived and Memory open these sections.
 - **Notifications**: the Agents and Agent tasks rows of Settings → Notifications and push on this device, the same components, so the page can set them.

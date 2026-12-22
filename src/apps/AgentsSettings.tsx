@@ -16,6 +16,8 @@ import { allowSite, getMailReads, installSkills, listSites, listSkills, MAIL_REA
 import { ask } from '../os/Dialogs'
 import { EFFORT_NAMES, effortFor, modelName, type Effort } from '../data/agentModelNames'
 import { ModelSelect } from './AgentsModelPicker'
+import { ShownModels } from './AgentsShownModels'
+import { showShownModels } from '../data/agentHidden'
 import { TASK_KEEP } from '../data/agents'
 import { MAIL_BUDGET_RUNS, MAIL_BUDGET_TOKENS } from '../data/agentTaskMail'
 import { agentModels, COMPACT_AT, getDefaults, getPrompt, listMemories, setAgentSettings, SIDEBAR_STYLES, TITLE_EVERY, TOOL_GROUPS, toolState, useAgentModelsVersion, useAgentSettings, type ModelInfo, type Mode, type PromptInfo } from '../data/agents'
@@ -81,7 +83,7 @@ const SECTIONS: { id: SectionId; label: string; blurb: string; icon: ReactNode }
   { id: 'providers', label: 'Providers', blurb: 'Where the models come from: Ollama Cloud, an OpenAI API key, Sign in with ChatGPT, a Claude (Anthropic) API key, and your own OpenAI-compatible APIs. Add, test, change or remove each one here.', icon: icon(<><circle cx="7" cy="12" r="3" /><circle cx="17" cy="12" r="3" /><path d="M10 12h4" /></>) },
   { id: 'sidebar', label: 'Sidebar', blurb: 'How the thread list looks, in the Agents window and on the Agents page. It follows your account.', icon: icon(<><rect x="3" y="4" width="18" height="16" /><path d="M9 4v16" /></>) },
   { id: 'notifications', label: 'Notifications', blurb: 'What tells you when an answer comes in, a thread needs you, or a background task reports back: on this device and as push.', icon: icon(<><path d="M6 16V11a6 6 0 0 1 12 0v5l2 2H4z" /><path d="M10 21h4" /></>) },
-  { id: 'models', label: 'Models', blurb: 'Which model a new Quick or Deep thread gets, which one names threads and keeps their titles up to date, and which one checks web addresses in Auto; and how hard each one thinks.', icon: icon(<><rect x="4" y="4" width="16" height="16" /><path d="M9 9h6v6H9zM9 1v3M15 1v3M9 20v3M15 20v3M20 9h3M20 14h3M1 9h3M1 14h3" /></>) },
+  { id: 'models', label: 'Models', blurb: 'Which model a new Quick or Deep thread gets, which one names threads and keeps their titles up to date, and which one checks web addresses in Auto; how hard each one thinks; and which models the pickers show.', icon: icon(<><rect x="4" y="4" width="16" height="16" /><path d="M9 9h6v6H9zM9 1v3M15 1v3M9 20v3M15 20v3M20 9h3M20 14h3M1 9h3M1 14h3" /></>) },
   { id: 'threads', label: 'New threads', blurb: 'The mode and tools a new thread starts with, and how a long thread makes room in the model’s context window.', icon: icon(<path d="M4 5h16v11H9l-5 4z" />) },
   { id: 'tasks', label: 'Tasks', blurb: 'Background tasks: the model they run on unless a task names its own, where a new task’s reports go, how many runs each one keeps, and the budget of tasks started by new mail.', icon: icon(<><circle cx="12" cy="13" r="8" /><path d="M12 9v4l3 2M9 2h6" /></>) },
   { id: 'permissions', label: 'Permissions', blurb: 'What the agent may do without asking you: mail reads, and the web sites you allowed for good. Each thread picks its own mode in its toolbar (Ask first, Auto, Edits allowed, Plan, Bypass).', icon: icon(<path d="M12 3l7 3v5c0 5-3.5 8.5-7 10-3.5-1.5-7-5-7-10V6z" />) },
@@ -229,7 +231,7 @@ export function AgentsSettings({ layout = 'tabs', onSection }: { layout?: 'sideb
    * A model choice: "Automatic" (with what that is now) or one of the models, in the composer's
    * searchable picker (AgentsModelPicker.tsx ModelSelect).
    */
-  const modelSelect = (value: string | null, fallback: string | undefined, onChange: (v: string | null) => void, label: string) => <ModelSelect models={models} value={value} automatic={fallback} onChange={onChange} label={label} />
+  const modelSelect = (value: string | null, fallback: string | undefined, onChange: (v: string | null) => void, label: string) => <ModelSelect models={models} value={value} automatic={fallback} onChange={onChange} label={label} onManage={showShownModels} />
   /**
    * One default on the Models page: the model, and beside it how hard it thinks, when the model it
    * comes down to can be told. `usual` is the effort Automatic stands for; a saved level the model
@@ -311,7 +313,9 @@ export function AgentsSettings({ layout = 'tabs', onSection }: { layout?: 'sideb
         {modelRow({ title: 'Thread titles', help: 'Names new threads, suggests names when renaming, and suggests replies', about: 'thread titles', model: 'titleModel', effort: 'titleEffort', auto: auto?.title, mode: 'quick', usual: 'none' })}
         {modelRow({ title: 'Safety check', help: 'In Auto, looks at web addresses the agent built itself and says whether they are safe to read. It sees only the address and the addresses the thread was given, never your memories or files', about: 'the safety check', model: 'checkModel', effort: 'checkEffort', auto: auto?.check, mode: 'quick', usual: 'none' })}
       </ul>
-      <p className="muted set-help">Every model of the providers you set up in Providers, by name and maker, with their context window. The second choice is how hard the model thinks, for models that can be told; Automatic is Low for Quick, High for Deep research, and as little as the model can for titles and the safety check. A thread keeps the model it started with, and follows the thinking effort set here unless you pick one in its composer. Automatic titles and safety checks use a quick Ollama model and need an Ollama key; without one, pick a model for them here.</p>
+      <p className="muted set-help">Every model of the providers you set up in Providers, by provider, with their context window. The second choice is how hard the model thinks, for models that can be told; Automatic is Low for Quick, High for Deep research, and as little as the model can for titles and the safety check. A thread keeps the model it started with, and follows the thinking effort set here unless you pick one in its composer. Automatic titles and safety checks use a quick Ollama model and need an Ollama key; without one, pick a model for them here.</p>
+
+      <ShownModels models={models} />
 
       <h4 className="set-subhead">Thread titles</h4>
       <ul className="set-list">
