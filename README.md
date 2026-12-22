@@ -2333,7 +2333,7 @@ Anyone with a GitHub account can sign up for a desktop of their own, up to `MAX_
 default for regular accounts (`USER_STORAGE_MB` changes that starting value), Unlimited for admins
 ([`server/quota.ts`](server/quota.ts)). Storage covers synced desktop state, Agents threads with
 their attachments, generated images and memories, the Video Studio's projects, keyframes and
-videos, artifacts (each distinct file once), the Tasks app's lists kept on this site, shared links'
+videos, artifacts (each distinct file once, and what their pages saved), the Tasks app's lists kept on this site, shared links'
 snapshots, notifications, background tasks with their runs and waiting mail, and Agents plugins
 with their call log. Over it, reading and deleting keep working and a save is refused with a 413
 that names the limit, so the account can free space first.
@@ -5729,7 +5729,8 @@ Artifacts are small web projects (HTML, CSS, JavaScript and assets) that you or 
   (`~/Artifacts` itself, an artifact's own folder, an older version `<title>@v<N>`), the items
   are there but disabled, saying why.
 - **Install as app.** *≡ → Install as app…* makes a launcher for the artifact (`X-MvL-App=artifacts`, `X-MvL-Props=installed=<id>`), so it is in All apps and Spotlight and can go in the dock. It opens in its own window (one per artifact) that shows only the frame, at the current version, and shows each new version once it is made; the window menu's *Open in Artifacts* opens it in the app to edit or share. Xed's **Run** uses this same window (see [Xed](#xed-msh-editing-and-debugging)). Settings → Launchers removes it.
-- **Export.** *≡ → Download .zip* gives the files plus `mvlos-artifact.json` (title, icon, network switch, version), so the zip imports back. *Save to Files…* writes the plain files into a folder you pick, in Seafile or this browser's files. An imported manifest never turns the network on by itself.
+- **Saved data.** An artifact's page can keep progress, settings or scores for you (see [below](#saved-data)). *≡ → Clear saved data…* (shown when there is some, with its size) deletes it on all your devices; deleting the artifact deletes it too.
+- **Export.** *≡ → Download .zip* gives the files plus `mvlos-artifact.json` (title, icon, network switch, version), so the zip imports back. Saved data is left out of the zip and of *Save to Files…*. *Save to Files…* writes the plain files into a folder you pick, in Seafile or this browser's files. An imported manifest never turns the network on by itself.
 - **Sharing.** Admins can share one version publicly at `/a/s/<token>`, for a day, a week or until removed. The page has no script of its own and shows the version in a sandboxed frame under a "User-made content" bar.
 - **Limits** (`src/data/artifacts.ts`): 300 files and 25 MB per version, 10 MB per file. How many artifacts an account may have (200) and how many versions each keeps (the newest 50, plus pinned, current and shared ones) are per-account limits (Settings → Users → Limits). Artifacts count toward the account's Storage with everything else, each distinct file content once, however many versions or artifacts use it; there is no separate artifacts quota. The app shows what artifacts use next to the account's storage.
 
@@ -5737,9 +5738,28 @@ Artifacts are small web projects (HTML, CSS, JavaScript and assets) that you or 
 
 A render token is `<id>.<version>.<mac>`, an HMAC with the server's secret over the artifact's *epoch* (`server/artifactTokens.ts`). Rotating the epoch, or deleting the artifact, kills every old URL. A public share's frame loads through the share itself (`/a/r/s-<share token>/…`), so a removed or expired share stops at once and never exposes the owner's token. The service worker never caches `/a/`.
 
+### Saved data
+
+`localStorage` and the other browser stores do not work in the sandbox. A page asks the desktop instead:
+
+```js
+parent.postMessage({ mvl: 'storage', op: 'set', key: 'best', value: '42' }, '*') // value: a string; no reply
+parent.postMessage({ mvl: 'storage', op: 'get', key: 'best' }, '*')
+// answered with a message event: { mvl: 'storage', key: 'best', value: '42' } (value: null when nothing is stored)
+```
+
+The three places that show an artifact as part of the desktop answer (the viewer, an installed app's or Xed's Run window, and *Preview here* on an Agents card; [`src/apps/ArtifactFrame.tsx`](src/apps/ArtifactFrame.tsx)). A **public share page** and an artifact **opened in a tab of its own** do not: a page should give up after about 600 ms and carry on with defaults. A message only counts when it comes from that frame's own window; which artifact it is comes from the app, never from the message.
+
+- **Scope.** Per account and artifact, so every version (older ones too) shares the same saves.
+- **Limits** (`ARTIFACT_SAVE_LIMITS`, `src/data/artifacts.ts`): keys of 1 to 128 characters without control characters, 100 keys, 256 KB per value and 2 MB per artifact (UTF-8, keys included in the 2 MB). They count toward the account's Storage, under Artifacts. A save that does not fit is kept for that visit only, you are told once, and the page gets `{ mvl: 'storage-error', key, error }` (a different `mvl`, so it is not mistaken for a value).
+- **Never from unknown data.** The frame is only started once the saves have loaded (three attempts, 8 s each). If they can't be, the artifact does not start: **Retry**, or **Open without saving** (every `get` answers `null` and nothing is stored). So a page can't take "not loaded" for "no save" and write over the real one, and a `get` is answered from memory.
+- **Writing.** A `set` is in memory at once and goes to the server one request at a time, the newest value of each key, at most once per 2 s per key (the server takes 600 a minute per account). Closing a frame or hiding the tab sends what is waiting. What can't be sent (offline, or too big for a request while the page closes) waits in the account's browser storage for the next time the artifact opens here; with storage blocked, such a write can be lost when the page closes.
+- **Several windows and devices.** The newest write wins: each carries how long ago the page made it, so a late retry never replaces something newer, and a window that sets nothing writes nothing. Windows of one tab share the values, other tabs of the browser hear of them once saved, and another device sees them the next time the artifact opens there.
+- **Containment, honestly.** A frame can navigate itself (a link without `target="_blank"`, or its own script), and the desktop cannot tell: the window and its opaque origin stay the same. A page it lands on can therefore ask for and change **that artifact's** saves (never another's) until the frame is reloaded or closed. The artifact itself could send the same data along in the address, so this adds nothing against a hostile artifact; it matters for a well-meant one that links to another site. It is not prevented, because the only reliable way found would be a `frame-src` policy on the whole desktop.
+
 **A separate host (optional).** Setting `ARTIFACTS_ORIGIN` (for example `https://artifacts.mennovanleeuwen.nl`) moves artifact files to a host of their own: only `/a/r/…` is served there (everything else, `/api` and share pages included, is a plain 404), the main host stops serving `/a/r/…`, and frames and share links point at the artifacts origin. It needs `PUBLIC_URL` set to the main site (the only page allowed to frame artifacts; the server refuses to start without it), and its own DNS name and Caddy site pointing at the same container. Any Host other than `PUBLIC_URL`'s gets the artifacts host's treatment, WebSocket upgrades included, so the app never answers under another name; `/healthz` answers everywhere for Docker's health check. It is optional defence in depth on top of the sandbox header; with it unset, everything behaves as above.
 
-**Storage.** File bytes are content-addressed blobs in `DATA_DIR/artifacts/blobs` (`server/artifactBlobs.ts`). The versions, file lists and shares live in SQLite (`server/artifactStore.ts`), and blobs nothing refers to any more are removed. Checks: `pnpm check:artifacts-paths`, `-headers`, `-tokens`, `-blobs`, `-store`, `-render`, `-api`, `-shares`, `-agent`, `-export` and `-mount` (the `~/Artifacts` mount against a stand-in API: names, reads, pinned versions, every kind of write as one new version, Xed's batched save and its save-then-run, Files' changes and their refusals, umount and mount, a refused version, agents kept out).
+**Storage.** File bytes are content-addressed blobs in `DATA_DIR/artifacts/blobs` (`server/artifactBlobs.ts`). The versions, file lists and shares live in SQLite (`server/artifactStore.ts`), and blobs nothing refers to any more are removed. Checks: `pnpm check:artifacts-paths`, `-headers`, `-tokens`, `-blobs`, `-store`, `-render`, `-api`, `-shares`, `-agent`, `-export`, `-storage` (saved data) and `-mount` (the `~/Artifacts` mount against a stand-in API: names, reads, pinned versions, every kind of write as one new version, Xed's batched save and its save-then-run, Files' changes and their refusals, umount and mount, a refused version, agents kept out).
 
 ## Python runner
 

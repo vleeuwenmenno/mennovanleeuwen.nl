@@ -50,13 +50,13 @@ export function artifactTools(): ToolDef[] {
     ),
     tool(
       'artifact_create',
-      "Create a new artifact: a self-contained web page with a root index.html plus any CSS, JS and asset files, shown in a sandboxed frame in the Artifacts app. The frame has no access to the user's account, cookies or this site's API. It may load libraries from cdn.jsdelivr.net, cdnjs.cloudflare.com, unpkg.com or esm.sh (for example three.js through an import map) and Google Fonts; any other network access is off unless the user turns it on for that artifact. alert/confirm/prompt do not work in the sandbox, so put messages in the page. Prefer one index.html with inline CSS and JS for small things. Returns the id and version.",
+      "Create a new artifact: a self-contained web page with a root index.html plus any CSS, JS and asset files, shown in a sandboxed frame in the Artifacts app. The frame has no access to the user's account, cookies or this site's API. It may load libraries from cdn.jsdelivr.net, cdnjs.cloudflare.com, unpkg.com or esm.sh (for example three.js through an import map) and Google Fonts; any other network access is off unless the user turns it on for that artifact. alert/confirm/prompt do not work in the sandbox, so put messages in the page. Prefer one index.html with inline CSS and JS for small things. Returns the id and version. " + SAVES_NOTE,
       { title: str('A short title'), files: FILES, note },
       ['title', 'files'],
     ),
     tool(
       'artifact_update',
-      "Change an artifact by id: makes a new version with `files` written over `base` (default: the current version) and `remove` taken out; earlier versions stay. Use artifact_read first and send only the files that changed. Every version needs a root index.html; the frame is sandboxed with no access to the user's account, cookies or this site's API, libraries may load only from cdn.jsdelivr.net, cdnjs.cloudflare.com, unpkg.com or esm.sh and Google Fonts (other network access is off unless the user turns it on), and alert/confirm/prompt do not work there.",
+      "Change an artifact by id: makes a new version with `files` written over `base` (default: the current version) and `remove` taken out; earlier versions stay. Use artifact_read first and send only the files that changed. Every version needs a root index.html; the frame is sandboxed with no access to the user's account, cookies or this site's API, libraries may load only from cdn.jsdelivr.net, cdnjs.cloudflare.com, unpkg.com or esm.sh and Google Fonts (other network access is off unless the user turns it on), and alert/confirm/prompt do not work there. localStorage does not work there either: keep data with the storage messages artifact_create describes.",
       {
         id,
         files: FILES,
@@ -69,9 +69,12 @@ export function artifactTools(): ToolDef[] {
   ]
 }
 
+/** How a page keeps data (src/data/artifactSaves.ts): localStorage is not there in the sandbox. */
+const SAVES_NOTE = "To keep progress, settings or scores: localStorage, sessionStorage, IndexedDB and cookies do not work in the sandbox. Use parent.postMessage({mvl:'storage',op:'set',key,value},'*') (value is a string; no reply) and parent.postMessage({mvl:'storage',op:'get',key},'*'), answered with a message event {mvl:'storage',key,value}, value null when nothing is stored (accept it only from event.source === parent, with data.mvl === 'storage', the same key and a `value` field). On a public share page or in its own tab nothing answers: give up after about 600 ms and carry on with defaults, and do not overwrite a save before the get has answered. It is kept per user and artifact across versions: keys up to 128 characters, 256 KB per value, 100 keys, 2 MB per artifact; a save that does not fit is answered with {mvl:'storage-error',key,error}."
+
 /** One paragraph for the system prompt while the group is on: when and how to make artifacts. */
 export function artifactPrompt(): string {
-  return 'Artifacts are small self-contained web projects (HTML, CSS, JS and assets) that run in a sandboxed frame in the user\'s Artifacts app. Use them when the user asks for something interactive or visual to run: a small game, a chart, a simulation, a 3D scene or a tool. Make one with artifact_create (prefer one index.html with inline CSS and JS; external libraries only from the allowed CDNs), and when changing it read it first and send only changed files. Tell the user the title of the artifact you made.'
+  return 'Artifacts are small self-contained web projects (HTML, CSS, JS and assets) that run in a sandboxed frame in the user\'s Artifacts app. Use them when the user asks for something interactive or visual to run: a small game, a chart, a simulation, a 3D scene or a tool. Make one with artifact_create (prefer one index.html with inline CSS and JS; external libraries only from the allowed CDNs), and when changing it read it first and send only changed files. Tell the user the title of the artifact you made. To keep data (no localStorage there), use the storage messages artifact_create describes.'
 }
 
 /** Runs one artifact tool for the user and returns its result as a JSON string for the model.
