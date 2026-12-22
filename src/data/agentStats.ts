@@ -10,6 +10,11 @@ export type CallStats = {
   cached?: number
   output?: number
   reasoning?: number
+  cacheWrite?: number
+  /** US dollars; null: no price known. Only calls to anthropic/ and openai/ have one. */
+  cost?: number | null
+  /** Worked out later, at today's price: the call is from before costs were kept */
+  estimated?: boolean
   ttft?: number
   gen?: number
   promptEval?: number
@@ -19,7 +24,87 @@ export type CallStats = {
 export type StatsCall = { kind: 'reply' | 'compact'; stats: CallStats | null }
 export type StatsTool = { name: string; ms: number | null; waited?: number }
 export type StatsTurn = { id: number; at: number; text: string; calls: StatsCall[]; tools: StatsTool[] }
-export type ThreadStats = { model: string; turns: StatsTurn[] }
+export type ThreadStats = { model: string; turns: StatsTurn[]; /** The calls of its subagents, which ran in threads of their own */ subagents?: { count: number; calls: StatsCall[] } }
+
+// --- money ------------------------------------------------------------------------------------------
+
+export type SpendProvider = 'anthropic' | 'openai'
+/** Dollars. `unpriced`: calls whose model had no known price, so they are in no amount. */
+export type ProviderSpend = {
+  today: number
+  month: number
+  total: number
+  /** The first UTC day anything was recorded (YYYY-MM-DD), or null */
+  since: string | null
+  unpriced: number
+  credit: { balance: number; left: number; unpriced: number; at: number; low: number | null } | null
+}
+export type PlanWindow = { used: number; minutes: number | null; resetAt: number | null }
+export type PlanUsage = { at: number; windows: PlanWindow[] }
+export type Spend = { anthropic: ProviderSpend; openai: ProviderSpend; chatgpt: PlanUsage | null }
+
+/** $12.34, $0.042, $0.0042, <$0.0001. */
+export function money(usd: number): string {
+  const v = Math.abs(usd)
+  const sign = usd < 0 ? '−' : ''
+  if (v === 0) return '$0.00'
+  if (v < 0.0001) return `${sign}<$0.0001`
+  return `${sign}$${v.toFixed(v < 0.01 ? 4 : v < 1 ? 3 : 2)}`
+}
+
+export type CostSummary = {
+  /** Of the calls with a known cost */
+  usd: number
+  priced: number
+  /** Calls to a paid provider with no known price (or no counts) */
+  unknown: number
+  /** Of the priced ones, worked out at today's price */
+  estimated: number
+  /** Calls on a plan (ChatGPT, Ollama Cloud): no price per call */
+  included: number
+  /** Calls with no stats at all (saved before they were kept) */
+  unmeasured: number
+  models: { model: string; usd: number; priced: number; unknown: number; estimated: number }[]
+}
+
+export function costOf(calls: StatsCall[]): CostSummary {
+  const out: CostSummary = { usd: 0, priced: 0, unknown: 0, estimated: 0, included: 0, unmeasured: 0, models: [] }
+  for (const { stats: s } of calls) {
+    if (!s) out.unmeasured++
+    else if (s.provider === 'chatgpt' || s.provider === 'ollama') out.included++
+    else if (s.provider === 'anthropic' || s.provider === 'openai') {
+      let m = out.models.find((x) => x.model === s.model)
+      if (!m) out.models.push((m = { model: s.model, usd: 0, priced: 0, unknown: 0, estimated: 0 }))
+      if (typeof s.cost !== 'number') (out.unknown++, m.unknown++)
+      else {
+        out.usd += s.cost
+        out.priced++
+        m.usd += s.cost
+        m.priced++
+        if (s.estimated) (out.estimated++, m.estimated++)
+      }
+    }
+  }
+  return out
+}
+
+/** "$0.042", "≈$0.042" (worked out later), "$0.042 + unknown", "—". */
+const amountText = (c: { usd: number; priced: number; unknown: number; estimated: number }, more = 0) => (c.priced ? `${c.estimated ? '≈' : ''}${money(c.usd)}${c.unknown + more ? ' + unknown' : ''}` : '—')
+
+/** What a set of calls cost, in words; null when no price applies to any of them (a custom API). */
+export function costText(c: CostSummary): string | null {
+  if (c.priced || c.unknown) return `${amountText(c, c.unmeasured)}${c.included ? ' · other calls included in your plan' : ''}`
+  return c.included ? 'Included in your plan' : null
+}
+
+/** The same, short, for a turn's line: only where money was spent. */
+export const costShort = (calls: StatsCall[]) => {
+  const c = costOf(calls)
+  return c.priced || c.unknown ? amountText(c) : null
+}
+
+/** A model without its provider and release date, for a line that names several. */
+const shortModel = (model: string) => model.slice(model.indexOf('/') + 1).replace(/-\d{8}$/, '')
 
 export type StatsSummary = {
   calls: number
@@ -42,6 +127,7 @@ export type StatsSummary = {
   /** Null when no call reported reasoning tokens */
   reasoning: number | null
   providers: CallStats['provider'][]
+  cost: CostSummary
 }
 
 export function summarize(calls: StatsCall[], tools: StatsTool[]): StatsSummary {
@@ -68,6 +154,7 @@ export function summarize(calls: StatsCall[], tools: StatsTool[]): StatsSummary 
     output: sum(measured.map((s) => s.output ?? 0)),
     reasoning: withReasoning.length ? sum(withReasoning.map((s) => s.reasoning!)) : null,
     providers: [...new Set(measured.map((s) => s.provider))],
+    cost: costOf(calls),
   }
 }
 
@@ -102,12 +189,20 @@ export function cacheNote(s: StatsSummary): string | null {
 }
 
 /** The headline lines, as in other harnesses: "LLM 14m54s · Tool 49m12s", then speed, cache and tokens. */
-export function summaryLines(s: StatsSummary): [string, string][] {
+export function summaryLines(s: StatsSummary, subagents?: ThreadStats['subagents']): [string, string][] {
+  const cost = costText(s.cost)
+  const theirs = subagents ? costText(costOf(subagents.calls)) : null
+  const money: [string, string][] = [
+    ...(cost ? [['Cost', cost] as [string, string]] : []),
+    ...(s.cost.models.length > 1 ? [['By model', s.cost.models.map((m) => `${shortModel(m.model)} ${amountText(m)}`).join(' · ')] as [string, string]] : []),
+    ...(theirs ? [['Subagents', `${theirs} (${subagents!.count} ${subagents!.count === 1 ? 'subagent' : 'subagents'}, not in Cost)`] as [string, string]] : []),
+  ]
   return [
     ['Time', `LLM ${duration(s.llmMs)} · Tool ${duration(s.toolMs)}${s.waitedMs ? ` (${duration(s.waitedMs)} waiting for you)` : ''}`],
     ['Speed', `TTFT avg ${duration(s.ttftAvg)} · ${rate(s.tokPerSec)}`],
     ['Cache hit', s.cacheHit !== null ? `${percent(s.cacheHit)} of ${tokens(s.cacheInput)} input` : (cacheNote(s) ?? '—')],
     ['Tokens', `Input ${tokens(s.input)} · Output ${tokens(s.output)}${s.reasoning !== null ? ` · Reasoning ${tokens(s.reasoning)}` : ''}`],
+    ...money,
     ['Calls', `${s.calls} model ${s.calls === 1 ? 'call' : 'calls'}${s.unmeasured ? ` (${s.unmeasured} from before stats)` : ''} · ${s.toolCalls} tool ${s.toolCalls === 1 ? 'call' : 'calls'}`],
   ]
 }
@@ -121,5 +216,7 @@ export function callLine(c: StatsCall): string {
   const speed = typeof s.output === 'number' && s.gen ? ` · ${rate(s.output / (s.gen / 1000))}` : ''
   const reasoning = typeof s.reasoning === 'number' ? ` (${tokens(s.reasoning)} reasoning)` : ''
   const prompt = typeof s.promptEval === 'number' ? ` · prompt ${duration(s.promptEval)}` : ''
-  return `${kind}${duration(s.ms)} · TTFT ${duration(s.ttft)}${prompt} · ${tokens(s.input)} in${cached} · ${tokens(s.output)} out${reasoning}${speed}`
+  const paid = s.provider === 'anthropic' || s.provider === 'openai'
+  const cost = !paid ? '' : typeof s.cost === 'number' ? ` · ${s.estimated ? '≈' : ''}${money(s.cost)}` : ' · cost —'
+  return `${kind}${duration(s.ms)} · TTFT ${duration(s.ttft)}${prompt} · ${tokens(s.input)} in${cached} · ${tokens(s.output)} out${reasoning}${speed}${cost}`
 }

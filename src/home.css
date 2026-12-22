@@ -1646,6 +1646,9 @@
 .agt-prov.is-error {
   border-left-color: var(--red);
 }
+.agt-prov.is-low {
+  border-left-color: var(--yellow);
+}
 .agt-prov-head {
   display: flex;
   flex-wrap: wrap;
@@ -1707,6 +1710,75 @@
 }
 .agt-prov-add {
   margin: -4px 0 12px;
+}
+/* A paid provider's spend and credit estimate, and the ChatGPT plan's usage, under its card. */
+.agt-spend {
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+  font-size: 12px;
+}
+.agt-spend .set-help {
+  margin: 6px 0 0;
+}
+.agt-spend .set-actions {
+  margin-top: 6px;
+}
+.agt-spend-rows {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 3px 12px;
+  margin: 0;
+}
+.agt-spend-rows dd {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 12px;
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}
+.agt-spend-rows strong {
+  color: var(--fg-bright);
+}
+.agt-spend-rows strong.t-yellow {
+  color: var(--yellow);
+}
+.agt-spend-form {
+  margin-top: 8px;
+}
+.agt-plan {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 6px;
+}
+.agt-plan li {
+  display: grid;
+  grid-template-columns: 8.5em minmax(60px, 160px) minmax(0, 1fr);
+  gap: 10px;
+  align-items: center;
+}
+.agt-plan-bar {
+  height: 6px;
+  background: color-mix(in srgb, var(--fg) 14%, transparent);
+  overflow: hidden;
+}
+.agt-plan-bar > span {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+}
+.agt-plan-bar.is-high > span {
+  background: var(--yellow);
+}
+@media (max-width: 560px) {
+  .agt-plan li {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+  .agt-plan li > :last-child {
+    grid-column: 1 / -1;
+  }
 }
 /* Custom model rows in the OpenAI-compatible API form. */
 .agt-models {
@@ -1811,7 +1883,8 @@
   vertical-align: baseline;
 }
 @media (pointer: coarse) {
-  .agt-prov-actions .btn {
+  .agt-prov-actions .btn,
+  .agt-spend .btn {
     min-height: 44px;
   }
 }

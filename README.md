@@ -1758,8 +1758,8 @@ In a folder on Seafile, that folder becomes the thread's work folder:
   and `/status` say when it was compacted and at what point it does so by itself. See
   *Compaction* under Agents below.
 - `/stats` prints the thread's stats for nerds (model and tool time, time to the first token and
-  tokens per second, cache hits, tokens, calls) and its last ten turns; `/stats all` every turn
-  with each model call and tool call. See *Thread stats* under Agents below.
+  tokens per second, cache hits, tokens, cost, calls) and its last ten turns; `/stats all` every turn
+  with each model call and tool call. See *Thread stats* and *Costs* under Agents below.
 - `/tasks` lists background tasks; `/tasks show`, `runs`, `run`, `dry`, `pause` or `resume <task>`,
   and `/tasks log`, `approve`, `deny` or `cancel <run>` (ids by a unique prefix). See *Tasks* under
   Agents below.
@@ -3402,8 +3402,8 @@ the context panel's **Stats** tab, also *Thread stats* in the thread's ⋯ menu 
 `agents` command), is for nerds who want to know how a thread performs. At the top, for the whole
 thread: LLM time and tool time (with the part spent waiting for you to allow a change or answer a
 form), the average time to the first token and tokens per second, the cache hit (cached input over
-input, only over calls whose provider reports it), input, output and reasoning tokens, and the number
-of model calls and tool calls. Below, each turn opens to its model calls (time, time to the first
+input, only over calls whose provider reports it), input, output and reasoning tokens, the cost of
+paid calls (see *Costs* below), and the number of model calls and tool calls. Below, each turn opens to its model calls (time, time to the first
 token, Ollama's prompt time, tokens in with the cached share, tokens out with reasoning, speed) and
 tool calls. The server measures each model call itself, from sending the request to the first text,
 thinking or tool call it streams back, and keeps it with the reply it wrote (column `stats` of
@@ -3416,6 +3416,56 @@ prompts is not known); OpenAI's Responses usage gives `input_tokens` with
 `input_tokens_details.cached_tokens` and `output_tokens` with `output_tokens_details.reasoning_tokens`;
 Claude counts what its cache read and wrote apart, so those are added to the input, and what was read is the cached share.
 A wrap-up round that adds nothing is not saved, and its call is not counted either.
+
+**Costs** ([`server/agentPrices.ts`](server/agentPrices.ts),
+[`server/agentSpend.ts`](server/agentSpend.ts)). Only the pay-per-token providers have prices:
+`anthropic/` and `openai/` models. `chatgpt/` models run on a plan and Ollama Cloud on a
+subscription, so their calls read *Included in your plan*; custom endpoints show nothing. Neither
+Anthropic nor OpenAI gives money amounts with a reply, or the balance left, so everything here is
+worked out: **tokens × list price**, an estimate that your provider's invoice can differ from.
+
+- **Prices** come from [models.dev](https://models.dev) (MIT licence), dollars per million tokens,
+  fetched at most once a day with no key, account or other detail about who asks. A trimmed snapshot,
+  [`server/modelPrices.json`](server/modelPrices.json) (`node scripts/update-model-prices.ts`
+  renews it), is used until a fetch works, when one fails or makes no sense, and for models the list
+  no longer has. `MODELS_DEV_URL=off` on the server stops the fetching. A model matches by its exact
+  id, else by the id without the date it ends in; nothing that only looks alike. A model with no price
+  has an **unknown** cost ("—", or "+ unknown" beside a sum), never $0. Cache reads and cache writes
+  have their own rates (Claude's `cache_read_input_tokens` and `cache_creation_input_tokens`, OpenAI's
+  `cached_tokens` and `cache_write_tokens`, both part of the input; a kind without a rate costs what
+  input does), reasoning tokens are part of the output and counted once, and a model with a
+  long-context tier charges the whole call at it once the whole input passes its size.
+- **Recording.** The cost is worked out when a call finishes and saved with it (`stats.cost`), so
+  later price changes do not rewrite it. Calls saved before this get an estimate from their tokens
+  at today's price, marked **≈**. Every paid call also goes into a ledger per account, provider, model
+  and UTC day (table `agent_spend`, in millionths of a dollar): replies, titles, suggested replies,
+  the safety check, picture inspection and PDF reading, compaction, subagents, background tasks, and
+  calls that were stopped, refused or failed, as far as the provider had counted them (Claude counts
+  the input when a reply starts, so a stopped reply is billed here for that and the little output
+  counted then, less than Anthropic charges; OpenAI sends its counts only at the end, so a stopped
+  OpenAI reply is not in the ledger at all). The ledger does not change when threads are deleted,
+  and goes with the account. **OpenAI pictures and dictation are not counted**: the list has no price
+  for them.
+- **A thread's Stats tab** (and `/stats`) has a **Cost** line, split **By model** when there are
+  several, a cost per turn and per call, and its subagents' cost on a line of their own (of the
+  subagents it still has: it keeps the last 30). The thread's figure is its saved replies and
+  compactions: titles, suggestions, checks, inspections, stopped and failed calls, and replies
+  taken back by Retry or Rewind are only in the provider's total.
+- **Provider cards** (Settings → Agents → Providers) for the Claude and OpenAI keys show what was
+  spent today, this month and in total since counting began. **Set credit…** takes the balance you
+  see in the provider's console; **Credit left (estimate)** is that less what was spent here since,
+  and can be updated or cleared. With an amount under *Warn me under*, the card says so quietly when
+  the estimate drops below it. Use of the same key outside MvL OS is not seen. Admins using the
+  server's key see their own use of it. Spend is private to its account; no one else, admins
+  included, can read it.
+- **ChatGPT plan.** The Codex backend sends the plan's usage windows in the `x-codex-*` rate limit
+  headers of its replies (as the Codex CLI reads them); the last ones are kept and shown on the
+  sign-in card (percent used, when it resets, as of when). No request is made for them, and nothing
+  shows when there are none. Signing out forgets them.
+
+```sh
+pnpm check:agents-costs   # Against fake models.dev, Anthropic, OpenAI and Codex: price matching, tiers, cache reads and writes, unknown prices, a list that fails or makes no sense, saved costs against later prices, the ledger (helpers, compaction, subagent, task, stopped and failed calls, each once), deletion, account isolation, credit arithmetic and the plan's headers
+```
 
 **Prompt caching.** Providers reuse the work on a prompt prefix they saw before, up to the first
 byte that differs, so a thread's requests keep their prefix stable between rounds and turns: the
@@ -5281,7 +5331,7 @@ Settings → Agents (also the app's ⚙) picks the model for Quick, Deep and tit
 keep up to date (and how often they are checked), what a new thread starts with, whether and when long threads compact by themselves, and shows the system prompt: `~/AGENTS.md`, your own from Seafile when Seafile is
 home, otherwise a read-only built-in one ([`src/data/agentsPrompt.ts`](src/data/agentsPrompt.ts)).
 It is one component everywhere (the Agents window, the Agents page and Settings → Apps → Agents), and opens on an *Overview*: one card per section with a line on how it is set up (ComfyUI not connected, Ollama Cloud missing a key and failed checks are marked), and a card opens its section. The sections are grouped: **Models** (Providers, Models), **Chats** (New threads, Sidebar, System prompt, Memory, Archived), **Tools** (Plugins, Images, Web search, Skills, Dictation), **Automation** (Tasks) and **Safety & sharing** (Permissions, Shared links, Notifications). With room they are a list on the left; on a phone or in a narrow window the groups are tabs that scroll sideways, a group's sections a list under them, and a section opens over that list with a way back.
-- **Providers**: Ollama Cloud, the OpenAI API key, Sign in with ChatGPT, the Claude (Anthropic) API key and each custom API are cards of one shape (name, a *Connected* / *Not set* / *Error* badge, one line, and Test, Edit, Remove or Sign in / Sign out), set right there (`POST /api/integrations/ollama/test`, `POST /api/integrations/claude/test` and `POST /api/agents/openai/key/test` check the key in use). Agents with no provider yet shows these cards on its start screen. Settings → Integrations keeps its own Ollama form.
+- **Providers**: Ollama Cloud, the OpenAI API key, Sign in with ChatGPT, the Claude (Anthropic) API key and each custom API are cards of one shape (name, a *Connected* / *Not set* / *Error* badge, one line, and Test, Edit, Remove or Sign in / Sign out), set right there (`POST /api/integrations/ollama/test`, `POST /api/integrations/claude/test` and `POST /api/agents/openai/key/test` check the key in use). The Claude and OpenAI cards also show what was spent and the credit left, and the ChatGPT card the plan's usage (see *Costs*). Agents with no provider yet shows these cards on its start screen. Settings → Integrations keeps its own Ollama form.
 - **Models**: the model and the thinking effort for Quick, Deep research, thread titles and the safety check, and which models the pickers show (see *Models, makers and thinking effort*).
 - **Memory**: what the agent remembers, yours or a project's, as a tree to search, add to, edit, move and forget (a project's *Project memory* opens it at that project).
 - **Archived**: archived threads, each to open, restore or delete (after asking). Archiving stays in a thread's menu and the selection bar; the window's sidebar buttons for Archived and Memory open these sections.

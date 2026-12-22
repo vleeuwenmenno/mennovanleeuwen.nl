@@ -19,6 +19,12 @@ export type CallStats = {
   output?: number
   /** Of those, reasoning (OpenAI's reasoning_tokens, Claude's thinking_tokens) */
   reasoning?: number
+  /** Of `input`, written to the provider's prompt cache (Claude's cache_creation_input_tokens, OpenAI's cache_write_tokens) */
+  cacheWrite?: number
+  /** US dollars, at the price when the call finished (anthropic/ and openai/ only; server/agentSpend.ts). Null: no price known. */
+  cost?: number | null
+  /** The cost was worked out later, at today's price: the call is from before costs were kept */
+  estimated?: boolean
   /** Milliseconds from sending the request to the first thing streamed back (text, thinking or a tool call) */
   ttft?: number
   /** Milliseconds spent writing: Ollama's eval_duration, else from the first to the last streamed piece */
@@ -74,7 +80,7 @@ export function ollamaStats(model: string, done: Record<string, unknown> | null,
   })
 }
 
-type Usage = { input_tokens?: number; output_tokens?: number; input_tokens_details?: { cached_tokens?: number }; output_tokens_details?: { reasoning_tokens?: number } }
+type Usage = { input_tokens?: number; output_tokens?: number; input_tokens_details?: { cached_tokens?: number; cache_write_tokens?: number }; output_tokens_details?: { reasoning_tokens?: number } }
 
 /** A Responses API usage block (OpenAI and ChatGPT's Codex backend). */
 export function responsesStats(provider: ChatProvider, model: string, usage: Usage | null, measured: { ms: number; ttft?: number; gen?: number }): CallStats {
@@ -83,6 +89,7 @@ export function responsesStats(provider: ChatProvider, model: string, usage: Usa
     model,
     input: count(usage?.input_tokens),
     cached: count(usage?.input_tokens_details?.cached_tokens),
+    cacheWrite: count(usage?.input_tokens_details?.cache_write_tokens),
     output: count(usage?.output_tokens),
     reasoning: count(usage?.output_tokens_details?.reasoning_tokens),
     ttft: measured.ttft,
@@ -100,6 +107,7 @@ export function claudeStats(model: string, usage: ClaudeUsage | null, measured: 
     model,
     input: input === undefined ? undefined : input + (count(usage?.cache_read_input_tokens) ?? 0) + (count(usage?.cache_creation_input_tokens) ?? 0),
     cached: count(usage?.cache_read_input_tokens),
+    cacheWrite: count(usage?.cache_creation_input_tokens),
     output: count(usage?.output_tokens),
     reasoning: count(usage?.output_tokens_details?.thinking_tokens),
     ttft: measured.ttft,

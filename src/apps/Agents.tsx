@@ -110,7 +110,7 @@ import {
   type Workdir,
   previewUrl,
 } from '../data/agents'
-import { callLine, duration, percent, summarize, summaryLines, threadSummary, type ThreadStats } from '../data/agentStats'
+import { callLine, costShort, duration, percent, summarize, summaryLines, threadSummary, type ThreadStats } from '../data/agentStats'
 import { diffLines } from '../terminal/agents/diff'
 import { dropDraft, getDraft, setDraft } from '../data/agentDrafts'
 import { posixOf } from '../data/mounts'
@@ -3515,7 +3515,7 @@ function StatsView({ id, version }: { id: string; version: number }) {
   return (
     <div className="agt-stats">
       <dl className="agt-stats-sum">
-        {summaryLines(all).map(([k, v]) => (
+        {summaryLines(all, stats.subagents).map(([k, v]) => (
           <div key={k}>
             <dt className="muted">{k}</dt>
             <dd>{v}</dd>
@@ -3536,6 +3536,7 @@ function StatsView({ id, version }: { id: string; version: number }) {
                     {duration(s.llmMs)} · {s.calls} {s.calls === 1 ? 'call' : 'calls'}
                     {s.toolCalls ? ` · ${s.toolCalls} ${s.toolCalls === 1 ? 'tool' : 'tools'}` : ''}
                     {s.cacheHit !== null ? ` · ${percent(s.cacheHit)} cached` : ''}
+                    {costShort(t.calls) ? ` · ${costShort(t.calls)}` : ''}
                   </span>
                 </summary>
                 <ul className="agt-stats-calls">
@@ -3558,6 +3559,11 @@ function StatsView({ id, version }: { id: string; version: number }) {
       <p className="muted agt-ctx-note agt-stats-note">
         Measured on the server, per model call: TTFT from sending the request to the first streamed text, thinking or tool call; speed is output tokens over the time spent writing them. Tool time includes waiting for you to allow a change.
       </p>
+      {(all.cost.priced > 0 || all.cost.unknown > 0 || !!stats.subagents?.calls.some((c) => c.stats?.cost !== undefined)) && (
+        <p className="muted agt-ctx-note agt-stats-note">
+          Cost is tokens × the list price when the call was made (≈: from before that was kept, at today's price); your provider's invoice is what counts. Titles, suggested replies, checks, and calls that were stopped or failed are only in the provider's total (Settings → Agents → Providers).
+        </p>
+      )}
     </div>
   )
 }

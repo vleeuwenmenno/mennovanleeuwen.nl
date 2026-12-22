@@ -6,6 +6,7 @@ import { requireStillSignedIn, serverKey, type User } from './auth.ts'
 import { database, decrypt, encrypt, onUserGone } from './db.ts'
 import { HttpError, json, readJson, SECURITY, UNTRUSTED } from './http.ts'
 import { checkRoom } from './quota.ts'
+import { notePlanUsage } from './agentSpend.ts'
 import { fitPng, isPng, pngSize } from './pngResize.ts'
 
 // Pictures and icons from OpenAI's gpt-image models, for the Agents app's gpt_image tool. Ollama
@@ -538,6 +539,7 @@ async function withChatGPT(user: User, model: string, r: ImageRequest, signal: A
       throw new HttpError(409, 'ChatGPT refused the sign-in: sign in again in Settings → Agents → Images')
     }
   }
+  notePlanUsage(user.id, res.headers)
   if (!res.ok) throw await failure(res, 'ChatGPT')
   const made = await (kind === 'responses' ? imageFromEvents(res, onPartial) : imagesAnswer(res, 'ChatGPT', onPartial))
   assertChatGPTVersion(user, version)

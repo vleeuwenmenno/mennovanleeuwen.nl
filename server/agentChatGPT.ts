@@ -8,6 +8,8 @@ import { HttpError } from './http.ts'
 import { openaiChatAccess as access } from './agentOpenAI.ts'
 import { meter, responsesStats, type CallStats } from './agentStats.ts'
 import { claudeReady } from './agentClaude.ts'
+import { refreshPrices } from './agentPrices.ts'
+import { charge, forgetPlanUsage, notePlanUsage } from './agentSpend.ts'
 
 // OpenAI's models as a chat provider for the Agents app, next to Ollama Cloud (server/agents.ts).
 // A thread runs here when its model id carries a provider prefix:
@@ -29,6 +31,9 @@ import { claudeReady } from './agentClaude.ts'
 export type ChatProvider = 'ollama' | 'chatgpt' | 'openai' | 'anthropic' | 'custom'
 export const providerOf = (model: string): ChatProvider => (model.startsWith('chatgpt/') ? 'chatgpt' : model.startsWith('openai/') ? 'openai' : model.startsWith('anthropic/') ? 'anthropic' : model.startsWith('custom/') ? 'custom' : 'ollama')
 const slugOf = (model: string) => model.slice(model.indexOf('/') + 1)
+
+// The plan's usage belongs to the sign-in it was read under.
+access.onChanged(forgetPlanUsage)
 
 /** Thinking effort levels any provider may list, lowest first. Ollama's boolean thinking uses off and on. */
 export const EFFORTS = ['off', 'on', 'none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra'] as const
@@ -213,6 +218,7 @@ async function codexFetch(user: User, path: string, method: string, body: unknow
     }
   }
   access.assertVersion(user, version)
+  notePlanUsage(user.id, res.headers)
   return res
   })
 }
@@ -241,7 +247,7 @@ type Event = {
   delta?: string
   summary_index?: number
   item?: { type?: string; call_id?: string; name?: string; arguments?: string }
-  response?: { usage?: { input_tokens?: number; output_tokens?: number; total_tokens?: number; input_tokens_details?: { cached_tokens?: number }; output_tokens_details?: { reasoning_tokens?: number } }; error?: { message?: string; code?: string } }
+  response?: { usage?: { input_tokens?: number; output_tokens?: number; total_tokens?: number; input_tokens_details?: { cached_tokens?: number; cache_write_tokens?: number }; output_tokens_details?: { reasoning_tokens?: number } }; error?: { message?: string; code?: string } }
   error?: { message?: string; code?: string } | string
   message?: string
   code?: string
@@ -252,7 +258,7 @@ type Event = {
  * at the end. `timer` started when the request went out: anything the model streams back (text,
  * reasoning, a tool call's arguments) counts for the time to the first token.
  */
-async function readStream(res: Response, who: string, onDelta: (d: { content?: string; thinking?: string }) => void, timer: ReturnType<typeof meter>, provider: ChatProvider, model: string): Promise<Reply> {
+async function readStream(res: Response, who: string, onDelta: (d: { content?: string; thinking?: string }) => void, timer: ReturnType<typeof meter>, provider: ChatProvider, model: string, bill?: (stats: CallStats) => void): Promise<Reply> {
   let content = ''
   let thinking = ''
   let used: number | null = null
@@ -307,6 +313,8 @@ async function readStream(res: Response, who: string, onDelta: (d: { content?: s
       case 'response.failed':
       case 'response.incomplete':
       case 'error': {
+        // What a reply that failed or was cut short used is billed all the same, when it says.
+        if (e.response?.usage) usage = e.response.usage
         const err = e.response?.error ?? (typeof e.error === 'object' ? e.error : { message: typeof e.error === 'string' ? e.error : e.message, code: e.code })
         const text = `${err?.code ?? ''} ${err?.message ?? ''}`
         if (/context_length|context window|too long|maximum context/i.test(text)) throw new HttpError(502, `${who}: the conversation is too long for the model's context window`)
@@ -319,16 +327,25 @@ async function readStream(res: Response, who: string, onDelta: (d: { content?: s
   const decoder = new TextDecoder()
   let buffer = ''
   const block = (raw: string) => take(raw.split('\n').filter((l) => l.startsWith('data:')).map((l) => l.slice(5).trimStart()).join('\n'))
-  for await (const piece of res.body as unknown as AsyncIterable<Uint8Array>) {
-    buffer += decoder.decode(piece, { stream: true }).replace(/\r\n/g, '\n')
-    let end
-    while ((end = buffer.indexOf('\n\n')) >= 0) {
-      block(buffer.slice(0, end))
-      buffer = buffer.slice(end + 2)
+  let finished = false
+  let stats: CallStats | undefined
+  try {
+    for await (const piece of res.body as unknown as AsyncIterable<Uint8Array>) {
+      buffer += decoder.decode(piece, { stream: true }).replace(/\r\n/g, '\n')
+      let end
+      while ((end = buffer.indexOf('\n\n')) >= 0) {
+        block(buffer.slice(0, end))
+        buffer = buffer.slice(end + 2)
+      }
     }
+    block(buffer)
+    finished = true
+  } finally {
+    stats = responsesStats(provider, model, usage, timer.end())
+    // A reply that ended is a call, counts or not; one that broke off only when its counts came.
+    if (finished || usage) bill?.(stats)
   }
-  block(buffer)
-  return { content, thinking, calls, used, stats: responsesStats(provider, model, usage, timer.end()) }
+  return { content, thinking, calls, used, stats }
 }
 
 /**
@@ -366,6 +383,7 @@ async function responsesChatInner(
   }
   const key = access.apiKey(user)
   if (!key) throw new HttpError(409, 'Add an OpenAI API key in Settings → Agents → Images first')
+  void refreshPrices()
   const timer = meter()
   const res = await fetch(`${access.openaiUrl()}/v1/responses`, {
     method: 'POST',
@@ -381,7 +399,7 @@ async function responsesChatInner(
     throw new HttpError(409, 'OpenAI refused the API key: set it again in Settings → Agents → Images')
   }
   if (!res.ok) throw await failure(res, 'OpenAI')
-  return readStream(res, 'OpenAI', onDelta, timer, provider, req.model)
+  return readStream(res, 'OpenAI', onDelta, timer, provider, req.model, (stats) => charge(user, stats))
 }
 
 // Capture before model discovery too: a held model list must not move this prompt to a new link.
