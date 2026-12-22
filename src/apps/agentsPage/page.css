@@ -366,6 +366,77 @@
   margin-inline: var(--agp-pad);
 }
 
+/* The subagents, the plan and the queue: rounded cards of their own above the message box, not the
+   window's square strips that join on to it. */
+.agp-conv > :is(.agt-sub-strip, .agt-todos, .agt-queue) {
+  margin-bottom: 6px;
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  background: color-mix(in srgb, var(--bg-light) 55%, var(--bg));
+  font-size: 13.5px;
+}
+.agp-conv :is(.agt-todos, .agt-queue) {
+  overflow: hidden;
+}
+.agp-conv .agt-queue-head {
+  min-height: 36px;
+  padding: 6px 8px 0 16px;
+  font-size: 13px;
+}
+.agp-conv .agt-queue-head .btn {
+  border-radius: 99px;
+}
+.agp-conv .agt-queue ol {
+  max-height: 200px;
+  padding: 2px 8px 8px;
+}
+.agp-conv .agt-queue li {
+  gap: 4px;
+  padding: 2px 2px 2px 8px;
+  border-radius: var(--agp-round);
+}
+.agp-conv .agt-queue-text {
+  font-size: 14px;
+}
+.agp-conv .agt-queue-state {
+  font-size: 12px;
+}
+.agp-conv .agt-queue li button {
+  min-height: 30px;
+  padding: 0 10px;
+  border-radius: 99px;
+  font-size: 13px;
+}
+.agp-conv .agt-queue li .agt-queue-x {
+  width: 30px;
+  padding: 0;
+  font-size: 17px;
+}
+.agp-conv .agt-todo-bar {
+  min-height: 38px;
+  padding: 6px 42px 6px 16px;
+  font-size: 13px;
+}
+.agp-conv .agt-todo-track,
+.agp-conv .agt-todo-track span {
+  border-radius: 99px;
+}
+.agp-conv .agt-todo-list {
+  padding: 12px 16px 10px;
+  font-size: 13.5px;
+}
+.agp-conv .agt-todo-dismiss {
+  right: 6px;
+  bottom: 4px;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  font-size: 17px;
+}
+.agp-conv .agt-sub-head {
+  padding-inline: 16px;
+}
+
 /* The message box: a rounded pill at the bottom of the column. */
 .agp-conv .agt-composer {
   padding: 4px var(--agp-pad) max(16px, env(safe-area-inset-bottom));
@@ -1140,6 +1211,22 @@
 .agp.is-phone .agp-conv .agt-composer {
   padding: 4px var(--ph-gutter) max(8px, env(safe-area-inset-bottom));
   gap: 6px;
+}
+.agp.is-phone .agp-conv > :is(.agt-sub-strip, .agt-todos, .agt-queue) {
+  margin-inline: var(--ph-gutter);
+}
+/* A queued message's text gets its own line; the actions under it are easy to hit. */
+.agp.is-phone .agp-conv .agt-queue li button {
+  min-width: 40px;
+  min-height: 40px;
+}
+.agp.is-phone .agp-conv .agt-todo-bar {
+  min-height: 44px;
+}
+.agp.is-phone .agp-conv .agt-todo-dismiss {
+  bottom: 2px;
+  width: 40px;
+  height: 40px;
 }
 .agp.is-phone .agp-conv .agt-box {
   gap: 2px;
