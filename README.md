@@ -2371,8 +2371,8 @@ default for regular accounts and one for admins:
 | Shared links | 500 | 500 |
 | Agents plugins | 50 | 50 |
 | Mail accounts | 5 | 5 |
-| [Python runs](#python-runner) an hour | 30 (`RUNNER_RUNS_PER_HOUR`) | 300 (`RUNNER_RUNS_PER_HOUR`) |
-| Artifact views an hour (`artifact_view`) | 60 (`BROWSER_VIEWS_PER_HOUR`) | 300 (`BROWSER_VIEWS_PER_HOUR`) |
+| [Python runs](#python-runner) an hour | 120 (`RUNNER_RUNS_PER_HOUR`) | 1,200 (`RUNNER_RUNS_PER_HOUR`) |
+| Artifact views an hour (`artifact_view`) | 240 (`BROWSER_VIEWS_PER_HOUR`) | 1,200 (`BROWSER_VIEWS_PER_HOUR`) |
 
 An account's page in Settings → Users shows each of its limits with what it uses and where the
 limit comes from, and can give that account its own value (*Change…*) or put it back on the
@@ -5818,8 +5818,8 @@ account an admin switches on in **Settings → Users → (an account) → Agents
 *Artifacts* tool group, only reads, so it runs without a card, in Plan mode too, and subagents have
 it like `artifact_read`; task runs don't (like the other artifact tools). In a thread that holds
 bank data it asks first, since a page could put data into the address of a library it loads. Each
-account has an hourly limit of views (*Artifact views an hour* in Settings → Users → Limits; 60, admins
-300, each of `sizes` counts) and one view at a time, with at most 8 waiting over all accounts; the count is in memory,
+account has an hourly limit of views (*Artifact views an hour* in Settings → Users → Limits; 240, admins
+1,200, each of `sizes` counts) and one view at a time, with at most 8 waiting over all accounts; the count is in memory,
 so a restart forgets it.
 
 **Switching it on.** The browser is a separate container: [`browser/`](browser) (Node on Debian
@@ -5901,7 +5901,7 @@ is admins only. In a thread it is the **Python** tool group (in *Files & code*, 
 accounts that have it). Plan mode doesn't offer it and refuses a stale call; in the other modes it
 runs without a card, like an artifact write, since it is sandboxed and only adds an artifact. Task
 runs don't get it (yet). Each account has an hourly limit of runs (*Python runs an hour* in
-Settings → Users → Limits; 30, admins 300) and one run at a time, and the site sends the runner one
+Settings → Users → Limits; 120, admins 1,200) and one run at a time, and the site sends the runner one
 run at a time with at most 8 waiting; the count is kept in memory, so a restart forgets it.
 
 **The tool.** `python_run({ code, files?, timeout_s?, title?, artifact_id? })`

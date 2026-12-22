@@ -79,7 +79,7 @@ try {
   // The hourly limits: the environment variable is the default for both tiers; empty is not set.
   d = await defaults()
   for (const tier of ['user', 'admin']) assert.deepEqual(d[tier].pythonRuns, { value: 7, source: 'env' }, tier)
-  assert.deepEqual(d.user.artifactViews, { value: 60, source: 'builtin' }); assert.deepEqual(d.admin.artifactViews, { value: 300, source: 'builtin' })
+  assert.deepEqual(d.user.artifactViews, { value: 240, source: 'builtin' }); assert.deepEqual(d.admin.artifactViews, { value: 1200, source: 'builtin' })
   const hourly = async (id: string) => (await storage(USER)).limits.find((l: { id: string }) => l.id === id)
   assert.deepEqual(await hourly('pythonRuns'), { id: 'pythonRuns', value: 7, source: 'default', tierDefault: 7, used: 0 })
   await call('PUT', '/api/admin/limits', ADMIN, { user: { pythonRuns: 12 } })
