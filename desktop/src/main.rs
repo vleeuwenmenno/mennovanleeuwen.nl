@@ -384,6 +384,11 @@ fn register_shortcut(app: &AppHandle, shortcut: &str) {
     }
 }
 
+/// Made in one place, for the tests too: on macOS the macro defines a symbol that may exist only once.
+fn context<R: Runtime>() -> tauri::Context<R> {
+    tauri::generate_context!()
+}
+
 fn main() {
     #[cfg(target_os = "linux")]
     {
@@ -424,7 +429,7 @@ fn main() {
             handle_args(app, &std::env::args().collect::<Vec<_>>(), false);
             Ok(())
         })
-        .build(tauri::generate_context!())
+        .build(context())
         .expect("MvL Agents could not start");
     app.run(|_app, _event| {
         #[cfg(target_os = "macos")]

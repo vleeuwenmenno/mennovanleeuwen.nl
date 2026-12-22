@@ -24,7 +24,7 @@ fn call(window: &WebviewWindow<MockRuntime>, from: &str, cmd: &str) -> Result<()
 fn app(bridge: bool) -> WebviewWindow<MockRuntime> {
     let mut context = mock_context(noop_assets());
     // The real manifest and access list (build.rs), not the mock's empty ones.
-    let mut real: tauri::Context<MockRuntime> = tauri::generate_context!();
+    let mut real: tauri::Context<MockRuntime> = crate::context();
     std::mem::swap(context.runtime_authority_mut(), real.runtime_authority_mut());
     let app = mock_builder()
         .plugin(tauri_plugin_window_state::Builder::default().build())
