@@ -2,15 +2,18 @@ import { useEffect, useRef, useState } from 'react'
 import { ARTIFACT_SANDBOX } from '../data/artifacts'
 import { createSaveStore, frameMessage, httpSaves, type SaveStore } from '../data/artifactSaves'
 import { accountGuard, accountStorage, TAB_ACCOUNT, TAB_UID } from '../os/accountSpace'
+import { choose } from '../os/Dialogs'
 import { notify } from '../os/notify'
 
 // The one sandboxed frame of an artifact (the Artifacts viewer, an installed app's or Xed's Run
 // window, and the preview in an Agents card), with its saved data: the page asks for it with
-// postMessage (src/data/artifactSaves.ts). Public share pages and a tab of its own have neither.
+// postMessage (src/data/artifactSaves.ts). Its own full page (/app/<id>, src/appPage.tsx) is this
+// frame too. Public share pages and the raw /a/r/ file have no saves.
 
 /** One store per artifact in this tab (the tab only ever belongs to one account). */
 const stores = new Map<string, SaveStore>()
 const cleared = new Map<string, Set<() => void>>()
+const titles = new Map<string, string>()
 let channel: BroadcastChannel | null = null
 
 function request(url: string, init: RequestInit) {
@@ -62,9 +65,11 @@ function start() {
     /* other tabs see it when they next open the artifact */
   }
   document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'hidden') stores.forEach((s) => s.hide())
+    stores.forEach((s) => (document.visibilityState === 'hidden' ? s.hide() : s.show()))
   })
   window.addEventListener('pagehide', () => stores.forEach((s) => s.leave()))
+  window.addEventListener('pageshow', (e) => e.persisted && stores.forEach((s) => s.show()))
+  window.addEventListener('online', () => document.visibilityState === 'visible' && stores.forEach((s) => s.holding() && s.show()))
   window.addEventListener('mvlos:account-changed', () => {
     stores.forEach((s) => s.dispose())
     stores.clear()
@@ -84,6 +89,23 @@ function savesFor(id: string): SaveStore {
       stash: stash(id),
       onRefused: (message) => notify({ title: 'Could not save', body: `An artifact’s data was not saved. ${message}.`, sticky: true }),
       announce: (change) => channel?.postMessage({ id, change }),
+      onNewer: async () => {
+        // No frame runs on the old data: the next one loads afresh, and older writes lose by their age.
+        if (!cleared.get(id)?.size) return 'pass'
+        let choice: string | null = null
+        // Escape or a tap outside decides nothing, and nothing is sent until something is decided.
+        while (choice === null)
+          choice = await choose({
+            title: 'Newer progress was saved elsewhere',
+            body: `“${titles.get(id)}” was saved on another device or in another tab while this one was away.`,
+            buttons: [
+              { id: 'keep', label: 'Keep this one' },
+              { id: 'load', label: 'Load it', primary: true },
+            ],
+          })
+        return choice === 'load' ? 'load' : 'keep'
+      },
+      onReload: () => cleared.get(id)?.forEach((f) => f()),
     })
     stores.set(id, store)
   }
@@ -120,6 +142,10 @@ export function ArtifactFrame({ artifactId, src, title, className, stateClass, l
   // Both start over: a new attempt (and a new page) after Retry, or after the data was cleared.
   const [round, setRound] = useState(0)
   const [unsaved, setUnsaved] = useState(false)
+
+  useEffect(() => {
+    titles.set(artifactId, title)
+  }, [artifactId, title])
 
   useEffect(() => {
     let alive = true

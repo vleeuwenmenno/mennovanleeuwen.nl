@@ -2,7 +2,7 @@ import type { MouseEvent } from 'react'
 import { artifactLauncher } from '../data/artifactApps'
 import { ARTIFACT_LIMITS, artifactIconType, type ArtifactDetail, type UpdateArtifactRequest } from '../data/artifacts'
 import { loadArtifactList } from '../data/artifactfs'
-import { createShare, deleteArtifact, renderUrl, updateArtifact } from '../data/artifactsClient'
+import { createShare, deleteArtifact, updateArtifact } from '../data/artifactsClient'
 import { downloadArtifact, exportToFolder } from '../data/artifactExport'
 import { addLauncher, type Launcher } from '../data/launchers'
 import { openContextMenu, type MenuItem } from '../os/ContextMenu'
@@ -25,8 +25,6 @@ export type ArtifactMenuCtx = {
   admin: boolean
   wm: WM
   launchers: Launcher[]
-  /** The frame's address when one is loaded already (else Open in new tab asks for one) */
-  frameUrl?: string | null
   /** The artifact as changed (renamed, network switched) */
   onDetail?: (next: ArtifactDetail) => void
   /** The network switch changed: the frame needs a new address */
@@ -131,32 +129,20 @@ async function toggleNetwork(ctx: ArtifactMenuCtx) {
   ctx.onNetwork?.()
 }
 
+/** The artifact's own page (src/appPage.tsx), at an older version when that is the one on show. */
+function pageUrl(d: ArtifactDetail, v: number, install = false) {
+  const query = [v === d.currentVersion ? '' : `v=${v}`, install ? 'install' : ''].filter(Boolean).join('&')
+  return `/app/${d.id}${query ? `?${query}` : ''}`
+}
+
 /** The actions on one artifact at version `v`, after whatever the caller puts first. */
 export function artifactMenuItems(ctx: ArtifactMenuCtx): MenuItem[] {
   const { d, v, wm } = ctx
   const saved = knownSavedBytes(d.id) ?? d.savedBytes ?? 0
   const installed = ctx.launchers.some((l) => l.app === 'artifacts' && l.props?.installed === d.id)
   return [
-    {
-      label: 'Open in new tab',
-      hint: 'Just the artifact, in its sandbox',
-      onSelect: () => {
-        if (ctx.frameUrl) return void window.open(ctx.frameUrl, '_blank', 'noopener,noreferrer')
-        // The tab opens now (a popup blocker allows it during the tap) and goes to the frame once known.
-        const tab = window.open('about:blank', '_blank')
-        renderUrl(d.id, v).then(
-          (r) => {
-            if (!tab) return void window.open(r.url, '_blank', 'noopener,noreferrer')
-            tab.opener = null
-            tab.location.href = r.url
-          },
-          (e) => {
-            tab?.close()
-            void tell({ title: 'Could not open it', body: message(e) })
-          },
-        )
-      },
-    },
+    { label: 'Open in new tab', hint: 'Just the artifact, on a page of its own', onSelect: () => void window.open(pageUrl(d, v), '_blank', 'noopener') },
+    { label: 'Add to home screen…', onSelect: () => void window.open(pageUrl(d, v, true), '_blank', 'noopener') },
     { label: 'Open in Xed', hint: v === d.currentVersion ? 'Every save is a new version' : `v${v}: saving makes a new version on top of it`, onSelect: act(() => openArtifactInXed(wm, d.id, v)) },
     { separator: true },
     ...(ctx.admin ? [{ label: `Share v${v}…`, onSelect: act(() => share(d, v)) }] : []),

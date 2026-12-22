@@ -210,7 +210,6 @@ export function Artifacts({ win, onBack, returnTo }: { win: WinState; /** When s
       admin,
       wm,
       launchers,
-      frameUrl: render.url || null,
       onDetail: (next) => setDetail((s) => (s.detail?.id === next.id ? { ...s, detail: next } : s)),
       onNetwork: again,
       onDeleted: back,

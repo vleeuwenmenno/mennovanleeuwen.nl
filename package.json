@@ -57,6 +57,7 @@
     "check:artifacts-blobs": "node scripts/artifacts-blobs.ts",
     "check:artifacts-store": "node scripts/artifacts-store.ts",
     "check:artifacts-render": "node scripts/artifacts-render.ts",
+    "check:artifacts-app": "node scripts/artifacts-app.ts",
     "check:artifacts-api": "node scripts/artifacts-api.ts",
     "check:artifacts-shares": "node scripts/artifacts-shares.ts",
     "check:artifacts-agent": "node scripts/artifacts-agent.ts",

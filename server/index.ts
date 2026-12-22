@@ -16,6 +16,7 @@ import { SECURITY, cachePurge, documentCsp } from './http.ts'
 import { GAME_CATALOG } from '../src/apps/games/catalog.ts'
 import { checkArtifactsConfig, handleArtifactHost, handleArtifactRender, onArtifactsHost } from './artifactRender.ts'
 import { handleArtifactShare } from './artifactShares.ts'
+import { APP_PAGE, appHead, handleArtifactApp } from './artifactApp.ts'
 
 // Serves the built site and the /api routes in server/api.ts: live status, GitHub sign-in,
 // synced desktop state and code search, plus the Empires At War multiplayer WebSocket
@@ -193,6 +194,9 @@ async function serve(req: IncomingMessage, res: ServerResponse) {
   // Artifacts: their files, sandboxed by header (/a/r/<token>/…), and public share pages (/a/s/<token>).
   if (path.startsWith('/a/') && ((await handleArtifactRender(req, res, path)) || (await handleArtifactShare(req, res, path)))) return
 
+  // An artifact's own page: its manifest and icons (server/artifactApp.ts).
+  if (path.startsWith('/app/') && handleArtifactApp(req, res, path)) return
+
   // A share from the phone's share sheet to the installed Agents app (the share_target in
   // public/agents.webmanifest). The service worker takes it (pwa/sw.js) and keeps it for the page,
   // which never needs the session cookie a cross-site POST would not carry (it is SameSite=Lax).
@@ -230,8 +234,15 @@ async function serve(req: IncomingMessage, res: ServerResponse) {
     const own = await file('/play.html')
     if (own) [found, served] = [own, '/play.html']
   }
-  if (served === '/index.html' || served === '/play.html') {
-    const template = play
+  // An artifact's own page has a document of its own too (app.html), with the artifact's name and icon
+  // for its signed-in owner only.
+  const app = /^\/app(\/|$)/.test(path) && served === '/index.html' ? await file('/app.html') : null
+  if (app) [found, served] = [app, '/app.html']
+  if (served === '/index.html' || served === '/play.html' || served === '/app.html') {
+    const id = APP_PAGE.exec(path)?.[1]
+    const template = app
+      ? await indexTemplate(found.full, 'artifact-app').then((html) => (id ? appHead(req, id, html) : html))
+      : play
       ? await indexTemplate(found.full, play.key, play.meta, play.noscript)
       : /^\/cv\/?$/.test(path)
         ? await indexTemplate(found.full, 'cv', CV_META, CV_NOSCRIPT)
@@ -249,7 +260,8 @@ async function serve(req: IncomingMessage, res: ServerResponse) {
       'Content-Length': body.length,
       ...(encoding && { 'Content-Encoding': encoding }),
       Vary: 'Accept-Encoding',
-      'Cache-Control': 'no-cache',
+      // An artifact's page may name it: nothing keeps a copy.
+      'Cache-Control': app ? 'no-store' : 'no-cache',
       ...SECURITY,
       'Content-Security-Policy': documentCsp(nonce),
       ...cachePurge(req),

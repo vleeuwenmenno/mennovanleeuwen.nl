@@ -12,8 +12,9 @@
 // - Hashed /assets/: cache first (they never change under the same name). A release reuses the
 //   ones already cached and downloads only those that changed.
 // - Data snapshots (*.json): network first.
-// - /api/*, Agents shared links (/s/*), artifacts (/a/*) and other sites: always the network, never
-//   cached (a link that was revoked must stop showing, offline too).
+// - /api/*, Agents shared links (/s/*), artifacts (/a/*), an artifact's own page (/app/*) and other
+//   sites: always the network, never cached (a link that was revoked must stop showing, offline too;
+//   an artifact's page carries its private title).
 // - A share to the installed Agents app (POST /agents/share, the share_target in
 //   public/agents.webmanifest) is kept here for the page, which opens a new chat with it.
 
@@ -276,7 +277,7 @@ self.addEventListener('fetch', (event) => {
   if (request.method !== 'GET') return
 
   if (url.origin === self.location.origin) {
-    if (url.pathname.startsWith('/api/') || url.pathname.startsWith('/s/') || url.pathname.startsWith('/a/') || url.pathname === '/healthz') return
+    if (url.pathname.startsWith('/api/') || url.pathname.startsWith('/s/') || url.pathname.startsWith('/a/') || url.pathname.startsWith('/app/') || url.pathname === '/healthz') return
     // The app's pages have no file extension (the server answers those with the page). The Agents
     // page (and the installed Agents app's start) uses its own, which links its own manifest, and
     // the games' pages theirs (play.html); everything else the desktop's.
