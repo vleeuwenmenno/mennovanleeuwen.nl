@@ -54,6 +54,8 @@ import {
 import { cleanSchedule, describeSchedule, MIN_INTERVAL_MS, nextRun, rawCron, shortestGap, validZone, type Schedule } from '../src/data/agentTaskSchedule.ts'
 import { CAPPED_HOURS, DEFAULT_BUDGET_RUNS, DEFAULT_BUDGET_TOKENS, MAIL_BUDGET_RUNS, MAIL_BUDGET_TOKENS, MAIL_TASK_TOKENS, mailMatches, neverTrigger, NEVER_ROLES, PROMPT_MAILS, promptText, type ArrivedMail, type MailTrigger, type RunMail, type RunMailItem } from '../src/data/agentTaskMail.ts'
 import { atLimit, limitFor } from './limits.ts'
+import { backupFor, backupPrefs, bankAllows, nameOf, onReachable, probeOutages, timing } from './agentBackup.ts'
+import { fallbackLine, NEVER_BACKUP, type Fallback } from '../src/data/backupPrefs.ts'
 
 // Background agent tasks: an agent that runs on its own, once (now or at a time) or on a schedule,
 // and reports back. Each account's tasks use only that account's own integrations and keys (an
@@ -106,6 +108,7 @@ type TaskRow = {
   caps: string
   options: string
   model: string | null
+  backup: string | null
   status: string
   expires_at: number | null
   next_run_at: number | null
@@ -153,6 +156,10 @@ type RunRow = {
   number: number | null
   origin_thread: string | null
   origin_message: number | null
+  fallback: string | null
+  retry_at: number | null
+  waiting_since: number | null
+  held: string | null
 }
 
 const RUNS_PER_USER = 1
@@ -201,6 +208,7 @@ function specOf(r: TaskRow): TaskSpec {
     report: reportOf(parse(r.report, {})),
     caps: capsOf(parse(r.caps, {})),
     model: r.model,
+    backup: r.backup,
     workdir: workdirOf(parse(r.workdir, null)),
     options: optionsOf(parse(r.options, {})),
     expiresAt: r.expires_at,
@@ -238,9 +246,13 @@ function runInfo(r: RunRow): TaskRunInfo {
     number: r.number ?? null,
     originThread: r.origin_thread ?? null,
     originMessage: r.origin_message ?? null,
+    ...((f) => (f ? { fallback: f } : {}))(parse<Fallback | null>(r.fallback, null)),
+    ...(r.status === 'queued' && r.retry_at ? { held: { why: parse<Held>(r.held, { why: '', tries: 0 }).why, retryAt: r.retry_at } } : {}),
   }
 }
 
+/** A run queued again because no model could be reached: why, and how often it has tried. */
+type Held = { why: string; tries: number }
 const ACTIVE_RUNS = "('queued', 'running', 'waiting')"
 function toTask(r: TaskRow): Task {
   const db = database()
@@ -374,6 +386,9 @@ export function cleanSpec(user: User, raw: unknown, base?: TaskSpec, from: strin
   // A model of its own: one the account can run (its provider is set up). Whether it is in the
   // account's list is checked where that can be asked (checkSpecModel), without blocking a save when the list does not answer.
   if (model !== null && model !== base?.model) requireTaskKey(user, model)
+  const backup = has('backup') ? (v.backup === null || v.backup === '' ? null : text(v.backup, 160)) : (base?.backup ?? null)
+  if (backup !== null && !/^[\w.:/@+-]{1,160}$/.test(backup)) throw new HttpError(400, 'Bad backup model name')
+  if (backup !== null && backup !== NEVER_BACKUP && backup !== base?.backup) requireTaskKey(user, backup)
   const workdir = has('workdir') ? workdirOf(v.workdir) : (base?.workdir ?? null)
   const expiresAt = has('expiresAt') ? (v.expiresAt === null ? null : Number(v.expiresAt)) : base ? base.expiresAt : clock() + DEFAULT_EXPIRY_MS
   if (expiresAt !== null && !Number.isFinite(expiresAt)) throw new HttpError(400, 'Bad expiry')
@@ -403,6 +418,7 @@ export function cleanSpec(user: User, raw: unknown, base?: TaskSpec, from: strin
     // A new mail task starts with a lower token limit: mail can come often.
     caps: has('caps') ? capsOf(v.caps) : (base?.caps ?? (schedule.kind === 'mail' ? { ...DEFAULT_CAPS, tokens: MAIL_TASK_TOKENS } : { ...DEFAULT_CAPS })),
     model,
+    backup,
     workdir,
     options: has('options') ? optionsOf(v.options) : (base?.options ?? { ...DEFAULT_OPTIONS }),
     expiresAt,
@@ -455,8 +471,8 @@ export function createTask(user: User, raw: unknown, from: string | null = null)
   // Made in a thread with bank data: its instruction can have some of it.
   const bank = bankMarked(thread) ? 1 : 0
   database()
-    .prepare('INSERT INTO agent_tasks (id, user_id, title, instruction, condition, done_when, schedule, timezone, state_note, policy, policy_version, report, caps, options, model, status, expires_at, next_run_at, created_from_thread, created_at, updated_at, workdir, bank) VALUES (?, ?, ?, ?, ?, ?, ?, ?, \'\', ?, 1, ?, ?, ?, ?, \'active\', ?, ?, ?, ?, ?, ?, ?)')
-    .run(id, user.id, spec.title, spec.instruction, spec.condition, spec.doneWhen, JSON.stringify(spec.schedule), spec.timezone, JSON.stringify(spec.policy), JSON.stringify(spec.report), JSON.stringify(spec.caps), JSON.stringify(spec.options), spec.model, spec.expiresAt, next, thread, now, now, spec.workdir ? JSON.stringify(spec.workdir) : null, bank)
+    .prepare('INSERT INTO agent_tasks (id, user_id, title, instruction, condition, done_when, schedule, timezone, state_note, policy, policy_version, report, caps, options, model, status, expires_at, next_run_at, created_from_thread, created_at, updated_at, workdir, bank, backup) VALUES (?, ?, ?, ?, ?, ?, ?, ?, \'\', ?, 1, ?, ?, ?, ?, \'active\', ?, ?, ?, ?, ?, ?, ?, ?)')
+    .run(id, user.id, spec.title, spec.instruction, spec.condition, spec.doneWhen, JSON.stringify(spec.schedule), spec.timezone, JSON.stringify(spec.policy), JSON.stringify(spec.report), JSON.stringify(spec.caps), JSON.stringify(spec.options), spec.model, spec.expiresAt, next, thread, now, now, spec.workdir ? JSON.stringify(spec.workdir) : null, bank, spec.backup)
   changed(user.id, { task: id })
   kick()
   return getTask(user, id)
@@ -469,7 +485,7 @@ export function updateTask(user: User, id: string, raw: unknown): Task {
   const db = database()
   const now = clock()
   const before = specOf(row)
-  const fields = ['title', 'instruction', 'condition', 'doneWhen', 'schedule', 'timezone', 'policy', 'report', 'caps', 'model', 'workdir', 'options', 'expiresAt']
+  const fields = ['title', 'instruction', 'condition', 'doneWhen', 'schedule', 'timezone', 'policy', 'report', 'caps', 'model', 'workdir', 'options', 'expiresAt', 'backup']
   let spec = before
   if (fields.some((k) => v[k] !== undefined)) {
     spec = cleanSpec(user, v, before)
@@ -477,8 +493,8 @@ export function updateTask(user: User, id: string, raw: unknown): Task {
     const scheduleChanged = JSON.stringify(spec.schedule) !== JSON.stringify(before.schedule) || spec.timezone !== before.timezone
     // A new work folder widens what the task may reach, like a policy change: a new version.
     const folderChanged = JSON.stringify(spec.workdir) !== JSON.stringify(before.workdir)
-    db.prepare('UPDATE agent_tasks SET title = ?, instruction = ?, condition = ?, done_when = ?, schedule = ?, timezone = ?, policy = ?, policy_version = policy_version + ?, report = ?, caps = ?, options = ?, model = ?, workdir = ?, expires_at = ?, updated_at = ? WHERE id = ?').run(
-      spec.title, spec.instruction, spec.condition, spec.doneWhen, JSON.stringify(spec.schedule), spec.timezone, JSON.stringify(spec.policy), policyChanged || folderChanged ? 1 : 0, JSON.stringify(spec.report), JSON.stringify(spec.caps), JSON.stringify(spec.options), spec.model, spec.workdir ? JSON.stringify(spec.workdir) : null, spec.expiresAt, now, row.id,
+    db.prepare('UPDATE agent_tasks SET title = ?, instruction = ?, condition = ?, done_when = ?, schedule = ?, timezone = ?, policy = ?, policy_version = policy_version + ?, report = ?, caps = ?, options = ?, model = ?, backup = ?, workdir = ?, expires_at = ?, updated_at = ? WHERE id = ?').run(
+      spec.title, spec.instruction, spec.condition, spec.doneWhen, JSON.stringify(spec.schedule), spec.timezone, JSON.stringify(spec.policy), policyChanged || folderChanged ? 1 : 0, JSON.stringify(spec.report), JSON.stringify(spec.caps), JSON.stringify(spec.options), spec.model, spec.backup, spec.workdir ? JSON.stringify(spec.workdir) : null, spec.expiresAt, now, row.id,
     )
     if (scheduleChanged && row.status === 'active') db.prepare('UPDATE agent_tasks SET next_run_at = ? WHERE id = ?').run(planNext(row.id, spec, now), row.id)
     // Another account, mailbox or filters: what waited was picked by the old ones.
@@ -568,10 +584,19 @@ const activeRunOf = (taskId: string) => database().prepare(`SELECT id, status FR
 export function runNow(user: User, id: string, body: { dry?: unknown; model?: unknown } = {}): TaskRunInfo {
   const row = ownTask(user, id)
   if (!enabled) throw new HttpError(409, 'Tasks are switched off on this server (AGENT_TASKS)')
-  if (activeRunOf(row.id).length) throw new HttpError(409, 'A run of this task is going: wait for it, or cancel it')
   const model = typeof body.model === 'string' && body.model.trim() ? body.model.trim() : null
   if (model !== null && !/^[\w.:/@+-]{1,160}$/.test(model)) throw new HttpError(400, 'Bad model name')
   if (model) requireTaskKey(user, model)
+  const going = activeRunOf(row.id)
+  // A run waiting for its model to be reachable is tried now, on the model picked here if one was.
+  const held = going.length === 1 ? (database().prepare("SELECT id FROM agent_task_runs WHERE id = ? AND status = 'queued' AND retry_at IS NOT NULL").get(going[0].id) as { id: string } | undefined) : undefined
+  if (held) {
+    database().prepare('UPDATE agent_task_runs SET retry_at = NULL, model = COALESCE(?, model), fallback = CASE WHEN ? IS NULL THEN fallback END WHERE id = ?').run(model, model, held.id)
+    changed(user.id, { task: row.id, run: held.id })
+    kick()
+    return runInfo(ownRun(user, held.id))
+  }
+  if (going.length) throw new HttpError(409, 'A run of this task is going: wait for it, or cancel it')
   const runId = queueRun(row, body.dry === true ? 'dry' : 'manual', { dry: body.dry === true, model })
   kick()
   return runInfo(ownRun(user, runId))
@@ -608,12 +633,12 @@ function claimDue(now: number) {
 /** Starts queued runs while the pool has room: one per account, RUNS_TOTAL in all, oldest first. */
 function dispatch() {
   if (!enabled || isShuttingDown()) return
-  const queued = database().prepare("SELECT * FROM agent_task_runs WHERE status = 'queued' ORDER BY queued_at LIMIT 200").all() as RunRow[]
+  const queued = database().prepare("SELECT * FROM agent_task_runs WHERE status = 'queued' AND (retry_at IS NULL OR retry_at <= ?) ORDER BY queued_at LIMIT 200").all(clock()) as RunRow[]
   for (const run of queued) {
     if (inFlight.size >= RUNS_TOTAL) break
     if ([...inFlight.values()].filter((f) => f.userId === run.user_id).length >= RUNS_PER_USER) continue
     // Claimed like a slot: queued → running, only once.
-    if (database().prepare("UPDATE agent_task_runs SET status = 'running', started_at = COALESCE(started_at, ?) WHERE id = ? AND status = 'queued'").run(clock(), run.id).changes !== 1) continue
+    if (database().prepare("UPDATE agent_task_runs SET status = 'running', retry_at = NULL, started_at = COALESCE(started_at, ?) WHERE id = ? AND status = 'queued'").run(clock(), run.id).changes !== 1) continue
     const ctl = new AbortController()
     inFlight.set(run.id, { userId: run.user_id, ctl })
     changed(run.user_id, { task: run.task_id, run: run.id })
@@ -681,6 +706,11 @@ async function execute(runId: string, ctl: AbortController) {
   // Bank data from an earlier run (the state note, its instruction) or from the thread it continues: this run starts with it.
   if (task.bank) markBank(thread)
   if (bankMarked(thread) && !bankMayRun(thread, model)) return void finish(run.id, { status: 'failed', error: `This task has bank data in it, and you have not allowed ${model} to see that. Give the task a model that may, or allow this one in Settings → Integrations → Bank accounts.` })
+  // The backup, and why it may not be used: its provider is not set up, or it may not see bank data.
+  const backup = backupFor(user.id, model, spec.backup)
+  const bankTask = [...BANK_TOOLS].some((n) => toolVerdict(policy, n) !== 'block')
+  const barred = !backup ? undefined : !canRun(user, backup.model) ? `its backup ${nameOf(user, backup.model)} is not set up any more` : !bankAllows(user.id, thread, backup.model, bankTask) ? `its backup ${nameOf(user, backup.model)} may not see bank data` : undefined
+  let fallback = parse<Fallback | null>(run.fallback, null)
   const continues = origin ? ((db.prepare('SELECT title FROM agent_threads WHERE id = ?').get(origin) as { title: string } | undefined)?.title ?? 'a thread') : undefined
   const tools = new Set(TOOL_NAMES.filter((n) => toolVerdict(policy, n) !== 'block'))
   const started = parse<RunMail | null>(run.trigger_mail, null)
@@ -707,9 +737,19 @@ async function execute(runId: string, ctl: AbortController) {
     caps: { toolCalls: spec.caps.toolCalls, tokens: spec.caps.tokens, ms: spec.caps.minutes * 60_000 },
     used,
     signal: ctl.signal,
-    ...(pending ? { resume: pending } : { first: spec.instruction }),
+    // A run that goes on after waiting for its model has its instruction already.
+    ...(pending ? { resume: pending } : db.prepare("SELECT 1 FROM agent_messages WHERE thread_id = ? AND role = 'user' LIMIT 1").get(thread) ? {} : { first: spec.instruction }),
+    backup,
+    barred,
+    onBackup: !!fallback,
+    onFallback: (f) => {
+      fallback = f
+      db.prepare('UPDATE agent_task_runs SET fallback = ? WHERE id = ?').run(JSON.stringify(f), run.id)
+      changed(user.id, { task: task.id, run: run.id })
+    },
   })
   db.prepare('UPDATE agent_task_runs SET tool_calls = ?, tokens_in = ?, tokens_out = ?, active_ms = ? WHERE id = ?').run(used.toolCalls, used.tokensIn, used.tokensOut, used.activeMs, run.id)
+  if (result.outcome === 'deferred') return void defer(run.id, result)
   if (result.outcome === 'waiting') {
     if (!db.prepare("UPDATE agent_task_runs SET status = 'waiting', pending = ?, deadline = ? WHERE id = ? AND status = 'running'").run(JSON.stringify(result.pending), clock() + ASK_WAIT_MS(), run.id).changes) return
     const asks = result.pending.calls.filter((c) => c.state === 'asking')
@@ -725,6 +765,41 @@ async function execute(runId: string, ctl: AbortController) {
   if (result.outcome === 'failed') return void finish(run.id, { status: 'failed', error: result.error })
   finish(run.id, { status: 'succeeded', verdict: result.verdict, text: result.text })
 }
+
+const canRun = (user: User, model: string) => {
+  try {
+    requireTaskKey(user, model)
+    return true
+  } catch {
+    return false
+  }
+}
+
+/**
+ * No model could be reached: the run stays due and is queued again, later each time, and goes on
+ * from what its thread has saved (nothing that ran is run again). After the window (hours) without
+ * getting any further it fails, saying why.
+ */
+function defer(runId: string, r: { why: string; progressed: boolean }) {
+  const db = database()
+  const run = db.prepare('SELECT * FROM agent_task_runs WHERE id = ?').get(runId) as RunRow | undefined
+  if (!run || run.status !== 'running') return
+  const now = clock()
+  const before = parse<Held>(run.held, { why: '', tries: 0 })
+  const since = r.progressed ? now : (run.waiting_since ?? now)
+  const tries = r.progressed ? 0 : before.tries
+  if (now - since >= timing.window()) return void finish(run.id, { status: 'failed', error: `${r.why}. It waited ${Math.max(1, Math.round((now - since) / 3600_000))} hours for it.` })
+  const later = timing.later()
+  db.prepare("UPDATE agent_task_runs SET status = 'queued', pending = NULL, deadline = NULL, retry_at = ?, waiting_since = ?, held = ? WHERE id = ? AND status = 'running'")
+    .run(now + later[Math.min(tries, later.length - 1)], since, JSON.stringify({ why: r.why, tries: tries + 1 } satisfies Held), run.id)
+  changed(run.user_id, { task: run.task_id, run: run.id })
+}
+
+// What waits for a model is tried again as soon as one answers.
+onReachable((userId) => {
+  const woken = database().prepare("UPDATE agent_task_runs SET retry_at = ? WHERE user_id = ? AND status = 'queued' AND retry_at > ?").run(clock(), userId, clock()).changes
+  if (woken) kick()
+})
 
 /**
  * Where the user's own ~/AGENTS.md and skills folder are in Seafile (Settings → Agents), by library
@@ -794,7 +869,7 @@ function finish(runId: string, end: { status: 'succeeded' | 'failed' | 'cancelle
   } else reason = 'Cancelled'
   if (run.dry) deliver = false
   const summary = end.status === 'succeeded' ? (verdict?.summary || end.text || '').trim() : end.status === 'denied' ? 'A call needed your approval and nobody answered within 12 hours, so it was denied and the run stopped.' : end.error ?? null
-  db.prepare('UPDATE agent_task_runs SET status = ?, ended_at = ?, error = ?, verdict = ?, summary = ?, report_reason = ?, quiet = ?, reported = ? WHERE id = ?').run(end.status, now, end.error ?? null, verdict ? JSON.stringify(verdict) : null, summary, reason, deliver ? 0 : 1, deliver ? 1 : 0, run.id)
+  db.prepare('UPDATE agent_task_runs SET status = ?, ended_at = ?, error = ?, verdict = ?, summary = ?, report_reason = ?, quiet = ?, reported = ?, retry_at = NULL WHERE id = ?').run(end.status, now, end.error ?? null, verdict ? JSON.stringify(verdict) : null, summary, reason, deliver ? 0 : 1, deliver ? 1 : 0, run.id)
 
   // What a run read of the bank is in its note and its report: the task carries the mark from now on.
   const bank = !!task.bank || bankMarked(run.thread_id)
@@ -846,9 +921,10 @@ function prune(task: TaskRow, user: User | null) {
 async function report(user: User, task: TaskRow, runId: string, kind: 'report' | 'failed' | 'needs' | 'heartbeat', body: string) {
   const bank = !!(database().prepare('SELECT bank FROM agent_tasks WHERE id = ?').get(task.id) as { bank: number } | undefined)?.bank
   // With bank data in it, the words stay in the app: a notification or an email only says there is something to read.
-  const outside = bank ? 'It has something about your bank accounts. Open the run in MvL OS to read it.' : body
   const spec = specOf(task)
   const db = database()
+  const ranOn = ranOnNote(db.prepare('SELECT * FROM agent_task_runs WHERE id = ?').get(runId) as RunRow | undefined)
+  const outside = (bank ? 'It has something about your bank accounts. Open the run in MvL OS to read it.' : body) + ranOn
   const title = kind === 'needs' ? `${spec.title} needs you` : kind === 'failed' ? `${spec.title} failed` : kind === 'heartbeat' ? `${spec.title}: still watching` : spec.title
   const delivered: string[] = []
   const model = await taskModel(user, spec.model).catch(() => '')
@@ -858,7 +934,7 @@ async function report(user: User, task: TaskRow, runId: string, kind: 'report' |
     const run = db.prepare('SELECT * FROM agent_task_runs WHERE id = ?').get(runId) as RunRow | undefined
     if (run) delivered.push(await toAssistant(user, runId, { ...landing(task, run, false, body, kind !== 'heartbeat'), bank: bank || bankMarked(run.thread_id) }))
   } else if (to.kind !== 'none') {
-    const message = `**${title}**\n\n${body}\n\n_From the task “${spec.title}”: its runs are in Agents → Tasks._`
+    const message = `**${title}**\n\n${body}${ranOn}\n\n_From the task “${spec.title}”: its runs are in Agents → Tasks._`
     try {
       const target = to.kind === 'thread' ? to.id : null
       const posted = postTaskReport(user, target, { title, model, text: message, bank })
@@ -939,6 +1015,12 @@ function reportThread(user: User, madeIn: string | null, report: ReportTargets):
   return !on && report.threadId === assistant ? { kind: 'new' } : { kind: 'thread', id: report.threadId }
 }
 
+/** "Ran on X because Y could not be reached.", for a run that did, as a report ends. */
+const ranOnNote = (run: RunRow | undefined) => {
+  const f = parse<Fallback | null>(run?.fallback ?? null, null)
+  return f ? `\n\n_${fallbackLine(f)}_` : ''
+}
+
 /** A run as the block it is in a thread: the header, what it says, what it used. `verdict`: its own summary stands for `body`. */
 function landing(task: TaskRow, run: RunRow, quiet: boolean, body: string, verdict = true): Landing {
   const spec = specOf(task)
@@ -946,7 +1028,7 @@ function landing(task: TaskRow, run: RunRow, quiet: boolean, body: string, verdi
   const calls = verdict ? (database().prepare("SELECT tool_name, COUNT(*) AS n FROM agent_messages WHERE thread_id = ? AND role = 'tool' AND tool_name IS NOT NULL AND tool_name != 'task_report' GROUP BY tool_name ORDER BY n DESC").all(run.thread_id ?? '') as { tool_name: string; n: number }[]) : []
   const head = `Task “${spec.title}”, run #${run.number ?? '?'} (${TRIGGER_LABEL[run.trigger as TaskRunInfo['trigger']] ?? run.trigger}${run.status === 'failed' ? ', failed' : run.status === 'denied' ? ', needs you' : ''})`
   const used = calls.length ? `\n\nIt used: ${calls.map((c) => (c.n > 1 ? `${c.tool_name} ×${c.n}` : c.tool_name)).join(', ')}.` : ''
-  return { quiet, text: `${head}\n\n${(summary || body).trim()}${used}`, meta: { task: task.id, run: run.id, title: spec.title, number: run.number, trigger: run.trigger, status: run.status, runThread: run.thread_id, model: run.model ?? spec.model ?? '' }, at: run.ended_at ?? clock(), bank: bankMarked(run.thread_id) }
+  return { quiet, text: `${head}\n\n${(summary || body).trim()}${used}${ranOnNote(run)}`, meta: { task: task.id, run: run.id, title: spec.title, number: run.number, trigger: run.trigger, status: run.status, runThread: run.thread_id, model: parse<Fallback | null>(run.fallback, null)?.to ?? run.model ?? spec.model ?? '' }, at: run.ended_at ?? clock(), bank: bankMarked(run.thread_id) }
 }
 
 /**
@@ -1358,6 +1440,7 @@ export async function tick() {
     claimDue(now)
     drainMail(now)
     await runJobs(now)
+    await probeOutages()
     dispatch()
   } catch (e) {
     console.error('[tasks]', (e as Error).message)
@@ -1496,6 +1579,8 @@ function runLine(r: TaskRunInfo, zone: string) {
     ...(r.summary || r.reportReason ? { outcome: clip(r.summary || r.reportReason, 240) } : {}),
     ...(r.error && r.error !== (r.summary || r.reportReason) ? { error: clip(r.error, 160) } : {}),
     ...(r.model ? { model: r.model } : {}),
+    ...(r.fallback ? { ran_on: `${r.fallback.toName}, as ${r.fallback.fromName} could not be reached` } : {}),
+    ...(r.held ? { waiting: `${r.held.why}: tried again ${localTime(r.held.retryAt, zone)}` } : {}),
   }
 }
 
@@ -1662,6 +1747,11 @@ function specRows(spec: TaskSpec, available?: (g: string) => boolean, o: { tools
     ['May', s.lines.join(' ')],
     ...s.warnings.map((w) => ['Watch out', w] as [string, string]),
     ['Model', o.before && o.before.model !== spec.model ? `${modelName(o.before.model)} → ${modelName(spec.model)}` : (spec.model ?? 'The task model from Settings')],
+    ...(spec.backup === NEVER_BACKUP
+      ? [['If unreachable', 'It waits and tries again: never another model'] as [string, string]]
+      : spec.backup || (o.user && backupPrefs(o.user.id).model)
+        ? [['If unreachable', `Runs on ${spec.backup ? `${spec.backup}, its own backup` : `your backup, ${backupPrefs(o.user!.id).model}`}`] as [string, string]]
+        : []),
     ...(spec.workdir && !same ? [['Work folder', spec.workdir.label] as [string, string]] : []),
     ['Ends', spec.expiresAt ? new Date(spec.expiresAt).toLocaleDateString('en-GB', { timeZone: spec.timezone, day: 'numeric', month: 'short', year: 'numeric' }) : 'Never'],
   ]

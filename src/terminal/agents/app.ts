@@ -103,6 +103,7 @@ import { Editor } from './editor'
 import { markdown } from './markdown'
 import { assistantLines, compactLines, modelLines, editPreview, filePreview, runningLines, thinkingLines, todoLines, toolLines, userLines } from './render'
 import { ago, box, clipLine, count, lines as toMarkup, seg, width, wrap, type Line } from './text'
+import { shortModelName } from '../../data/agentModelNames'
 
 // The agents command's session: a coding-agent CLI in the MvL OS terminal. Finished messages go to
 // the terminal's scrollback; the reply being written, tool calls under way, the prompt box, menus
@@ -173,6 +174,7 @@ const SLASH: [string, string][] = [
   ['/export', 'save the thread as Markdown'],
   ['/copy', 'copy the last reply'],
   ['/retry', 'run your last message again (also ctrl+r)'],
+  ['/backup', "when the thread's model can't be reached: answer with your backup model, this time"],
   ['/branch', 'continue in a new thread from the last message, or /branch <message id>'],
   ['/rewind', 'go back to one of your messages and edit it'],
   ['/share', 'share the thread as a link (last: the last answer; 1h, 1d, 7d, 30d)'],
@@ -1501,27 +1503,29 @@ export class Session {
   /** How the last turn was cut short, when it was, with the way to run it again. */
   private showInterrupted() {
     const cut = this.thread?.interrupted
-    if (cut && !this.thread?.running) this.say(`${interruptionText(cut)} · ctrl+r or /retry runs it again`, cut.reason === 'stopped' ? 'yellow' : 'red')
+    if (cut && !this.thread?.running) this.say(`${interruptionText(cut)} · ctrl+r or /retry runs it again${cut.unreachable?.backup ? ` · /backup answers with ${shortModelName(cut.unreachable.backup)} this time` : ''}`, cut.reason === 'stopped' ? 'yellow' : 'red')
   }
 
   /** Retry: the last turn again; what the agent wrote for it goes, and your message is answered anew. */
-  private async retry() {
+  private async retry(model?: string) {
     if (!this.thread) return this.say('Nothing to retry yet')
     if (this.turn) return this.say('Wait for the agent to finish (esc stops it)', 'yellow')
     // A /compact cut short is compacted again: nothing goes.
     const compact = !!this.thread.interrupted?.compact
     const last = [...this.messages].reverse().find((m) => m.role === 'user')
     if (!last && !compact) return this.say('Nothing to retry yet')
-    this.say(compact ? 'Compacting again' : 'Retrying your last message')
+    this.say(compact ? 'Compacting again' : model ? `Answering with ${shortModelName(model)}, this time` : 'Retrying your last message')
     // The server sends the message again: it shows again, under what went before.
     this.echo = null
     const ctl = new AbortController()
     this.turn = { ctl, started: Date.now(), content: '', thinking: '', chars: 0, verb: compact ? 'Compacting the conversation' : VERBS[Math.floor(Math.random() * VERBS.length)] }
-    if (!compact && last) this.messages = this.messages.filter((m) => m.id < last.id)
+    // Another model goes on from what already ran (server/agents.ts retryTurn), so that stays.
+    const goesOn = !!model && !!last && this.messages.some((m) => m.id > last.id && m.role === 'tool')
+    if (!compact && last && !goesOn) this.messages = this.messages.filter((m) => m.id < last.id)
     this.draw()
     let dropped = false
     try {
-      await retryTurn(this.thread.id, (e) => this.onEvent(e), ctl.signal, { terminal: true })
+      await retryTurn(this.thread.id, (e) => this.onEvent(e), ctl.signal, { terminal: true, ...(model ? { model } : {}) })
     } catch (e) {
       if (ctl.signal.aborted) {
         /* stopped */
@@ -1681,6 +1685,8 @@ export class Session {
         this.permission = e.thread.permission
         this.mode = e.thread.mode
         this.workdir = e.thread.workdir
+        const offered = e.thread.interrupted?.unreachable?.backup
+        if (offered && before?.id === e.thread.id && before.interrupted?.at !== e.thread.interrupted!.at) this.say(`/backup answers with ${shortModelName(offered)} this time`, 'yellow')
         if (before && before.title !== e.thread.title && before.id === e.thread.id) this.notice = before.title === 'New thread' ? `Thread: ${e.thread.title}` : `Thread renamed: ${e.thread.title} (was ${before.title})`
         this.draw()
         break
@@ -2391,6 +2397,12 @@ export class Session {
       case '/retry':
         await this.retry()
         return true
+      case '/backup': {
+        const backup = this.thread?.interrupted?.unreachable?.backup
+        if (!backup) this.say('Nothing to answer with a backup: it is offered when a model can’t be reached and one is set in Settings → Agents → Models', 'yellow')
+        else await this.retry(backup)
+        return true
+      }
       case '/branch': {
         if (busy()) return true
         const messageId = arg.trim() ? Number(arg.trim()) : this.messages.at(-1)?.id

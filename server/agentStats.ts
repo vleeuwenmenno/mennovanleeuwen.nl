@@ -13,6 +13,8 @@ export type CallStats = {
   model: string
   /** The thinking effort asked for (left out for a model without levels, and by calls from before it was kept) */
   effort?: string
+  /** The model that could not be reached, when this one stood in for it (server/agentBackup.ts) */
+  insteadOf?: string
   /** Prompt tokens (Ollama: prompt_eval_count; OpenAI: input_tokens; Claude: input_tokens with the cached ones) */
   input?: number
   /** Of those, read from the provider's prompt cache (OpenAI's cached_tokens, Claude's cache_read_input_tokens); left out when not reported */

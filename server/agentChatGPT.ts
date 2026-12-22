@@ -5,6 +5,7 @@ import { createHash } from 'node:crypto'
 import type { User } from './auth.ts'
 import { onUserGone } from './db.ts'
 import { HttpError } from './http.ts'
+import { brokeOff, networkError, retryAfterMs, unreachableStatus, unreachableText } from './agentUnreachable.ts'
 import { openaiChatAccess as access } from './agentOpenAI.ts'
 import { meter, responsesStats, type CallStats } from './agentStats.ts'
 import { claudeReady } from './agentClaude.ts'
@@ -204,7 +205,7 @@ async function codexFetch(user: User, path: string, method: string, body: unknow
       signal,
     }).catch((e: Error) => {
       if (signal.aborted) throw e
-      throw new HttpError(502, 'ChatGPT did not answer')
+      throw networkError('ChatGPT did not answer', e)
     })
   }
   let res = await go(false)
@@ -237,9 +238,9 @@ async function failure(res: Response, who: string): Promise<HttpError> {
   }
   message = message.replace(/\s+/g, ' ').trim().slice(0, 300)
   if (/context_length|context window|too long|maximum context/i.test(`${code} ${message}`)) return new HttpError(502, `${who}: the conversation is too long for the model's context window${message ? ` (${message})` : ''}`)
-  if (res.status === 429) return new HttpError(429, message ? `${who}: ${message}` : `${who} says the usage limit is reached for now`)
+  const said = res.status === 429 ? (message ? `${who}: ${message}` : `${who} says the usage limit is reached for now`) : message ? `${who}: ${message}` : `${who} answered ${res.status}`
   if (res.status === 401 || res.status === 403) return new HttpError(409, `${who} refused the request${message ? `: ${message}` : ''}`)
-  return new HttpError(502, message ? `${who}: ${message}` : `${who} answered ${res.status}`)
+  return unreachableStatus(res.status, `${code} ${message}`, said, retryAfterMs(res.headers)) ?? new HttpError(502, said)
 }
 
 type Event = {
@@ -258,7 +259,7 @@ type Event = {
  * at the end. `timer` started when the request went out: anything the model streams back (text,
  * reasoning, a tool call's arguments) counts for the time to the first token.
  */
-async function readStream(res: Response, who: string, onDelta: (d: { content?: string; thinking?: string }) => void, timer: ReturnType<typeof meter>, provider: ChatProvider, model: string, bill?: (stats: CallStats) => void): Promise<Reply> {
+async function readStream(res: Response, who: string, onDelta: (d: { content?: string; thinking?: string }) => void, timer: ReturnType<typeof meter>, provider: ChatProvider, model: string, signal: AbortSignal, bill?: (stats: CallStats) => void): Promise<Reply> {
   let content = ''
   let thinking = ''
   let used: number | null = null
@@ -319,7 +320,8 @@ async function readStream(res: Response, who: string, onDelta: (d: { content?: s
         const text = `${err?.code ?? ''} ${err?.message ?? ''}`
         if (/context_length|context window|too long|maximum context/i.test(text)) throw new HttpError(502, `${who}: the conversation is too long for the model's context window`)
         if (e.type === 'response.incomplete' && (content || calls.length)) break
-        throw new HttpError(502, `${who}: ${err?.message || 'the reply failed'}`)
+        const said = `${who}: ${err?.message || 'the reply failed'}`
+        throw unreachableText(text, said) ?? new HttpError(502, said)
       }
     }
   }
@@ -340,6 +342,9 @@ async function readStream(res: Response, who: string, onDelta: (d: { content?: s
     }
     block(buffer)
     finished = true
+  } catch (e) {
+    // The connection went: not an error of the app's own.
+    throw brokeOff(who, e, signal)
   } finally {
     stats = responsesStats(provider, model, usage, timer.end())
     // A reply that ended is a call, counts or not; one that broke off only when its counts came.
@@ -379,7 +384,7 @@ async function responsesChatInner(
     const timer = meter()
     const res = await codexFetch(user, '/responses', 'POST', body, signal, 'text/event-stream', typeof body.prompt_cache_key === 'string' ? body.prompt_cache_key : undefined)
     if (!res.ok) throw await failure(res, 'ChatGPT')
-    return readStream(res, 'ChatGPT', onDelta, timer, provider, req.model)
+    return readStream(res, 'ChatGPT', onDelta, timer, provider, req.model, signal)
   }
   const key = access.apiKey(user)
   if (!key) throw new HttpError(409, 'Add an OpenAI API key in Settings → Agents → Images first')
@@ -392,14 +397,14 @@ async function responsesChatInner(
     signal,
   }).catch((e: Error) => {
     if (signal.aborted) throw e
-    throw new HttpError(502, 'OpenAI did not answer')
+    throw networkError('OpenAI did not answer', e)
   })
   if (res.status === 401) {
     await res.body?.cancel()
     throw new HttpError(409, 'OpenAI refused the API key: set it again in Settings → Agents → Images')
   }
   if (!res.ok) throw await failure(res, 'OpenAI')
-  return readStream(res, 'OpenAI', onDelta, timer, provider, req.model, (stats) => charge(user, stats))
+  return readStream(res, 'OpenAI', onDelta, timer, provider, req.model, signal, (stats) => charge(user, stats))
 }
 
 // Capture before model discovery too: a held model list must not move this prompt to a new link.

@@ -11,6 +11,7 @@ type Models = { name: string; label?: string }[]
 
 const PENDING = 'Model switch pending'
 const DONE = 'Switched model'
+const BACKUP = 'Couldn’t reach'
 
 const labelOf = (raw: string, models: Models) => models.find((m) => m.name === raw)?.label
 
@@ -37,12 +38,12 @@ const Mark = ({ d, className }: { d: string; className: string }) => (
   </svg>
 )
 
-function Divider({ from, to, pending, models, says, title }: { from: string | null; to: string; pending: boolean; models: Models; says: string; title: string }) {
+function Divider({ from, to, pending, backup, models, says, title }: { from: string | null; to: string; pending: boolean; /** A backup standing in for a model that could not be reached */ backup?: boolean; models: Models; says: string; title: string }) {
   return (
-    <div className={`agt-switch ${pending ? 'is-pending' : ''}`} role="separator" aria-label={says} title={title}>
+    <div className={`agt-switch ${pending ? 'is-pending' : ''} ${backup ? 'is-backup' : ''}`} role="separator" aria-label={says} title={title}>
       <span className="agt-switch-line">
         <Mark className="agt-switch-mark" d="M4 8h15M15 4l4 4-4 4M20 16H5M9 12l-4 4 4 4" />
-        <span className="agt-switch-what">{pending ? PENDING : DONE}</span>
+        <span className="agt-switch-what">{backup ? BACKUP : pending ? PENDING : DONE}</span>
         {from && (
           <>
             <Model raw={from} models={models} />
@@ -56,10 +57,14 @@ function Divider({ from, to, pending, models, says, title }: { from: string | nu
 }
 
 export function ModelDivider({ change, models }: { change: ModelSwitch; models: Models }) {
-  const { to, from, pending = false } = change
+  const { to, from, pending = false, backup = false } = change
   const name = (by: AnsweredBy) => `${fullModelName(by.model, models)}${effortText(by) ? ` (${effortText(by)})` : ''}`
   const says = `${pending ? PENDING : DONE}${from ? ` from ${fullModelName(from.model, models)}` : ''} to ${fullModelName(to.model, models)}${effortText(to) ? `, ${effortText(to)}` : ''}`
   const title = [pending ? `${fullModelName(to.model, models)} is answering from here` : `Answered by ${name(to)} from here`, from ? `Before: ${name(from)}` : ''].filter(Boolean).join('\n')
+  if (backup && from) {
+    const why = `Ran on ${fullModelName(to.model, models)} because ${fullModelName(from.model, models)} could not be reached`
+    return <Divider from={from.model} to={to.model} pending={false} backup models={models} says={why} title={why} />
+  }
   return <Divider from={from?.model ?? null} to={to.model} pending={pending} models={models} says={says} title={title} />
 }
 

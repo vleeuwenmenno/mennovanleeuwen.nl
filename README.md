@@ -3497,6 +3497,50 @@ model's text starts coming in.
 pnpm check:agents-model-switch   # switches, Retry, Rewind, a queue, a running turn and its subagents, branches, shared pages
 ```
 
+**When a model can't be reached** ([`server/agentBackup.ts`](server/agentBackup.ts),
+[`server/agentUnreachable.ts`](server/agentUnreachable.ts)). A model on your own machine can be
+switched off. **Settings → Agents → Models → If a model can't be reached** names one backup model
+(any provider, with a thinking effort; none by default, synced as `agents-backup`). Prompts, with
+what is in the conversation or task, then go to that provider and may cost money; what it costs is
+recorded like any other call.
+
+*What counts:* a refused connection, a name that doesn't resolve, nothing streaming in time, a 5xx
+or "overloaded" answer, a model missing from the endpoint, and a reply that breaks off. A custom
+endpoint that has sent nothing after a few seconds is tried for a TCP connection: a machine that
+is asleep or gone is given up on in under ten seconds, one that answers is waited for (up to ten
+minutes), since a local model can take long to load and read a long prompt. *What doesn't:* a
+refusal, a bad request, a prompt that is too long, a wrong key (you are told), and Stop. A usage
+limit counts only for work nobody watches, after sitting out a short `Retry-After` (at most two
+minutes).
+
+- **With you there**, a chat never switches by itself. The error says the model can't be reached,
+  with **Retry**, **Answer with <backup> this time** and **Another model…** (the `agents` command:
+  `/retry`, `/backup`). Only that turn runs elsewhere; the thread keeps its model, and the line
+  where the model changes says why. When the turn had run tools already, the other model goes on
+  from what was saved, so nothing runs twice.
+- **Titles, suggested replies, the safety check and compaction** use the backup quietly.
+- **Background tasks** try again after 15, 45 and 90 seconds (a restart), then run on the backup for
+  the rest of that run. A run cut off half way goes on from its saved messages without repeating a
+  call. With no backup, or none it may use, the run stays due and is queued again after 5, 15, 30
+  and then every 60 minutes (*Waiting for its model*; **Try now**, **Cancel run**), is woken as soon
+  as the model answers, and fails after six hours without getting further, saying why. The run
+  history and the report say *Ran on X because Y could not be reached*. A task can name a backup
+  of its own, or **never use another one**.
+- **Bank rules win.** A backup that may not see bank data is never used for a marked thread or for
+  a task with the bank group: it waits and says why. Every call still passes the one gate
+  (`assertBankModel`).
+- **Once, not ten times.** A model found unreachable is remembered for three minutes, so the next
+  run doesn't wait for the same failure. One notification (*Agents → Unreachable models*) says an
+  endpoint is down for background work, and one that it is back; a custom endpoint is looked at
+  every five minutes meanwhile.
+
+Subagents run on the model they were given and don't switch: their parent is told the model
+couldn't be reached.
+
+```sh
+pnpm check:agents-backup   # stand-ins switched off and broken: what counts, the chat's offer, quiet helpers, tasks retrying, waiting and going on, bank rules, notifications, spend
+```
+
 **Thread stats** ([`server/agentStats.ts`](server/agentStats.ts), [`src/data/agentStats.ts`](src/data/agentStats.ts)):
 the context panel's **Stats** tab, also *Thread stats* in the thread's ⋯ menu (and `/stats` in the
 `agents` command), is for nerds who want to know how a thread performs. At the top, for the whole
@@ -3937,7 +3981,8 @@ model, and sending nothing else. A thread deleted or archived since: the run sta
 goes to a new thread (to the assistant when the thread was deleted and the assistant is on), and the
 run history says so. The email is plain text with the agent's words marked as such.
 Three failed runs in a row report whatever the task says; a run cut off by a restart is marked
-interrupted, tried once more and not counted as a failure. An optional weekly or monthly "still
+interrupted, tried once more and not counted as a failure. A run whose model can't be reached tries again, then
+goes on the backup model or waits (above, *When a model can't be reached*). An optional weekly or monthly "still
 watching" note says the task is alive.
 
 *Where it runs.* On the server ([`server/agentTasks.ts`](server/agentTasks.ts)): a scheduler looks

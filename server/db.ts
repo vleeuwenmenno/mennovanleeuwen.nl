@@ -528,6 +528,20 @@ export function database(): DatabaseSync {
     data TEXT
   )`)
   db.exec('CREATE INDEX IF NOT EXISTS agent_task_jobs_due ON agent_task_jobs (due_at)')
+  // Models that could not be reached lately (server/agentBackup.ts), by endpoint or, for a model
+  // missing from a server that does answer, by model: so work does not each wait out the same
+  // failure, and one notification says it is down and one that it is back.
+  db.exec(`CREATE TABLE IF NOT EXISTS agent_outages (
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    key TEXT NOT NULL,
+    model TEXT NOT NULL,
+    since INTEGER NOT NULL,
+    until INTEGER NOT NULL,
+    tried INTEGER NOT NULL DEFAULT 0,
+    notified INTEGER NOT NULL DEFAULT 0,
+    checked_at INTEGER NOT NULL,
+    PRIMARY KEY (user_id, key)
+  )`)
   // New-mail tasks: the mail that matched a task, kept per task once (task, account, message), so
   // the same message delivered again, or seen again after a restart, never starts a second run.
   // `run_id` is null while it waits for its run; rows go after a week. A run keeps its own copy of
@@ -558,6 +572,13 @@ export function database(): DatabaseSync {
   if (!cols('agent_tasks').includes('mail_dropped')) db.exec('ALTER TABLE agent_tasks ADD COLUMN mail_dropped INTEGER NOT NULL DEFAULT 0')
   // A task's work folder ({repo, path, label}, JSON; null: none), taken from the thread it was made in.
   if (!cols('agent_tasks').includes('workdir')) db.exec('ALTER TABLE agent_tasks ADD COLUMN workdir TEXT')
+  // A task's own backup model (null: the account's; 'never'), and a run's: what it ran on because
+  // its model could not be reached, and, while it waits for one, when to try again and since when.
+  if (!cols('agent_tasks').includes('backup')) db.exec('ALTER TABLE agent_tasks ADD COLUMN backup TEXT')
+  if (!cols('agent_task_runs').includes('fallback')) db.exec('ALTER TABLE agent_task_runs ADD COLUMN fallback TEXT')
+  if (!cols('agent_task_runs').includes('retry_at')) db.exec('ALTER TABLE agent_task_runs ADD COLUMN retry_at INTEGER')
+  if (!cols('agent_task_runs').includes('waiting_since')) db.exec('ALTER TABLE agent_task_runs ADD COLUMN waiting_since INTEGER')
+  if (!cols('agent_task_runs').includes('held')) db.exec('ALTER TABLE agent_task_runs ADD COLUMN held TEXT')
   // How a task that is over ended (src/data/agentTaskPolicy.ts TaskEnd), and when. Tasks that ended
   // before this was kept get what can be told: expired, a one-off that ran, a repeating one whose
   // last run reported done (finished), or a neutral "ended" (it was cancelled, or nothing says).

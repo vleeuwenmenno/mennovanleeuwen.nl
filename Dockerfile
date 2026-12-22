@@ -67,6 +67,8 @@ COPY src/data/agentModelNames.ts ./src/data/
 COPY src/data/assistantPrefs.ts src/data/modelSwitch.ts ./src/data/
 # Bank accounts (server/bank.ts, server/agentBank.ts): the tools' names, what a thread with bank data may do unasked, retention choices.
 COPY src/data/bankRules.ts ./src/data/
+# The backup model's settings (server/agentBackup.ts).
+COPY src/data/backupPrefs.ts ./src/data/
 # PDF attachment caps (server/agentPdf.ts).
 COPY src/data/pdfLimits.ts ./src/data/
 # Provider logos for shared pages (server/shares.ts).

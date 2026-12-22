@@ -149,8 +149,8 @@ export function pageOf(thread: string, tail: number, before = Number.MAX_SAFE_IN
   const from = start?.id ?? 0
   const more = from > 0 && !!db.prepare('SELECT 1 FROM agent_messages WHERE thread_id = ? AND id < ? LIMIT 1').get(thread, from)
   const prev = more ? (db.prepare("SELECT stats FROM agent_messages WHERE thread_id = ? AND id < ? AND role = 'assistant' AND stats IS NOT NULL ORDER BY id DESC LIMIT 1").get(thread, from) as { stats: string } | undefined) : undefined
-  const last = prev ? (JSON.parse(prev.stats) as { model?: string; effort?: string }) : null
-  return { from, more, by: last?.model ? { model: last.model, ...(last.effort ? { effort: last.effort } : {}) } : null }
+  const last = prev ? (JSON.parse(prev.stats) as { model?: string; effort?: string; insteadOf?: string }) : null
+  return { from, more, by: last?.model ? { model: last.model, ...(last.effort ? { effort: last.effort } : {}), ...(last.insteadOf ? { insteadOf: last.insteadOf } : {}) } : null }
 }
 
 /** /api/agents/assistant: GET says whether there is one yet, POST opens it (making it), DELETE forgets it. */

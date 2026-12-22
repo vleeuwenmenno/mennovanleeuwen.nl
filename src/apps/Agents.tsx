@@ -159,6 +159,7 @@ import type { TaskSpec } from '../data/agentTaskPolicy'
 import { accountStorage } from '../os/accountSpace'
 import { localPref } from '../os/localPref'
 import { favouriteKey, favouriteModels, ModelPicker } from './AgentsModelPicker'
+import { UnreachableCut } from './AgentsUnreachable'
 import { MenuSheet, type SheetItem } from './AgentsSheet'
 import { agentsPageUrl, pathOf, routeOf, type PageRoute } from '../os/agentsPageMode'
 import { AgentsPageLayout, PageLead, pageGreeting, pageSuggestions, type PageChrome } from './agentsPage/PageLayout'
@@ -1768,22 +1769,25 @@ export function Conversation({ embedded, id, draftProject, projects, listThread,
   }, [ask, !!thread])
 
   // Retry: the last turn again (what it left goes), streamed into this window like a message.
-  const retry = async () => {
-    if (!thread || sending.current || !(await mayRunWithBank())) return
+  const retry = async (other?: string) => {
+    // Another model is checked by the server: the thread's own is not the one asked.
+    if (!thread || sending.current || (!other && !(await mayRunWithBank()))) return
     sending.current = true
     setError(null)
     setDropped(false)
     setBusy(true)
     pinned.current = true
     // A /compact cut short is compacted again: nothing goes.
-    const at = thread.interrupted?.compact ? -1 : messages.map((m) => m.role).lastIndexOf('user')
+    let at = thread.interrupted?.compact ? -1 : messages.map((m) => m.role).lastIndexOf('user')
+    // Another model goes on from what already ran, so nothing runs twice (server/agents.ts retryTurn).
+    if (other && at >= 0 && messages.slice(at).some((m) => m.role === 'tool')) at = -1
     setMessages((ms) => (at >= 0 ? ms.slice(0, at) : ms))
     setThread((t) => (t ? { ...t, interrupted: null } : t))
     setLive({ content: '', thinking: '' })
     const ctl = new AbortController()
     abort.current = ctl
     try {
-      await retryTurn(thread.id, onEvent, ctl.signal, { exec: true })
+      await retryTurn(thread.id, onEvent, ctl.signal, { exec: true, ...(other ? { model: other } : {}) })
     } catch (e) {
       if (isDropped(e) && !ctl.signal.aborted) lose()
       else if ((e as Error).name !== 'AbortError') {
@@ -2157,8 +2161,10 @@ export function Conversation({ embedded, id, draftProject, projects, listThread,
   // or waiting, where a model picked meanwhile will take over.
   const runningModel = answering ? (thread?.answeringModel ?? null) : null
   const writing = !!live?.content
-  const switches = useMemo(() => modelSwitches(messages, { before: older?.by, running: runningModel ? { model: runningModel } : null, writing }), [messages, older?.by, runningModel, writing])
-  const pendingNext = thread ? pendingModel({ set: thread.model, busy: !!runningModel || (!answering && thread.queue.length > 0), answering: runningModel, last: lastAnswered(messages, older?.by) }) : null
+  const standingIn = answering ? (thread?.answeringInsteadOf ?? null) : null
+  const switches = useMemo(() => modelSwitches(messages, { before: older?.by, running: runningModel ? { model: runningModel, ...(standingIn ? { insteadOf: standingIn } : {}) } : null, writing }), [messages, older?.by, runningModel, standingIn, writing])
+  // A stand-in for one turn is no switch: the thread's model is still the thread's.
+  const pendingNext = thread && !standingIn ? pendingModel({ set: thread.model, busy: !!runningModel || (!answering && thread.queue.length > 0), answering: runningModel, last: lastAnswered(messages, older?.by) }) : null
   useEffect(() => { embedded?.onState(thread, answering) }, [thread, answering])
   // Messages left in the queue after a stop: another window (or the terminal) may send, edit or
   // drop them, and nothing streams while the thread is at rest, so look now and then.
@@ -2605,7 +2611,8 @@ export function Conversation({ embedded, id, draftProject, projects, listThread,
         {/* Not under a compaction that went well: Retry would answer the message before it again. A
             turn that ended well has Retry in its last answer's (or image's) row; this line is for
             a dropped or interrupted turn, or one that left nothing to put it under. */}
-        {!answering && !reconnecting && thread && !freshSince && messages.some((m) => m.role === 'user') && (dropped || !!thread.interrupted || (messages.at(-1)?.role !== 'compact' && retryAt === null)) && (
+        {!answering && !reconnecting && thread && !freshSince && !dropped && thread.interrupted?.unreachable && messages.some((m) => m.role === 'user') && <UnreachableCut what={thread.interrupted.unreachable} error={thread.interrupted.error} models={models} onRetry={(model) => void retry(model)} />}
+        {!answering && !reconnecting && thread && !freshSince && !(thread.interrupted?.unreachable && !dropped) && messages.some((m) => m.role === 'user') && (dropped || !!thread.interrupted || (messages.at(-1)?.role !== 'compact' && retryAt === null)) && (
           <div className={`agt-cut ${dropped || thread.interrupted ? 'is-error' : ''}`}>
             {dropped ? <span>The connection dropped</span> : thread.interrupted && <span>{interruptionText(thread.interrupted)}</span>}
             <button type="button" className={dropped || thread.interrupted ? 'btn btn-small' : 'agt-retry'} onClick={() => void retry()} title="Run your last message again; what the agent wrote for it goes">

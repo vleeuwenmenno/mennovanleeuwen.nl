@@ -33,6 +33,7 @@ import { writeFile } from '../terminal/fs'
 import { SharesSettings } from './AgentsShare'
 import { AssistantIcon, AssistantSettings } from './AgentsAssistant'
 import { useAssistantPrefs } from '../data/assistant'
+import { setBackupPrefs, useBackupPrefs } from '../data/backup'
 import { assistantName } from '../data/assistantPrefs'
 import { DictationSettings } from './AgentsDictationSettings'
 import { listTerms } from '../data/dictationTerms'
@@ -323,6 +324,8 @@ export function AgentsSettings({ layout = 'tabs', onSection }: { layout?: 'sideb
         {modelRow({ title: 'Safety check', help: 'In Auto, looks at web addresses the agent built itself and says whether they are safe to read. It sees only the address and the addresses the thread was given, never your memories or files', about: 'the safety check', model: 'checkModel', effort: 'checkEffort', auto: auto?.check, mode: 'quick', usual: 'none' })}
       </ul>
       <p className="muted set-help">Every model of the providers you set up in Providers, by provider, with their context window. The second choice is how hard the model thinks, for models that can be told; Automatic is Low for Quick, High for Deep research, and as little as the model can for titles and the safety check. A thread keeps the model it started with, and follows the thinking effort set here unless you pick one in its composer. Automatic titles and safety checks use a quick Ollama model and need an Ollama key; without one, pick a model for them here.</p>
+
+      <BackupModel models={models} modelSelect={(value, onChange) => <ModelSelect models={models} value={value} automaticLabel="None" automaticHint="No other model is used" onChange={onChange} label="Backup model" onManage={showShownModels} />} />
 
       <ShownModels models={models} />
 
@@ -638,6 +641,40 @@ export function AgentsSettings({ layout = 'tabs', onSection }: { layout?: 'sideb
  * NotifySettingsRows.tsx), so the Agents page can change them. In MvL OS the rest (pop-ups, do not
  * disturb, how long the bell keeps them) is a click away in Settings.
  */
+/** "If a model can't be reached" (server/agentBackup.ts): one backup model, none by default. */
+function BackupModel({ models, modelSelect }: { models: ModelInfo[]; modelSelect: (value: string | null, onChange: (v: string | null) => void) => ReactNode }) {
+  const backup = useBackupPrefs()
+  const efforts = models.find((m) => m.name === backup.model)?.efforts
+  return (
+    <>
+      <h4 className="set-subhead">If a model can’t be reached</h4>
+      <ul className="set-list">
+        <li className="set-row agt-model-row">
+          <span className="set-row-text">
+            <strong>Backup model</strong>
+            <span className="muted">Background tasks and the morning check-in try again for a moment, then run on it. Titles, suggestions, the safety check and compaction use it quietly. In a chat you are asked first.</span>
+          </span>
+          <span className="agt-model-row-picks">
+            {modelSelect(backup.model, (model) => setBackupPrefs({ model, effort: null }))}
+            {!!efforts?.length && (
+              <Select<Effort | ''>
+                className="set-select"
+                value={backup.effort ? (effortFor(efforts, backup.effort, 'deep') ?? '') : ''}
+                onChange={(v) => setBackupPrefs({ effort: v || null })}
+                aria-label="Thinking effort for the backup model"
+                options={[{ value: '', label: 'Automatic effort' }, ...efforts.map((e) => ({ value: e, label: EFFORT_NAMES[e] }))]}
+              />
+            )}
+          </span>
+        </li>
+      </ul>
+      <p className="muted set-help">
+        {backup.model ? 'When it takes over, your prompts, with what is in the conversation or task, go to its provider, and that may cost money.' : 'With none, a model that can’t be reached is waited for, and in the end the work fails. With one, your prompts then go to its provider and may cost money.'} A backup that may not see your bank data is never given any. A task can name a backup of its own, or never use one.
+      </p>
+    </>
+  )
+}
+
 function AgentsNotifications() {
   const wm = useWM()
   return (

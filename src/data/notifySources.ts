@@ -25,6 +25,7 @@ export const NOTIFY_SOURCES: NotifySource[] = [
     kinds: [
       { id: 'answer', label: 'Answers', hint: 'An answer comes in while its thread is not on screen' },
       { id: 'ask', label: 'Needs you', hint: 'It waits for you to allow something or answer its questions' },
+      { id: 'reach', label: 'Unreachable models', hint: 'A model that background work needs cannot be reached, and when it can again' },
     ],
   },
   {

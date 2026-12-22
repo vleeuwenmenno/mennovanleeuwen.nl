@@ -587,6 +587,8 @@ export type TaskSpec = {
   caps: TaskCaps
   /** null: Settings → Apps → Agents' task model */
   model: string | null
+  /** Where it goes when that model can't be reached: null for the account's backup, 'never' for no other model, or a model of its own (src/data/backupPrefs.ts) */
+  backup: string | null
   /** The Seafile folder its file tools work in (from the thread it was made in), or none */
   workdir: { repo: string; path: string; label: string } | null
   options: TaskOptions
@@ -626,6 +628,10 @@ export type TaskRunInfo = {
   id: string
   taskId: string
   status: RunStatus
+  /** It ran (or is running) on a backup model, and why */
+  fallback?: { from: string; fromName: string; to: string; toName: string; rate?: boolean }
+  /** Queued again because its model can't be reached: why, and when it is tried next */
+  held?: { why: string; retryAt: number }
   trigger: 'schedule' | 'manual' | 'dry' | 'retry' | 'catchup' | 'mail'
   /** The mail that started it (new-mail tasks; a retry keeps it) */
   mail: RunMail | null

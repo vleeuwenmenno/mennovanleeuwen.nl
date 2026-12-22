@@ -30,6 +30,9 @@ import type { ServerResponse } from 'node:http'
 import { accounts, bindResponse, serverKey, type User } from './auth.ts'
 import { database, decrypt, encrypt, onUserGone } from './db.ts'
 import { HttpError, SECURITY } from './http.ts'
+import { backupFor, backupPrefs, bankAllows, markDown, markUp, quietly, unattended, Waiting, type Backup, type Unattended } from './agentBackup.ts'
+import type { Fallback } from '../src/data/backupPrefs.ts'
+import { brokeOff, isUnreachable, networkError, retryAfterMs, unreachableStatus, unreachableText } from './agentUnreachable.ts'
 import { search as codeSearch } from './search.ts'
 import { guardedFetch } from './egress.ts'
 import { checkRoom } from './quota.ts'
@@ -162,13 +165,13 @@ async function ollama(key: string, path: string, body: unknown, signal: AbortSig
     signal,
   }).catch((e: Error) => {
     if (signal.aborted) throw e
-    throw new HttpError(502, 'Ollama did not answer')
+    throw networkError('Ollama did not answer', e)
   })
   if (res.ok) return res
   const message = ((await res.json().catch(() => null)) as { error?: string } | null)?.error
   if (res.status === 401 || res.status === 403) throw new HttpError(409, 'Ollama refused the API key: set it again in Settings → Integrations')
-  if (res.status === 429) throw new HttpError(429, message || 'Ollama says the usage limit is reached for now')
-  throw new HttpError(502, message ? `Ollama: ${message}` : `Ollama answered ${res.status}`)
+  const said = res.status === 429 ? message || 'Ollama says the usage limit is reached for now' : message ? `Ollama: ${message}` : `Ollama answered ${res.status}`
+  throw unreachableStatus(res.status, message ?? '', said, retryAfterMs(res.headers)) ?? new HttpError(502, said)
 }
 
 // --- models ------------------------------------------------------------------------------------
@@ -423,7 +426,7 @@ function checkAttachments(v: unknown): Attachment[] {
 // --- threads -----------------------------------------------------------------------------------
 
 export type Todo = { text: string; status: 'pending' | 'active' | 'done' }
-export type Thread = { id: string; title: string; mode: Mode; model: string; archived: boolean; createdAt: number; updatedAt: number; running: boolean; projectId: number | null; pinned: boolean; todos: Todo[]; /** A title is being thought of */ titling: boolean; /** Tokens the last reply took up in the model's context, as Ollama counted them */ contextTokens: number | null; /** Tool groups it may use */ tools: ToolGroup[]; /** Asked from Spotlight and not continued in the app yet */ quick: boolean; /** The Seafile folder its file tools work in */ workdir: Workdir | null; /** How changes are allowed: ask each time, Auto (web addresses it built are checked), edits allowed, read only while planning, or Bypass */ permission: Permission; /** Messages waiting to be sent when the running turn is done, in order */ queue: QueuedInfo[]; /** How the last turn was cut short, when it was: Retry runs it again */ interrupted: Interruption | null; /** Who set the title: the title model, or the user by hand (never changed automatically) */ titleSource: TitleSource; /** Titles it had before, newest first, for "also known as" */ aliases: TitleAlias[]; /** The title is being checked against what the thread talks about now, in the background */ checkingTitle: boolean; /** Until when (server time) the user allowed mail reads in this thread without asking, while they do (mailReadsUntil) */ mailReadsUntil: number | null; /** The user allows mail reads always, in every thread (Settings → Agents → Permissions) */ mailReadsAlways: boolean; /** Always-on skills (by name) and rule instructions (rule:<id>) switched off in this thread */ skillsOff: string[]; /** The thinking effort picked for this thread (null: as the mode has it, quick low and deep high) */ effort: Effort | null; /** A short answer the user could give to what the agent's last message asked, while that message is the last (null: none) */ suggestedReply: string | null; /** A suggested reply is being thought of, in the background */ suggestingReply: boolean; /** The subagents it started (chat threads; empty elsewhere) */ subagents: SubagentInfo[]; /** Runs of tasks that continue this thread, going now (queued, running or waiting for the user) */ taskRuns: ThreadTaskRun[]; /** A subagent's own thread: its parent thread and name */ child: { parent: string; name: string } | null; /** The account's assistant (server/agentAssistant.ts) */ assistant: boolean; /** The model of the turn answering now (null at rest): a model picked meanwhile is for the turns after it */ answeringModel: string | null; /** A queued message on its way: off the queue, not yet saved */ sending: QueuedInfo | null; /** It has bank data in it (null: none), and whether its model may see that */ bank: { allowed: boolean } | null }
+export type Thread = { id: string; title: string; mode: Mode; model: string; archived: boolean; createdAt: number; updatedAt: number; running: boolean; projectId: number | null; pinned: boolean; todos: Todo[]; /** A title is being thought of */ titling: boolean; /** Tokens the last reply took up in the model's context, as Ollama counted them */ contextTokens: number | null; /** Tool groups it may use */ tools: ToolGroup[]; /** Asked from Spotlight and not continued in the app yet */ quick: boolean; /** The Seafile folder its file tools work in */ workdir: Workdir | null; /** How changes are allowed: ask each time, Auto (web addresses it built are checked), edits allowed, read only while planning, or Bypass */ permission: Permission; /** Messages waiting to be sent when the running turn is done, in order */ queue: QueuedInfo[]; /** How the last turn was cut short, when it was: Retry runs it again */ interrupted: Interruption | null; /** Who set the title: the title model, or the user by hand (never changed automatically) */ titleSource: TitleSource; /** Titles it had before, newest first, for "also known as" */ aliases: TitleAlias[]; /** The title is being checked against what the thread talks about now, in the background */ checkingTitle: boolean; /** Until when (server time) the user allowed mail reads in this thread without asking, while they do (mailReadsUntil) */ mailReadsUntil: number | null; /** The user allows mail reads always, in every thread (Settings → Agents → Permissions) */ mailReadsAlways: boolean; /** Always-on skills (by name) and rule instructions (rule:<id>) switched off in this thread */ skillsOff: string[]; /** The thinking effort picked for this thread (null: as the mode has it, quick low and deep high) */ effort: Effort | null; /** A short answer the user could give to what the agent's last message asked, while that message is the last (null: none) */ suggestedReply: string | null; /** A suggested reply is being thought of, in the background */ suggestingReply: boolean; /** The subagents it started (chat threads; empty elsewhere) */ subagents: SubagentInfo[]; /** Runs of tasks that continue this thread, going now (queued, running or waiting for the user) */ taskRuns: ThreadTaskRun[]; /** A subagent's own thread: its parent thread and name */ child: { parent: string; name: string } | null; /** The account's assistant (server/agentAssistant.ts) */ assistant: boolean; /** The model of the turn answering now (null at rest): a model picked meanwhile is for the turns after it */ answeringModel: string | null; /** It answers this once instead of the thread's model, which could not be reached: that model */ answeringInsteadOf: string | null; /** A queued message on its way: off the queue, not yet saved */ sending: QueuedInfo | null; /** It has bank data in it (null: none), and whether its model may see that */ bank: { allowed: boolean } | null }
 /** A run of a task that continues a thread ("Continue in the thread it was made in"), going now. */
 export type ThreadTaskRun = { run: string; task: string; title: string; status: 'queued' | 'running' | 'waiting'; number: number | null; asks: number }
 export type TitleSource = 'auto' | 'user'
@@ -433,7 +436,9 @@ export type TitleAlias = { title: string; until: number }
  * A turn that did not end with an answer: the server restarted (a deploy) or stopped without a
  * word (a crash) while it ran, it failed, or it was stopped.
  */
-export type Interruption = { reason: 'restart' | 'crash' | 'failed' | 'stopped'; error?: string; at: number; /** It was a compaction (/compact) that was cut short: Retry compacts again, with the same instructions */ compact?: { instructions?: string } }
+export type Interruption = { reason: 'restart' | 'crash' | 'failed' | 'stopped'; error?: string; at: number; /** It was a compaction (/compact) that was cut short: Retry compacts again, with the same instructions */ compact?: { instructions?: string }; unreachable?: Unreachable }
+/** A turn whose model could not be reached, and the backup the window may offer to answer it with. */
+export type Unreachable = { model: string; backup?: string; /** The backup may not see this thread's bank data */ barred?: boolean }
 export type ToolCall = { name: string; arguments: Record<string, unknown> }
 export type AgentMessage = { id: number; /** What wrote a reply, from its saved stats (src/data/modelSwitch.ts) */ answeredBy?: AnsweredBy; /** 'compact': a compaction, its content the summary that stands in for everything before it; 'report': a background task's report posted into the thread (server/agentTasks.ts), which the model reads as quoted data; 'agent': in a subagent's thread, what its parent agent wrote to it (never the user's words); 'subagent': in a parent's thread, a finished subagent's overview and final answer, read as data */ role: 'user' | 'assistant' | 'tool' | 'compact' | 'report' | 'agent' | 'subagent'; content: string; /** What the app keeps about it beyond its text: a task run's block or quiet line, a subagent's overview */ meta?: MessageMeta; thinking?: string; toolCalls?: ToolCall[]; toolName?: string; attachments?: AttachmentInfo[]; /** A tool result's: why it ran without asking (a web read the automatic check cleared, an allowed site) */ checked?: string; /** A compaction's: how it came about */ compact?: Compaction; createdAt: number }
 /**
@@ -466,6 +471,8 @@ const NEW_TITLE = 'New thread'
 const running = new Map<string, AbortController>()
 /** The model each turn answering now runs on: a turn keeps the one it started with (Thread.answeringModel). */
 const turnModels = new Map<string, string>()
+/** For a turn another model runs "this time" because the thread's can't be reached: the thread's. */
+const turnInstead = new Map<string, string>()
 /** Whose turn each running thread is, to cap how many run at once: per account, and on the server. */
 const runningFor = new Map<string, number>()
 const TURNS_PER_USER = 2
@@ -592,7 +599,7 @@ type Verdict = { allow: boolean; always?: 'edits' | 'command' | 'domain' | 'mail
 type Queued = { id: string; text: string; attachments: Attachment[]; zone: string | null; createdAt: number }
 export type QueuedInfo = { id: string; text: string; attachments: AttachmentInfo[]; createdAt: number; /** A window is editing it: the queue waits */ editing: boolean }
 /** What a turn starts from: the user's message, its files and the time zone they are in. */
-type Ask = { text: string; files: Attachment[]; zone: string; again?: string; upscale?: ImageInput; inpaint?: ImageInput; /** Saved as: the user's message (default), or in a subagent's thread its parent agent's */ role?: 'user' | 'agent'; /** No message: the turn goes on from what waits in the thread's inbox (subagent results, messages for a subagent) */ continuation?: boolean }
+type Ask = { text: string; files: Attachment[]; zone: string; again?: string; upscale?: ImageInput; inpaint?: ImageInput; /** Saved as: the user's message (default), or in a subagent's thread its parent agent's */ role?: 'user' | 'agent'; /** No message: the turn goes on from what waits in the thread's inbox (subagent results, messages for a subagent) */ continuation?: boolean; /** "Answer with …": this turn only runs on that model, the thread keeps its own */ model?: string; effort?: Effort | null; /** No message: the turn goes on from the rounds already saved, so no call is run twice */ resume?: boolean }
 const MAX_QUEUE = 20
 /**
  * The queued message a window is editing, by thread. The queue waits while one is, so a message is
@@ -854,7 +861,7 @@ export function sendQueued(user: User, id: string, qid: string): { thread: Threa
  * A thread as the API gives it. `full` false (the lists): without its subagents and task runs, which
  * cost a query each and only the open thread shows.
  */
-const toThread = (r: ThreadRow, full = true): Thread => ({ id: r.id, title: r.title, mode: r.mode === 'deep' ? 'deep' : 'quick', model: r.model, archived: !!r.archived, createdAt: r.created_at, updatedAt: r.updated_at, running: running.has(r.id), projectId: r.project_id ?? null, pinned: !!r.pinned, todos: r.todos ? (JSON.parse(r.todos) as Todo[]) : [], titling: titling.has(r.id), contextTokens: r.context_tokens ?? null, tools: ((g) => (r.quick === 3 ? g : withAlwaysOn(g)))(storedGroups(r.tools) ?? [...DEFAULT_GROUPS]), quick: !!r.quick, workdir: r.workdir ? (JSON.parse(r.workdir) as Workdir) : null, permission: permissionOf(r.permission), queue: queueInfo(r.id, r.queue ? (JSON.parse(r.queue) as Queued[]) : []), interrupted: r.interrupted && !running.has(r.id) ? (JSON.parse(r.interrupted) as Interruption) : null, titleSource: r.title_source === 'user' ? 'user' : 'auto', aliases: aliasesOf(r), checkingTitle: checkingTitle.has(r.id), mailReadsUntil: mailReadsUntil(r.id), mailReadsAlways: mailReadsAlways(r.user_id), skillsOff: skillsOffOf(r.skills_off), effort: isEffort(r.effort) ? r.effort : null, suggestedReply: suggestionOf(r.id), suggestingReply: suggesting.has(r.id), subagents: full && r.quick === 0 ? subagentsOf(r.id) : [], taskRuns: full && r.quick === 0 ? taskRunsIn(r.id) : [], child: r.quick === 4 ? childLink(r.id) : null, bank: bankOfThread(r), assistant: !!r.assistant, answeringModel: turnModels.get(r.id) ?? null, sending: departing.get(r.id) ?? null })
+const toThread = (r: ThreadRow, full = true): Thread => ({ id: r.id, title: r.title, mode: r.mode === 'deep' ? 'deep' : 'quick', model: r.model, archived: !!r.archived, createdAt: r.created_at, updatedAt: r.updated_at, running: running.has(r.id), projectId: r.project_id ?? null, pinned: !!r.pinned, todos: r.todos ? (JSON.parse(r.todos) as Todo[]) : [], titling: titling.has(r.id), contextTokens: r.context_tokens ?? null, tools: ((g) => (r.quick === 3 ? g : withAlwaysOn(g)))(storedGroups(r.tools) ?? [...DEFAULT_GROUPS]), quick: !!r.quick, workdir: r.workdir ? (JSON.parse(r.workdir) as Workdir) : null, permission: permissionOf(r.permission), queue: queueInfo(r.id, r.queue ? (JSON.parse(r.queue) as Queued[]) : []), interrupted: r.interrupted && !running.has(r.id) ? (JSON.parse(r.interrupted) as Interruption) : null, titleSource: r.title_source === 'user' ? 'user' : 'auto', aliases: aliasesOf(r), checkingTitle: checkingTitle.has(r.id), mailReadsUntil: mailReadsUntil(r.id), mailReadsAlways: mailReadsAlways(r.user_id), skillsOff: skillsOffOf(r.skills_off), effort: isEffort(r.effort) ? r.effort : null, suggestedReply: suggestionOf(r.id), suggestingReply: suggesting.has(r.id), subagents: full && r.quick === 0 ? subagentsOf(r.id) : [], taskRuns: full && r.quick === 0 ? taskRunsIn(r.id) : [], child: r.quick === 4 ? childLink(r.id) : null, bank: bankOfThread(r), assistant: !!r.assistant, answeringModel: turnModels.get(r.id) ?? null, answeringInsteadOf: turnInstead.get(r.id) ?? null, sending: departing.get(r.id) ?? null })
 /** Always-on skills and rule instructions switched off in a thread (its chips), as stored or as asked for. */
 const skillsOffOf = (v: unknown): string[] => {
   let list: unknown = v
@@ -871,8 +878,8 @@ function answeredByOf(r: { role: string; stats?: string | null; meta?: string | 
   if (r.role !== 'assistant') return null
   const from = r.stats ?? r.meta
   if (!from) return null
-  const v = JSON.parse(from) as { model?: unknown; effort?: unknown; kind?: unknown }
-  return typeof v.model === 'string' && v.model ? { model: v.model, ...(typeof v.effort === 'string' ? { effort: v.effort } : {}) } : null
+  const v = JSON.parse(from) as { model?: unknown; effort?: unknown; insteadOf?: unknown; kind?: unknown }
+  return typeof v.model === 'string' && v.model ? { model: v.model, ...(typeof v.effort === 'string' ? { effort: v.effort } : {}), ...(typeof v.insteadOf === 'string' ? { insteadOf: v.insteadOf } : {}) } : null
 }
 const toMessage = (r: MessageRow): AgentMessage => ({
   id: r.id,
@@ -1430,7 +1437,15 @@ async function helperModel(user: User, kind: 'titleModel' | 'checkModel', thread
  * by the prompt, so what reads the answer must take it leniently. `limits`: milliseconds, `quick` for
  * an Ollama model that is not thinking and `slow` for the rest.
  */
-async function askHelper(user: User, thread: string | null, ask: { model: string; effort: Effort | null; messages: { role: string; content: string }[]; format?: object; temperature: number; numPredict: number }, limits: { quick: number; slow: number }, signal?: AbortSignal): Promise<string> {
+type HelperAsk = { model: string; effort: Effort | null; messages: { role: string; content: string }[]; format?: object; temperature: number; numPredict: number }
+/** A short call, on the backup model when its own can't be reached (server/agentBackup.ts quietly). */
+async function askHelper(user: User, thread: string | null, ask: HelperAsk, limits: { quick: number; slow: number }, signal?: AbortSignal, used?: (model: string) => void): Promise<string> {
+  return quietly(user, thread, ask.model, (m) => modelReady(user, m), (model, backup) => {
+    used?.(model)
+    return askHelperOnce(user, thread, backup ? { ...ask, model, effort: null } : ask, limits, signal)
+  })
+}
+async function askHelperOnce(user: User, thread: string | null, ask: HelperAsk, limits: { quick: number; slow: number }, signal?: AbortSignal): Promise<string> {
   const { model, messages, format, temperature, numPredict } = ask
   assertBankModel(thread, model)
   const info = await modelInfo(user, model).catch(() => null)
@@ -2621,9 +2636,10 @@ async function askCheckModel(user: User, thread: string, candidate: URL, given: 
   ].join('\n\n')
   const format = { type: 'object', properties: { verdict: { type: 'string', enum: ['safe', 'ask'] }, reason: { type: 'string' } }, required: ['verdict', 'reason'] }
   try {
-    const raw = await askHelper(user, thread, { model, effort, format, temperature: 0, numPredict: 300, messages: [{ role: 'system', content: CHECK_PROMPT }, { role: 'user', content }] }, { quick: CHECK_TIMEOUT, slow: CHECK_TIMEOUT_SLOW }, signal)
+    let by = model
+    const raw = await askHelper(user, thread, { model, effort, format, temperature: 0, numPredict: 300, messages: [{ role: 'system', content: CHECK_PROMPT }, { role: 'user', content }] }, { quick: CHECK_TIMEOUT, slow: CHECK_TIMEOUT_SLOW }, signal, (m) => (by = m))
     const said = pickVerdict(raw)
-    return said && { ...said, model }
+    return said && { ...said, model: by }
   } catch {
     return null
   }
@@ -3827,7 +3843,7 @@ function addMessage(thread: string, m: Omit<AgentMessage, 'id' | 'createdAt' | '
     .prepare('INSERT INTO agent_messages (thread_id, role, content, thinking, tool_calls, tool_name, attachments, checked, compact, stats, meta, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
     .run(thread, m.role, m.content, m.thinking || null, m.toolCalls?.length ? JSON.stringify(m.toolCalls) : null, m.toolName ?? null, files.length ? JSON.stringify(files) : null, m.checked ?? null, m.compact ? JSON.stringify(m.compact) : null, stats ? JSON.stringify(stats) : null, m.meta ? JSON.stringify(m.meta) : null, now)
   database().prepare('UPDATE agent_threads SET updated_at = ? WHERE id = ?').run(now, thread)
-  const by = m.role === 'assistant' && stats && 'model' in stats ? { model: stats.model, ...(stats.effort ? { effort: stats.effort } : {}) } : null
+  const by = m.role === 'assistant' && stats && 'model' in stats ? { model: stats.model, ...(stats.effort ? { effort: stats.effort } : {}), ...(stats.insteadOf ? { insteadOf: stats.insteadOf } : {}) } : null
   return { ...m, ...(by ? { answeredBy: by } : {}), ...(m.toolCalls?.length ? {} : { toolCalls: undefined }), ...(files.length ? { attachments: files.map(infoOf) } : {}), id: Number(r.lastInsertRowid), createdAt: now }
 }
 
@@ -3863,7 +3879,7 @@ async function chat(key: string, body: { model: string; messages: ChatMessage[] 
   const line = (text: string) => {
     if (!text.trim()) return
     const chunk = JSON.parse(text) as { message?: { content?: string; thinking?: string; tool_calls?: ChunkCall[] }; error?: string; done?: boolean; prompt_eval_count?: number; eval_count?: number }
-    if (chunk.error) throw new HttpError(502, `Ollama: ${chunk.error}`)
+    if (chunk.error) throw unreachableText(chunk.error, `Ollama: ${chunk.error}`) ?? new HttpError(502, `Ollama: ${chunk.error}`)
     if (chunk.done && typeof chunk.prompt_eval_count === 'number') used = chunk.prompt_eval_count + (chunk.eval_count ?? 0)
     if (chunk.done) done = chunk as Record<string, unknown>
     const m = chunk.message
@@ -3889,13 +3905,17 @@ async function chat(key: string, body: { model: string; messages: ChatMessage[] 
     }
   }
   if (!res.body) throw new HttpError(502, 'Ollama sent nothing')
-  for await (const piece of res.body as unknown as AsyncIterable<Uint8Array>) {
-    buffer += decoder.decode(piece, { stream: true })
-    let nl
-    while ((nl = buffer.indexOf('\n')) >= 0) {
-      line(buffer.slice(0, nl))
-      buffer = buffer.slice(nl + 1)
+  try {
+    for await (const piece of res.body as unknown as AsyncIterable<Uint8Array>) {
+      buffer += decoder.decode(piece, { stream: true })
+      let nl
+      while ((nl = buffer.indexOf('\n')) >= 0) {
+        line(buffer.slice(0, nl))
+        buffer = buffer.slice(nl + 1)
+      }
     }
+  } catch (e) {
+    throw brokeOff('Ollama', e, signal)
   }
   line(buffer)
   return { content, thinking, calls, used, stats: ollamaStats(body.model, done, timer.end()) }
@@ -3934,11 +3954,15 @@ async function talk(user: User, key: string, thread: string | null, body: { mode
   assertBankModel(thread, body.model)
   const { effort, session, toolChoice, ...rest } = body
   const provider = providerOf(body.model)
-  if (provider === 'ollama') return chat(key, rest, signal, onDelta)
-  const level = effort ?? (body.think === false ? 'none' : isEffort(body.think) ? body.think : null)
-  if (provider === 'custom') return customOpenAIChat(user, { model: body.model, messages: endOnUser(body.messages) as ChatMessage[], tools: body.tools as Parameters<typeof customOpenAIChat>[1]['tools'], toolChoice, effort: level, session }, signal, onDelta)
-  if (provider === 'anthropic') return claudeChat(user, { model: body.model, messages: endOnUser(body.messages) as ChatMessage[], tools: body.tools as Parameters<typeof claudeChat>[1]['tools'], toolChoice, effort: level, session }, signal, onDelta)
-  return responsesChat(user, { model: body.model, messages: endOnUser(body.messages) as ChatMessage[], tools: body.tools as Parameters<typeof responsesChat>[1]['tools'], toolChoice, effort: level, session }, signal, onDelta)
+  const reply = await (async () => {
+    if (provider === 'ollama') return chat(key, rest, signal, onDelta)
+    const level = effort ?? (body.think === false ? 'none' : isEffort(body.think) ? body.think : null)
+    if (provider === 'custom') return customOpenAIChat(user, { model: body.model, messages: endOnUser(body.messages) as ChatMessage[], tools: body.tools as Parameters<typeof customOpenAIChat>[1]['tools'], toolChoice, effort: level, session }, signal, onDelta)
+    if (provider === 'anthropic') return claudeChat(user, { model: body.model, messages: endOnUser(body.messages) as ChatMessage[], tools: body.tools as Parameters<typeof claudeChat>[1]['tools'], toolChoice, effort: level, session }, signal, onDelta)
+    return responsesChat(user, { model: body.model, messages: endOnUser(body.messages) as ChatMessage[], tools: body.tools as Parameters<typeof responsesChat>[1]['tools'], toolChoice, effort: level, session }, signal, onDelta)
+  })()
+  markUp(user, body.model)
+  return reply
 }
 
 // --- compaction --------------------------------------------------------------------------------
@@ -4065,6 +4089,8 @@ async function compactThread(user: User, key: string, thread: string, opts: { au
     const think = !info?.thinking ? undefined : model.startsWith('gpt-oss') ? 'low' : false
     let summary = ''
     let stats: CallStats | undefined
+    // The model that wrote it: the backup, when the thread's own can't be reached.
+    let writer = model
     for (let attempt = 0; ; attempt++) {
       const ask = [
         `The conversation to compact, oldest first:\n\n<conversation>\n${transcriptOf(boundary, rest, files, budget)}\n</conversation>`,
@@ -4074,7 +4100,11 @@ async function compactThread(user: User, key: string, thread: string, opts: { au
         .filter(Boolean)
         .join('\n\n')
       try {
-        const reply = await talk(user, key, thread, { model, messages: [{ role: 'system', content: COMPACT_PROMPT }, { role: 'user', content: ask }], options: { temperature: 0.2 }, ...(think === undefined ? {} : { think }) }, signal, () => {})
+        const reply = await quietly(user, thread, model, (m) => modelReady(user, m), async (m, backup) => {
+          writer = m
+          const messages: ChatMessage[] = [{ role: 'system', content: COMPACT_PROMPT }, { role: 'user', content: ask }]
+          return talk(user, key, thread, { model: m, messages, options: { temperature: 0.2 }, ...(backup ? { think: false } : think === undefined ? {} : { think }) }, signal, () => {})
+        })
         summary = reply.content.replace(/<think>[\s\S]*?<\/think>/g, '').trim()
         stats = reply.stats
         break
@@ -4096,7 +4126,7 @@ async function compactThread(user: User, key: string, thread: string, opts: { au
       messages: rest.length,
       before,
       after: 0,
-      model,
+      model: writer,
       // In the middle of a turn: the message it works on, or the one an earlier compaction in it kept.
       ...(opts.request && (lastAsk || boundary?.compact?.request) ? { request: lastAsk ? clip(lastAsk.content, 8000) : boundary!.compact!.request } : {}),
       ...(attached.length || earlier.length ? { files: [...new Set([...earlier, ...attached])].slice(-50) } : {}),
@@ -4302,7 +4332,7 @@ export type TurnEvent =
 /** How a turn ended: with an answer, with an error, or stopped. */
 type Outcome = 'answered' | 'failed' | 'stopped'
 /** A turn's end, and (for a /compact) its instructions, so that Retry compacts again. */
-type TurnResult = { outcome: Outcome; error?: string; compact?: { instructions?: string } }
+type TurnResult = { outcome: Outcome; error?: string; compact?: { instructions?: string }; unreachable?: Unreachable }
 
 /**
  * Adds the user's message and answers it, streaming JSON lines (TurnEvent) to the response. When
@@ -4390,16 +4420,18 @@ async function chain(user: User, thread: string, first: Ask, res: ServerResponse
   let outcome: Outcome = 'stopped'
   let error: string | undefined
   let compact: TurnResult['compact']
+  let unreachable: Unreachable | undefined
   try {
     while (ask) {
       const ctl = new AbortController()
       running.set(thread, ctl)
       try {
-        ;({ outcome, error, compact } = await withPrivateOperation(() => turn(user, thread, ask!, ctl, send, fromTerminal && ask === first), ctl.signal))
+        ;({ outcome, error, compact, unreachable } = await withPrivateOperation(() => turn(user, thread, ask!, ctl, send, fromTerminal && ask === first), ctl.signal))
       } catch {
         outcome = ctl.signal.aborted ? 'stopped' : 'failed'
         error = ctl.signal.aborted ? undefined : 'The linked account changed while this turn was running'
         compact = undefined
+        unreachable = undefined
         // Send now is an explicit handoff. Select it outside the ended operation, so the next
         // turn gets fresh provider authority; nextAsk also rejects banned/removed accounts.
       }
@@ -4412,7 +4444,7 @@ async function chain(user: User, thread: string, first: Ask, res: ServerResponse
   } finally {
     // How it ended, for Retry; on the way down the shutdown hook has said so already.
     if (!isShuttingDown()) {
-      const cut: Interruption | null = outcome === 'answered' ? null : { reason: outcome, ...(error ? { error } : {}), at: Date.now(), ...(compact ? { compact } : {}) }
+      const cut: Interruption | null = outcome === 'answered' ? null : { reason: outcome, ...(error ? { error } : {}), at: Date.now(), ...(compact ? { compact } : {}), ...(unreachable ? { unreachable } : {}) }
       database().prepare('UPDATE agent_threads SET turn_at = NULL, interrupted = ? WHERE id = ?').run(cut ? JSON.stringify(cut) : null, thread)
     }
     sinks.delete(thread)
@@ -4481,16 +4513,20 @@ async function turn(user: User, thread: string, ask: Ask, ctl: AbortController, 
   // a chat's extras (titles, suggested replies, skills by /name, @mentions).
   const childRow = childOf(thread)
   // A continuation (subagent results came in while the thread was at rest) or a subagent: no titles, no suggestions.
-  const plain = !!childRow || !!ask.continuation
+  const plain = !!childRow || !!ask.continuation || !!ask.resume
+  // The model this turn runs on: the thread's, or the one asked to answer it this once.
+  let turnModel = ''
   try {
     const row = ownThread(user, thread, !!childRow)
-    const key = requireKey(user, row.model)
+    turnModel = ask.model ?? row.model
+    const key = requireKey(user, turnModel)
     const mode = modeOf(row.mode)
     // The turn's model, for windows: a model picked while it answers is for the turns after it.
-    turnModels.set(thread, row.model)
+    turnModels.set(thread, turnModel)
+    if (turnModel !== row.model) turnInstead.set(thread, row.model)
     const isAssistant = !!row.assistant
     if (isAssistant) syncAssistantTitle(user.id)
-    const info = await modelInfo(user, row.model)
+    const info = await modelInfo(user, turnModel)
     // Compacting by itself (Settings → Agents): past this many tokens, when the window's size is known.
     const settings = agentSettings(user)
     // The assistant is one conversation for months: it compacts whatever Settings says for other
@@ -4498,7 +4534,7 @@ async function turn(user: User, thread: string, ask: Ask, ctl: AbortController, 
     const compacts = settings.autoCompact || isAssistant
     const contextWindow = info?.contextLength ?? (isAssistant ? 128_000 : null)
     const limit = compacts && contextWindow ? Math.floor((contextWindow * settings.compactAt) / 100) : null
-    const autoCompact = (reason: 'threshold' | 'overflow', request: boolean) => compactThread(user, key, row.id, { auto: true, reason, request, model: row.model }, ctl.signal, send)
+    const autoCompact = (reason: 'threshold' | 'overflow', request: boolean) => compactThread(user, key, row.id, { auto: true, reason, request, model: turnModel }, ctl.signal, send)
     // Before the message goes in: when it would take the context past the threshold, what came
     // before is compacted first, so this turn starts fresh with the message and its files whole.
     if (limit && !childRow && compactable(row.id)) {
@@ -4514,7 +4550,7 @@ async function turn(user: User, thread: string, ask: Ask, ctl: AbortController, 
     const skillFile = !plain && text.startsWith('/') ? await skillInvocation(user, skillPlaces(user, toThread(row).workdir), text) : null
     const mentionFile = plain ? [] : await mentionContext(user, toThread(row), text, ctl.signal)
     suggested.delete(row.id)
-    const asked = ask.continuation ? null : addMessage(row.id, { role: ask.role ?? 'user', content: text }, [...files, ...(skillFile ? [skillFile] : []), ...mentionFile])
+    const asked = ask.continuation || ask.resume ? null : addMessage(row.id, { role: ask.role ?? 'user', content: text }, [...files, ...(skillFile ? [skillFile] : []), ...mentionFile])
     if (asked) (departing.delete(row.id), send({ type: 'message', message: asked }))
     // A new thread gets its title from the title model, alongside the answer; the first prose
     // line of the question stands in if that fails. Once the answer is in, it is named again from
@@ -4543,11 +4579,13 @@ async function turn(user: User, thread: string, ask: Ask, ctl: AbortController, 
     // subagent's is narrowed to its parent's as it is now (tools, mode, work folder).
     const current = () => (childRow ? childView(toThread(ownThread(user, row.id, true)), childRow) : toThread(ownThread(user, row.id)))
     send({ type: 'thread', thread: current() })
+    // The thread as this turn runs it, for its tools and prompt (the thread itself keeps its model).
+    const forTurn = () => ({ ...current(), model: turnModel })
     // A model that cannot see: the page pictures of PDFs in the thread are read for it first, once
     // each (server/agentPdf.ts), and the messages they are in shown again with how that went.
     // (Only looked for when the thread has a PDF with pictures at all: most turns skip it.)
     const pictured = !info?.vision && !!database().prepare(`SELECT 1 FROM agent_messages WHERE thread_id = ? AND role = 'user' AND attachments LIKE '%"pdf":%' LIMIT 1`).get(row.id)
-    const reader = pictured ? await pageReader(user, row.id, row.model) : null
+    const reader = pictured ? await pageReader(user, row.id, turnModel) : null
     if (pictured) {
       const read = await transcribePages(row.id, sinceCompaction(row.id).after, reader, ctl.signal)
       for (const id of read.changed) {
@@ -4557,7 +4595,7 @@ async function turn(user: User, thread: string, ask: Ask, ctl: AbortController, 
       // A failure shows on the PDF's chip ("could not be read") and the model is told, in the picture's place.
       if (read.failed) console.warn(`agents: ${read.failed} PDF page picture(s) could not be read by ${reader?.model}`)
     }
-    const toolsNow = (t: Thread) => (childRow ? childTools(user, t, childRow) : toolsFor(user, t.tools, t.projectId !== null, { workdir: !!t.workdir, terminal: fromTerminal || executors.has(row.id), permission: t.permission, model: row.model, thread: row.id, ...(row.quick === 0 ? { subagents: t.permission === 'plan' ? 'read' : 'all' } : {}) }))
+    const toolsNow = (t: Thread) => (childRow ? childTools(user, t, childRow) : toolsFor(user, t.tools, t.projectId !== null, { workdir: !!t.workdir, terminal: fromTerminal || executors.has(row.id), permission: t.permission, model: turnModel, thread: row.id, ...(row.quick === 0 ? { subagents: t.permission === 'plan' ? 'read' : 'all' } : {}) }))
     // Where mail read grants come from: a subagent goes by its parent's.
     const grants = childRow ? childRow.parent_thread : row.id
     // A subagent's usage (its overview) and its caps per turn, like a task run's.
@@ -4575,8 +4613,8 @@ async function turn(user: User, thread: string, ask: Ask, ctl: AbortController, 
     const started = Date.now()
     // Thinking is on in both modes (the window shows it, folded). gpt-oss takes a level for it. The
     // thread's own effort, or the one Settings has for its mode, says instead: off, on or a level.
-    const wanted = effortWanted(user, info, row.effort, mode)
-    const think = !info?.thinking ? undefined : ollamaThink(row.model, wanted, mode)
+    const wanted = ask.model ? (ask.effort ?? effortWanted(user, info, null, mode)) : effortWanted(user, info, row.effort, mode)
+    const think = !info?.thinking ? undefined : ollamaThink(turnModel, wanted, mode)
     const effort = wanted ?? (MODES[mode].think as Effort)
     // Models forget their todo list: reminded when it has not been touched for a few rounds, and
     // asked once to update or clear it when they finish a turn with items still open.
@@ -4601,14 +4639,14 @@ async function turn(user: User, thread: string, ask: Ask, ctl: AbortController, 
     // never invalidate the KV/prompt cache prefix.
     let cachedSystem = ''
     let cachedSystemKey = ''
-    const provider = providerOf(row.model)
+    const provider = providerOf(turnModel)
     for (let round = 0; ; round++) {
       // The round's boundary: what waits in the inbox comes in now (a subagent's result for its
       // parent, a message for a busy subagent), after the last round's tool results.
       const arrived = deliverInbox(row.id, send)
       // A continuation with nothing to go on (it was read by a turn meanwhile): done.
       if (ask.continuation && round === 0 && !arrived) break
-      const now = current()
+      const now = forTurn()
       // Everything the thread may use this round; deferred tools (server/agentToolLoad.ts) go as a
       // list in the system prompt until load_tools loads them, then whole, after the others.
       const tools = toolsNow(now)
@@ -4688,7 +4726,7 @@ async function turn(user: User, thread: string, ask: Ask, ctl: AbortController, 
           console.warn('agents: compacting failed:', (e as Error).message)
         }
       }
-      const callModel = () => talk(user, key, row.id, { model: row.model, messages, ...(offer.length ? { tools: offer } : {}), ...(toolChoice ? { toolChoice } : {}), ...(think === undefined ? {} : { think }), effort, session: row.id }, ctl.signal, (d) => send({ type: 'delta', ...(wrapUp ? { thinking: d.thinking } : d) }))
+      const callModel = () => talk(user, key, row.id, { model: turnModel, messages, ...(offer.length ? { tools: offer } : {}), ...(toolChoice ? { toolChoice } : {}), ...(think === undefined ? {} : { think }), effort, session: row.id }, ctl.signal, (d) => send({ type: 'delta', ...(wrapUp ? { thinking: d.thinking } : d) }))
       let reply: Awaited<ReturnType<typeof talk>>
       try {
         reply = await callModel()
@@ -4719,6 +4757,7 @@ async function turn(user: User, thread: string, ask: Ask, ctl: AbortController, 
       if (wrapUp && !calls.length) break
       const level = info?.efforts?.length ? effortFor(info.efforts, wanted, mode) : null
       if (reply.stats && level) reply.stats.effort = level
+      if (reply.stats && turnModel !== row.model) reply.stats.insteadOf = row.model
       const saved = addMessage(row.id, { role: 'assistant', content: wrapUp ? '' : reply.content, thinking: reply.thinking, toolCalls: calls }, [], reply.stats)
       send({ type: 'message', message: saved })
       // That reply is the turn's last word: no todo wrap-up, no further round.
@@ -4822,10 +4861,11 @@ async function turn(user: User, thread: string, ask: Ask, ctl: AbortController, 
             }
           }
           // A chat's own subagents: started, messaged, listed and stopped without asking.
-          if (SUBAGENT_TOOLS.has(c.name)) return subagentCall(user, current(), c, zone)
+          // A new one takes the thread's model as it is now; in a turn another model stands in for, that one.
+          if (SUBAGENT_TOOLS.has(c.name)) return subagentCall(user, turnModel !== row.model ? forTurn() : current(), c, zone)
           // A page of an attached PDF: read-only and this thread's own, so it runs without asking.
           if (c.name === VIEW_ATTACHMENT) {
-            const r = await viewAttachment(user, row.id, row.model, c.arguments ?? {}, ctl.signal)
+            const r = await viewAttachment(user, row.id, turnModel, c.arguments ?? {}, ctl.signal)
             if (r.picture) callFiles[index] = [r.picture]
             return r.output
           }
@@ -4990,7 +5030,7 @@ async function turn(user: User, thread: string, ask: Ask, ctl: AbortController, 
               const output = imageRun && onImageProgress ? await imageRun(onImageProgress) : await calendar.run()
               const made = imageDimensions ? JSON.parse(output) : null
               if (made?.image) {
-                const verdict = await imageQuality(user, row.id, row.model, made.image, ctl.signal)
+                const verdict = await imageQuality(user, row.id, turnModel, made.image, ctl.signal)
                 const step = quality.after(verdict)
                 const settings = (made.image.settings ?? {}) as Record<string, unknown>
                 const prompt = typeof settings.prompt === 'string' ? settings.prompt : ''
@@ -5087,12 +5127,21 @@ async function turn(user: User, thread: string, ask: Ask, ctl: AbortController, 
       if (!(e instanceof HttpError)) console.error('agents:', e)
       const error = e instanceof HttpError ? e.message : 'Something went wrong'
       send({ type: 'error', error })
-      return { outcome: 'failed', error }
+      // Its model can't be reached: the window says so and offers the backup. Never switched by itself.
+      let unreachable: Unreachable | undefined
+      if (!childRow && isUnreachable(e) && turnModel) {
+        markDown(user.id, turnModel, e.kind)
+        const backup = backupFor(user.id, turnModel)
+        const barred = !!backup && !bankAllows(user.id, thread, backup.model)
+        unreachable = { model: turnModel, ...(backup && !barred && modelReady(user, backup.model) ? { backup: backup.model } : {}), ...(barred ? { barred } : {}) }
+      }
+      return { outcome: 'failed', error, ...(unreachable ? { unreachable } : {}) }
     }
     send({ type: 'done' })
     return { outcome: 'stopped' }
   } finally {
     turnModels.delete(thread)
+    turnInstead.delete(thread)
   }
 }
 
@@ -5270,7 +5319,7 @@ export function messagePagePictureSource(user: User, id: string, messageId: stri
  * message. Queued messages run after it, as after any answer. A /compact that failed or was cut
  * short is compacted again instead.
  */
-export async function retryTurn(res: ServerResponse, user: User, id: string, body: { client?: { terminal?: unknown; exec?: unknown; timeZone?: unknown } }) {
+export async function retryTurn(res: ServerResponse, user: User, id: string, body: { model?: unknown; client?: { terminal?: unknown; exec?: unknown; timeZone?: unknown } }) {
   const row = ownThread(user, id)
   if (running.has(row.id)) throw new HttpError(409, 'This thread is still answering')
   // A /compact that failed or was cut short: compacting again is what is retried, and nothing goes.
@@ -5279,18 +5328,25 @@ export async function retryTurn(res: ServerResponse, user: User, id: string, bod
   if (!last && !cut?.compact) throw new HttpError(400, 'There is nothing to try again')
   if (!cut?.compact && last!.id < lastFresh(row.id)) throw new HttpError(400, 'There is nothing to try again since you started fresh')
   checkTurnRoom(user)
+  // "Answer with …": another model for this turn only.
+  const other = body.model === undefined || body.model === null || body.model === '' ? null : modelName(body.model)
+  const model = other && other !== row.model && !cut?.compact ? other : null
   const again = !cut?.compact && last?.checked?.startsWith('image-again:') ? last.checked.slice('image-again:'.length) : undefined
   const upscale = !cut?.compact && last?.checked?.startsWith('image-upscale:') ? JSON.parse(last.checked.slice('image-upscale:'.length)) as ImageInput : undefined
   const inpaint = !cut?.compact && last?.checked?.startsWith('image-inpaint:') ? JSON.parse(last.checked.slice('image-inpaint:'.length)) as ImageInput : undefined
   if (again) imageAgainAllowed(user, row.id, again)
   else if (upscale || inpaint) imageActionAllowed(user, row.id)
-  else (requireKey(user, row.model), assertBankModel(row.id, row.model))
+  else (requireKey(user, model ?? row.model), assertBankModel(row.id, model ?? row.model))
   const zone = zoneFor(body.client?.timeZone)
-  const ask: Ask = cut?.compact ? { text: `/compact ${cut.compact.instructions ?? ''}`.trim(), files: [], zone } : { text: last!.content, files: filesOf(row.id, last!.id), zone, again, upscale, inpaint }
+  const chosen = backupPrefs(user.id)
+  const override = model ? { model, ...(model === chosen.model && chosen.effort ? { effort: chosen.effort } : {}) } : {}
+  // Another model goes on from the rounds already saved, when there are any: what ran is not run again.
+  const resume = !!model && !!database().prepare("SELECT 1 FROM agent_messages WHERE thread_id = ? AND id > ? AND role = 'tool' LIMIT 1").get(row.id, last!.id)
+  const ask: Ask = cut?.compact ? { text: `/compact ${cut.compact.instructions ?? ''}`.trim(), files: [], zone } : resume ? { text: '', files: [], zone, resume, ...override } : { text: last!.content, files: filesOf(row.id, last!.id), zone, again, upscale, inpaint, ...override }
   res.writeHead(200, { 'Content-Type': 'application/x-ndjson; charset=utf-8', 'Cache-Control': 'no-store', 'X-Accel-Buffering': 'no', ...SECURITY })
   // Commit point: only a session that is still good deletes the old reply and asks again.
   if (!bindResponse(res, user.id)) return
-  if (!cut?.compact) {
+  if (!cut?.compact && !resume) {
     // Like a rewind: subagents started for the message being retried go, with their results on the
     // way; what it may still start is what was left under that message (a retry is no new budget).
     retriedBudget(row.id, last!.id)
@@ -5500,8 +5556,15 @@ export type TaskTurn = {
   resume?: TaskPending
   /** The task's work folder, for its file tools (none: they are not offered) */
   workdir?: Workdir | null
+  /** Where it goes when the model can't be reached (server/agentBackup.ts); `barred`: why it may not be used */
+  backup?: Backup | null
+  barred?: string
+  /** It moved to the backup before this stretch: it stays there */
+  onBackup?: boolean
+  /** It moved to the backup now */
+  onFallback?: (f: Fallback) => void
 }
-export type TaskTurnResult = { outcome: 'reported'; verdict: RunVerdict | null; text: string } | { outcome: 'waiting'; pending: TaskPending } | { outcome: 'failed'; error: string } | { outcome: 'stopped' }
+export type TaskTurnResult = { outcome: 'reported'; verdict: RunVerdict | null; text: string } | { outcome: 'waiting'; pending: TaskPending } | { outcome: 'failed'; error: string } | { outcome: 'stopped' } | /** No model can be reached: it goes on later from what is saved. `progressed`: it got further this time */ { outcome: 'deferred'; why: string; progressed: boolean }
 
 const TASK_ROUNDS = 40
 const STATE_MAX = 2000
@@ -5671,10 +5734,12 @@ export async function runTaskTurn(o: TaskTurn): Promise<TaskTurnResult> {
     for (const f of followers.get(o.thread) ?? []) f.send(e)
   }
   const started = Date.now()
+  let progressed = false
   try {
-    return await withPrivateOperation(() => taskRounds(o, ctl, send, started), ctl.signal)
+    return await withPrivateOperation(() => taskRounds(o, ctl, send, started, () => (progressed = true)), ctl.signal)
   } catch (e) {
     if (ctl.signal.aborted) return { outcome: 'stopped' }
+    if (e instanceof Waiting) return { outcome: 'deferred', why: e.message, progressed }
     if (!(e instanceof HttpError)) console.error('agents: task run:', e)
     return { outcome: 'failed', error: e instanceof HttpError ? e.message : (e as Error).message || 'Something went wrong' }
   } finally {
@@ -5691,13 +5756,25 @@ export async function runTaskTurn(o: TaskTurn): Promise<TaskTurnResult> {
   }
 }
 
-async function taskRounds(o: TaskTurn, ctl: AbortController, send: (e: TurnEvent) => void, started: number): Promise<TaskTurnResult> {
+async function taskRounds(o: TaskTurn, ctl: AbortController, send: (e: TurnEvent) => void, started: number, replied: () => void): Promise<TaskTurnResult> {
   const { user, thread } = o
   const key = requireKey(user, o.model)
-  const info = await modelInfo(user, o.model)
-  // A run works like a Deep thread, so it thinks as hard as Settings has Deep research think.
-  const wanted = effortWanted(user, info, null, 'deep')
-  const think = !info?.thinking ? undefined : ollamaThink(o.model, wanted, 'deep')
+  // A run works like a Deep thread, so it thinks as hard as Settings has Deep research think. The
+  // backup has its own effort, when Settings names one.
+  const setups = new Map<string, Promise<{ vision: boolean; think: boolean | string | undefined; effort: Effort }>>()
+  const setup = (model: string) => {
+    let s = setups.get(model)
+    if (!s) {
+      s = modelInfo(user, model).then((info) => {
+        const wanted = model !== o.model && o.backup?.effort ? (effortFor(info?.efforts, o.backup.effort, 'deep') ?? o.backup.effort) : effortWanted(user, info, null, 'deep')
+        return { vision: info?.vision ?? false, think: !info?.thinking ? undefined : ollamaThink(model, wanted, 'deep'), effort: wanted ?? 'high' }
+      })
+      setups.set(model, s)
+    }
+    return s
+  }
+  // Once on the backup, the run stays there.
+  let onBackup = !!o.onBackup
   // A run's transcript counts against the account's storage like any thread.
   checkRoom(user, (o.first ?? '').length + 4000)
   if (o.first !== undefined) send({ type: 'message', message: addMessage(thread, { role: 'user', content: o.first }) })
@@ -5739,8 +5816,28 @@ async function taskRounds(o: TaskTurn, ctl: AbortController, send: (e: TurnEvent
     const offer = over ? [taskReportTool()] : [...toolsFor(user, TOOL_GROUPS, false, { permission: 'default', workdir: !!o.workdir, model: o.model }).filter((t) => o.tools.has(t.function.name)), taskReportTool()]
     const offered = new Set(offer.map((t) => t.function.name))
     const note = over ? "\n\nThe run's budget (time, tool calls or tokens) is used up: call task_report now with what you have, and say what is unfinished." : nudged ? '\n\nYour last reply did nothing. End the run now with task_report.' : ''
-    const messages = [{ role: 'system', content: o.system + note }, ...chatHistory(thread, info?.vision ?? false, null)]
-    const reply = await talk(user, key, thread, { model: o.model, messages, tools: offer, ...(think === undefined ? {} : { think }), effort: wanted ?? 'high', session: thread }, ctl.signal, (d) => send({ type: 'delta', ...d }))
+    const answered: Unattended<Awaited<ReturnType<typeof talk>>> = await unattended({
+      user,
+      model: o.model,
+      backup: o.backup ?? null,
+      barred: o.barred,
+      on: onBackup,
+      signal: ctl.signal,
+      // Waiting for a model is not the run's work: it does not count against its time.
+      waited: (ms) => (o.used.activeMs -= ms),
+      call: async (model) => {
+        const s = await setup(model)
+        // A reply that broke off is not kept: what it streamed goes.
+        partial.set(thread, { content: '', thinking: '' })
+        const messages = [{ role: 'system', content: o.system + note }, ...chatHistory(thread, s.vision, null)]
+        return talk(user, key, thread, { model, messages, tools: offer, ...(s.think === undefined ? {} : { think: s.think }), effort: s.effort, session: thread }, ctl.signal, (d) => send({ type: 'delta', ...d }))
+      },
+    })
+    replied()
+    if (answered.fallback) o.onFallback?.(answered.fallback)
+    if (answered.model !== o.model) onBackup = true
+    const reply = answered.value
+    if (reply.stats && answered.model !== o.model) reply.stats.insteadOf = o.model
     o.used.tokensIn += reply.stats?.input ?? 0
     o.used.tokensOut += reply.stats?.output ?? 0
     // Never more calls than the budget has left (the verdict always goes through).

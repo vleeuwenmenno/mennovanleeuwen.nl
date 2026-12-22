@@ -1,9 +1,11 @@
 import { randomBytes } from 'node:crypto'
+import { connect } from 'node:net'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { User } from './auth.ts'
 import { database, decrypt, encrypt, onUserGone } from './db.ts'
-import { EgressError, guardedFetch, readCapped, rethrowEgress } from './egress.ts'
+import { EgressError, guardedFetch, guardedLookup, readCapped, rethrowEgress } from './egress.ts'
 import { HttpError, json, readJson } from './http.ts'
+import { brokeOff, networkError, retryAfterMs, unreachableStatus, unreachableText, UnreachableError } from './agentUnreachable.ts'
 import { privateRequestAuthority, withProviderLifetime } from './privateRequest.ts'
 import { chatCompletionsStats, meter, type CallStats } from './agentStats.ts'
 import { EFFORTS, clampEffort, type Effort, type ProviderModel } from './agentChatGPT.ts'
@@ -531,12 +533,12 @@ function parseErrorText(text: string): { message: string; code: string } {
   return { message: message.replace(/\s+/g, ' ').trim().slice(0, 300), code }
 }
 
-function mapFailure(status: number, text: string, who: string): HttpError {
+function mapFailure(status: number, text: string, who: string, retryAfter?: number): HttpError {
   const { message, code } = parseErrorText(text)
   if (CONTEXT_ERR.test(`${code} ${message}`)) return new HttpError(502, `${who}: the conversation is too long for the model's context window${message ? ` (${message})` : ''}`)
-  if (status === 429) return new HttpError(429, message ? `${who}: ${message}` : `${who} says the usage limit is reached for now`)
+  const said = status === 429 ? (message ? `${who}: ${message}` : `${who} says the usage limit is reached for now`) : message ? `${who}: ${message}` : `${who} answered ${status}`
   if (status === 401 || status === 403) return new HttpError(409, `${who} refused the request${message ? `: ${message}` : ''}`)
-  return new HttpError(502, message ? `${who}: ${message}` : `${who} answered ${status}`)
+  return unreachableStatus(status, `${code} ${message}`, said, retryAfter) ?? new HttpError(502, said)
 }
 
 type ChatUsage = {
@@ -588,7 +590,8 @@ async function readJsonReply(res: Response, who: string, onDelta: (d: { content?
   if (body.error) {
     const { message, code } = parseErrorText(JSON.stringify({ error: body.error }))
     if (CONTEXT_ERR.test(`${code} ${message}`)) throw new HttpError(502, `${who}: the conversation is too long for the model's context window${message ? ` (${message})` : ''}`)
-    throw new HttpError(502, `${who}: ${message || 'the reply failed'}`)
+    const said = `${who}: ${message || 'the reply failed'}`
+    throw unreachableText(`${code} ${message}`, said) ?? new HttpError(502, said)
   }
   const msg = body.choices?.[0]?.message
   const thinking = typeof msg?.reasoning_content === 'string' ? msg.reasoning_content : typeof msg?.reasoning === 'string' ? msg.reasoning : ''
@@ -614,7 +617,7 @@ async function readJsonReply(res: Response, who: string, onDelta: (d: { content?
   return { content, thinking, calls, used, stats: chatCompletionsStats('custom', model, u, timer.end()) }
 }
 
-async function readStreamReply(res: Response, who: string, onDelta: (d: { content?: string; thinking?: string }) => void, timer: ReturnType<typeof meter>, model: string): Promise<Reply> {
+async function readStreamReply(res: Response, who: string, onDelta: (d: { content?: string; thinking?: string }) => void, timer: ReturnType<typeof meter>, model: string, signal: AbortSignal, streamed: () => void): Promise<Reply> {
   let content = ''
   let thinking = ''
   let usage: ChatUsage | null = null
@@ -624,7 +627,8 @@ async function readStreamReply(res: Response, who: string, onDelta: (d: { conten
     if (chunk.error) {
       const { message, code } = parseErrorText(JSON.stringify({ error: chunk.error }))
       if (CONTEXT_ERR.test(`${code} ${message}`)) throw new HttpError(502, `${who}: the conversation is too long for the model's context window${message ? ` (${message})` : ''}`)
-      throw new HttpError(502, `${who}: ${message || 'the reply failed'}`)
+      const said = `${who}: ${message || 'the reply failed'}`
+      throw unreachableText(`${code} ${message}`, said) ?? new HttpError(502, said)
     }
     if (chunk.usage) usage = chunk.usage
     const delta = chunk.choices?.[0]?.delta
@@ -681,13 +685,18 @@ async function readStreamReply(res: Response, who: string, onDelta: (d: { conten
   if (!res.body) throw new HttpError(502, `${who} sent nothing`)
   const decoder = new TextDecoder()
   let buffer = ''
-  for await (const piece of res.body as unknown as AsyncIterable<Uint8Array>) {
-    buffer += decoder.decode(piece, { stream: true }).replace(/\r\n/g, '\n')
-    let end: number
-    while ((end = buffer.indexOf('\n\n')) >= 0) {
-      takeBlock(buffer.slice(0, end))
-      buffer = buffer.slice(end + 2)
+  try {
+    for await (const piece of res.body as unknown as AsyncIterable<Uint8Array>) {
+      streamed()
+      buffer += decoder.decode(piece, { stream: true }).replace(/\r\n/g, '\n')
+      let end: number
+      while ((end = buffer.indexOf('\n\n')) >= 0) {
+        takeBlock(buffer.slice(0, end))
+        buffer = buffer.slice(end + 2)
+      }
     }
+  } catch (e) {
+    throw brokeOff(who, e, signal)
   }
   buffer += decoder.decode().replace(/\r\n/g, '\n')
   if (buffer.trim()) takeBlock(buffer)
@@ -750,49 +759,100 @@ export async function customOpenAIChat(
             method: 'POST',
             headers,
             body: JSON.stringify(body),
-            signal,
+            signal: watched,
           })
         } catch (e) {
-          rethrowEgress(e)
           if (signal.aborted) throw e
-          throw new HttpError(502, `${who} did not answer`)
+          if (stalled.signal.aborted) throw slow()
+          // A name that resolves to nothing, as the check for non-admins says it.
+          if (e instanceof EgressError && e.status === 404) throw new UnreachableError(502, `${who} did not answer (${endpoint.url.replace(/^https?:\/\//, '').split('/')[0]} does not exist)`, 'dns')
+          rethrowEgress(e)
+          throw networkError(`${who} did not answer`, e)
         }
       }
+      // Nothing streamed yet: a host that does not take a connection is given up on soon; one that
+      // does is waited for, since a local model can take minutes to load and read a long prompt.
+      const stalled = new AbortController()
+      const watched = AbortSignal.any([signal, stalled.signal])
+      const slow = () => new UnreachableError(502, `${who} did not answer in time`, 'timeout')
+      const timers = [
+        setTimeout(() => void takesConnections(user, endpoint.url, watched).then((ok) => !ok && stalled.abort()), ms('AGENT_PROBE_AFTER_MS', 4000)),
+        setTimeout(() => stalled.abort(), ms('AGENT_FIRST_BYTE_MS', 10 * 60_000)),
+      ]
+      const streamed = () => timers.splice(0).forEach(clearTimeout)
+      try {
 
-      const timer = meter()
-      let res = await send({ streamOptions: true, toolChoiceMode: 'requested', reasoning: true })
-      if (res.status === 400) {
-        const firstText = (await readCapped(res, 64 * 1024).catch(() => Buffer.alloc(0))).toString('utf8')
-        const { message, code } = parseErrorText(firstText)
-        if (CONTEXT_ERR.test(`${code} ${message}`)) throw mapFailure(400, firstText, who)
-        // Some OpenAI-compatible servers reject stream_options or tool_choice: "none" with 400.
-        // Retry without stream_options (and downgrade tool_choice: "none" to "auto" to keep tools in
-        // the cached prefix — server/agents.ts strips calls on last/textOnly rounds anyway). The retries
-        // also leave out reasoning_effort, for servers that do not take it.
-        res = await send({ streamOptions: false, toolChoiceMode: toolChoice === 'none' ? 'auto' : 'requested', reasoning: false })
-        if (res.status === 400 && toolChoice === 'none') {
-          const secondText = (await readCapped(res, 64 * 1024).catch(() => Buffer.alloc(0))).toString('utf8')
-          const second = parseErrorText(secondText)
-          if (CONTEXT_ERR.test(`${second.code} ${second.message}`)) throw mapFailure(400, secondText, who)
-          res = await send({ streamOptions: false, toolChoiceMode: 'omit', reasoning: false })
+        const timer = meter()
+        let res = await send({ streamOptions: true, toolChoiceMode: 'requested', reasoning: true })
+        if (res.status === 400) {
+          const firstText = (await readCapped(res, 64 * 1024).catch(() => Buffer.alloc(0))).toString('utf8')
+          const { message, code } = parseErrorText(firstText)
+          if (CONTEXT_ERR.test(`${code} ${message}`)) throw mapFailure(400, firstText, who)
+          // Some OpenAI-compatible servers reject stream_options or tool_choice: "none" with 400.
+          // Retry without stream_options (and downgrade tool_choice: "none" to "auto" to keep tools in
+          // the cached prefix — server/agents.ts strips calls on last/textOnly rounds anyway). The retries
+          // also leave out reasoning_effort, for servers that do not take it.
+          res = await send({ streamOptions: false, toolChoiceMode: toolChoice === 'none' ? 'auto' : 'requested', reasoning: false })
+          if (res.status === 400 && toolChoice === 'none') {
+            const secondText = (await readCapped(res, 64 * 1024).catch(() => Buffer.alloc(0))).toString('utf8')
+            const second = parseErrorText(secondText)
+            if (CONTEXT_ERR.test(`${second.code} ${second.message}`)) throw mapFailure(400, secondText, who)
+            res = await send({ streamOptions: false, toolChoiceMode: 'omit', reasoning: false })
+          }
+          if (!res.ok) {
+            const retryText = (await readCapped(res, 64 * 1024).catch(() => Buffer.alloc(0))).toString('utf8')
+            throw mapFailure(res.status, retryText || firstText, who, retryAfterMs(res.headers))
+          }
+        } else if (!res.ok) {
+          const errText = (await readCapped(res, 64 * 1024).catch(() => Buffer.alloc(0))).toString('utf8')
+          throw mapFailure(res.status, errText, who, retryAfterMs(res.headers))
         }
-        if (!res.ok) {
-          const retryText = (await readCapped(res, 64 * 1024).catch(() => Buffer.alloc(0))).toString('utf8')
-          throw mapFailure(res.status, retryText || firstText, who)
-        }
-      } else if (!res.ok) {
-        const errText = (await readCapped(res, 64 * 1024).catch(() => Buffer.alloc(0))).toString('utf8')
-        throw mapFailure(res.status, errText, who)
+
+        const contentType = (res.headers.get('content-type') ?? '').toLowerCase()
+        const reply = contentType.includes('application/json')
+          ? await readJsonReply(res, who, onDelta, timer, req.model).catch((e) => { throw stalled.signal.aborted && !signal.aborted ? slow() : brokeOff(who, e, signal) })
+          : await readStreamReply(res, who, onDelta, timer, req.model, signal, streamed).catch((e) => { throw stalled.signal.aborted && !signal.aborted ? slow() : e })
+        assertConfigVersion(user, version)
+        return reply
+      } finally {
+        streamed()
       }
-
-      const contentType = (res.headers.get('content-type') ?? '').toLowerCase()
-      const reply = contentType.includes('application/json')
-        ? await readJsonReply(res, who, onDelta, timer, req.model)
-        : await readStreamReply(res, who, onDelta, timer, req.model)
-      assertConfigVersion(user, version)
-      return reply
     },
   )
+}
+
+const ms = (name: string, usual: number) => Math.max(50, Number(process.env[name]) || usual)
+
+/** Whether the endpoint's host takes a TCP connection now: false when it is off, asleep or gone. */
+async function takesConnections(user: User, url: string, signal: AbortSignal): Promise<boolean> {
+  try {
+    const u = new URL(url)
+    const lookup = await guardedLookup(user, u, signal)
+    return await new Promise<boolean>((done) => {
+      const socket = connect({ host: u.hostname.replace(/^\[|\]$/g, ''), port: Number(u.port) || (u.protocol === 'https:' ? 443 : 80), ...(lookup ? { lookup } : {}) })
+      const end = (ok: boolean) => (socket.destroy(), done(ok))
+      socket.setTimeout(ms('AGENT_CONNECT_MS', 5000), () => end(false))
+      socket.once('connect', () => end(true))
+      socket.once('error', () => end(false))
+    })
+  } catch {
+    return false
+  }
+}
+
+/** Whether a custom model's endpoint answers now and still has it (for "it can be reached again"). */
+export async function customModelThere(user: User, model: string): Promise<boolean> {
+  const parsed = parseCustomModel(model)
+  const endpoint = parsed && readStored(user).find((e) => e.id === parsed.endpointId)
+  if (!parsed || !endpoint) return false
+  try {
+    const res = await fetchModelsOnce(user, endpoint.url, endpoint.apiKey, 5_000)
+    if (!res.ok) return (await res.body?.cancel().catch(() => {}), false)
+    const list = parseModelsBody(endpoint, await readModelsJson(res), endpoint.customModels)
+    return list.some((m) => m.name === model)
+  } catch {
+    return false
+  }
 }
 
 // --- CRUD & HTTP API ------------------------------------------------------------------------------
