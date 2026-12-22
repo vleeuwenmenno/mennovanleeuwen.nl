@@ -1,6 +1,7 @@
 import { REFUSED } from './refused'
 import { WidgetVisibility } from '../widgets/platform/visibility'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
+import { useArtifactApps } from './useArtifactApps'
 import { getLaunchers, launch as launchLink, launcherImage, launchersAreFiles, useLaunchers, writeLauncherFile } from '../data/launchers'
 import { dropInTrash, trashOp } from '../data/fileDrop'
 import { openFromParams } from './openUrl'
@@ -38,7 +39,7 @@ import { startNotifyStream } from './notifyStream'
 import { followLinkSettings, linkSettings } from '../data/links'
 import { newTab, usePower } from './powerState'
 import { notify } from './notify'
-import { isDefaultDock, isDockableApp, isLauncherId, pinToDock, resetDock, setDockOrder, unpinFromDock, useCanCustomizeDock, useDock, type DockId } from './dockItems'
+import { isDefaultDock, isDockableApp, isLauncherId, pinToDock, resetDock, setDockOrder, unpinFromDock, useCanCustomizeDock, useDock, type DockId, windowDockId } from './dockItems'
 import { AppIcon } from './icons'
 import { TopBar } from './TopBar'
 import { isMobile, useIsMobile } from './useIsMobile'
@@ -129,12 +130,15 @@ function stepWorkspace(wm: { workspace: number; elsewhere: number[] }, by: numbe
 export const winTitle = (w: WinState) => APP_META[w.app].titleOf?.(w) ?? APP_META[w.app].dock
 
 /** A launcher's dock icon: the site's favicon (or your emoji) on a flat tile like the apps'. */
-function LauncherIcon({ url, glyph, image, size = 48 }: { url: string; glyph?: string; image?: string; size?: number }) {
-  const [broken, setBroken] = useState(false)
+function LauncherIcon({ url, glyph, image, app, size = 48 }: { url: string; glyph?: string; image?: string; app?: string; size?: number }) {
+  const [failed, setBroken] = useState<string>()
   const src = launcherImage({ url, image })
+  const broken = failed !== undefined && failed === src
+  // An installed app whose picture is gone wears the app's icon.
+  if (broken && !glyph && app) return <AppIcon app={app as AppId} size={size} tone />
   return (
     <span className="app-icon is-tone dock-launcher" style={{ width: size, height: size, ['--hue' as string]: 'var(--accent)' }}>
-      {glyph || broken || !src ? <span className="dock-launcher-glyph">{glyph ?? '↗'}</span> : <img src={src} alt="" draggable={false} onError={() => setBroken(true)} />}
+      {glyph || broken || !src ? <span className="dock-launcher-glyph">{glyph ?? '↗'}</span> : <img src={src} alt="" draggable={false} onError={() => setBroken(src)} />}
     </span>
   )
 }
@@ -199,6 +203,7 @@ function useDockVisibility(pinned: boolean, covered: boolean, appOpen: boolean, 
 function Dock() {
   const alerts = useAlerts()
   const wm = useWM()
+  useArtifactApps()
   const overlay = useOverlay()
   const dockItems = useDock()
   const canCustomize = useCanCustomizeDock()
@@ -227,7 +232,9 @@ function Dock() {
   // Open apps that aren't pinned get an item of their own after the pinned ones, like macOS, so
   // a minimized window can always be brought back. They go when their last window closes. Notes
   // and widgets are part of the desktop, not windows to come back to, so they never get one.
-  const runningApps = [...new Set(wm.windows.filter((w) => workspaceOf(w) !== null).sort((a, b) => a.pid - b.pid).map((w) => w.app))].filter((a) => !order.includes(a))
+  const dockIdOf = (w: WinState) => windowDockId(w, launchers, dockItems)
+  const windowsOf = (id: DockId) => wm.windows.filter((w) => dockIdOf(w) === id).sort((a, b) => a.pid - b.pid)
+  const runningApps = [...new Set(wm.windows.filter((w) => workspaceOf(w) !== null).sort((a, b) => a.pid - b.pid).map(dockIdOf))].filter((a) => !order.includes(a))
   const [fit, setFit] = useState(order.length + runningApps.length)
   const [moreOpen, setMoreOpen] = useState(false)
   const appsCap = mobileDockApps.use()
@@ -336,7 +343,7 @@ function Dock() {
   // same gesture as mouse/pen; the dock fits its contents instead of scrolling sideways.
   const onPointerDown = (e: React.PointerEvent, app: DockId, running = false) => {
     if (e.button !== 0 || !e.isPrimary || drag.current) return
-    if (running && !(canCustomize && !isLauncherId(app) && isDockableApp(app))) return
+    if (running && !(canCustomize && (isLauncherId(app) || isDockableApp(app)))) return
     const el = items.current.get(app)
     const nav = navRef.current
     if (!el || !nav) return
@@ -424,12 +431,12 @@ function Dock() {
 
   const launcherOf = (id: DockId) => (isLauncherId(id) ? launchers.find((l) => `launcher:${l.id}` === id) : undefined)
   const labelOf = (id: DockId) => (isLauncherId(id) ? (launcherOf(id)?.label ?? 'Link') : APP_META[id].dock)
-  const runningOf = (id: DockId) => (isLauncherId(id) ? 0 : wm.windows.filter((w) => w.app === id).length)
+  const runningOf = (id: DockId) => windowsOf(id).length
   const iconOf = (id: DockId, size = 48) => {
     const l = launcherOf(id)
-    if (l?.app && !l.glyph) return <AppIcon app={l.app as AppId} size={size} tone />
+    if (l?.app && !l.glyph && !l.image) return <AppIcon app={l.app as AppId} size={size} tone />
     // A launcher whose file is not read (yet, or any more) still gets a launcher's tile.
-    if (isLauncherId(id)) return <LauncherIcon url={l?.url ?? ''} glyph={l ? l.glyph : '↗'} image={l?.image} size={size} />
+    if (isLauncherId(id)) return <LauncherIcon url={l?.url ?? ''} glyph={l ? l.glyph : '↗'} image={l?.image} app={l?.app} size={size} />
     return <AppIcon app={id as AppId} size={size} tone />
   }
 
@@ -438,9 +445,9 @@ function Dock() {
   // each click brings the next one forward instead.
   const launch = (id: DockId) => {
     const l = launcherOf(id)
-    if (l) return void launchLink(l, wm)
     const app = id as AppId
-    const all = wm.windows.filter((x) => x.app === app).sort((a, b) => a.pid - b.pid)
+    const all = windowsOf(id)
+    if (l && !all.length) return void launchLink(l, wm)
     // Windows in other tabs (one workspace per tab) only when the app has none in this one.
     const near = all.filter((w) => !wm.elsewhere.includes(workspaceOf(w) ?? 0))
     const wins = near.length ? near : all
@@ -459,7 +466,7 @@ function Dock() {
   const removeItem = (id: DockId): MenuItem[] => {
     if (!canCustomize || id === 'trash') return []
     if (order.includes(id)) return [{ separator: true }, { label: 'Remove from dock', onSelect: () => unpinFromDock(id) }]
-    return !isLauncherId(id) && isDockableApp(id) ? [{ separator: true }, { label: 'Keep in dock', onSelect: () => pinToDock(id) }] : []
+    return isLauncherId(id) || isDockableApp(id) ? [{ separator: true }, { label: 'Keep in dock', onSelect: () => pinToDock(id) }] : []
   }
   const dockSettingsMenu = (): MenuItem[] => [
     { label: 'Show the dock', submenu: DOCK_MODES.map(([m, label]) => ({ label, checked: getDockMode() === m, onSelect: () => setDockMode(m) })) },
@@ -470,7 +477,7 @@ function Dock() {
 
   const itemMenu = (id: DockId) => {
     const l = launcherOf(id)
-    if (l)
+    if (l && !windowsOf(id).length)
       return [
         { label: l.app ? 'Open' : 'Open ↗', onSelect: () => launchLink(l, wm) },
         ...(l.url ? [{ label: 'Copy link', onSelect: () => navigator.clipboard?.writeText(l.url).catch(() => {}) }] : []),
@@ -478,15 +485,15 @@ function Dock() {
         ...removeItem(id),
       ]
     const app = id as AppId
-    const wins = wm.windows.filter((x) => x.app === app).sort((a, b) => a.pid - b.pid)
-    const multi = !SINGLE_INSTANCE.has(app)
+    const wins = windowsOf(id)
+    const multi = !l && !SINGLE_INSTANCE.has(app)
     return [
       ...wins.map((w) => {
         const notes = [w.minimized && 'minimized', wm.workspaces && workspaceOf(w) !== null && `workspace ${workspaceOf(w)}`].filter(Boolean)
         return { label: `${winTitle(w)} · pid ${w.pid}${notes.length ? ` (${notes.join(', ')})` : ''}`, onSelect: () => wm.focus(w.pid) }
       }),
       ...(wins.length ? [{ separator: true as const }] : []),
-      wins.length && multi ? { label: 'New window', onSelect: () => wm.openNew(app) } : { label: wins.length ? 'Show' : 'Open', onSelect: () => wm.open(app) },
+      wins.length && multi ? { label: 'New window', onSelect: () => wm.openNew(app) } : { label: wins.length ? 'Show' : 'Open', onSelect: () => (l ? wm.focus(wins[wins.length - 1].pid) : wm.open(app)) },
       ...(wins.some((w) => !w.minimized) ? [{ label: wins.length > 1 ? 'Minimize all' : 'Minimize', onSelect: () => wins.forEach((w) => wm.minimize(w.pid)) }] : []),
       ...removeItem(id),
       ...(wins.length ? [{ separator: true as const }, { label: wins.length > 1 ? `Quit all ${wins.length}` : 'Quit', danger: true, onSelect: () => wins.forEach((w) => wm.close(w.pid)) }] : []),
@@ -691,6 +698,7 @@ function DockMore({
 /** A window with its app inside. */
 function AppWindow({ w }: { w: WinState }) {
   const wm = useWM()
+  useLaunchers() // an installed artifact's window is titled by its launcher
   const meta = APP_META[w.app]
   const def = w.app === 'widget' ? widgetDef(w.props.kind) : undefined
   if (def && w.props.id) return <WidgetWindow w={w} def={def} id={w.props.id} />

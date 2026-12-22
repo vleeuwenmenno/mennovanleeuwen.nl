@@ -841,7 +841,7 @@ export function Desktop() {
             }}
           >
             {/* A launcher that opens an app (X-MvL-App) wears that app's icon, unless it has an emoji of its own. */}
-            {icon.launcher?.app && !icon.launcher.glyph && isLauncherApp(icon.launcher.app) ? (
+            {icon.launcher?.app && !icon.launcher.glyph && (!icon.launcher.image || broken.has(icon.id)) && isLauncherApp(icon.launcher.app) ? (
               <span className="desk-glyph">
                 <AppIcon app={icon.launcher.app as AppId} size={44} tone />
               </span>

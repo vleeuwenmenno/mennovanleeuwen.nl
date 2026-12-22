@@ -40,7 +40,7 @@ export function AgentsArtifactCard({ id, onOpen }: { /** 16 hex: the artifact */
         if (!alive) return
         setDetail({ detail: d, loading: false, gone: false })
         // An agent's new version: Xed and the terminal (~/Artifacts) pick it up.
-        noteArtifactVersion(d.id, d.currentVersion)
+        noteArtifactVersion(d.id, d.currentVersion, d)
       },
       () => {
         if (alive) setDetail({ detail: null, loading: false, gone: true })

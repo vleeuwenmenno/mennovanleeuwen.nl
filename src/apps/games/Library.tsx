@@ -64,9 +64,14 @@ export type LibraryProps = {
   subtitle?: ReactNode
   /** Something to say under the header, such as a game that isn't there. */
   note?: ReactNode
+  /** Games that aren't built in (artifacts marked as games, installed): in All and in search, without
+   * a star or a place in Played, which are for the built-in ones. */
+  extra?: ExtraGame[]
 }
 
-export function Library({ onOpen, hrefFor, onMenu, title = 'Library', subtitle, note }: LibraryProps) {
+export type ExtraGame = { id: string; name: string; art: ReactNode; onOpen: () => void }
+
+export function Library({ onOpen, hrefFor, onMenu, title = 'Library', subtitle, note, extra = [] }: LibraryProps) {
   const searchId = useId()
   const [query, setQuery] = useState('')
   const [view, setView] = useState<View>('all')
@@ -85,6 +90,9 @@ export function Library({ onOpen, hrefFor, onMenu, title = 'Library', subtitle, 
       : view === 'recent'
         ? found.filter((g) => playedAt.has(g.id)).sort((a, b) => (playedAt.get(b.id) ?? 0) - (playedAt.get(a.id) ?? 0))
         : found
+  const added = view === 'all' ? extra.filter((g) => !words || `${g.name} artifact`.toLowerCase().includes(words)) : []
+  const shown = games.length + added.length
+  const total = GAME_CATALOG.length + extra.length
 
   // The large cover: the game you played last, or Empires At War before you have played anything.
   // Gone while you search or filter, so the list gets the room.
@@ -96,7 +104,7 @@ export function Library({ onOpen, hrefFor, onMenu, title = 'Library', subtitle, 
   // the large cover's button opens the same thing.
   const open = (id: string) => (onOpen ? onOpen(id) : hrefFor ? (location.href = hrefFor(id)) : undefined)
 
-  const heading = words ? `${games.length} ${games.length === 1 ? 'game' : 'games'} matching “${query.trim()}”` : view === 'recent' ? 'Recently played' : view === 'favourites' ? 'Favourites' : 'All games'
+  const heading = words ? `${shown} ${shown === 1 ? 'game' : 'games'} matching “${query.trim()}”` : view === 'recent' ? 'Recently played' : view === 'favourites' ? 'Favourites' : 'All games'
 
   const cover = (game: GameInfo) => (
     <>
@@ -116,7 +124,7 @@ export function Library({ onOpen, hrefFor, onMenu, title = 'Library', subtitle, 
         <div className="library-titles">
           <h2>{title}</h2>
           <p className="library-count">
-            {GAME_CATALOG.length} games <span aria-hidden="true">·</span> {favourites.ids.length} starred
+            {total} games <span aria-hidden="true">·</span> {favourites.ids.length} starred
           </p>
         </div>
         <label className="library-search" htmlFor={searchId}>
@@ -137,7 +145,7 @@ export function Library({ onOpen, hrefFor, onMenu, title = 'Library', subtitle, 
         ).map(([id, label]) => (
           <button key={id} className={`chip ${view === id ? 'is-active' : ''}`} aria-pressed={view === id} onClick={() => setView(id)}>
             {label}
-            <span className="muted">{id === 'all' ? GAME_CATALOG.length : id === 'favourites' ? favourites.ids.length : playedAt.size}</span>
+            <span className="muted">{id === 'all' ? total : id === 'favourites' ? favourites.ids.length : playedAt.size}</span>
           </button>
         ))}
       </div>
@@ -178,7 +186,7 @@ export function Library({ onOpen, hrefFor, onMenu, title = 'Library', subtitle, 
       <div className="library-list-head">
         <h3>{heading}</h3>
         <span className="muted">
-          {games.length} of {GAME_CATALOG.length}
+          {shown} of {total}
         </span>
       </div>
 
@@ -212,9 +220,26 @@ export function Library({ onOpen, hrefFor, onMenu, title = 'Library', subtitle, 
             </div>
           </article>
         ))}
+        {added.map((game) => (
+          <article key={game.id} className="game-tile is-artifact" style={{ ['--p' as string]: 'var(--accent)' }}>
+            <button className="game-tile-open" onClick={game.onOpen} aria-label={`Play ${game.name}`}>
+              <span className="game-art">
+                <span className="game-art-own">{game.art}</span>
+              </span>
+              <span className="game-art-play">
+                <PlayIcon />
+                <span>Play</span>
+              </span>
+            </button>
+            <div className="game-tile-meta">
+              <strong>{game.name}</strong>
+              <span className="game-tile-sub">Artifact</span>
+            </div>
+          </article>
+        ))}
       </div>
 
-      {games.length === 0 && (
+      {shown === 0 && (
         <p className="library-empty">
           {words
             ? `No game matches “${query.trim()}”.`

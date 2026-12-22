@@ -5,6 +5,9 @@ import { playUrl } from '../../os/playMode'
 import { useWM, type WinState } from '../../os/wm'
 import { Breakout } from './Breakout'
 import { GAME_CATALOG } from './catalog'
+import { isArtifactGame } from '../../data/artifactApps'
+import { launch, useLaunchers } from '../../data/launchers'
+import { LauncherMark } from '../../os/LauncherMark'
 import { GameLoading } from './GameLoading'
 import { Library } from './Library'
 import { lazyGame } from './lazyGame'
@@ -178,8 +181,10 @@ function GameWindow({ win, game }: { win: WinState; game: (typeof GAMES)[number]
 function Arcade() {
   const wm = useWM()
   const open = (id: string) => wm.open('games', { game: id })
+  const launchers = useLaunchers()
   return (
     <Library
+      extra={launchers.filter(isArtifactGame).map((l) => ({ id: l.id, name: l.label, art: <LauncherMark glyph={l.glyph} image={l.image} size={64} />, onOpen: () => launch(l, wm) }))}
       subtitle="Small games, written for this site. Each opens in its own window; closing it ends the game. High scores stay in your browser."
       onOpen={open}
       onMenu={(e, id) => openContextMenu(e, [{ label: 'Play', onSelect: () => open(id) }, { separator: true }, ...gameLinkItems(id)])}

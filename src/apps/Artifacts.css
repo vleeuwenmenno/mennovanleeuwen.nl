@@ -15,6 +15,8 @@
 .art-card-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .art-card-title { overflow: hidden; color: var(--fg-bright); font-size: 13px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
 .art-card-meta { font-size: 11.5px; overflow-wrap: anywhere; }
+.art-icon img { width: 100%; height: 100%; object-fit: contain; }
+.art-badge { align-self: flex-start; padding: 0 5px; border: 1px solid var(--accent); color: var(--accent); font-size: 10.5px; font-weight: 600; }
 
 .art-error { color: var(--red); overflow-wrap: anywhere; }
 .art-list-error { flex: none; margin: 0; padding: 0 20px 8px; font-size: 12.5px; }

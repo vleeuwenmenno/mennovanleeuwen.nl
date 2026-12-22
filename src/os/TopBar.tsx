@@ -90,7 +90,7 @@ function WorkspacesWidget() {
             title={
               elsewhere(n)
                 ? `Workspace ${n} · Open in another tab`
-                : `Workspace ${n} (Alt ${n})${wins.length ? ` · ${[...new Set(wins.map((w) => APP_META[w.app].dock))].join(', ')}` : ' · empty'}`
+                : `Workspace ${n} (Alt ${n})${wins.length ? ` · ${[...new Set(wins.map((w) => (w.props.installed ? winTitle(w) : APP_META[w.app].dock)))].join(', ')}` : ' · empty'}`
             }
             aria-current={n === wm.workspace ? 'true' : undefined}
           >

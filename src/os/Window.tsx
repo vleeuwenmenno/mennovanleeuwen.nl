@@ -714,7 +714,7 @@ export function Window({ win, title, chrome = 'default', className = '', style, 
     const others = wm.windows.filter((w) => w.pid !== win.pid && wm.shown(w))
     const ws = workspaceOf(win)
     // For widgets, only the same kind (all weather widgets, not every widget).
-    const siblings = others.filter((w) => w.app === win.app && w.props.kind === win.props.kind)
+    const siblings = others.filter((w) => w.app === win.app && w.props.kind === win.props.kind && w.props.installed === win.props.installed)
     // Spatial menu alternatives to moving a mobile note with a pointer.
     return [
       ...(mobileNote

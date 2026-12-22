@@ -139,13 +139,14 @@ export function noteArtifactList(next: ArtifactSummary[], ours = false) {
 }
 
 /** One artifact changed elsewhere (a card in Agents, the Artifacts editor): reload the list if it is news. */
-export function noteArtifactVersion(id: string, version: number) {
+export function noteArtifactVersion(id: string, version: number, d?: ArtifactSummary) {
   const known = list?.find((a) => a.id === id)
-  if (list && (!known || known.currentVersion < version)) void loadArtifactList(true).catch(() => {})
+  const renamed = !!d && !!known && (known.title !== d.title || known.kind !== d.kind || known.icon !== d.icon || known.iconUrl !== d.iconUrl)
+  if (list && (!known || known.currentVersion < version || renamed)) void loadArtifactList(true).catch(() => {})
 }
 
 function applyDetail(d: ArtifactDetail, ours: boolean) {
-  const summary: ArtifactSummary = { id: d.id, title: d.title, icon: d.icon, currentVersion: d.currentVersion, versions: d.versions, bytes: d.bytes, network: d.network, createdAt: d.createdAt, updatedAt: d.updatedAt }
+  const summary: ArtifactSummary = { id: d.id, title: d.title, icon: d.icon, kind: d.kind, iconUrl: d.iconUrl, currentVersion: d.currentVersion, versions: d.versions, bytes: d.bytes, network: d.network, createdAt: d.createdAt, updatedAt: d.updatedAt }
   noteArtifactList([...(list ?? []).filter((a) => a.id !== d.id), summary], ours)
 }
 
