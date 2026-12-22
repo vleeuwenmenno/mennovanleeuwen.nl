@@ -6962,6 +6962,17 @@ game that doesn't exist lands there with a note.
 The server gives each page the game's title and description for link previews
 ([`server/index.ts`](server/index.ts)).
 
+These pages have a document of their own, [`play.html`](play.html) with
+[`src/play.tsx`](src/play.tsx), so a game's link doesn't download the desktop (about 250 KB before the
+game instead of 1 MB). The build stops if anything the page imports brings the desktop's shell in
+([`vite.play.ts`](vite.play.ts)). Its **loading screen** is in the HTML itself and shows before any script
+arrives: the game's name and colour, its title art once that is in, and a bar that follows the files
+as they arrive, by size, estimating between them. Everything the game needs is asked for at once.
+It goes when the game is on the page; if the page's own code can't be downloaded it says so, with
+**Try again**. In development the bar goes by the number of modules, out of as many as last time.
+The offline worker is only installed once the game is up, and a first visit no longer reloads when
+that worker takes over.
+
 The game window's menu (⋯ or right-click) and a right-click on a cover in the library have **Copy
 direct link** and **Open without MvL OS**.
 

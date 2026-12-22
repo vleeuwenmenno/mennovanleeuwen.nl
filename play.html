@@ -1,0 +1,178 @@
+<!doctype html>
+<!-- The page of a game's direct link (/play/<game>) and the list of them (/play): src/play.tsx, without
+     the desktop. Its loading screen (#boot) is all in here, so it shows before any script or
+     stylesheet has arrived; vite.play.ts fills in the games and the files each one needs. -->
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content" />
+    <!-- meta: the server swaps this block for the game's (server/index.ts) -->
+    <title>Arcade · MvL OS</title>
+    <meta name="description" content="Small games to play in your browser." />
+    <!-- /meta -->
+    <meta name="theme-color" content="#0d0f14" />
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="MvL OS" />
+    <style>
+      html { background: #05070d }
+      #boot {
+        --c: #7aa2f7;
+        position: fixed; inset: 0; z-index: 2147483000; overflow: hidden;
+        display: grid; place-items: center;
+        background: radial-gradient(120% 90% at 50% 110%, color-mix(in srgb, var(--c) 26%, transparent), transparent 62%), #05070d;
+        color: #e8eefb; font-family: system-ui, -apple-system, 'Segoe UI', sans-serif;
+        transition: opacity 0.45s ease;
+      }
+      #boot.is-done { opacity: 0; pointer-events: none }
+      #boot i { position: absolute; inset: -30%; pointer-events: none; animation: boot-drift 60s linear infinite;
+        background: radial-gradient(1px 1px at 20px 30px, #fff, transparent), radial-gradient(1px 1px at 130px 90px, #cfe0ff, transparent), radial-gradient(1.5px 1.5px at 210px 170px, #ffe9c9, transparent), radial-gradient(1px 1px at 70px 220px, #fff, transparent);
+        background-size: 260px 260px; opacity: 0.55 }
+      #boot i + i { background-size: 430px 430px; animation-duration: 28s; opacity: 0.8 }
+      #boot-art { position: absolute; inset: 0; background: center / cover no-repeat; opacity: 0; transition: opacity 0.9s ease }
+      #boot-art.is-in { opacity: 1 }
+      #boot-art::after { content: ''; position: absolute; inset: 0; background: radial-gradient(70% 60% at 50% 50%, rgba(3, 5, 12, 0.72), rgba(3, 5, 12, 0.35)) }
+      #boot-card { position: relative; width: min(460px, calc(100vw - 48px)); text-align: center }
+      #boot-glyph { font-size: 54px; line-height: 1.2; animation: boot-bob 2.6s ease-in-out infinite }
+      #boot-name { margin: 10px 0 6px; font-size: clamp(24px, 7vw, 38px); line-height: 1.1; font-weight: 800; letter-spacing: 0.04em; text-wrap: balance; text-shadow: 0 2px 22px color-mix(in srgb, var(--c) 70%, transparent) }
+      #boot-blurb { margin: 0 0 26px; font-size: 14px; color: #b4c0d6; min-height: 1.3em }
+      #boot-bar { height: 6px; border-radius: 6px; background: rgba(255, 255, 255, 0.13); overflow: hidden }
+      #boot-fill { position: relative; height: 100%; width: 100%; border-radius: 6px; transform: scaleX(0); transform-origin: 0 50%; background: linear-gradient(90deg, color-mix(in srgb, var(--c) 65%, #fff), var(--c)); overflow: hidden }
+      #boot-fill::after { content: ''; position: absolute; inset: 0; background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.65), transparent); animation: boot-shine 1.5s ease-in-out infinite }
+      #boot-line { display: flex; justify-content: space-between; gap: 12px; margin-top: 10px; font-size: 12.5px; color: #93a1ba; font-variant-numeric: tabular-nums }
+      #boot button { margin-top: 18px; min-height: 44px; padding: 0 20px; font: inherit; font-weight: 600; color: #fff; background: color-mix(in srgb, var(--c) 45%, #10131c); border: 1px solid var(--c); border-radius: 8px; cursor: pointer }
+      @keyframes boot-drift { to { transform: translate3d(-8%, -5%, 0) } }
+      @keyframes boot-bob { 50% { transform: translateY(-7px) } }
+      @keyframes boot-shine { from { transform: translateX(-100%) } to { transform: translateX(100%) } }
+      @media (prefers-reduced-motion: reduce) { #boot i, #boot-glyph, #boot-fill::after { animation: none } }
+    </style>
+  </head>
+  <body>
+    <div id="root"></div>
+    <div id="boot" role="status" aria-label="Loading" hidden>
+      <i></i><i></i>
+      <div id="boot-art"></div>
+      <div id="boot-card">
+        <div id="boot-glyph" aria-hidden="true">🕹️</div>
+        <div id="boot-name">Arcade</div>
+        <p id="boot-blurb"></p>
+        <div id="boot-bar"><div id="boot-fill"></div></div>
+        <div id="boot-line"><span id="boot-say">Connecting</span><span id="boot-pct" aria-hidden="true"></span></div>
+      </div>
+    </div>
+    <script>
+      ;(function (GAMES) {
+        var $ = function (id) { return document.getElementById(id) }
+        var nonce = document.currentScript.nonce
+        var id = decodeURIComponent((/^\/play\/([^/]+)/.exec(location.pathname) || [])[1] || '')
+        var g = GAMES.list[id] || {}
+        var boot = $('boot')
+        boot.hidden = false
+        if (g.color) boot.style.setProperty('--c', g.color)
+        if (g.name) { $('boot-name').textContent = g.name; $('boot-glyph').textContent = g.glyph; $('boot-blurb').textContent = g.blurb }
+
+        // Everything the game needs, asked for now and all at once, rather than each file when the
+        // one before it has arrived and says so. [url, kind, size]
+        var files = GAMES.boot.concat(g.files || [])
+        ;(g.files || []).forEach(function (f) {
+          var l = document.createElement('link')
+          l.rel = f[1] === 'script' ? 'modulepreload' : 'preload'
+          if (f[1] !== 'script') l.as = f[1]
+          l.crossOrigin = ''
+          if (nonce) l.nonce = nonce
+          l.href = f[0]
+          document.head.appendChild(l)
+        })
+        // The art behind the code: the game opens without waiting for it.
+        if (g.art) {
+          var img = new Image()
+          img.fetchPriority = 'low'
+          img.onload = function () { $('boot-art').style.backgroundImage = 'url(' + g.art + ')'; $('boot-art').className = 'is-in' }
+          img.src = g.art
+        }
+        if (g.font && window.FontFace) new FontFace('Boot', 'url(' + g.font + ')', { weight: '400 900' }).load().then(function (f) {
+          document.fonts.add(f)
+          $('boot-name').style.fontFamily = "'Boot', system-ui, sans-serif"
+        }, function () {})
+
+        // How far along: the files that have arrived, by size. In development there is no list, but
+        // hundreds of modules: by count, out of as many as last time.
+        var left = {}, total = 0, got = 0, count = 0, KEY = 'mvlos.play.files.' + (id || 'list'), last = 0
+        try { last = +localStorage.getItem(KEY) || 0 } catch (e) {}
+        files.forEach(function (f) { left[f[0]] = f[2]; total += f[2] })
+        var byCount = !files.length
+        if (byCount) total = last || (g.art ? 260 : 130)
+        var t0 = performance.now(), at = t0
+        function arrived(list) {
+          list.getEntries().forEach(function (e) {
+            count++
+            var path = e.name.replace(location.origin, '')
+            if (byCount) got = Math.min(count, total * 0.97)
+            else if (left[path]) { got += left[path]; left[path] = 0 }
+            else return
+            at = performance.now()
+          })
+        }
+        try { new PerformanceObserver(arrived).observe({ type: 'resource', buffered: true }) } catch (e) {}
+
+        var shown = 0, failed = false
+        function fail() {
+          if (failed || boot.className) return
+          failed = true
+          clearInterval(timer)
+          boot.setAttribute('role', 'alert')
+          $('boot-bar').hidden = true
+          $('boot-line').textContent = navigator.onLine === false ? 'You are offline, and this game is not saved on this device yet.' : 'It could not be downloaded.'
+          $('boot-line').style.justifyContent = 'center'
+          var b = document.createElement('button')
+          b.textContent = 'Try again'
+          b.onclick = function () { location.reload() }
+          $('boot-card').appendChild(b)
+        }
+        // (The page's own script or one it needs up front. The game's is lazyGame.tsx's to report.)
+        window.addEventListener('error', function (e) {
+          if (e.target && e.target.tagName === 'SCRIPT' && !$('root').firstChild) fail()
+        }, true)
+
+        var timer = setInterval(function () {
+          var now = performance.now()
+          var root = $('root')
+          // The game is on the page: its own screen, and not the wait for its code (GameLoading.tsx).
+          if (root.firstElementChild && !root.querySelector('.game-loading')) {
+            clearInterval(timer)
+            $('boot-fill').style.transition = 'transform 0.25s ease-out'
+            $('boot-fill').style.transform = 'scaleX(1)'
+            $('boot-pct').textContent = '100%'
+            if (byCount) try { localStorage.setItem(KEY, String(count)) } catch (e) {}
+            boot.className = 'is-done'
+            setTimeout(function () { boot.remove() }, 500)
+            return
+          }
+          // Files only count once they are whole, and the big one is the last: until then it goes by
+          // the speed so far (they come in side by side, so what is still coming is further along too).
+          var rest = total - got
+          var speed = got / Math.max(300, at - t0) || total / 12000
+          var coming = got * 0.8 + speed * 1.8 * (now - at)
+          var goal = (got + rest * 0.92 * (1 - Math.exp(-coming / Math.max(1, rest)))) / total
+          shown = Math.max(shown, shown + (Math.min(0.99, goal) - shown) * 0.25)
+          $('boot-fill').style.transform = 'scaleX(' + shown.toFixed(4) + ')'
+          $('boot-pct').textContent = Math.round(shown * 100) + '%'
+          $('boot-say').textContent = !got ? 'Connecting' : rest <= total * 0.04 ? 'Starting' : now - t0 > 12000 ? 'Slow connection, still loading' : 'Loading'
+        }, 50)
+      })(/*GAMES*/ { list: {}, boot: [] } /*GAMES*/)
+    </script>
+    <!-- noscript -->
+    <noscript>
+      <main style="font-family:sans-serif;max-width:40rem;margin:3rem auto;padding:0 1rem;color:#ddd">
+        <h1>Arcade</h1>
+        <p>These games need JavaScript.</p>
+      </main>
+    </noscript>
+    <!-- /noscript -->
+    <script type="module" src="/src/play.tsx"></script>
+  </body>
+</html>
