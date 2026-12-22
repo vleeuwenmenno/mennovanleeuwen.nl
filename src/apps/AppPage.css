@@ -1,0 +1,66 @@
+/* An artifact's own page: the frame fills the screen inside the safe areas, which keep the theme's
+   background (a game is never under a notch or the home bar). */
+html,
+body {
+  margin: 0;
+  overflow: hidden;
+  overscroll-behavior: none;
+  background: var(--bg);
+}
+
+.apppage {
+  box-sizing: border-box;
+  height: 100dvh;
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+  display: flex;
+  flex-direction: column;
+  background: var(--bg);
+  color: var(--text);
+}
+
+.apppage-frame {
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  border: 0;
+  display: block;
+}
+
+.apppage-state {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  padding: 24px;
+  text-align: center;
+}
+
+.apppage-note {
+  margin: 0;
+  padding: 8px 12px;
+  text-align: center;
+}
+
+.apppage-install {
+  position: fixed;
+  left: max(12px, env(safe-area-inset-left));
+  right: max(12px, env(safe-area-inset-right));
+  bottom: max(12px, env(safe-area-inset-bottom));
+  max-width: 360px;
+  margin: 0 auto;
+  padding: 4px 16px 14px;
+  border: 1px solid var(--accent);
+  border-radius: 12px;
+  background: var(--bg-light);
+  font-size: 14px;
+}
+
+.apppage-install .art-row {
+  justify-content: flex-end;
+}
+
+.apppage-install button {
+  min-height: 36px;
+}

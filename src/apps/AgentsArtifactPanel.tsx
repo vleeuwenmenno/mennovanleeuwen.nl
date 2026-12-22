@@ -250,7 +250,6 @@ export function AgentsArtifactPanel({ id, root, phone, onClose, onOpenInArtifact
         admin,
         wm,
         launchers,
-        frameUrl: render.url || null,
         onDetail: (next) => setDetail({ d: next, error: '' }),
         onDeleted: onClose,
       }),

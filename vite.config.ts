@@ -10,6 +10,7 @@ import react from '@vitejs/plugin-react'
 import { handleApi } from './server/api.ts'
 import { checkArtifactsConfig, handleArtifactHost, handleArtifactRender, onArtifactsHost } from './server/artifactRender.ts'
 import { handleArtifactShare } from './server/artifactShares.ts'
+import { APP_PAGE, handleArtifactApp } from './server/artifactApp.ts'
 import { empiresUpgrade, startEmpires } from './server/empires.ts'
 import { startAgents } from './server/agents.ts'
 import { startAgentTasks } from './server/agentTasks.ts'
@@ -23,7 +24,10 @@ const liveApi = (): Plugin => {
   const artifacts = async (req: import('node:http').IncomingMessage, res: import('node:http').ServerResponse) => {
     const path = new URL(req.url ?? '/', 'http://localhost').pathname
     if (await handleArtifactHost(req, res, path)) return true
-    return path.startsWith('/a/') && ((await handleArtifactRender(req, res, path)) || (await handleArtifactShare(req, res, path)))
+    if (path.startsWith('/a/')) return (await handleArtifactRender(req, res, path)) || (await handleArtifactShare(req, res, path))
+    // An artifact's own page is app.html; its manifest and icons are answered here.
+    if (APP_PAGE.test(path)) req.url = '/app.html' + new URL(req.url!, 'http://localhost').search
+    return handleArtifactApp(req, res, path)
   }
   const handler = (req: import('node:http').IncomingMessage, res: import('node:http').ServerResponse, next: () => void) => {
     artifacts(req, res).then((done) => done || handleApi(req, res)).then((handled) => handled || next(), next)
@@ -162,7 +166,7 @@ Object.assign(process.env, { ...loadEnv('development', process.cwd(), ''), ...pr
 
 export default defineConfig({
   plugins: [react(), playPage(), liveApi(), serviceWorker(), precompress()],
-  build: { rolldownOptions: { input: ['index.html', 'play.html'] } },
+  build: { rolldownOptions: { input: ['index.html', 'play.html', 'app.html'] } },
   define: {
     __APP_VERSION__: JSON.stringify(appVersion),
     __APP_COMMIT__: JSON.stringify(appCommit),

@@ -1,4 +1,4 @@
-import { ARTIFACT_SAVE_LIMITS, isSaveKey, utf8Bytes, type ArtifactSaves, type PutSaveResponse } from '../src/data/artifacts.ts'
+import { ARTIFACT_SAVE_LIMITS, isSaveKey, utf8Bytes, type ArtifactSaves, type PutSaveResponse, type SaveStamps } from '../src/data/artifacts.ts'
 import { ensureArtifactTables, requireArtifact } from './artifactStore.ts'
 import { database } from './db.ts'
 import { HttpError } from './http.ts'
@@ -28,8 +28,14 @@ function open(userId: number, id: string) {
 }
 
 export function listSaves(userId: number, id: string): ArtifactSaves {
-  const rows = open(userId, id).prepare('SELECT key, value FROM artifact_saves WHERE user_id = ? AND artifact_id = ?').all(userId, id) as unknown as { key: string; value: string }[]
-  return { saves: rows.map((r) => [String(r.key), JSON.parse(String(r.value)) as string]) }
+  const rows = open(userId, id).prepare('SELECT key, value, writer, seq FROM artifact_saves WHERE user_id = ? AND artifact_id = ?').all(userId, id) as unknown as { key: string; value: string; writer: string; seq: number }[]
+  return { saves: rows.map((r) => [String(r.key), JSON.parse(String(r.value)) as string]), stamps: rows.map((r) => [String(r.key), `${r.writer}:${r.seq}`]) }
+}
+
+/** listSaves without the values: what a page that was away compares before it saves again. */
+export function saveStamps(userId: number, id: string): { stamps: SaveStamps } {
+  const rows = open(userId, id).prepare('SELECT key, writer, seq FROM artifact_saves WHERE user_id = ? AND artifact_id = ?').all(userId, id) as unknown as { key: string; writer: string; seq: number }[]
+  return { stamps: rows.map((r) => [String(r.key), `${r.writer}:${r.seq}`]) }
 }
 
 export function putSave(userId: number, id: string, body: Record<string, unknown>): PutSaveResponse {

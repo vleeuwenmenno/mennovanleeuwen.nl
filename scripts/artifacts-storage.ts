@@ -304,6 +304,147 @@ try {
   assert.equal(get(big, 'huge')[0].value, null)
   console.log('too big: not stored, said once, and the page is told apart from a value')
 
+  // ---- Away for a while (a suspended phone), then back ----
+  {
+    const art = await make('Away')
+    const asked: number[] = []
+    let choice: 'load' | 'keep' | 'pass' = 'load'
+    let decide: (() => void) | null = null
+    let reloads = 0
+    let sent = 0
+    const real = transport(art)
+    const away = (more: Partial<SaveStoreOptions> = {}) =>
+      store(art, {
+        stash,
+        staleMs: 50,
+        transport: { ...real, put: (req, keepalive) => (sent++, real.put(req, keepalive)) },
+        onNewer: async () => {
+          asked.push(sent)
+          if (decide === null) return choice
+          await new Promise<void>((r) => (decide = r))
+          return choice
+        },
+        onReload: () => reloads++,
+        ...more,
+      })
+    const phone = (key: string, value: string) => put(art, key, value, 1, { writer: 'phone' })
+    const settled = async () => {
+      await until('not holding', () => !page.holding())
+      await page.flush()
+    }
+    stashMap.clear()
+    await put(art, 'level', '1', 1, { writer: 'earlier' })
+    let page = away()
+    await page.open()
+
+    // A short absence: nothing is asked, writes go as ever.
+    page.hide()
+    page.show()
+    set(page, 'level', '2')
+    await settled()
+    assert.equal((await saves(art)).level, '2')
+
+    // Nothing newer: asked the server, not the player.
+    page.hide()
+    await sleep(80)
+    set(page, 'level', '3')
+    assert.equal(page.holding(), true)
+    await sleep(500)
+    assert.equal((await saves(art)).level, '2', 'held until the server has been asked')
+    page.show()
+    await settled()
+    assert.deepEqual([asked.length, (await saves(art)).level], [0, '3'])
+    console.log('away: writes wait; with nothing newer they go on without a question')
+
+    // Newer elsewhere, and "Load it": undecided, nothing is sent; then theirs, and the old write is gone.
+    page.hide()
+    await sleep(80)
+    await phone('level', '9')
+    set(page, 'level', 'old progress')
+    set(page, 'extra', 'also old')
+    decide = () => {}
+    choice = 'load'
+    sent = 0
+    page.show()
+    await until('the question', () => asked.length === 1)
+    set(page, 'level', 'still playing')
+    await page.flush()
+    await sleep(300)
+    assert.deepEqual([sent, (await saves(art)).level], [0, '9'], 'nothing is sent while undecided')
+    decide!()
+    decide = null
+    await until('reload', () => reloads === 1)
+    assert.equal(page.loaded(), false)
+    await page.open()
+    assert.equal(get(page, 'level')[0].value, '9')
+    assert.equal(get(page, 'extra')[0].value, null)
+    assert.equal(stashMap.size, 0)
+    await sleep(400)
+    assert.deepEqual(await saves(art), { level: '9' })
+    console.log('away: newer progress is loaded, and this page’s older writes are dropped')
+
+    // "Keep this one": this page's progress goes over the other's, the unchanged key included.
+    set(page, 'level', '10')
+    await settled()
+    page.hide()
+    await sleep(80)
+    await phone('level', '20')
+    choice = 'keep'
+    asked.length = 0
+    page.show()
+    await settled()
+    await until('kept', async () => (await saves(art)).level === '10')
+    assert.equal(asked.length, 1)
+    page.hide()
+    await sleep(80)
+    page.show()
+    await settled()
+    assert.equal(asked.length, 1, 'not asked again about what was decided')
+    console.log('away: "keep this one" puts this page’s progress back, once')
+
+    // Cleared elsewhere counts as newer too.
+    await call('DELETE', `/api/artifacts/${art}/saves`)
+    choice = 'pass'
+    page.hide()
+    await sleep(80)
+    page.show()
+    await settled()
+    assert.equal(asked.length, 2)
+
+    // Offline on the way back: held and retried, nothing lost, then sent.
+    page.hide()
+    await sleep(80)
+    set(page, 'level', 'on the train')
+    mood = 'down'
+    page.show()
+    await sleep(300)
+    assert.equal(page.holding(), true)
+    assert.equal(get(page, 'level')[0].value, 'on the train')
+    mood = 'ok'
+    await until('the retry', async () => (await saves(art)).level === 'on the train')
+    console.log('away: an unanswered check holds and tries again')
+
+    // Closed while undecided: the next visit must not put the old progress over the newer one.
+    await settled()
+    page.hide()
+    await sleep(80)
+    await phone('level', 'newest')
+    await sleep(5)
+    set(page, 'level', 'stale autosave')
+    mood = 'down'
+    page.show()
+    page.leave()
+    page.dispose()
+    mood = 'ok'
+    assert.equal(stashMap.get('level')?.[0], 'stale autosave')
+    page = away()
+    await page.open()
+    assert.equal(get(page, 'level')[0].value, 'newest')
+    assert.equal((await saves(art)).level, 'newest')
+    assert.equal(stashMap.size, 0)
+    console.log('away: a write made after coming back, never sent, does not beat newer data later')
+  }
+
   const cleared = store(game, { stash })
   await cleared.open()
   set(cleared, 'level', 'about to go')

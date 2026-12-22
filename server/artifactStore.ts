@@ -84,6 +84,12 @@ export function ensureArtifactTables(): void {
       written_at INTEGER NOT NULL,
       PRIMARY KEY (user_id, artifact_id, key)
     );
+    CREATE TABLE IF NOT EXISTS artifact_app_icons (
+      artifact_id TEXT PRIMARY KEY,
+      user_id INTEGER NOT NULL,
+      source TEXT NOT NULL,
+      png BLOB NOT NULL
+    );
     CREATE TABLE IF NOT EXISTS artifact_save_clears (
       artifact_id TEXT PRIMARY KEY,
       cleared_at INTEGER NOT NULL
@@ -292,6 +298,7 @@ export function usage(userId: number): ArtifactUsage {
     bytes += Number(row.size)
   }
   bytes += Number((db.prepare('SELECT COALESCE(SUM(bytes), 0) AS n FROM artifact_saves WHERE user_id = ?').get(userId) as { n: number }).n)
+  bytes += Number((db.prepare('SELECT COALESCE(SUM(LENGTH(png)), 0) AS n FROM artifact_app_icons WHERE user_id = ?').get(userId) as { n: number }).n)
   const { n } = db.prepare('SELECT COUNT(*) AS n FROM artifacts WHERE user_id = ?').get(userId) as { n: number }
   const storage = limitFor(userId, 'storageMb'), max = limitFor(userId, 'artifacts')
   return { bytes, used: usedBytes(userId), limit: Number.isFinite(storage) ? storage * 1024 * 1024 : null, artifacts: Number(n), maxArtifacts: Number.isFinite(max) ? max : null }
@@ -507,6 +514,7 @@ async function deleteNow(userId: number, id: string): Promise<void> {
     db.prepare('DELETE FROM artifact_shares WHERE artifact_id = ?').run(id)
     db.prepare('DELETE FROM artifact_saves WHERE user_id = ? AND artifact_id = ?').run(userId, id)
     db.prepare('DELETE FROM artifact_save_clears WHERE artifact_id = ?').run(id)
+    db.prepare('DELETE FROM artifact_app_icons WHERE artifact_id = ?').run(id)
     db.prepare('DELETE FROM artifact_files WHERE artifact_id = ?').run(id)
     db.prepare('DELETE FROM artifact_versions WHERE artifact_id = ?').run(id)
     db.prepare('DELETE FROM artifacts WHERE id = ? AND user_id = ?').run(id, userId)

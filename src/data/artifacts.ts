@@ -138,11 +138,18 @@ export type ArtifactShare = {
 // POST   /api/artifacts/:id/shares         CreateShareRequest     -> ArtifactShare   (admins only)
 // DELETE /api/artifacts/:id/shares/:token            -> { ok: true }
 // GET    /api/artifacts/:id/saves                    -> ArtifactSaves
+// GET    /api/artifacts/:id/saves?stamps             -> { stamps }          (who wrote what, without the values)
 // PUT    /api/artifacts/:id/saves          PutSaveRequest         -> PutSaveResponse
 // DELETE /api/artifacts/:id/saves                    -> { ok: true }
+// GET    /api/artifacts/:id/app-icon                 -> ArtifactAppIcon      (server/artifactApp.ts)
+// PUT    /api/artifacts/:id/app-icon       { source, png }        -> { ok: true }
 
 /** What the artifact's page saved: [key, value] pairs. */
-export type ArtifactSaves = { saves: [string, string][] }
+export type ArtifactSaves = { saves: [string, string][]; stamps?: SaveStamps }
+/** [key, "writer:seq"] per saved key: enough to tell whether anyone else has written since. */
+export type SaveStamps = [string, string][]
+/** The installed page's icon: what it was drawn from, and the key that opens its manifest and PNGs. */
+export type ArtifactAppIcon = { source: string | null; k: string }
 /** `writer` (one per page) and `seq` order one page's writes; `age` (ms since the page set it) orders
  * different pages': a write older than what is stored is answered `stale` with the stored value. */
 export type PutSaveRequest = { key: string; value: string; writer: string; seq: number; age: number }

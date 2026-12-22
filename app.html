@@ -1,0 +1,25 @@
+<!doctype html>
+<!-- One artifact on a page of its own (/app/<id>): src/appPage.tsx, without the desktop. For its
+     signed-in owner the server puts the artifact's name, icon and manifest in this head
+     (server/artifactApp.ts); anyone else gets it as it is, which names nothing. -->
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content" />
+    <title>MvL OS</title>
+    <meta name="robots" content="noindex" />
+    <meta name="theme-color" content="#0d0f14" />
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <!-- Black, not translucent: the status bar stays readable over a light theme, and the page starts below it. -->
+    <meta name="apple-mobile-web-app-status-bar-style" content="black" />
+    <meta name="apple-mobile-web-app-title" content="MvL OS" />
+  </head>
+  <body>
+    <div id="root"></div>
+    <noscript>This page needs JavaScript.</noscript>
+    <script type="module" src="/src/appPage.tsx"></script>
+  </body>
+</html>
