@@ -603,13 +603,20 @@ export function bankAccounts(user: Pick<User, 'id'>, forAgents = false): Account
   const now = Date.now()
   const connections = new Map(connectionsOf(user.id).map((c) => [c.id, c]))
   const rows = database().prepare(`SELECT * FROM bank_accounts WHERE user_id = ? ${forAgents ? 'AND agents = 1' : ''} ORDER BY created_at, rowid`).all(user.id) as AccountRow[]
+  // A bank may give every currency of one account the owner's name: then the currency tells them apart,
+  // also when agents see only one of them.
+  const named = new Map<string, number>()
+  for (const r of database().prepare('SELECT data FROM bank_accounts WHERE user_id = ?').all(user.id) as { data: string }[]) {
+    const d = open<AccountData>(r.data)
+    if (d && !d.label) named.set(d.name, (named.get(d.name) ?? 0) + 1)
+  }
   return rows.flatMap((r) => {
     const data = open<AccountData>(r.data)
     const c = connections.get(r.connection_id)
     if (!data || !c) return []
     const next = [mayAsk(r, 'transactions', true, true, now), mayAsk(r, 'balances', true, true, now)].sort((a, b) => a.at - b.at)[0]
     return [{
-      id: r.id, name: data.label || data.name, label: data.label, bank: c.bank, number: data.end, currency: data.currency, agents: !!r.agents,
+      id: r.id, name: data.label || ((named.get(data.name) ?? 0) > 1 && data.currency !== 'XXX' ? `${data.name} (${data.currency})` : data.name), label: data.label, bank: c.bank, number: data.end, currency: data.currency, agents: !!r.agents,
       balances: open<Balance[]>(r.balances) ?? [], balancesAt: r.balances_at, transactionsAt: r.transactions_at, coversFrom: r.covers_from, problem: r.problem,
       connection: c.id, status: statusOf(c), validUntil: c.valid_until, readable: !!data.uid,
       refreshAt: next.at, refreshWhy: next.why,

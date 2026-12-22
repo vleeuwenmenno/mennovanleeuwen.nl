@@ -135,7 +135,16 @@ export function modelName(raw: string, label?: string): ModelName {
   const m = /^([a-z]+)(\d[\w.]*)$/.exec(tokens[0])
   if (m && !GLUED.has(m[1]) && maker !== 'openai') tokens = [m[1], m[2], ...tokens.slice(1)]
   const pretty = label?.trim() || (maker === 'openai' ? openaiName(tokens) : tokens.map((t) => (SIZE.test(t) ? t.toUpperCase() : GLUED.has(t.replace(/\d.*$/, '')) ? word(t.replace(/\d.*$/, '')) + t.replace(/^[a-z]+/, '') : word(t))).join(' '))
-  return { raw, name: pretty, variant, maker, family: pretty.split(' ')[0], provider }
+  // Claude's ids write a version with a hyphen ("claude-opus-5-5"): without the provider's label, "5.5".
+  const name = !label?.trim() && maker === 'anthropic' ? pretty.replace(/\b(\d) (\d)\b/g, '$1.$2') : pretty
+  return { raw, name, variant, maker, family: name.split(' ')[0], provider }
+}
+
+/** A model in a line about models, with its size or build: "Opus 5.5" (Claude's without the "Claude"), "GPT-6.3 Astra", "GPT-OSS 120B". */
+export function shortModelName(raw: string, label?: string): string {
+  const n = modelName(raw, label)
+  const name = n.maker === 'anthropic' ? n.name.replace(/^Claude /, '') : n.name
+  return n.variant ? `${name} ${n.variant}` : name
 }
 
 /**
@@ -181,6 +190,9 @@ export function modelMatch(n: ModelName, query: string, providerLabel?: string):
 export const EFFORTS = ['off', 'on', 'none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra'] as const
 export type Effort = (typeof EFFORTS)[number]
 export const EFFORT_NAMES: Record<Effort, string> = { off: 'Off', on: 'On', none: 'Off', minimal: 'Minimal', low: 'Low', medium: 'Medium', high: 'High', xhigh: 'XHigh', max: 'Max', ultra: 'Ultra' }
+/** An effort in a sentence: "High effort", or for a model that only thinks or not, "Thinking on". */
+export const effortPhrase = (effort: string): string => (effort === 'on' ? 'Thinking on' : effort === 'off' || effort === 'none' ? 'Thinking off' : `${EFFORT_NAMES[effort as Effort] ?? effort} effort`)
+
 /**
  * The effort a thread runs with: its own pick when the model takes it (else the nearest the model
  * has), or what the mode means (quick low, deep high; Ollama's on/off models: on). `picked` may also

@@ -103,6 +103,8 @@
     "check:dictation": "node scripts/dictation-e2e.ts",
     "check:dictation-stt": "node scripts/dictation-stt.ts",
     "check:agents-compact": "node scripts/agents-compact.ts",
+    "check:agents-assistant": "node scripts/agents-assistant.ts",
+    "check:agents-model-switch": "node scripts/agents-model-switch.ts",
     "check:agents-visual-feedback": "node scripts/agents-visual-feedback.ts",
     "check:agents-web-recovery": "node scripts/agents-web-recovery.ts",
     "check:agents-web-recovery-ui": "node scripts/agents-web-recovery-ui.ts",

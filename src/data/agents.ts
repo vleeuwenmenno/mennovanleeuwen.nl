@@ -8,6 +8,7 @@ import { getNote } from './notes'
 import type { ImageProgress } from './imageModels'
 import { generateImageLabel, modelDetailsLabel } from './imageToolLabel'
 import { EFFORTS, effortFor, type Effort } from './agentModelNames'
+import type { AnsweredBy } from './modelSwitch'
 import type { ThreadStats } from './agentStats'
 import type { SubagentInfo, SubagentOverview } from './agentSubagents'
 import { labelUrl } from './agentWebRecovery'
@@ -20,7 +21,7 @@ import { whisperLanguage } from './vocabulary'
 export type Mode = 'quick' | 'deep'
 /** A step in the agent's plan for a long job. */
 export type Todo = { text: string; status: 'pending' | 'active' | 'done' }
-export type Thread = { id: string; title: string; mode: Mode; model: string; archived: boolean; createdAt: number; updatedAt: number; running: boolean; titling: boolean; contextTokens: number | null; tools: ToolGroup[]; projectId: number | null; pinned: boolean; todos: Todo[]; quick: boolean; workdir: Workdir | null; permission: Permission; queue: QueuedMessage[]; interrupted: Interruption | null; titleSource: 'auto' | 'user'; aliases: TitleAlias[]; checkingTitle: boolean; /** A short answer you could give to what the agent's last message asked (null: none, or the message is no longer the last) */ suggestedReply?: string | null; /** A suggested reply is being thought of, in the background */ suggestingReply?: boolean; /** Until when (server time) mail reads run without asking in this thread, while the user allowed them for a while */ mailReadsUntil?: number | null; /** The user allows mail reads always, in every thread (Settings → Agents → Permissions) */ mailReadsAlways?: boolean; /** Always-on skills (by name) and rule instructions (rule:<id>) switched off in this thread, with its chips */ skillsOff?: string[]; /** The thinking effort picked for this thread (null: as the mode has it) */ effort?: Effort | null; /** The subagents its agent started (server/agents.ts) */ subagents?: SubagentInfo[]; /** Runs of tasks that continue this thread, going now */ taskRuns?: ThreadTaskRun[]; /** A subagent's own thread: its parent thread and name */ child?: { parent: string; name: string } | null; /** It has bank data in it (null: none), and whether its model may see that */ bank?: { allowed: boolean } | null }
+export type Thread = { /** A queued message on its way: off the queue, not yet saved */ sending?: QueuedMessage | null; /** The account's assistant (server/agentAssistant.ts) */ assistant?: boolean; /** The model of the turn answering now: a model picked meanwhile is for the turns after it */ answeringModel?: string | null; id: string; title: string; mode: Mode; model: string; archived: boolean; createdAt: number; updatedAt: number; running: boolean; titling: boolean; contextTokens: number | null; tools: ToolGroup[]; projectId: number | null; pinned: boolean; todos: Todo[]; quick: boolean; workdir: Workdir | null; permission: Permission; queue: QueuedMessage[]; interrupted: Interruption | null; titleSource: 'auto' | 'user'; aliases: TitleAlias[]; checkingTitle: boolean; /** A short answer you could give to what the agent's last message asked (null: none, or the message is no longer the last) */ suggestedReply?: string | null; /** A suggested reply is being thought of, in the background */ suggestingReply?: boolean; /** Until when (server time) mail reads run without asking in this thread, while the user allowed them for a while */ mailReadsUntil?: number | null; /** The user allows mail reads always, in every thread (Settings → Agents → Permissions) */ mailReadsAlways?: boolean; /** Always-on skills (by name) and rule instructions (rule:<id>) switched off in this thread, with its chips */ skillsOff?: string[]; /** The thinking effort picked for this thread (null: as the mode has it) */ effort?: Effort | null; /** The subagents its agent started (server/agents.ts) */ subagents?: SubagentInfo[]; /** Runs of tasks that continue this thread, going now */ taskRuns?: ThreadTaskRun[]; /** A subagent's own thread: its parent thread and name */ child?: { parent: string; name: string } | null; /** It has bank data in it (null: none), and whether its model may see that */ bank?: { allowed: boolean } | null }
 /** A run of a task that continues a thread, going now: shown as a strip in that thread (live view, Cancel, its questions). */
 export type ThreadTaskRun = { run: string; task: string; title: string; status: 'queued' | 'running' | 'waiting'; number: number | null; asks: number }
 /**
@@ -73,7 +74,7 @@ export type AttachmentInfo = Omit<Attachment, 'text' | 'data' | 'pdf'> & { pdf?:
  * Role 'compact': a compaction, its content the summary the model gets in place of everything
  * before it (the window still shows all of it, with a divider here).
  */
-export type AgentMessage = { id: number; role: 'user' | 'assistant' | 'tool' | 'compact' | 'report' | 'agent' | 'subagent'; content: string; thinking?: string; toolCalls?: ToolCall[]; toolName?: string; attachments?: AttachmentInfo[]; checked?: string; compact?: Compaction; meta?: MessageMeta; createdAt: number }
+export type AgentMessage = { /** What wrote a reply (src/data/modelSwitch.ts) */ answeredBy?: AnsweredBy; id: number; role: 'user' | 'assistant' | 'tool' | 'compact' | 'report' | 'agent' | 'subagent'; content: string; thinking?: string; toolCalls?: ToolCall[]; toolName?: string; attachments?: AttachmentInfo[]; checked?: string; compact?: Compaction; meta?: MessageMeta; createdAt: number }
 /**
  * What the app keeps about a message beyond its text (server/agents.ts): a run of a task that
  * continues this thread (one block, its transcript in the run's own thread), the one muted line its
@@ -89,10 +90,10 @@ export type MessageMeta =
  * or by itself, when the context passed the threshold or the model said it was too long; how many
  * messages it stands in for, and roughly how many tokens they took against the summary's.
  */
-export type Compaction = { /** A task run's seed: the thread it continues */ seed?: string; auto: boolean; reason?: 'threshold' | 'overflow'; instructions?: string; messages: number; before: number; after: number; model: string; request?: string; files?: string[]; todos?: Todo[] }
+export type Compaction = { /** Start fresh (the assistant): a boundary with no summary */ fresh?: boolean; /** Start fresh moved what came before, which had bank data, to this thread */ moved?: string; /** A task run's seed: the thread it continues */ seed?: string; auto: boolean; reason?: 'threshold' | 'overflow'; instructions?: string; messages: number; before: number; after: number; model: string; request?: string; files?: string[]; todos?: Todo[] }
 /** "Compacted by itself: the context was nearly full" and the like, for the divider. */
 export const compactionText = (c: Compaction | undefined) =>
-  !c?.auto ? 'Conversation compacted' : c.reason === 'overflow' ? 'Conversation compacted by itself: the model said it was too long' : 'Conversation compacted by itself: the context was nearly full'
+  c?.fresh ? 'Started fresh' : !c?.auto ? 'Conversation compacted' : c.reason === 'overflow' ? 'Conversation compacted by itself: the model said it was too long' : 'Conversation compacted by itself: the context was nearly full'
 /** "/compact keep the API details": a compaction instead of a message (the server sees it the same way). */
 export const isCompact = (text: string) => /^\/compact(?:\s|$)/i.test(text.trim())
 
@@ -232,7 +233,7 @@ export type TurnEvent =
   | { type: 'message'; message: AgentMessage }
   | { type: 'thread'; thread: Thread }
   /** The thread's queue changed */
-  | { type: 'queue'; queue: QueuedMessage[] }
+  | { type: 'queue'; queue: QueuedMessage[]; /** Off the queue and about to be saved as a message */ sending?: QueuedMessage }
   | { type: 'error'; error: string }
   /** A compaction began (its message follows, role 'compact'), or failed; `auto` when nobody asked for it */
   | { type: 'compact'; state: 'start' | 'failed'; auto: boolean; error?: string }
@@ -242,11 +243,13 @@ export type TurnEvent =
   /** In a parent thread: its subagents changed */
   | { type: 'subagents'; subagents: SubagentInfo[] }
   /** First on a follow stream: the thread as it is, with the reply being written so far (null when not running) */
-  | { type: 'snapshot'; thread: Thread; messages: AgentMessage[]; pending: PendingApproval[]; live: { content: string; thinking: string } | null }
+  | { type: 'snapshot'; more?: boolean; by?: AnsweredBy | null; thread: Thread; messages: AgentMessage[]; pending: PendingApproval[]; live: { content: string; thinking: string } | null }
 
 export const listThreads = (archived: boolean) => api<Thread[]>(`/api/agents/threads${archived ? '?archived=1' : ''}`)
 export const createThread = (input: { mode: Mode; model?: string; tools?: ToolGroup[]; projectId?: number | null; quick?: boolean; workdir?: Workdir | null; permission?: Permission; skillsOff?: string[]; effort?: Effort | null }) => api<Thread>('/api/agents/threads', { method: 'POST', json: input })
-export const getThread = (id: string) => api<{ thread: Thread; messages: AgentMessage[]; pending: PendingApproval[] }>(`/api/agents/threads/${id}`)
+/** `page`: only the latest `tail` messages of a long thread (or those before an id), with `more` and `by`. */
+export const getThread = (id: string, page?: { tail: number; before?: number }) =>
+  api<{ thread: Thread; messages: AgentMessage[]; pending: PendingApproval[]; more?: boolean; by?: AnsweredBy | null }>(`/api/agents/threads/${id}${page ? `?tail=${page.tail}${page.before ? `&before=${page.before}` : ''}` : ''}`)
 export const answerForm = (id: string, callId: string, answers: Record<string, unknown> | null) =>
   api(`/api/agents/threads/${id}/answer`, { method: 'POST', json: answers ? { callId, answers } : { callId, skip: true } })
 /**
@@ -409,13 +412,13 @@ export type AgentSettings = {
  * thread, its runs continue it (`origin`), or only its reports are posted there (`posted`); a new
  * thread each run, or none. 'fixed', from before runs could continue their thread, reads as `origin`.
  */
-export type TaskReportDefaults = { when: 'always' | 'failure' | 'condition'; thread: 'none' | 'new' | 'origin' | 'posted'; notify: boolean; email: 'off' | 'always' | 'unseen' }
+export type TaskReportDefaults = { when: 'always' | 'failure' | 'condition'; thread: 'none' | 'new' | 'origin' | 'posted' | 'assistant'; notify: boolean; email: 'off' | 'always' | 'unseen' }
 const TASK_REPORT_DEFAULTS: TaskReportDefaults = { when: 'condition', thread: 'origin', notify: true, email: 'off' }
 const taskReportOf = (v: unknown): TaskReportDefaults => {
   const r = (v && typeof v === 'object' ? v : {}) as Partial<TaskReportDefaults>
   return {
     when: r.when === 'always' || r.when === 'failure' ? r.when : 'condition',
-    thread: r.thread === 'none' || r.thread === 'new' || r.thread === 'posted' ? r.thread : 'origin',
+    thread: r.thread === 'none' || r.thread === 'new' || r.thread === 'posted' || r.thread === 'assistant' ? r.thread : 'origin',
     notify: r.notify !== false,
     email: r.email === 'always' || r.email === 'unseen' ? r.email : 'off',
   }
@@ -704,8 +707,9 @@ export const isDropped = (e: unknown) => e instanceof TypeError || (e as Error)?
  * Joins a turn this window did not start (opened again while it runs, or another tab): a snapshot
  * with the reply written so far, then its events live. Resolves when the turn ends.
  */
-export async function followThread(id: string, onEvent: (e: TurnEvent) => void, signal: AbortSignal, opts: { terminal?: boolean; exec?: boolean } = {}) {
-  await readEvents(await fetch(`/api/agents/threads/${id}/follow${opts.terminal ? '?client=terminal' : opts.exec ? '?client=exec' : ''}`, { credentials: 'same-origin', signal }), onEvent)
+export async function followThread(id: string, onEvent: (e: TurnEvent) => void, signal: AbortSignal, opts: { terminal?: boolean; exec?: boolean; tail?: number } = {}) {
+  const q = [opts.terminal ? 'client=terminal' : opts.exec ? 'client=exec' : '', opts.tail ? `tail=${opts.tail}` : ''].filter(Boolean).join('&')
+  await readEvents(await fetch(`/api/agents/threads/${id}/follow${q ? `?${q}` : ''}`, { credentials: 'same-origin', signal }), onEvent)
 }
 
 export async function readEvents(res: Response, onEvent: (e: TurnEvent) => void) {

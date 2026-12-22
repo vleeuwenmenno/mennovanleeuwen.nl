@@ -1,0 +1,116 @@
+/* Queued messages at the end of the conversation (AgentsQueued.tsx): your own bubbles, outlined with
+   dashes and labelled until they are sent. */
+.agt-queued,
+.agt-queued-list {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.agt-queued-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.agt-queued-list > li {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.agt-queued > .agt-queued-msg {
+  align-self: flex-end;
+}
+
+.agt-queued-msg:not(.is-sending) .agt-user {
+  border: 1px dashed var(--line-strong);
+  background: transparent;
+  color: var(--fg);
+}
+
+.agt-queued-msg.is-editing .agt-user {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+}
+
+/* Under the bubble, as tall as a saved message's action row. */
+.agt-queued-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 2px 6px;
+  min-height: 20px;
+  margin: 2px 0 0;
+}
+
+.agt-queued-label {
+  padding: 0 6px;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.agt-queued-state {
+  color: var(--accent);
+}
+
+.agt-queued-acts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px;
+  opacity: 0;
+  transition: opacity 0.12s;
+}
+
+.agt-queued-msg:hover .agt-queued-acts,
+.agt-queued-msg:focus-within .agt-queued-acts {
+  opacity: 1;
+}
+
+.agt-actions > .agt-queued-remove:hover:not(:disabled) {
+  color: var(--red);
+}
+
+.agt-queued-head {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+/* Jump to latest and the queued hint, side by side over the end of the conversation. */
+.agt-jumps {
+  position: sticky;
+  bottom: 4px;
+  z-index: 2;
+  display: flex;
+  flex: none;
+  justify-content: center;
+  gap: 8px;
+  pointer-events: none;
+}
+
+.agt-jumps > .agt-jump-latest {
+  position: static;
+  width: auto;
+  pointer-events: auto;
+}
+
+@media (pointer: coarse) {
+  .agt-queued-acts {
+    opacity: 1;
+  }
+
+  .agt-queued-foot {
+    min-height: 44px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .agt-queued-acts {
+    transition: none;
+  }
+}

@@ -5,6 +5,7 @@ import { Icon, InlineName, RenameBox } from './bits'
 import type { SideCtx } from './ctx'
 import type { SidebarModel } from './model'
 import { BulkBar, SelectCheck, useBandSelect, useRowSelect } from './select'
+import { AssistantEntry } from '../AgentsAssistant'
 
 // The parts every sidebar style is made of. They draw what the classic sidebar always drew; a
 // style changes them with its own class names, CSS, and the few render props below, and builds
@@ -64,6 +65,7 @@ export function List({ ctx, children }: { ctx: SideCtx; children: ReactNode }) {
   })
   return (
     <>
+      <AssistantEntry ctx={ctx} />
       <div ref={sel.listRef} className={`agt-list ${sel.active ? 'is-selecting' : ''}`} onMouseDown={onMouseDown}>
         {children}
         <div ref={band} className="agt-band" aria-hidden />
@@ -109,7 +111,7 @@ export function sideKeys(e: React.KeyboardEvent<HTMLElement>, ctx: SideCtx) {
     return next.scrollIntoView({ block: 'nearest' })
   }
   if (e.ctrlKey || e.metaKey || e.shiftKey) return
-  const stops = [...e.currentTarget.querySelectorAll<HTMLElement>('.agt-list .agt-item, .agt-list .agt-project-toggle')].filter((el) => el.offsetParent !== null)
+  const stops = [...e.currentTarget.querySelectorAll<HTMLElement>('.agt-assistant-entry, .agt-list .agt-item, .agt-list .agt-project-toggle')].filter((el) => el.offsetParent !== null)
   const here = stops.indexOf(target)
   if (target !== search && here < 0) return
   const next = target === search ? (e.key === 'ArrowDown' ? stops[0] : undefined) : e.key === 'ArrowDown' ? stops[here + 1] : here === 0 ? search : stops[here - 1]

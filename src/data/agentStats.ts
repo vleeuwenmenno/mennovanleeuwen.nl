@@ -3,9 +3,12 @@
 // added up for the thread and per turn. Calls saved before stats were kept count as calls, with "—"
 // for what they lack.
 
+import { effortPhrase } from './agentModelNames.ts'
+
 export type CallStats = {
   provider: 'ollama' | 'chatgpt' | 'openai' | 'anthropic' | 'custom'
   model: string
+  effort?: string
   input?: number
   cached?: number
   output?: number
@@ -218,5 +221,6 @@ export function callLine(c: StatsCall): string {
   const prompt = typeof s.promptEval === 'number' ? ` · prompt ${duration(s.promptEval)}` : ''
   const paid = s.provider === 'anthropic' || s.provider === 'openai'
   const cost = !paid ? '' : typeof s.cost === 'number' ? ` · ${s.estimated ? '≈' : ''}${money(s.cost)}` : ' · cost —'
-  return `${kind}${duration(s.ms)} · TTFT ${duration(s.ttft)}${prompt} · ${tokens(s.input)} in${cached} · ${tokens(s.output)} out${reasoning}${speed}${cost}`
+  const effort = s.effort ? ` · ${effortPhrase(s.effort)}` : ''
+  return `${kind}${duration(s.ms)}${effort} · TTFT ${duration(s.ttft)}${prompt} · ${tokens(s.input)} in${cached} · ${tokens(s.output)} out${reasoning}${speed}${cost}`
 }

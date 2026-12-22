@@ -6,6 +6,7 @@ import { Icon, NEW_TITLE } from './bits'
 import type { SideCtx } from './ctx'
 import { pinnedFirst, STATUS_LABEL, statusOf } from './model'
 import { ArtifactsIcon, TaskBadge } from './shared'
+import { AssistantRailChip } from '../AgentsAssistant'
 
 // The folded sidebar, the same for every style: New thread and Search on top, then the threads as
 // small chips (running ones first, then pinned, then the newest) or, with Projects on, the
@@ -103,6 +104,7 @@ export function Rail({ ctx, onContextMenu }: { ctx: SideCtx; onContextMenu: Reac
       <button className="agt-icon" onClick={ctx.show} title="Show the sidebar" aria-label="Show the sidebar">
         <Icon name="sidebar" />
       </button>
+      <AssistantRailChip ctx={ctx} />
       <button className="agt-icon is-accent" onClick={ctx.newThread} title="New thread" aria-label="New thread">
         <Icon name="plus" />
       </button>

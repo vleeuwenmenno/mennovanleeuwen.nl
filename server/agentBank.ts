@@ -32,7 +32,7 @@ const listOf = (raw: string | null): string[] => {
 /** Whether a thread has bank data in it. */
 export const bankMarked = (thread: string | null | undefined) => !!thread && !!threadOf(thread)?.bank
 export function markBank(thread: string) {
-  database().prepare('UPDATE agent_threads SET bank = 1 WHERE id = ? AND bank = 0').run(thread)
+  database().prepare('UPDATE agent_threads SET bank = 1, bank_at = ? WHERE id = ? AND bank = 0').run(Date.now(), thread)
 }
 /** Copies the mark, when there is one, to a thread that gets some of the first one's words. */
 export function carryBank(from: string | null | undefined, to: string) {

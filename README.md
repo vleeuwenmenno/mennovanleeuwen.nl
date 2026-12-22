@@ -3090,6 +3090,7 @@ GIF, camera raw or HEIC through the authenticated Photos proxy, not the thumbnai
 website: no boot log, desktop, top bar or dock ([`src/os/agentsPageMode.ts`](src/os/agentsPageMode.ts),
 [`src/apps/agentsPage/`](src/apps/agentsPage)). Every place on it has an address, so it can be
 bookmarked, opened in another tab or come back to after signing in:
+- **`/agents/assistant`** the assistant (see *The assistant*).
 - **`/agents/<thread id>`** a thread, **`/agents/settings`** and **`/agents/settings/<section>`**
   (`providers`, `models`, `memory`, `archived`, `permissions`, …) the settings, and
   **`/agents/tasks`** the background tasks and **`/agents/artifacts`** the artifact gallery. Older addresses still land in the right place:
@@ -3396,6 +3397,105 @@ row, otherwise (a phone, or a narrow window with the sidebar open) the back butt
 ⋯ are the first row and the chips (folder, Images, mail, permission) the second, wrapping further
 for a long folder name or every chip on. `pnpm check:agents-context-bar` covers this in a browser
 (scratch Vite server, mocked API), the Stats tab below included.
+
+**The assistant** ([`server/agentAssistant.ts`](server/agentAssistant.ts),
+[`src/apps/AgentsAssistant.tsx`](src/apps/AgentsAssistant.tsx)) is one conversation per account that
+stays: your personal assistant, fixed above the projects and recent threads in all four sidebar
+styles, the rail, the Agents page and the phone's list, with its own icon and the usual running,
+new-answer and needs-a-look marks. It is made the first time you use it, never before. It is an
+ordinary thread underneath, so tools, models, effort, modes, permissions, attachments, dictation,
+the queue, subagents, plugins, stats, costs, sharing, notifications and the `agents` command
+(`/assistant`, `/assistant fresh`) work as in any thread. What differs:
+
+- **It keeps its place.** It is never auto-titled, and it can't be renamed, archived, pinned, moved
+  to a project or deleted the way threads are, by the routes or by the agent's own thread tools
+  (`list_threads` marks it `assistant`). It is not listed a second time among the threads, in
+  Archived or in a selection. Its name (default *Assistant*) is a setting.
+- **Share** asks first, and a link to it has only what came since it last started fresh, never the whole
+  history. Sharing one answer works as in any thread.
+- **Start fresh** (its menu, after asking) gives it a clean context. It is a compaction boundary with
+  no summary (`compact.fresh`): the model gets nothing said before it, everything stays above the
+  *Started fresh* line to read and search, and Retry doesn't reach back across it (Rewind
+  does: the line goes with what it removes). The plan, loaded tools, mail grants and results still
+  on their way go with the old context. Memory and skills stay. **Delete history…** (its menu, or
+  Settings) is the separate, final action: the thread and its shared links are deleted, and the next
+  use starts a new one.
+- **It lasts.** It always compacts itself, also with compaction switched off for other threads (at
+  the same percentage; a model that doesn't say its window size is taken as 128k). Its thread opens
+  on the latest part (`?tail=60`, from the start of a turn) and brings older messages as you scroll
+  up, or with *Earlier messages*; the server does this for the assistant only. Search, sharing,
+  stats and *Copy as Markdown* see the whole of it. Days are marked *Today*, *Yesterday* or the date,
+  and each of your messages reaches the model with when it was sent.
+- **Its prompt** gets a short, unchanging paragraph (it is your standing assistant, it answers
+  briefly, it remembers, and for long or separate jobs it offers a new thread or a background task
+  that reports back), so the cached prefix holds.
+
+**Asking it from elsewhere:** Spotlight has *Ask the assistant* next to *Ask Agents*. Its address on
+the Agents page is **`/agents/assistant`**.
+
+**Task reports.** A background task that names no other place reports to the assistant (made then, if
+it wasn't yet). What decides, in order: the place picked on the task (*Reports to* in its form,
+*Assistant* among them; `report_to: assistant` for the agent; the card says it before you accept);
+else your saved default in Settings → Agents → Tasks (*No thread*, *A new thread each run*,
+*Assistant*, or the thread it was made in); else, for a task made in a thread, that thread as before;
+else the assistant. A task made before keeps what it has. A thread it reports to or continues that is
+**deleted** since hands its reports to the assistant instead of losing them (an archived one still
+gets a new thread). The report lands as a task block with *Open run*, marks the assistant as new, and
+notifies by the task's own settings only. It never breaks into an answer: it waits until the
+assistant is at rest. It is data to the model, not instructions, and arrives after Start fresh like
+any other. With the assistant switched off, tasks behave as if there were none: one that points at it
+posts to the thread it was made in, if that is there, else only notifies and keeps its run history,
+and reports to the assistant again once it is on.
+
+**Bank data.** The assistant is meant to go on for ever, and a thread that reads bank data is marked
+for good (see *Bank accounts*), so three things differ:
+
+- *Bank accounts* is off in it, as everywhere. Switching it on there first says what that means.
+- A task report with bank data never marks it by itself: while it is unmarked, a note arrives saying
+  the run has something, and the run keeps the words. (Once your own questions have marked it,
+  reports arrive whole.)
+- **Start fresh** on a marked assistant moves the whole conversation to Archived, as a thread of its
+  own that stays marked (with its pictures, shared links and subagents), switches *Bank accounts* off,
+  and leaves the assistant unmarked with a link to it in the divider. A marked thread is not searched
+  or read by agents, so nothing of it reaches the assistant again. Memories it saved since it read your
+  accounts would: while there are any, Start fresh clears the context but the assistant stays marked,
+  and says so. Delete those in Settings → Agents → Memory and start fresh again.
+
+**Settings → Agents → Assistant** (synced as `agents-assistant`, a key of its own so a tab on an
+older version can't drop it): show it or not (on by default), its name, the model and thinking
+effort it starts with and gets again on Start fresh (Automatic: a new Quick thread's), and what
+opening Agents shows: where you left off (the default, as before) or the assistant. Switched off it
+leaves every list, search and entry point, including the agent's thread tools; nothing is deleted,
+and it comes back as it was.
+
+```sh
+pnpm check:agents-assistant   # one per account, the guards and thread tools, start fresh, windows, off and on, where task reports go, bank data
+```
+
+**When the model changes**, one quiet line across the conversation says so: a swap mark, *Switched
+model*, then the old model (dim) → the new one, each with its provider's icon and short name
+(*Opus 5.5*, *GPT-6.3 Astra*). On a phone or in a narrow window the words go and the two models
+stay; read aloud it says it in full, with the effort, which is in its tooltip too. The `agents`
+command draws the same line in words, and shared pages with the icons. It is worked out from what
+answered, the model and effort saved with each reply
+([`src/data/modelSwitch.ts`](src/data/modelSwitch.ts)), so it is right after a reload, Retry, Rewind
+or a compaction, shows nothing before the first answer, and switching back and forth without sending
+leaves nothing. A reply that says nothing about its model (from before stats were kept, or cut short
+by a restart) is never guessed at: a change seen across one shows only the new model. A change of
+effort alone draws no line; Stats shows the effort of each call.
+
+The model and effort can be picked while it answers. A turn keeps what it started with, its tool
+rounds and automatic compaction included; a message queued or sent afterwards uses the new pick (also
+one queued before you picked), and so does a subagent started after it without a model of its own,
+even by the turn still answering on the old one. A text reply to something it asks is part of the
+running turn; one with attachments stops that turn and starts a new one. While something answers or
+waits and the thread is set to another model, the same line at the end says *Model switch pending*.
+It stays where it is when the message it waits for goes out, and says *Switched model* once the new
+model's text starts coming in.
+
+```sh
+pnpm check:agents-model-switch   # switches, Retry, Rewind, a queue, a running turn and its subagents, branches, shared pages
+```
 
 **Thread stats** ([`server/agentStats.ts`](server/agentStats.ts), [`src/data/agentStats.ts`](src/data/agentStats.ts)):
 the context panel's **Stats** tab, also *Thread stats* in the thread's ⋯ menu (and `/stats` in the
@@ -3816,6 +3916,9 @@ it is at rest, or the thread it continues, below), a notification (source *Agent
 → Notifications, opening the run), and email from your own linked mail account to yourself, always
 or only when the notification was not read within 15 minutes.
 
+A task not made in a thread reports to **the assistant** unless a place is picked (above, *The
+assistant*, for the full order and what happens when a thread is gone).
+
 *Continue in the thread it was made in* (the default for a task made in a thread; Settings → Apps →
 Agents → Tasks can make it "Reports in the thread it was made in" instead). Each run still runs in a
 hidden thread of its own under the task's policy and model (never as the chat thread, which a task
@@ -3831,7 +3934,8 @@ model reads it as a task report: data). A thread busy when the run ended gets it
 (tried each minute for a day). Quiet runs land as one muted line, kept up to date in place
 ("checked 14× — nothing new · since …") while it is the thread's last message, never sent to the
 model, and sending nothing else. A thread deleted or archived since: the run starts fresh, its report
-goes to a new thread, and the run history says so. The email is plain text with the agent's words marked as such.
+goes to a new thread (to the assistant when the thread was deleted and the assistant is on), and the
+run history says so. The email is plain text with the agent's words marked as such.
 Three failed runs in a row report whatever the task says; a run cut off by a restart is marked
 interrupted, tried once more and not counted as a failure. An optional weekly or monthly "still
 watching" note says the task is alive.
@@ -5104,12 +5208,20 @@ stream still open gets it as a `thread` event). Pictures attached while the mode
 `check:agents-threads` covers the answer parsing, the gating, the delivery per account and the setting.
 
 A message sent in a thread appears in the conversation immediately as your bubble (attachments included), before the server stream confirms it; the saved message replaces it when the user-message event arrives, and a failed send returns it to the message box. While a turn runs, Enter in the composer queues the message (files and all) instead: queued
-messages sit over the composer in order, each with *Edit* (it goes back into the message box, files
-included; ↑ in an empty box edits the last one, Esc puts it back), *Send now* and remove. The
+messages show in the conversation where they will be: at its end, after the answer being written, as
+your own bubbles in sending order, outlined with dashes and labelled *Queued* (*Queued · 1 of 2*),
+each with *Edit* (it goes back into the message box, files included; ↑ in an empty box edits the
+last one, Esc puts it back), *Send now* and *Remove* (on hover or focus, always on touch; also on
+right-click), and *editing elsewhere* while another window has it. A *Model switch pending* line
+stands above them when the thread is set to another model. When one is sent its bubble stays where
+it is and becomes the message (the server names the one on its way, `sending`, until it is saved).
+While an answer is written the window follows the answer, not the queue under it: it keeps the
+answer's end in view with the queue in the lower part, never scrolls back up on someone reading
+further down, and offers *N queued ↓* when some are out of view. The
 server keeps the queue with the thread (column `queue`), so it survives closing the window: when a
 turn ends with an answer, the server sends the next queued message as the next turn by itself, on
 the same stream, one at a time. A turn that fails or is stopped leaves the queue waiting, with
-*Send queued*. The queue holds still while a message in it is being edited (a window that goes away
+*Send queued* above it. The queue holds still while a message in it is being edited (a window that goes away
 mid-edit lets it go on after two minutes). *Send now* stops the running turn (as Stop does: what it
 finished stays saved) and sends that message next, ahead of the rest. While the agent waits on you
 (changes to allow, a plan, a form), the composer says *Tell it what to do instead…* and *Send
@@ -5330,7 +5442,7 @@ thread's) and `DELETE /api/agents/shares/:token`.
 Settings → Agents (also the app's ⚙) picks the model for Quick, Deep and titles, whether titles
 keep up to date (and how often they are checked), what a new thread starts with, whether and when long threads compact by themselves, and shows the system prompt: `~/AGENTS.md`, your own from Seafile when Seafile is
 home, otherwise a read-only built-in one ([`src/data/agentsPrompt.ts`](src/data/agentsPrompt.ts)).
-It is one component everywhere (the Agents window, the Agents page and Settings → Apps → Agents), and opens on an *Overview*: one card per section with a line on how it is set up (ComfyUI not connected, Ollama Cloud missing a key and failed checks are marked), and a card opens its section. The sections are grouped: **Models** (Providers, Models), **Chats** (New threads, Sidebar, System prompt, Memory, Archived), **Tools** (Plugins, Images, Web search, Skills, Dictation), **Automation** (Tasks) and **Safety & sharing** (Permissions, Shared links, Notifications). With room they are a list on the left; on a phone or in a narrow window the groups are tabs that scroll sideways, a group's sections a list under them, and a section opens over that list with a way back.
+It is one component everywhere (the Agents window, the Agents page and Settings → Apps → Agents), and opens on an *Overview*: one card per section with a line on how it is set up (ComfyUI not connected, Ollama Cloud missing a key and failed checks are marked), and a card opens its section. The sections are grouped: **Models** (Providers, Models), **Chats** (Assistant, New threads, Sidebar, System prompt, Memory, Archived), **Tools** (Plugins, Images, Web search, Skills, Dictation), **Automation** (Tasks) and **Safety & sharing** (Permissions, Shared links, Notifications). With room they are a list on the left; on a phone or in a narrow window the groups are tabs that scroll sideways, a group's sections a list under them, and a section opens over that list with a way back.
 - **Providers**: Ollama Cloud, the OpenAI API key, Sign in with ChatGPT, the Claude (Anthropic) API key and each custom API are cards of one shape (name, a *Connected* / *Not set* / *Error* badge, one line, and Test, Edit, Remove or Sign in / Sign out), set right there (`POST /api/integrations/ollama/test`, `POST /api/integrations/claude/test` and `POST /api/agents/openai/key/test` check the key in use). The Claude and OpenAI cards also show what was spent and the credit left, and the ChatGPT card the plan's usage (see *Costs*). Agents with no provider yet shows these cards on its start screen. Settings → Integrations keeps its own Ollama form.
 - **Bank accounts**: connecting your bank, which accounts and models agents may use (see *Bank accounts*).
 - **Models**: the model and the thinking effort for Quick, Deep research, thread titles and the safety check, and which models the pickers show (see *Models, makers and thinking effort*).
@@ -5338,7 +5450,7 @@ It is one component everywhere (the Agents window, the Agents page and Settings 
 - **Archived**: archived threads, each to open, restore or delete (after asking). Archiving stays in a thread's menu and the selection bar; the window's sidebar buttons for Archived and Memory open these sections.
 - **Notifications**: the Agents and Agent tasks rows of Settings → Notifications and push on this device, the same components, so the page can set them.
 - Older section ids still work (`general` opens Providers), for addresses, links and `showAgentsSection`.
-Spotlight takes questions too: *Ask Agents* is under the web search, and a `?` in front makes it
+Spotlight takes questions too: *Ask Agents* is under the web search (with *Ask the assistant* below it), and a `?` in front makes it
 the top hit. `OLLAMA_URL` points it at a stand-in for ollama.com when testing.
 
 The Calendar tools ([`server/agentCalendar.ts`](server/agentCalendar.ts)) work on the calendars
@@ -6104,8 +6216,9 @@ suggested replies, compaction, the vision helper, the safety check, subagents an
 read bank data is marked for good (*Bank data* on its toolbar). On a model that may not see it, nothing
 is sent until you allow that model for that thread; helpers on such a model are done by the thread's own
 model, or skipped. The mark goes along to a branch, a subagent and its parent, a thread the agent
-starts, a task made there, and the thread a task reports to. Other threads cannot search or read a
-marked one.
+starts, a task made there, and the thread a task reports to (not the assistant, which gets a note
+instead and is never marked by a report; Start fresh there can leave the mark behind: see *The
+assistant*). Other threads cannot search or read a marked one.
 
 *Nothing leaves by itself.* In a marked thread every call that could carry something out asks first, in
 every mode, Bypass included: a web search, a web address the agent built (allowed sites and the safety

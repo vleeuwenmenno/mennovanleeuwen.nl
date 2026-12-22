@@ -293,6 +293,10 @@ export function database(): DatabaseSync {
   // Deferred tools the model loaded with load_tools in this thread (server/agentToolLoad.ts; JSON
   // list of names, in load order). NULL: none loaded yet.
   if (!cols('agent_threads').includes('loaded_tools')) db.exec('ALTER TABLE agent_threads ADD COLUMN loaded_tools TEXT')
+  // The account's assistant: the one thread shown above the others (server/agentAssistant.ts). At
+  // most one per account; nothing is made until it is first used.
+  if (!cols('agent_threads').includes('assistant')) db.exec('ALTER TABLE agent_threads ADD COLUMN assistant INTEGER NOT NULL DEFAULT 0')
+  db.exec('CREATE UNIQUE INDEX IF NOT EXISTS agent_threads_assistant ON agent_threads (user_id) WHERE assistant = 1')
   // Shared links to a thread or one answer (server/shares.ts): a snapshot taken when shared, read
   // by anyone with the token until it expires or is revoked. They go with their thread and account.
   db.exec(`CREATE TABLE IF NOT EXISTS agent_shares (
@@ -834,6 +838,8 @@ export function database(): DatabaseSync {
   // A thread that has read bank data (server/agentBank.ts), and the models the user let run it anyway; a task whose runs did.
   if (!cols('agent_threads').includes('bank')) db.exec('ALTER TABLE agent_threads ADD COLUMN bank INTEGER NOT NULL DEFAULT 0')
   if (!cols('agent_threads').includes('bank_models')) db.exec('ALTER TABLE agent_threads ADD COLUMN bank_models TEXT')
+  // When it was first marked: what was remembered since came from a conversation with bank data.
+  if (!cols('agent_threads').includes('bank_at')) db.exec('ALTER TABLE agent_threads ADD COLUMN bank_at INTEGER')
   if (!cols('agent_tasks').includes('bank')) db.exec('ALTER TABLE agent_tasks ADD COLUMN bank INTEGER NOT NULL DEFAULT 0')
   migrateIdentities(db)
   key =Buffer.from(hkdfSync('sha256', secret(), 'mvlos', 'token-encryption', 32))

@@ -31,6 +31,9 @@ import { Select } from '../os/Select'
 import { useWM } from '../os/wm'
 import { writeFile } from '../terminal/fs'
 import { SharesSettings } from './AgentsShare'
+import { AssistantIcon, AssistantSettings } from './AgentsAssistant'
+import { useAssistantPrefs } from '../data/assistant'
+import { assistantName } from '../data/assistantPrefs'
 import { DictationSettings } from './AgentsDictationSettings'
 import { listTerms } from '../data/dictationTerms'
 import { WHISPER_LANGUAGES } from '../data/vocabulary'
@@ -71,7 +74,7 @@ export function usePromptLocation() {
  * The sections, each a page of its own, in groups (GROUPS). To add one: its id here, a line in
  * SECTIONS, its id in a group, its page in `pages` and, if it fits, an Overview card.
  */
-export type SectionId = 'overview' | 'providers' | 'models' | 'threads' | 'sidebar' | 'prompt' | 'memory' | 'archived' | 'plugins' | 'images' | 'search' | 'skills' | 'bank' | 'dictation' | 'tasks' | 'permissions' | 'shares' | 'notifications'
+export type SectionId = 'overview' | 'providers' | 'models' | 'threads' | 'sidebar' | 'prompt' | 'memory' | 'archived' | 'plugins' | 'images' | 'search' | 'skills' | 'bank' | 'dictation' | 'tasks' | 'permissions' | 'shares' | 'notifications' | 'assistant'
 /** Older section ids that still arrive (addresses, links, showAgentsSection callers): where they land now. */
 const MOVED: Record<string, SectionId> = { general: 'providers' }
 const icon = (d: ReactNode) => (
@@ -85,6 +88,7 @@ const SECTIONS: { id: SectionId; label: string; blurb: string; icon: ReactNode }
   { id: 'sidebar', label: 'Sidebar', blurb: 'How the thread list looks, in the Agents window and on the Agents page. It follows your account.', icon: icon(<><rect x="3" y="4" width="18" height="16" /><path d="M9 4v16" /></>) },
   { id: 'notifications', label: 'Notifications', blurb: 'What tells you when an answer comes in, a thread needs you, or a background task reports back: on this device and as push.', icon: icon(<><path d="M6 16V11a6 6 0 0 1 12 0v5l2 2H4z" /><path d="M10 21h4" /></>) },
   { id: 'models', label: 'Models', blurb: 'Which model a new Quick or Deep thread gets, which one names threads and keeps their titles up to date, and which one checks web addresses in Auto; how hard each one thinks; and which models the pickers show.', icon: icon(<><rect x="4" y="4" width="16" height="16" /><path d="M9 9h6v6H9zM9 1v3M15 1v3M9 20v3M15 20v3M20 9h3M20 14h3M1 9h3M1 14h3" /></>) },
+  { id: 'assistant', label: 'Assistant', blurb: 'Your personal assistant: one conversation that stays, above your threads. Show it or not, name it, and pick what it runs on.', icon: <AssistantIcon size={15} /> },
   { id: 'threads', label: 'New threads', blurb: 'The mode and tools a new thread starts with, and how a long thread makes room in the model’s context window.', icon: icon(<path d="M4 5h16v11H9l-5 4z" />) },
   { id: 'tasks', label: 'Tasks', blurb: 'Background tasks: the model they run on unless a task names its own, where a new task’s reports go, how many runs each one keeps, and the budget of tasks started by new mail.', icon: icon(<><circle cx="12" cy="13" r="8" /><path d="M12 9v4l3 2M9 2h6" /></>) },
   { id: 'permissions', label: 'Permissions', blurb: 'What the agent may do without asking you: mail reads, and the web sites you allowed for good. Each thread picks its own mode in its toolbar (Ask first, Auto, Edits allowed, Plan, Bypass).', icon: icon(<path d="M12 3l7 3v5c0 5-3.5 8.5-7 10-3.5-1.5-7-5-7-10V6z" />) },
@@ -103,7 +107,7 @@ const SECTIONS: { id: SectionId; label: string; blurb: string; icon: ReactNode }
 const GROUPS: { label: string; ids: SectionId[] }[] = [
   { label: '', ids: ['overview'] },
   { label: 'Models', ids: ['providers', 'models'] },
-  { label: 'Chats', ids: ['threads', 'sidebar', 'prompt', 'memory', 'archived'] },
+  { label: 'Chats', ids: ['assistant', 'threads', 'sidebar', 'prompt', 'memory', 'archived'] },
   { label: 'Tools', ids: ['plugins', 'images', 'search', 'skills', 'bank', 'dictation'] },
   { label: 'Automation', ids: ['tasks'] },
   { label: 'Safety & sharing', ids: ['permissions', 'shares', 'notifications'] },
@@ -174,6 +178,7 @@ export function AgentsSettings({ layout = 'tabs', onSection }: { layout?: 'sideb
   const account = useAccount()
   const { accounts: mailAccounts } = useMailAccounts()
   const settings = useAgentSettings()
+  const assistant = useAssistantPrefs()
   const [models, setModels] = useState<ModelInfo[]>([])
   const [auto, setAuto] = useState<{ quick: string; deep: string; title: string; check: string } | null>(null)
   const [prompt, setPrompt] = useState<PromptInfo | null>(null)
@@ -289,6 +294,7 @@ export function AgentsSettings({ layout = 'tabs', onSection }: { layout?: 'sideb
       </>
     ),
     providers: <ProvidersSettings />,
+    assistant: <AssistantSettings models={models} auto={auto?.quick} modelSelect={modelSelect} toggle={(on, onChange, label) => <Toggle on={on} onChange={onChange} label={label} />} />,
     bank: <BankSettings />,
     sidebar: (
       <>
@@ -471,9 +477,9 @@ export function AgentsSettings({ layout = 'tabs', onSection }: { layout?: 'sideb
         <li className="set-row">
           <span className="set-row-text">
             <strong>In a thread</strong>
-            <span className="muted">Made in a thread: each run continues it (with its context, landing there as one block), or only its reports go there; or a new thread each run, or none</span>
+            <span className="muted">Made in a thread: each run continues it (with its context, landing there as one block), or only its reports go there; or a new thread each run, or none. Made elsewhere, its reports go to your assistant while that is on, unless you pick another place here</span>
           </span>
-          <Select className="set-select" value={settings.taskReport.thread} onChange={(thread) => setAgentSettings({ taskReport: { ...settings.taskReport, thread } })} aria-label="Thread for reports of a new task" options={[{ value: 'origin', label: 'Continue in the thread it was made in' }, { value: 'posted', label: 'Reports in the thread it was made in' }, { value: 'new', label: 'A new thread each run' }, { value: 'none', label: 'No thread' }]} />
+          <Select className="set-select" value={settings.taskReport.thread} onChange={(thread) => setAgentSettings({ taskReport: { ...settings.taskReport, thread } })} aria-label="Thread for reports of a new task" options={[{ value: 'origin', label: 'Continue in the thread it was made in' }, { value: 'posted', label: 'Reports in the thread it was made in' }, ...(assistant.on || settings.taskReport.thread === 'assistant' ? [{ value: 'assistant' as const, label: `In ${assistantName(assistant)}` }] : []), { value: 'new', label: 'A new thread each run' }, { value: 'none', label: 'No thread' }]} />
         </li>
         <li className="set-row">
           <span className="set-row-text">
@@ -684,6 +690,7 @@ type Card = { id: SectionId; summary: string; fix?: string; tone?: 'warn' | 'err
 function AgentsOverview({ pick, models, auto, prompt, memories }: { pick: (id: SectionId) => void; models: ModelInfo[]; auto: { quick: string; deep: string } | null; prompt: PromptInfo | null; memories: number | null }) {
   const account = useAccount()
   const settings = useAgentSettings()
+  const assistant = useAssistantPrefs()
   const notify = useNotifyPrefs()
   const notifyOff = (app: string) => isOff(notify, app)
   const canChat = hasAgentProvider(account)
@@ -722,6 +729,7 @@ function AgentsOverview({ pick, models, auto, prompt, memories }: { pick: (id: S
       ...(canChat ? {} : { fix: 'Set up', tone: 'error' as const }),
     },
     { id: 'models', summary: canChat && !models.length && !auto ? loading : `Quick: ${model(settings.quickModel, auto?.quick)} · Deep: ${model(settings.deepModel, auto?.deep)}` },
+    { id: 'assistant', summary: assistant.on ? `${assistantName(assistant)} · ${model(assistant.model, auto?.quick)}` : 'Hidden' },
     { id: 'threads', summary: `${MODE_LABEL[settings.mode]} · ${usualOn(settings.tools)} of ${plural(USUAL_TOOLS.length, 'tool group')} on${settings.autoCompact ? ' · compacts long threads' : ''}${settings.replySuggestions ? ' · suggests replies' : ''}` },
     { id: 'tasks', summary: `Model: ${model(settings.taskModel, settings.quickModel ?? auto?.quick)} · ${settings.taskKeep} runs kept · mail: ${settings.taskMailRuns} runs an hour` },
     { id: 'prompt', summary: !prompt ? loading : prompt.source === 'seafile' ? 'Your own ~/AGENTS.md' : prompt.error ? `Built in: ~/AGENTS.md could not be read` : 'Built in', ...(prompt?.error ? { tone: 'warn' as const } : {}) },

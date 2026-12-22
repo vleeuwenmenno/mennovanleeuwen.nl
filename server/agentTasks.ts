@@ -12,6 +12,8 @@ import { libraries, seafileInfo } from './seafile.ts'
 import type { CallSummary } from './agentCalendar.ts'
 import { BANK_TOOLS, bankLines, bankMarked, bankMayRun, markBank } from './agentBank.ts'
 import { branchThread, checkTaskModel, closeRunCalls, continuableThread, createRunThread, deleteRunThread, followThread, ownChatThread, postTaskReport, postTaskRun, requireTaskKey, runActive, runTaskTurn, seedRunThread, settleRunPending, stopRun, taskModel, taskSystemPrompt, threadTaskTools, type TaskPending, type TaskUsage } from './agents.ts'
+import { assistantPrefs, assistantShown, assistantThreadId, ensureAssistant } from './agentAssistant.ts'
+import { assistantName } from '../src/data/assistantPrefs.ts'
 import { workdirOf } from './workdir.ts'
 import {
   DEFAULT_CAPS,
@@ -281,7 +283,7 @@ const clampInt = (v: unknown, lo: number, hi: number, fallback: number) => {
 function reportOf(v: unknown): ReportTargets {
   const r = (v && typeof v === 'object' ? v : {}) as Record<string, unknown>
   return {
-    thread: r.thread === 'new' || r.thread === 'fixed' || r.thread === 'origin' ? r.thread : 'none',
+    thread: r.thread === 'new' || r.thread === 'fixed' || r.thread === 'origin' || r.thread === 'assistant' ? r.thread : 'none',
     threadId: typeof r.threadId === 'string' && /^[0-9a-f-]{36}$/.test(r.threadId) ? r.threadId : null,
     notify: r.notify !== false,
     email: r.email === 'always' || r.email === 'unseen' ? r.email : 'off',
@@ -320,17 +322,20 @@ function taskSettings(user: User): TaskSettings {
 
 /**
  * Where a new task's reports go: Settings' defaults, where "a thread" means the thread the task was
- * made in (none when it was made in the Tasks tab). Made in a thread, its runs continue that thread
- * unless Settings says otherwise.
+ * made in. Made in a thread, its runs continue that thread unless Settings says otherwise; made
+ * elsewhere, its reports go to the assistant while that is switched on (else to no thread).
  */
 function defaultReport(user: User, from: string | null): ReportTargets {
   const d = taskSettings(user).report
-  const set = (d as { thread?: unknown }).thread
-  const r = reportOf({ ...DEFAULT_REPORT, ...d, thread: set === 'new' || set === 'none' ? set : 'none' })
+  const assistant = !!assistantShown(user.id)
+  // Saved as the default while the assistant has since been switched off: as if nothing was saved.
+  const set = (d as { thread?: unknown }).thread === 'assistant' && !assistant ? undefined : (d as { thread?: unknown }).thread
+  const r = reportOf({ ...DEFAULT_REPORT, ...d, thread: set === 'new' || set === 'none' || set === 'assistant' ? set : 'none' })
   // Settings: 'posted' (only the reports go to that thread), 'new', 'none', else (and 'fixed', from
   // before runs could continue their thread) its runs continue the thread it was made in.
-  const pref = set === 'posted' ? 'fixed' : set === 'new' || set === 'none' ? set : 'origin'
+  const pref = set === 'posted' ? 'fixed' : set === 'new' || set === 'none' || set === 'assistant' ? set : 'origin'
   if ((pref === 'fixed' || pref === 'origin') && from) (r.thread = pref), (r.threadId = from)
+  else if ((pref === 'fixed' || pref === 'origin') && assistant) r.thread = 'assistant'
   return r
 }
 
@@ -358,6 +363,7 @@ export function cleanSpec(user: User, raw: unknown, base?: TaskSpec, from: strin
   if (report.thread === 'fixed' && (!report.threadId || !ownChatThread(user, report.threadId))) throw new HttpError(400, 'Pick the thread reports go to')
   // Continuing a thread: the one it was made in. Gone later, its runs fall back to a new thread each.
   if (report.thread === 'origin' && (!report.threadId || (!ownChatThread(user, report.threadId) && report.threadId !== base?.report.threadId))) throw new HttpError(400, 'Runs continue the thread a task was made in: make it from that thread, or pick where reports go')
+  if (report.thread === 'assistant' && base?.report.thread !== 'assistant' && !assistantShown(user.id)) throw new HttpError(400, 'The assistant is switched off: pick another place for the reports')
   const mail = listMail(user)
   if (report.email !== 'off') {
     if (!mail.length) throw new HttpError(400, 'Email reports need a linked mail account (Settings → Integrations → Mail)')
@@ -659,7 +665,7 @@ async function execute(runId: string, ctl: AbortController) {
   // A task that continues its thread: the thread it was made in, while it is there.
   let origin = run.origin_thread
   if (origin && !continuableThread(user, origin)) {
-    db.prepare('UPDATE agent_task_runs SET origin_thread = NULL, delivered = ? WHERE id = ?').run(JSON.stringify(['The thread it continues is gone or archived: this run starts fresh, and its report goes to a new thread']), run.id)
+    db.prepare('UPDATE agent_task_runs SET origin_thread = NULL, delivered = ? WHERE id = ?').run(JSON.stringify([`The thread it continues is gone or archived: this run starts fresh, and its report goes to ${assistantTakes(user, origin) ? 'the assistant' : 'a new thread'}`]), run.id)
     origin = null
   }
   let seeded = false
@@ -847,12 +853,17 @@ async function report(user: User, task: TaskRow, runId: string, kind: 'report' |
   const delivered: string[] = []
   const model = await taskModel(user, spec.model).catch(() => '')
   // Continuing its thread, the run landed there already (landInThread).
-  if (spec.report.thread !== 'none' && spec.report.thread !== 'origin') {
+  const to = reportThread(user, task.created_from_thread, spec.report)
+  if (to.kind === 'assistant') {
+    const run = db.prepare('SELECT * FROM agent_task_runs WHERE id = ?').get(runId) as RunRow | undefined
+    if (run) delivered.push(await toAssistant(user, runId, { ...landing(task, run, false, body, kind !== 'heartbeat'), bank: bank || bankMarked(run.thread_id) }))
+  } else if (to.kind !== 'none') {
     const message = `**${title}**\n\n${body}\n\n_From the task “${spec.title}”: its runs are in Agents → Tasks._`
     try {
-      const posted = postTaskReport(user, spec.report.thread === 'fixed' ? spec.report.threadId : null, { title, model, text: message, bank })
+      const target = to.kind === 'thread' ? to.id : null
+      const posted = postTaskReport(user, target, { title, model, text: message, bank })
       if (posted) delivered.push('thread')
-      else (addJob(user.id, runId, 'thread', clock() + 60_000, { target: spec.report.threadId, title, model, text: message, bank, tries: 0 }), delivered.push('thread (when it is at rest)'))
+      else (addJob(user.id, runId, 'thread', clock() + 60_000, { target, title, model, text: message, bank, tries: 0 }), delivered.push('thread (when it is at rest)'))
     } catch (e) {
       delivered.push(`thread failed: ${(e as Error).message}`)
     }
@@ -902,58 +913,99 @@ async function reportEmail(user: User, accountId: number | null, title: string, 
 
 const TRIGGER_LABEL: Record<TaskRunInfo['trigger'], string> = { schedule: 'on schedule', manual: 'run by hand', dry: 'dry run', retry: 'tried again after a restart', catchup: 'catching up', mail: 'new mail' }
 
+type Landing = Parameters<typeof postTaskRun>[2]
+
+/** Deleted, not only archived or hidden. */
+const threadDeleted = (user: User, id: string | null) => !!id && !ownChatThread(user, id)
+/** Whether what was meant for a thread that is deleted goes to the assistant instead. */
+const assistantTakes = (user: User, id: string | null) => !!assistantShown(user.id) && threadDeleted(user, id)
+
+/**
+ * Which thread a report (not a run that continues its thread) goes to now. The assistant switched
+ * off: the thread the task was made in, if that is still there, else none, until it is on again.
+ */
+function reportThread(user: User, madeIn: string | null, report: ReportTargets): { kind: 'none' | 'new' | 'assistant' } | { kind: 'thread'; id: string } {
+  if (report.thread === 'none' || report.thread === 'origin') return { kind: 'none' }
+  if (report.thread === 'new') return { kind: 'new' }
+  const assistant = assistantThreadId(user.id)
+  const on = !!assistantShown(user.id)
+  if (report.thread === 'assistant') {
+    if (on) return { kind: 'assistant' }
+    return madeIn && madeIn !== assistant && !threadDeleted(user, madeIn) ? { kind: 'thread', id: madeIn } : { kind: 'none' }
+  }
+  if (!report.threadId) return { kind: 'new' }
+  if (assistantTakes(user, report.threadId) || (on && report.threadId === assistant)) return { kind: 'assistant' }
+  // The hidden assistant takes nothing.
+  return !on && report.threadId === assistant ? { kind: 'new' } : { kind: 'thread', id: report.threadId }
+}
+
+/** A run as the block it is in a thread: the header, what it says, what it used. `verdict`: its own summary stands for `body`. */
+function landing(task: TaskRow, run: RunRow, quiet: boolean, body: string, verdict = true): Landing {
+  const spec = specOf(task)
+  const summary = verdict ? parse<RunVerdict | null>(run.verdict, null)?.summary : ''
+  const calls = verdict ? (database().prepare("SELECT tool_name, COUNT(*) AS n FROM agent_messages WHERE thread_id = ? AND role = 'tool' AND tool_name IS NOT NULL AND tool_name != 'task_report' GROUP BY tool_name ORDER BY n DESC").all(run.thread_id ?? '') as { tool_name: string; n: number }[]) : []
+  const head = `Task “${spec.title}”, run #${run.number ?? '?'} (${TRIGGER_LABEL[run.trigger as TaskRunInfo['trigger']] ?? run.trigger}${run.status === 'failed' ? ', failed' : run.status === 'denied' ? ', needs you' : ''})`
+  const used = calls.length ? `\n\nIt used: ${calls.map((c) => (c.n > 1 ? `${c.tool_name} ×${c.n}` : c.tool_name)).join(', ')}.` : ''
+  return { quiet, text: `${head}\n\n${(summary || body).trim()}${used}`, meta: { task: task.id, run: run.id, title: spec.title, number: run.number, trigger: run.trigger, status: run.status, runThread: run.thread_id, model: run.model ?? spec.model ?? '' }, at: run.ended_at ?? clock(), bank: bankMarked(run.thread_id) }
+}
+
+/**
+ * Lands a report in the assistant, which is made now if need be. While it answers, a job tries again:
+ * it is not broken into. Answers what the run's history says about it.
+ */
+async function toAssistant(user: User, runId: string, data: Landing): Promise<string> {
+  try {
+    const id = postTaskRun(user, await ensureAssistant(user), data)
+    if (id !== null) return 'the assistant'
+    addJob(user.id, runId, 'assistant', clock() + BUSY_RETRY_MS(), { ...data, tries: 0 })
+    return 'the assistant, when it is at rest'
+  } catch (e) {
+    return `the assistant failed: ${(e as Error).message}`
+  }
+}
+
+/** Adds a line to what a run's history says about where it went. */
+function noteDelivered(runId: string, line: string, message?: number) {
+  const row = database().prepare('SELECT delivered FROM agent_task_runs WHERE id = ?').get(runId) as { delivered: string | null } | undefined
+  if (row) database().prepare('UPDATE agent_task_runs SET delivered = ?, origin_message = COALESCE(?, origin_message) WHERE id = ?').run(JSON.stringify([...parse<string[]>(row.delivered, []), line]), message ?? null, runId)
+}
+
 /**
  * A finished run of a task that continues its thread, landed in that thread while it is at rest (a
  * job tries again while it answers): a report as one block, a quiet run on the task's muted line.
- * The thread gone or archived: a report goes to a new thread instead, and the run history says so.
+ * The thread deleted: a report goes to the assistant. Archived, or deleted with no assistant: to a
+ * new thread. The run history says which.
  */
 function landInThread(user: User, task: TaskRow, run: RunRow, quiet: boolean, body: string) {
   const spec = specOf(task)
-  const verdict = parse<RunVerdict | null>(run.verdict, null)
-  const calls = database().prepare("SELECT tool_name, COUNT(*) AS n FROM agent_messages WHERE thread_id = ? AND role = 'tool' AND tool_name IS NOT NULL AND tool_name != 'task_report' GROUP BY tool_name ORDER BY n DESC").all(run.thread_id ?? '') as { tool_name: string; n: number }[]
-  const head = `Task “${spec.title}”, run #${run.number ?? '?'} (${TRIGGER_LABEL[run.trigger as TaskRunInfo['trigger']] ?? run.trigger}${run.status === 'failed' ? ', failed' : run.status === 'denied' ? ', needs you' : ''})`
-  const used = calls.length ? `
-
-It used: ${calls.map((c) => (c.n > 1 ? `${c.tool_name} ×${c.n}` : c.tool_name)).join(', ')}.` : ''
-  const text = `${head}
-
-${(verdict?.summary || body).trim()}${used}`
-  const data = { origin: run.origin_thread ?? spec.report.threadId, quiet, text, meta: { task: task.id, run: run.id, title: spec.title, number: run.number, trigger: run.trigger, status: run.status, runThread: run.thread_id, model: run.model ?? spec.model ?? '' }, at: run.ended_at ?? clock(), bank: bankMarked(run.thread_id) }
-  const delivered = (line: string, message?: number) => {
-    const row = database().prepare('SELECT delivered FROM agent_task_runs WHERE id = ?').get(run.id) as { delivered: string | null } | undefined
-    database().prepare('UPDATE agent_task_runs SET delivered = ?, origin_message = COALESCE(?, origin_message) WHERE id = ?').run(JSON.stringify([...parse<string[]>(row?.delivered ?? null, []), line]), message ?? null, run.id)
-  }
-  if (!run.origin_thread) {
-    // It was gone when the run started (execute said so): a report goes to a new thread.
-    if (!quiet) {
-      try {
-        if (postTaskReport(user, null, { title: spec.title, model: data.meta.model, bank: data.bank, text: `**${spec.title}**
-
-${text}` })) delivered('a new thread')
-      } catch (e) {
-        delivered(`thread failed: ${(e as Error).message}`)
-      }
+  const data = { ...landing(task, run, quiet, body), origin: run.origin_thread ?? spec.report.threadId }
+  const delivered = (line: string, message?: number) => noteDelivered(run.id, line, message)
+  // The thread is not there to continue: a quiet run has nowhere to be, a report finds another place.
+  const elsewhere = (gone: string | null, lead: string) => {
+    if (quiet) return
+    if (assistantTakes(user, gone)) return void toAssistant(user, run.id, data).then((line) => (delivered(line), changed(user.id, { task: task.id, run: run.id })))
+    try {
+      const id = postTaskReport(user, null, { title: spec.title, model: data.meta.model, bank: data.bank, text: `**${spec.title}**\n\n${data.text}` })
+      delivered(id ? lead : 'nowhere: the thread it continued is gone')
+    } catch (e) {
+      delivered(`thread failed: ${(e as Error).message}`)
     }
-    return
   }
+  // It was gone when the run started (execute said so).
+  if (!run.origin_thread) return elsewhere(spec.report.threadId, 'a new thread')
   try {
     const id = postTaskRun(user, run.origin_thread, data)
     if (id !== null) delivered(quiet ? 'the thread it continues (quiet line)' : 'the thread it continues', id)
     else (addJob(user.id, run.id, 'origin', clock() + BUSY_RETRY_MS(), { ...data, tries: 0 }), delivered(quiet ? 'the thread it continues, when it is at rest (quiet line)' : 'the thread it continues, when it is at rest'))
   } catch (e) {
-    if ((e as { status?: number }).status === 404) {
-      if (!quiet) {
-        const id = postTaskReport(user, null, { title: spec.title, model: data.meta.model, bank: data.bank, text: `**${spec.title}**
-
-${text}` })
-        delivered(id ? 'a new thread (the thread it continued is gone or archived)' : 'nowhere: the thread it continued is gone')
-      } else delivered('nowhere: the thread it continued is gone')
-    } else delivered(`thread failed: ${(e as Error).message}`)
+    if ((e as { status?: number }).status !== 404) delivered(`thread failed: ${(e as Error).message}`)
+    else if (quiet) delivered('nowhere: the thread it continued is gone')
+    else elsewhere(run.origin_thread, 'a new thread (the thread it continued is gone or archived)')
   }
   changed(user.id, { task: task.id, run: run.id })
 }
 
-function addJob(userId: number, runId: string, kind: 'thread' | 'email_if_unseen' | 'origin', due: number, data: Record<string, unknown>) {
+function addJob(userId: number, runId: string, kind: 'thread' | 'email_if_unseen' | 'origin' | 'assistant', due: number, data: Record<string, unknown>) {
   database().prepare('INSERT INTO agent_task_jobs (user_id, run_id, kind, due_at, data) VALUES (?, ?, ?, ?, ?)').run(userId, runId, kind, due, JSON.stringify(data))
 }
 
@@ -1002,7 +1054,8 @@ export async function runJobs(now: number) {
         } catch (e) {
           if ((e as { status?: number }).status !== 404) throw e
           done()
-          delivered(data.quiet ? 'nowhere: the thread it continued is gone' : 'thread failed: the thread it continued is gone')
+          if (!data.quiet && assistantTakes(user, String(data.origin))) delivered(await toAssistant(user, job.run_id, data as unknown as Landing))
+          else delivered(data.quiet ? 'nowhere: the thread it continued is gone' : 'thread failed: the thread it continued is gone')
           continue
         }
         if (id !== null) {
@@ -1011,8 +1064,20 @@ export async function runJobs(now: number) {
           db.prepare('UPDATE agent_task_runs SET origin_message = ? WHERE id = ?').run(id, job.run_id)
         } else if (tries < 1440) later(BUSY_RETRY_MS())
         else (done(), delivered('thread failed: it stayed busy for a day'))
+      } else if (job.kind === 'assistant') {
+        // Switched off meanwhile: it waits no longer.
+        if (!assistantShown(user.id)) (done(), delivered('nowhere: the assistant was switched off'))
+        else {
+          const id = postTaskRun(user, await ensureAssistant(user), data as unknown as Landing)
+          if (id !== null) (done(), delivered('the assistant'))
+          else if (tries < 1440) later(BUSY_RETRY_MS())
+          else (done(), delivered('the assistant failed: it stayed busy for a day'))
+        }
       } else if (job.kind === 'thread') {
-        const posted = postTaskReport(user, typeof data.target === 'string' ? data.target : null, { title: String(data.title), model: String(data.model), text: String(data.text), bank: data.bank === true })
+        // Deleted while the report waited for it.
+        let target = typeof data.target === 'string' ? data.target : null
+        if (target && assistantTakes(user, target)) target = await ensureAssistant(user)
+        const posted = postTaskReport(user, target, { title: String(data.title), model: String(data.model), text: String(data.text), bank: data.bank === true })
         if (posted) (done(), delivered('thread'))
         else if (tries < 60) later(60_000)
         else (done(), delivered('thread failed: it stayed busy for an hour'))
@@ -1020,7 +1085,7 @@ export async function runJobs(now: number) {
     } catch (e) {
       // Tried again later (a mail server down for a moment), then given up on and said so.
       if (tries + 1 < JOB_TRIES) later(Math.min(3600_000, 60_000 * 2 ** tries))
-      else (done(), delivered(`${job.kind === 'thread' ? 'thread' : 'email'} failed: ${(e as Error).message}`))
+      else (done(), delivered(`${job.kind === 'email_if_unseen' ? 'email' : 'thread'} failed: ${(e as Error).message}`))
     }
   }
 }
@@ -1375,7 +1440,7 @@ const specProps = {
   allow: { type: 'array', items: { type: 'string' }, description: `Tools or groups that run without asking (${TASK_GROUPS.filter((g) => !['chat', 'tasks', 'run', 'files', 'terminal', 'images'].includes(g.id)).map((g) => g.id).join(', ')}, or tool names). Mail sends and calendar changes always ask.` },
   ask: { type: 'array', items: { type: 'string' }, description: 'Tools or groups that ask the user each time' },
   sites: { type: 'array', items: { type: 'string' }, description: 'Web sites it may read without asking, like github.com' },
-  report_to: { type: 'string', enum: ['continue_here', 'this_thread', 'new_thread', 'notification_only'], description: 'continue_here (default when made in a thread): each run continues this thread, with its context, and lands here as one block (quiet runs as one muted line); this_thread: only the reports are posted here; new_thread: a new thread each run; notification_only' },
+  report_to: { type: 'string', enum: ['continue_here', 'this_thread', 'assistant', 'new_thread', 'notification_only'], description: 'continue_here (default when made in a thread): each run continues this thread, with its context, and lands here as one block (quiet runs as one muted line); this_thread: only the reports are posted here; assistant: the reports are posted in the user\'s assistant (when they ask; where reports go by default for a task not made in a thread); new_thread: a new thread each run; notification_only' },
   model: str("The model its runs use, by id (default: this thread's model). The user can ask for another one any time (update_task)"),
   report_when: { type: 'string', enum: ['condition', 'always', 'failure'], description: 'condition (default): when the condition is met; always: every run; failure: only when something fails' },
 }
@@ -1413,7 +1478,7 @@ const localTime = (ms: number | null, zone: string) => (ms === null ? null : new
 /** Where a task's reports go, in words (from the thread the call is made in). */
 function reportsTo(r: ReportTargets, thread: string): string {
   const where = [
-    r.thread === 'origin' ? `continues ${r.threadId === thread ? 'this thread' : `thread ${r.threadId ?? 'it was made in'}`} (report_to continue_here)` : r.thread === 'fixed' ? `reports in ${r.threadId === thread ? 'this thread' : `thread ${r.threadId}`} (report_to this_thread)` : r.thread === 'new' ? 'a new thread each run (report_to new_thread)' : '',
+    r.thread === 'origin' ? `continues ${r.threadId === thread ? 'this thread' : `thread ${r.threadId ?? 'it was made in'}`} (report_to continue_here)` : r.thread === 'fixed' ? `reports in ${r.threadId === thread ? 'this thread' : `thread ${r.threadId}`} (report_to this_thread)` : r.thread === 'new' ? 'a new thread each run (report_to new_thread)' : r.thread === 'assistant' ? 'reports in the assistant (report_to assistant)' : '',
     r.notify ? 'a notification' : '',
     r.email === 'always' ? 'email' : r.email === 'unseen' ? 'email when the notification is not seen' : '',
   ].filter(Boolean)
@@ -1565,6 +1630,7 @@ function specFromArgs(user: User, args: Record<string, unknown>, zone: string, t
     if ((args.report_to === 'this_thread' || args.report_to === 'continue_here') && thread) (r.thread = args.report_to === 'continue_here' ? 'origin' : 'fixed'), (r.threadId = thread)
     else if (args.report_to === 'this_thread' || args.report_to === 'continue_here') (r.thread = 'none'), (r.threadId = null)
     else if (args.report_to === 'new_thread') (r.thread = 'new'), (r.threadId = null)
+    else if (args.report_to === 'assistant') (r.thread = 'assistant'), (r.threadId = null)
     else if (args.report_to === 'notification_only') (r.thread = 'none'), (r.notify = true)
     if (args.report_when === 'always' || args.report_when === 'failure' || args.report_when === 'condition') r.when = args.report_when
     out.report = r
@@ -1578,9 +1644,11 @@ const REPORT_WHEN = { always: 'Every run', failure: 'Only when something fails o
  * the task has the same tools and what does not come along; `before`: the task as it is, for a
  * change of model ("A → B").
  */
-function specRows(spec: TaskSpec, available?: (g: string) => boolean, o: { tools?: ThreadTools | null; before?: TaskSpec } = {}): [string, string][] {
+function specRows(spec: TaskSpec, available?: (g: string) => boolean, o: { tools?: ThreadTools | null; before?: TaskSpec; /** The account's assistant, for its name */ user?: User } = {}): [string, string][] {
   const s = policySummary(spec.policy, available as never)
-  const to = [spec.report.thread === 'new' ? 'a new thread each run' : spec.report.thread === 'origin' ? 'this thread: each run continues it (quiet runs as one line)' : spec.report.thread === 'fixed' ? (spec.report.threadId ? 'this thread' : 'a thread') : '', spec.report.notify ? 'a notification' : '', spec.report.email === 'always' ? 'email to you' : spec.report.email === 'unseen' ? 'email when the notification is not seen' : ''].filter(Boolean)
+  const prefs = o.user ? assistantPrefs(o.user.id) : null
+  const assistant = prefs ? `${assistantName(prefs)}${prefs.on ? '' : ' (switched off)'}` : 'your assistant'
+  const to = [spec.report.thread === 'assistant' ? assistant : spec.report.thread === 'new' ? 'a new thread each run' : spec.report.thread === 'origin' ? 'this thread: each run continues it (quiet runs as one line)' : spec.report.thread === 'fixed' ? (spec.report.threadId ? 'this thread' : 'a thread') : '', spec.report.notify ? 'a notification' : '', spec.report.email === 'always' ? 'email to you' : spec.report.email === 'unseen' ? 'email when the notification is not seen' : ''].filter(Boolean)
   const same = o.tools ? samePolicy(spec.policy, o.tools.policy) && JSON.stringify(spec.workdir) === JSON.stringify(o.tools.workdir) : false
   const modelName = (m: string | null) => m ?? 'the task model from Settings'
   return [
@@ -1633,7 +1701,7 @@ export async function prepareTaskCall(user: User, thread: string, name: string, 
     await checkSpecModel(user, raw)
     const spec = cleanSpec(user, raw, undefined, from)
     return {
-      summary: { title: `Make the task “${spec.title}”`, rows: specRows(spec, undefined, { tools }), body: spec.instruction, spec },
+      summary: { title: `Make the task “${spec.title}”`, rows: specRows(spec, undefined, { tools, user }), body: spec.instruction, spec },
       run: async (edit) => {
         if (edit) await checkSpecModel(user, edit)
         const t = createTask(user, edit ? cleanSpec(user, edit, undefined, from) : spec, from)
@@ -1653,7 +1721,7 @@ export async function prepareTaskCall(user: User, thread: string, name: string, 
     const spec = cleanSpec(user, raw, before)
     const wider = widens(before.policy, spec.policy) || (!!spec.workdir && JSON.stringify(spec.workdir) !== JSON.stringify(before.workdir))
     return {
-      summary: { title: `Change the task “${before.title}”`, rows: [...(wider ? [['Widens', 'It may do more than before'] as [string, string]] : []), ...specRows(spec, undefined, { tools: args.use_thread_tools === true ? tools : null, before })], body: spec.instruction, spec },
+      summary: { title: `Change the task “${before.title}”`, rows: [...(wider ? [['Widens', 'It may do more than before'] as [string, string]] : []), ...specRows(spec, undefined, { tools: args.use_thread_tools === true ? tools : null, before, user })], body: spec.instruction, spec },
       run: async (edit) => {
         if (edit) await checkSpecModel(user, edit, before)
         const t = updateTask(user, row.id, edit ? cleanSpec(user, edit, before) : spec)

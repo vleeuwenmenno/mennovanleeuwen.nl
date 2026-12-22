@@ -5,6 +5,8 @@ import { localPref } from '../../os/localPref'
 import { accountGuard, TAB_ACCOUNT } from '../../os/accountSpace'
 import { artMode, artBytes, decodeArt, ART_BYTES } from './imageArt'
 import { threadsCommand, threadSearchLines } from './threads'
+import { lastAnswered, modelSwitches, pendingModel } from '../../data/modelSwitch'
+import { bankWarning, freshQuestion, openAssistantThread, startFresh, stillMarked } from '../../data/assistant'
 import { reportLines, tasksCommand } from './tasks'
 import { subagentLines, subagentsCommand, SUBAGENTS_HELP } from './subagents'
 import { mentionAt, mentionText } from '../../data/agentMentions'
@@ -99,7 +101,7 @@ import { runCommand, workdirPath } from './client'
 import { runAgentCall } from './exec'
 import { Editor } from './editor'
 import { markdown } from './markdown'
-import { assistantLines, compactLines, editPreview, filePreview, runningLines, thinkingLines, todoLines, toolLines, userLines } from './render'
+import { assistantLines, compactLines, modelLines, editPreview, filePreview, runningLines, thinkingLines, todoLines, toolLines, userLines } from './render'
 import { ago, box, clipLine, count, lines as toMarkup, seg, width, wrap, type Line } from './text'
 
 // The agents command's session: a coding-agent CLI in the MvL OS terminal. Finished messages go to
@@ -143,6 +145,7 @@ const SLASH: [string, string][] = [
   ['/help', 'keys and commands'],
   ['/clear', 'start a new thread (also /new)'],
   ['/resume', 'continue an earlier thread'],
+  ['/assistant', 'your assistant: the one conversation that stays (fresh: start it with a clean context)'],
   ['/threads', 'search past threads: <words>, this [words], open <id>'],
   ['/model', 'pick the model'],
   ['/images', 'image settings (show, set JSON, reset); inline preview: art on|off'],
@@ -381,7 +384,10 @@ export class Session {
     const w = this.w()
     const out: Line[] = [[seg(`Resumed “${this.thread!.title}”`, 'muted')], []]
     const msgs = this.messages
+    const switches = modelSwitches(msgs)
     msgs.forEach((m, i) => {
+      const change = switches.get(m.id)
+      if (change) out.push(...modelLines(change.from?.model ?? null, change.to.model, w), [])
       if (m.role === 'user') out.push(...userLines(m.content, w), [])
       else if (m.role === 'compact') out.push(...compactLines(m, w, this.verbose), [])
       else if (m.role === 'report') out.push(...reportLines(m.content, w, m.meta), [])
@@ -429,6 +435,10 @@ export class Session {
       if (this.showTodos && this.thread?.todos.length) L.push(...todoLines(this.thread.todos, w))
       L.push([])
     }
+    // A model picked while something answers or waits: where it will take over.
+    const answering = this.turn ? (this.thread?.answeringModel ?? null) : null
+    const next = this.thread ? pendingModel({ set: this.thread.model, busy: !!answering || (!this.turn && this.queue().length > 0), answering, last: lastAnswered(this.messages) }) : null
+    if (next) L.push(...modelLines(next.current, next.next, w, true), [])
     this.queue().forEach((q, n) => {
       const files = q.attachments.length ? ` +${q.attachments.length} file${q.attachments.length === 1 ? '' : 's'}` : ''
       const state = this.editingQ?.id === q.id ? '  (editing)' : q.editing ? '  (queued, editing elsewhere)' : `  (queued${this.turn ? '' : ', waiting'} ${n + 1})`
@@ -1823,7 +1833,10 @@ export class Session {
       return
     }
     if (m.role === 'assistant') {
-      const out: Line[] = [...thinkingLines(m.thinking ?? '', this.verbose, w)]
+      // Said before the first reply of another model (what you wrote is on screen already).
+      const at = this.messages.findIndex((x) => x.id === m.id)
+      const before = at < 0 ? null : lastAnswered(this.messages.slice(0, at))
+      const out: Line[] = [...(before && m.answeredBy && before.model !== m.answeredBy.model ? [...modelLines(before.model, m.answeredBy.model, w), []] : []), ...thinkingLines(m.thinking ?? '', this.verbose, w)]
       if (m.content.trim()) out.push(...assistantLines(m.content, w))
       if (out.length) this.out([...out, []])
       if (this.turn) {
@@ -1930,6 +1943,25 @@ export class Session {
         this.loadSkills()
         this.draw()
         return true
+      case '/assistant': {
+        if (busy()) return true
+        try {
+          const mine = await openAssistantThread()
+          if (arg === 'fresh') {
+            if (mine.bank) this.say(freshQuestion(mine.title, true))
+            const sure = await this.choose(`Start ${mine.title} fresh?${mine.bank ? '' : ' It forgets this conversation; the messages stay to read.'}`, [{ value: 'no', label: 'No' }, { value: 'yes', label: 'Yes, start fresh' }])
+            if (sure?.[0] !== 'yes') return true
+            const { kept } = await startFresh()
+            await this.open(mine.id)
+            if (kept) this.say(stillMarked(mine.title, kept), 'muted')
+            return true
+          }
+          await this.open(mine.id)
+        } catch (e) {
+          this.say((e as Error).message, 'red')
+        }
+        return true
+      }
       case '/resume': {
         if (busy()) return true
         const threads = await listThreads(false).catch(() => [] as Thread[])
@@ -2050,6 +2082,11 @@ export class Session {
         // A blocked group can be switched off, not on.
         const refused = TOOL_GROUPS.filter((g) => blocked(g) && picked.includes(g.id) && !current.includes(g.id))
         this.tools = picked.filter((id) => !refused.some((g) => g.id === id)) as ToolGroup[]
+        // In the assistant, reading the bank has a lasting consequence: said first.
+        if (this.thread?.assistant && !this.thread.bank && this.tools.includes('bank') && !current.includes('bank')) {
+          this.say(bankWarning(this.thread.title))
+          if ((await this.choose('Switch on Bank accounts here?', [{ value: 'no', label: 'No' }, { value: 'yes', label: 'Yes, switch on' }]))?.[0] !== 'yes') this.tools = this.tools.filter((t) => t !== 'bank')
+        }
         await this.patch({ tools: this.tools })
         this.say(`Tools: ${this.tools.join(', ') || 'none'}`)
         for (const g of refused) this.say(`${g.name} stays off. ${toolState(g, false, true).hint.replace(/^Off\. /, '')}`)
@@ -2180,11 +2217,13 @@ export class Session {
       }
       case '/pin':
         if (!this.thread) return this.say('Nothing to pin yet'), true
+        if (this.thread.assistant) return this.say('The assistant is always on top'), true
         await this.patch({ pinned: !this.thread.pinned })
         this.say(this.thread.pinned ? 'Pinned' : 'Unpinned')
         return true
       case '/archive':
         if (busy() || !this.thread) return true
+        if (this.thread.assistant) return this.say('The assistant is not archived: /assistant fresh clears its context'), true
         await this.patch({ archived: true })
         this.say('Archived; starting a new thread')
         this.thread = null
@@ -2193,6 +2232,7 @@ export class Session {
         return true
       case '/delete': {
         if (busy() || !this.thread) return true
+        if (this.thread.assistant) return this.say('The assistant is not deleted like a thread: its history is deleted in the Agents app (its menu, or Settings → Agents → Assistant). /assistant fresh clears its context.'), true
         const ok = await this.choose(`Delete “${this.thread.title}”? This cannot be undone.`, [{ value: 'no', label: 'No' }, { value: 'yes', label: 'Yes, delete it' }])
         if (ok?.[0] !== 'yes') return true
         await deleteThread(this.thread.id).catch((e: Error) => this.say(e.message, 'red'))
@@ -2268,7 +2308,7 @@ export class Session {
       }
       case '/summary': {
         const last = [...this.messages].reverse().find((m) => m.role === 'compact')
-        if (!last) return this.say('This thread has not been compacted. /compact does it.'), true
+        if (!last || last.compact?.fresh) return this.say('There is no summary: the agent has not been compacted since it started. /compact does it.'), true
         this.out([...compactLines(last, w, true), []])
         return true
       }

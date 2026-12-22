@@ -1,6 +1,7 @@
 import { bindCarddavRequest } from './carddav.ts'
 import { saveImageMask, imageMask, discardImageMask, maskSource } from './agentImageMasks.ts'
 import { searchPastThreads, setThreadBank } from './agents.ts'
+import { handleAssistantApi, pageQuery } from './agentAssistant.ts'
 import { saveSkillConfig, skillConfig } from './agentSkills.ts'
 import { handleImageProfileApi } from './agentImageProfiles.ts'
 import { handleImageApi } from './agentImages.ts'
@@ -434,6 +435,7 @@ export async function handleApi(req: IncomingMessage, res: ServerResponse): Prom
     if (path === '/api/agents/models' && read) return json(res, 200, await allModels(requireUser(req))), true
     if (path === '/api/agents/threads/search' && method === 'POST') return json(res, 200, searchPastThreads(requireUser(req), await readJson(req, 2048))), true
     if (path === '/api/agents/threads' && read) return json(res, 200, listThreads(requireUser(req), url.searchParams.get('archived') === '1')), true
+    if (path.startsWith('/api/agents/assistant') && (await handleAssistantApi(req, res, path, method, requireUser(req)))) return true
     if (path === '/api/agents/quick' && read) return json(res, 200, listQuick(requireUser(req))), true
     if (path === '/api/agents/quick' && method === 'DELETE') return clearQuick(requireUser(req)), json(res, 200, { ok: true }), true
     if (path === '/api/agents/threads' && method === 'POST') return json(res, 200, await createThread(requireUser(req), await readJson(req, 4096))), true
@@ -509,14 +511,15 @@ export async function handleApi(req: IncomingMessage, res: ServerResponse): Prom
     const agentThread = /^\/api\/agents\/threads\/([0-9a-f-]{36})(\/messages|\/follow|\/stop|\/approve|\/answer|\/result|\/claim|\/title|\/retitle|\/context|\/stats|\/queue|\/override|\/retry|\/rewind|\/branch|\/share|\/bank|\/mail-reads|\/queue\/[0-9a-f-]{36}(?:\/send|\/move)?)?$/.exec(path)
     if (agentThread) {
       const [, tid, sub] = agentThread
-      if (!sub && read) return json(res, 200, getThread(requireUser(req), tid)), true
+      // ?tail= (and &before=): a window of a long thread, its latest messages or the ones before an id.
+      if (!sub && read) return json(res, 200, getThread(requireUser(req), tid, pageQuery(url.searchParams))), true
       if (!sub && method === 'PATCH') return json(res, 200, await updateThread(requireUser(req), tid, await readJson(req, 4096))), true
       if (!sub && method === 'DELETE') return deleteThread(requireUser(req), tid), json(res, 200, { ok: true }), true
       if (sub === '/messages' && method === 'POST') {
         const user = requireUser(req)
         return await runTurn(res, user, tid, await readJson(req, 16 * 1024 * 1024)), true
       }
-      if (sub === '/follow' && read) return followThread(res, requireUser(req), tid, url.searchParams.get('client')), true
+      if (sub === '/follow' && read) return followThread(res, requireUser(req), tid, url.searchParams.get('client'), pageQuery(url.searchParams)), true
       if (sub === '/result' && method === 'POST') return clientResult(requireUser(req), tid, await readJson(req, 1024 * 1024)), json(res, 200, { ok: true }), true
       if (sub === '/claim' && method === 'POST') return json(res, 200, claimClientCall(requireUser(req), tid, await readJson(req, 4 * 1024))), true
       if (sub === '/stop' && method === 'POST') return stopThread(requireUser(req), tid), json(res, 200, { ok: true }), true

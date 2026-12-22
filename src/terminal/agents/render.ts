@@ -1,3 +1,4 @@
+import { shortModelName } from '../../data/agentModelNames'
 import { agentMasks, generatedImage } from '../../data/agentImages'
 import { calendarTime, compactionText, toolLabel, type AgentMessage, type Todo, type ToolCall } from '../../data/agents'
 import { IMAGE_REVIEW_LABEL, isImageReview, modelDetailsLabel, qualityNote } from '../../data/imageToolLabel'
@@ -18,6 +19,17 @@ export function userLines(text: string, w: number): Line[] {
   return wrap([seg(text)], w, [seg('> ', 'muted')], [seg('  ')])
 }
 
+/** A rule across the screen with a few words in it. */
+function ruleLine(text: string, w: number): Line {
+  const head: Line = [seg('── ', 'muted'), seg(text, 'muted'), seg(' ')]
+  return clipLine([...head, seg('─'.repeat(Math.max(0, w - width(head) - 2)), 'muted')], w)
+}
+
+/** Where the answering model changes, from the old one (when known) to the new; `pending`: nothing of the new one is in yet. */
+export function modelLines(from: string | null, to: string, w: number, pending = false): Line[] {
+  return [ruleLine(`⇄ ${pending ? 'Model switch pending' : 'Switched model'}  ${from ? `${shortModelName(from)} → ` : ''}${shortModelName(to)}`, w)]
+}
+
 export function assistantLines(content: string, w: number): Line[] {
   const md = markdown(content.trim(), w - 2)
   return md.map((l, i) => [seg(i === 0 ? '● ' : '  ', i === 0 ? 'bold' : undefined), ...l])
@@ -35,6 +47,7 @@ export function thinkingLines(thinking: string, verbose: boolean, w: number): Li
  */
 export function compactLines(m: AgentMessage, w: number, full: boolean): Line[] {
   const c = m.compact
+  if (c?.fresh) return [ruleLine(c.moved ? 'Started fresh: the earlier conversation, with bank data, is in Archived' : 'Started fresh: what is above is no longer in mind', w)]
   const head: Line = [seg('── ', 'accent'), seg(`✻ ${compactionText(c)}`, 'accent'), ...(c?.instructions ? [seg(` · ${oneLine(c.instructions, 60)}`, 'muted')] : []), seg(' ')]
   // The rule stops a little short: a line as wide as the screen wraps when ✻ is drawn two cells wide.
   const out: Line[] = [clipLine([...head, seg('─'.repeat(Math.max(0, w - width(head) - 2)), 'accent')], w)]

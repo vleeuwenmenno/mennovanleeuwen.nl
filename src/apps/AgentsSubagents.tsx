@@ -81,10 +81,12 @@ export function TaskRunBlock({ m, actions, onOpenRun }: { m: AgentMessage; actio
       <article className="zed-preview agt-answer">
         <MarkdownPreview text={body} />
       </article>
-      <details className="agt-task-run-transcript" onToggle={(e) => setOpen((e.target as HTMLDetailsElement).open)}>
-        <summary className="muted">What it did</summary>
-        {transcript ? <Transcript messages={transcript} live={null} /> : <p className="muted">Loading…</p>}
-      </details>
+      {meta.runThread && (
+        <details className="agt-task-run-transcript" onToggle={(e) => setOpen((e.target as HTMLDetailsElement).open)}>
+          <summary className="muted">What it did</summary>
+          {transcript ? <Transcript messages={transcript} live={null} /> : <p className="muted">Loading…</p>}
+        </details>
+      )}
       {actions}
     </div>
   )

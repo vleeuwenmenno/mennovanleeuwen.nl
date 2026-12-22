@@ -315,9 +315,6 @@
   width: 100%;
   max-width: var(--agp-col);
 }
-.agp-conv .agt-scroll > .agt-jump-latest {
-  width: auto;
-}
 .agp-conv .agt-scroll > .agt-user-wrap {
   width: auto;
   max-width: min(var(--agp-col), 85%);
@@ -353,6 +350,23 @@
   font-size: 16px;
   line-height: 1.6;
 }
+/* Queued ones: the same bubble, outlined with dashes until it is sent (the border takes 1px of the
+   padding, so nothing moves then). */
+.agp-conv .agt-queued,
+.agp-conv .agt-queued-list {
+  gap: 18px;
+}
+.agp-conv .agt-queued-msg {
+  max-width: 85%;
+}
+.agp-conv .agt-queued-msg:not(.is-sending) .agt-user {
+  padding: 9px 15px;
+  border: 1px dashed var(--line-strong);
+  background: transparent;
+}
+.agp-conv .agt-queued-msg.is-editing .agt-user {
+  border-color: var(--accent);
+}
 .agp-conv :is(.agt-think, .agt-tool) {
   max-width: none;
   font-size: 13px;
@@ -364,56 +378,22 @@
   font-size: 14px;
 }
 
-/* What sits under the conversation (task runs, subagents, todos, skills, the queue), in the column. */
-.agp-conv > :is(.agt-sub-strip, .agt-todos, .agt-queue, .agt-always) {
+/* What sits under the conversation (task runs, subagents, todos, skills), in the column. */
+.agp-conv > :is(.agt-sub-strip, .agt-todos, .agt-always) {
   margin-inline: var(--agp-pad);
 }
 
-/* The subagents, the plan and the queue: rounded cards of their own above the message box, not the
+/* The subagents and the plan: rounded cards of their own above the message box, not the
    window's square strips that join on to it. */
-.agp-conv > :is(.agt-sub-strip, .agt-todos, .agt-queue) {
+.agp-conv > :is(.agt-sub-strip, .agt-todos) {
   margin-bottom: 6px;
   border: 1px solid var(--line);
   border-radius: 18px;
   background: color-mix(in srgb, var(--bg-light) 55%, var(--bg));
   font-size: 13.5px;
 }
-.agp-conv :is(.agt-todos, .agt-queue) {
+.agp-conv .agt-todos {
   overflow: hidden;
-}
-.agp-conv .agt-queue-head {
-  min-height: 36px;
-  padding: 6px 8px 0 16px;
-  font-size: 13px;
-}
-.agp-conv .agt-queue-head .btn {
-  border-radius: 99px;
-}
-.agp-conv .agt-queue ol {
-  max-height: 200px;
-  padding: 2px 8px 8px;
-}
-.agp-conv .agt-queue li {
-  gap: 4px;
-  padding: 2px 2px 2px 8px;
-  border-radius: var(--agp-round);
-}
-.agp-conv .agt-queue-text {
-  font-size: 14px;
-}
-.agp-conv .agt-queue-state {
-  font-size: 12px;
-}
-.agp-conv .agt-queue li button {
-  min-height: 30px;
-  padding: 0 10px;
-  border-radius: 99px;
-  font-size: 13px;
-}
-.agp-conv .agt-queue li .agt-queue-x {
-  width: 30px;
-  padding: 0;
-  font-size: 17px;
 }
 .agp-conv .agt-todo-bar {
   min-height: 38px;
@@ -1202,6 +1182,13 @@
   padding: 8px 14px;
   border-radius: 18px;
 }
+.agp.is-phone .agp-conv .agt-queued,
+.agp.is-phone .agp-conv .agt-queued-list {
+  gap: 12px;
+}
+.agp.is-phone .agp-conv .agt-queued-msg:not(.is-sending) .agt-user {
+  padding: 7px 13px;
+}
 .agp.is-phone .agp-conv .agt-user-text {
   font-size: var(--ph-text);
   line-height: 1.5;
@@ -1224,13 +1211,8 @@
   padding: 4px var(--ph-gutter) max(8px, env(safe-area-inset-bottom));
   gap: 6px;
 }
-.agp.is-phone .agp-conv > :is(.agt-sub-strip, .agt-todos, .agt-queue) {
+.agp.is-phone .agp-conv > :is(.agt-sub-strip, .agt-todos) {
   margin-inline: var(--ph-gutter);
-}
-/* A queued message's text gets its own line; the actions under it are easy to hit. */
-.agp.is-phone .agp-conv .agt-queue li button {
-  min-width: 40px;
-  min-height: 40px;
 }
 .agp.is-phone .agp-conv .agt-todo-bar {
   min-height: 44px;

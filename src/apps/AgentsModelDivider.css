@@ -1,0 +1,57 @@
+/* The model-change line in a conversation (AgentsModelDivider.tsx): one quiet centred line with a
+   rule on either side; the old model dim, the new one bright. Pending or done, it is the same line. */
+.agt-switch {
+  container-type: inline-size;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: 760px;
+  margin: 4px 0 8px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.agt-switch::before,
+.agt-switch::after {
+  content: '';
+  flex: 1;
+  min-width: 12px;
+  border-top: 1px solid var(--line-strong);
+}
+
+.agt-switch-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 4px 8px;
+  min-width: 0;
+}
+
+.agt-switch-mark,
+.agt-switch-arrow {
+  flex: none;
+}
+
+.agt-switch-model {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.agt-switch-model .provider-icon {
+  flex: none;
+}
+
+.agt-switch-model.is-to {
+  color: var(--fg);
+}
+
+/* Where there is no room for the words (a phone, a narrow window), the mark says it. */
+@container (max-width: 520px) {
+  .agt-switch-what {
+    display: none;
+  }
+}

@@ -75,6 +75,7 @@ function SharePanel({ thread, message }: { thread: Thread; message?: AgentMessag
   const load = useCallback(() => listShares(thread.id).then((list) => setShares(list.filter(mine)), (e: Error) => (setShares([]), setError(e.message))), [thread.id, mine])
   useEffect(() => void load(), [load])
   const create = async () => {
+    if (thread.assistant && !message && !(await ask({ title: `Share your conversation with ${thread.title}?`, body: 'The link has everything you both said since you last started fresh, whatever it was about. To share one thing, use Share under that answer.', confirm: 'Create the link anyway', danger: true }))) return
     // Said before the link exists: from then on anyone who has it can read along.
     if (thread.bank && !(await ask({ title: 'Share a thread with bank data?', body: 'The agent read your bank accounts in this thread, and its answers can have amounts, names and dates from them. Anyone with the link can read those. What the bank sent itself is not in the link.', confirm: 'Create the link anyway', danger: true }))) return
     setBusy(true)
