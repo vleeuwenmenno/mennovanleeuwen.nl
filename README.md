@@ -398,6 +398,86 @@ with Swift on Linux and its project generated with XcodeGen. Not yet verified: t
 (first run in the release workflow), and both apps on real phones (keyboard, insets, dictation,
 sign-in).
 
+## MvL Agents for the desktop (prototype)
+
+`desktop/` is the same idea as the phone apps for Linux, and for macOS from the same project: a
+window around the server's live `/agents`, without a frontend of its own. It is a
+[Tauri 2](https://v2.tauri.app) program in Rust and uses the system's web view (WebKitGTK 4.1,
+WKWebView). **It is a prototype to find out whether Tauri is good enough**: there are no releases,
+and the macOS side has only been type-checked, never built or run. It needs no server change.
+
+- **Window**: remembers its size and place. `Ctrl+Alt+Shift+A` shows and hides it from anywhere on
+  X11 and macOS. Wayland has no such keys for apps: bind `mvl-agents --toggle` in the desktop's
+  settings. A second start hands its arguments to the running app.
+- **Tray** with Open, Reload and Quit. Closing the window hides it there; on a desktop without a tray
+  (no StatusNotifier host) closing quits.
+- **Settings**: `config.json` in the config folder (`~/.config/nl.mvlos.agents`): `server`, `shortcut`
+  (empty: none) and `close_to_tray`. `mvl-agents --server https://…` changes the server: it signs out
+  of the old one (best effort), deletes everything kept for it and starts again.
+- **Notifications**: the page shows its own while it is in view and relies on Web Push otherwise,
+  which web views don't have. A small script (`src/notify.js`, main frame of `/agents` only) listens
+  along on the page's notification stream and shows a system notification when the window is hidden
+  or not in front; a click opens the thread. On Linux that is the web's own `Notification`. An
+  answer in the thread the window has open sends none, even while hidden: the server counts its open
+  stream as someone watching (`server/agents.ts` `watched`), and should ask whether the page is in
+  view too.
+- **Files**: attachments use the system's file chooser, downloads go to the downloads folder.
+
+**Security model.** The phone apps' rules, ported to `src/policy.rs`, `src/server_url.rs` and
+`src/login.rs` with their unit tests:
+
+- In the window only the configured server's exact origin loads, and on it only `/agents` and below.
+  Other links open in the browser after a click; scripts and redirects open nothing. WebKitGTK says
+  whether an address is for the page or for a frame only when the answer arrives, so a page that
+  navigates itself to another site does send that request; the answer is dropped, never shown.
+  Artifact frames keep working; GitHub's and Google's sign-in and non-web schemes are refused there.
+- Signing in is the app sign-in with `app=agents`, through the browser, back on `nl.mvlos.agents:/oauth`.
+  On Linux the app registers itself for that address when a sign-in starts
+  (`nl.mvlos.agents-signin.desktop`). The app redeems the code itself and rebuilds the checked cookies.
+- **Tauri's commands are out of the page's reach.** No capability is granted, so all of them are
+  refused. Tauri does put its messaging in the page, and frames can post to it, but without the key
+  only the main frame has, those messages are dropped. On macOS alone, where the web view has no
+  `Notification`, there is one command, `notify` (plain text, 200 and 500 characters), for the
+  configured origin while the window is on `/agents`. `src/tests.rs` and `test/e2e.ts` check this.
+- The microphone only, only while `/agents` is shown. Artifacts can't ask (`allow=""`). Camera,
+  location and everything else is refused.
+- On Linux the page's process runs in WebKit's sandbox (bubblewrap) where that works. It doesn't in an
+  AppImage or where the system forbids user namespaces.
+
+**Dictation on Linux** needs WebKitGTK's `enable-media-stream` setting (off by default; the app turns
+it on) and GStreamer plugins that WebKitGTK does not pull in everywhere. `MediaRecorder` there makes
+WebM/Opus only with GStreamer 1.24.9 or newer, and without `isofmp4mux` its MP4 recordings are empty:
+
+| System | WebKitGTK, GStreamer | Dictation |
+| --- | --- | --- |
+| Arch | 2.54.5, 1.28.10 | with `gst-plugins-base`, `-good` and `-bad` |
+| Fedora 44 | 2.54.3, 1.28.10 | with `gstreamer1-plugins-good` and `-bad-free` |
+| Ubuntu 26.04 | 2.52.6, 1.28.2 | with `gstreamer1.0-plugins-good` and `-bad` |
+| Ubuntu 24.04 | 2.52.6, 1.24.2 | no: recordings are empty |
+
+**NVIDIA.** WebKitGTK's DMABUF renderer and NVIDIA's own driver can give a blank window or a crash
+("Error 71", "Failed to create GBM buffer";
+[Tauri's page about it](https://v2.tauri.app/develop/debug/linux-graphics/),
+[tauri#9394](https://github.com/tauri-apps/tauri/issues/9394)). The app sets
+`WEBKIT_DISABLE_DMABUF_RENDERER=1` only when that driver is loaded and none of the related variables
+is set already. `desktop/linux/README.txt` lists what else to try.
+
+**Build and try.** Rust 1.94 or newer, WebKitGTK's development files, and `cargo test` and
+`cargo build --release` in `desktop/`. Or all in a container, from the repository's root:
+
+```sh
+docker build -t mvl-agents-desktop-test desktop/test
+docker run --rm -v "$PWD/desktop:/src" -w /src -e CARGO_TARGET_DIR=/src/target mvl-agents-desktop-test cargo build --features e2e
+```
+
+`desktop/test/run.sh` says how to run the checks against that build: the real app and server with a
+fake GitHub, model and speech-to-text, its own display, session bus and sound. `test/e2e.ts` covers
+the page (sign-in, chat, links, artifacts, commands, dictation, another server), `test/shell.ts` the
+program (attachments, notifications, `--toggle`, tray, closing, a long thread, memory). The `e2e`
+feature opens a socket that runs JavaScript in the page: never give such a build to anyone.
+[`.github/workflows/desktop.yml`](.github/workflows/desktop.yml), started by hand, builds test files
+for Linux and macOS (Apple silicon, unsigned).
+
 ## Look and themes
 
 The design follows Omarchy: square windows with a 2px accent border on the active one, a solid

@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=MvL Agents
+Comment=Chat with your agents
+Exec=mvl-agents
+Icon=nl.mvlos.agents
+StartupWMClass=mvl-agents
+Categories=Office;
+Terminal=false

@@ -1,0 +1,78 @@
+name: Desktop app (prototype)
+
+# By hand only: builds MvL Agents for Linux and macOS (desktop/, README "MvL Agents for the desktop")
+# for testing, as artifacts of this run. Nothing is signed (the Mac app only ad hoc, which Apple
+# silicon needs to run it at all) and nothing is attached to a release.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  TAURI_CLI: 2.13.1
+
+jobs:
+  # The plain program, on the oldest system that has WebKitGTK 4.1, so it runs on newer ones.
+  linux:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev librsvg2-dev
+          rustup toolchain install 1.100.0 --profile minimal && rustup default 1.100.0
+      - name: Test and build
+        working-directory: desktop
+        run: |
+          cargo test --locked
+          cargo install tauri-cli --version "$TAURI_CLI" --locked
+          cargo tauri build --no-bundle -- --locked
+          mkdir mvl-agents-linux
+          cp target/release/mvl-agents linux/* mvl-agents-linux/
+          cp icons/icon.png mvl-agents-linux/nl.mvlos.agents.png
+          tar czf mvl-agents-linux-x86_64.tar.gz mvl-agents-linux
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mvl-agents-linux-x86_64
+          path: desktop/mvl-agents-linux-x86_64.tar.gz
+
+  # With its own WebKitGTK and GStreamer: from a system whose GStreamer is new enough to record
+  # (1.24.9), so it needs a recent distribution (glibc) to run on too.
+  appimage:
+    runs-on: ubuntu-latest
+    container: ubuntu:26.04
+    env:
+      APPIMAGE_EXTRACT_AND_RUN: '1'
+    steps:
+      - run: |
+          apt-get update
+          apt-get install -y --no-install-recommends build-essential curl ca-certificates file wget pkg-config git patchelf squashfs-tools xz-utils xdg-utils desktop-file-utils \
+            libwebkit2gtk-4.1-dev librsvg2-dev gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-bad gstreamer1.0-libav gstreamer1.0-pulseaudio
+          curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain 1.100.0
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+      - uses: actions/checkout@v4
+      - working-directory: desktop
+        run: |
+          cargo install tauri-cli --version "$TAURI_CLI" --locked
+          cargo tauri build --bundles appimage -- --locked
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mvl-agents-appimage-x86_64
+          path: desktop/target/release/bundle/appimage/*.AppImage
+
+  macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install 1.100.0 --profile minimal && rustup default 1.100.0
+      - working-directory: desktop
+        run: |
+          cargo test --locked
+          cargo install tauri-cli --version "$TAURI_CLI" --locked
+          cargo tauri build --target aarch64-apple-darwin --bundles app -- --locked
+          ditto -c -k --keepParent "target/aarch64-apple-darwin/release/bundle/macos/MvL Agents.app" mvl-agents-macos-arm64.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mvl-agents-macos-arm64
+          path: desktop/mvl-agents-macos-arm64.zip

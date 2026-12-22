@@ -1,0 +1,22 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "MvL Agents",
+  "version": "0.1.0",
+  "identifier": "nl.mvlos.agents",
+  "build": { "frontendDist": "page" },
+  "app": {
+    "windows": [],
+    "enableGTKAppId": true,
+    "withGlobalTauri": false,
+    "security": { "csp": "default-src 'none'", "capabilities": [] }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["appimage", "app", "dmg"],
+    "category": "Productivity",
+    "shortDescription": "MvL Agents",
+    "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.icns", "icons/icon.png"],
+    "macOS": { "signingIdentity": "-", "minimumSystemVersion": "12.0", "entitlements": "entitlements.plist" },
+    "linux": { "appimage": { "bundleMediaFramework": true } }
+  }
+}
