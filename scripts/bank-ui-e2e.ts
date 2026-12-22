@@ -243,11 +243,18 @@ try {
   // Through the bank's page, coming back to this server's own address (here instead of the public one).
   const { url } = await api(sam, 'POST', '/api/bank/connect', { country: 'NL', bank: 'Testbank', back: 'desktop' })
   const yes = mock.approve(url as string)
+  // A bank can take a minute to read the first time: that must not lock the rest of the card.
+  let release = () => {}
+  mock.hold = { path: /transactions/, until: new Promise((r) => (release = r)) }
   await card0.send('Page.navigate', { url: `${origin}/api/bank/callback?${new URLSearchParams({ state: yes.state, code: yes.code })}` })
   await card0.waitFor(`document.querySelectorAll('.bk-account').length === 2`, 60_000)
   await sleep(1200)
   check('back from the bank: said, on the same card', /^Connected\./.test(await text(card0, '.bk-notice')))
   await press(card0, 'Agents may see Daily account')
+  await card0.waitFor(`[...document.querySelectorAll('.bk-account button')].some((b) => b.textContent.trim() === 'Reading…')`, 8000)
+  check('while one account is read, only its own Refresh waits', await card0.eval<boolean>(`(() => { const rows = [...document.querySelectorAll('.bk-account')]; return rows.length === 2 && rows.every((r) => !r.querySelector('[role=switch]').disabled) && rows.filter((r) => [...r.querySelectorAll('button')].some((b) => b.textContent === 'Reading…' && b.disabled)).length === 1 })()`))
+  mock.hold = null
+  release()
   await card0.waitFor(`/Read just now/.test(document.querySelector('.bk').innerText)`, 15_000)
   await shot(card0, 'card-connected-desktop-light')
   await scrollTo(card0, '.bk-more')
