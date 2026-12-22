@@ -1167,6 +1167,9 @@ export function SoloWindowProvider({ win, children, open, setProps }: { win: Win
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>
 }
 
+/** The window manager, or null outside one (a component that only adds a button with it). */
+export const useMaybeWM = () => useContext(Ctx)
+
 export function useWM() {
   const wm = useContext(Ctx)
   if (!wm) throw new Error('useWM outside WindowManagerProvider')

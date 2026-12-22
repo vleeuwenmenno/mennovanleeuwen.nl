@@ -158,7 +158,8 @@ import { favouriteKey, favouriteModels, ModelPicker } from './AgentsModelPicker'
 import { MenuSheet, type SheetItem } from './AgentsSheet'
 import { agentsPageUrl, pathOf, routeOf, type PageRoute } from '../os/agentsPageMode'
 import { AgentsPageLayout, PageLead, pageGreeting, pageSuggestions, type PageChrome } from './agentsPage/PageLayout'
-import { makerOf, modelName, providerOfModel } from '../data/agentModelNames'
+import { groupOfModel, modelName, providerOfModel } from '../data/agentModelNames'
+import { ProviderIcon } from './ProviderIcon'
 import { useDictation } from '../data/dictation'
 import { DictationButton, offerVocabulary, type Dictated } from './AgentsDictation'
 
@@ -193,7 +194,7 @@ export function Agents({ win, page = false }: { win: WinState; page?: boolean })
         )}
       </div>
     )
-  // Any configured provider is enough: Ollama Cloud, ChatGPT/OpenAI, or a custom OpenAI-compatible API.
+  // Any configured provider is enough: Ollama Cloud, ChatGPT/OpenAI, Claude, or a custom OpenAI-compatible API.
   const canChat = hasAgentProvider(account)
   if (!canChat)
     return (
@@ -201,7 +202,7 @@ export function Agents({ win, page = false }: { win: WinState; page?: boolean })
       <div className="nb-blank agt-connect">
         <div className="agt-connect-box">
           <h3>Connect a model provider to start</h3>
-          <p className="muted">Ollama Cloud, an OpenAI API key, Sign in with ChatGPT, or your own OpenAI-compatible API.</p>
+          <p className="muted">Ollama Cloud, an OpenAI API key, Sign in with ChatGPT, a Claude (Anthropic) API key, or your own OpenAI-compatible API.</p>
           <ProvidersSettings />
           <button className="btn btn-small" onClick={() => wm.open('imagestudio', { t: String(Date.now()) })} title="Generate pictures with your own ComfyUI; no model provider needed">
             {leaveLabel('Open Image Studio')}
@@ -2143,18 +2144,22 @@ export function Conversation({ embedded, id, draftProject, projects, listThread,
   // Warned only when the model that will answer is known (the thread's, or the usual one from Settings) and has no vision.
   const visionless = files.some((f) => f.kind === 'image') && !!shownInfo && !shownInfo.vision
   const pretty = shownModel ? modelName(shownModel, shownInfo?.label) : null
-  // The pill's compact forms: "DeepSeek V4.1 Flash" → "DS V4.1 Flash" (the maker's mark and the rest of the name).
-  const shortName = pretty ? `${makerOf(pretty.maker).mark}${pretty.name.startsWith(pretty.family) && pretty.name.length > pretty.family.length ? pretty.name.slice(pretty.family.length) : ` ${pretty.name}`}` : ''
+  // The pill's compact form drops the family where the rest still says which model it is:
+  // "DeepSeek V4.1 Flash" → "V4.1 Flash", "Claude Opus 5.5" → "Opus 5.5", but "GLM 5.3" stays.
+  const rest = pretty && pretty.name.startsWith(`${pretty.family} `) ? pretty.name.slice(pretty.family.length + 1) : ''
+  const shortName = pretty ? (/^[a-z].{3}/i.test(rest) ? rest : pretty.name) : ''
   const efforts = shownInfo?.efforts ?? []
-  const effort = effectiveEffort(shownInfo, effortPicked, mode)
-  // The pill shows as much of the name as the bar has room for: full + tag, full, short, mark only
-  // (data-level; CSS shows the matching form). Measured when the bar resizes or the name changes, never per frame.
-  const fitKey = `${pretty?.name}|${pretty?.variant}|${pretty?.maker}`
+  const effort = effectiveEffort(shownInfo, effortPicked, mode, settingsNow)
+  const modeEffort = effectiveEffort(shownInfo, null, mode, settingsNow)
+  const modeEffortHint = settingsNow[mode === 'deep' ? 'deepEffort' : 'quickEffort'] ? 'Set in Settings → Agents → Models' : mode === 'deep' ? 'Deep research thinks harder' : 'Quick thinks briefly'
+  // The pill shows as much of the name as the bar has room for, after the provider's icon: full +
+  // tag, full, short (data-level; CSS shows the matching form). Measured when the bar resizes or the name changes, never per frame.
+  const fitKey = `${pretty?.name}|${pretty?.variant}|${shownModel}`
   useLayoutEffect(() => {
     const bar = boxBar.current
     const pill = modelPill.current
     if (!bar || !pill) return
-    // Never down to the maker's mark alone: at the last level the short name truncates instead (CSS).
+    // Never down to the icon alone: at the last level the short name truncates instead (CSS).
     const fit = () => {
       const forms = ['.agt-model-name', '.agt-model-name', '.agt-model-short']
       let level = 0
@@ -2174,7 +2179,7 @@ export function Conversation({ embedded, id, draftProject, projects, listThread,
     openMenuAt(
       e.currentTarget,
       [
-        { label: `As the mode (${EFFORT_NAMES[effectiveEffort(shownInfo, null, mode) ?? 'low']})`, hint: mode === 'deep' ? 'Deep research thinks harder' : 'Quick thinks briefly', checked: !effortPicked, onSelect: () => setEffort(null) },
+        { label: `As the mode (${EFFORT_NAMES[modeEffort ?? 'low']})`, hint: modeEffortHint, checked: !effortPicked, onSelect: () => setEffort(null) },
         { separator: true },
         ...efforts.map((x) => ({ label: EFFORT_NAMES[x], checked: !!effortPicked && x === effort, onSelect: () => setEffort(x) })),
       ],
@@ -2229,7 +2234,7 @@ export function Conversation({ embedded, id, draftProject, projects, listThread,
         <span className="agt-opt-hint">{effortPicked ? EFFORT_NAMES[effort] : `As the mode (${EFFORT_NAMES[effort]})`}</span>
       </span>
       <div className="agt-seg" role="radiogroup" aria-label="Thinking effort">
-        <button type="button" role="radio" aria-checked={!effortPicked} className={!effortPicked ? 'is-on' : ''} onClick={() => setEffort(null)} title={mode === 'deep' ? 'Deep research thinks harder' : 'Quick thinks briefly'}>
+        <button type="button" role="radio" aria-checked={!effortPicked} className={!effortPicked ? 'is-on' : ''} onClick={() => setEffort(null)} title={modeEffortHint}>
           Auto
         </button>
         {efforts.map((x) => (
@@ -2610,9 +2615,9 @@ export function Conversation({ embedded, id, draftProject, projects, listThread,
               aria-haspopup="dialog"
               aria-expanded={picking}
             >
+              {pretty && <ProviderIcon group={groupOfModel(shownModel)} size={13} />}
               <span className="agt-model-name">{pretty ? pretty.name : 'Automatic'}</span>
               <span className="agt-model-short">{pretty ? shortName : 'Auto'}</span>
-              {pretty && <span className="agt-model-mark" aria-hidden>{makerOf(pretty.maker).mark}</span>}
               {pretty?.variant && <span className="agt-model-variant">{pretty.variant}</span>}
               <Icon name="chevron" size={12} />
             </button>

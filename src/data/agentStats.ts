@@ -4,7 +4,7 @@
 // for what they lack.
 
 export type CallStats = {
-  provider: 'ollama' | 'chatgpt' | 'openai' | 'custom'
+  provider: 'ollama' | 'chatgpt' | 'openai' | 'anthropic' | 'custom'
   model: string
   input?: number
   cached?: number

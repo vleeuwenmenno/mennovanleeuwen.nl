@@ -538,6 +538,15 @@ function galaxy(which: 'start' | 'late'): Scene {
         return { all: document.getElementsByTagName('*').length, map: map.getElementsByTagName('*').length, filtered, blockades: map.querySelectorAll('.ew-gshield').length }
       })()`)
       const shot = await pageShot(page, '.ew-gview', '.ew-gmap')
+      // How long the lanes and the territories' borders are on screen, zoomed right in, all together: each
+      // dash along them costs the browser its share whether it shows or not, and none of that is
+      // the page's own time (so nothing else here would see it).
+      await page.eval(`__perf.frames(90, (i) => i < 46 && __wheel(16))`)
+      const lines = await page.eval<number>(`(() => {
+        const svg = document.querySelector('.ew-gview .ew-gsvg')
+        const k = svg.clientWidth / svg.viewBox.baseVal.width
+        return [...svg.querySelectorAll('.ew-glane, .ew-gborder')].reduce((n, p) => n + (p.getAttribute('d') ? p.getTotalLength() * k : 0), 0)
+      })()`)
       return {
         metrics: {
           'React commits / sim s, zooming': commitsPerSec(zoom, 144),
@@ -545,6 +554,7 @@ function galaxy(which: 'start' | 'late'): Scene {
           'map DOM nodes': count(dom.map),
           'DOM nodes': count(dom.all),
           'filtered map elements': strict(dom.filtered),
+          'lane and border px drawn, zoomed in': count(Math.round(lines)),
           'blockade rings': { value: dom.blockades, kind: 'info' },
           'canvas draw calls / frame, zooming': canvasMetrics(zoom, 144)['canvas draw calls / frame'],
           'new canvases / sim s, zooming': canvasMetrics(zoom, 144)['new canvases / sim s'],

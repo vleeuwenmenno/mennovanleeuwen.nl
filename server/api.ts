@@ -21,6 +21,7 @@ import { clearUserLimits, limitDefaults, setLimitDefaults, setUserLimits } from 
 import { storageReport } from './quota.ts'
 import { assertSeafileLink, bindSeafileRequest, withSeafileLink } from './seafile.ts'
 import { handleOpenAIApi } from './agentOpenAI.ts'
+import { claudeSource, handleClaudeApi } from './agentClaude.ts'
 import { customOpenAICount, handleCustomOpenAIApi } from './agentCustomOpenAI.ts'
 import { finishPluginOAuth, handlePluginsApi, serveClientMetadata } from './agentPlugins.ts'
 import { handleTranscribeApi } from './agentTranscribe.ts'
@@ -143,7 +144,7 @@ export async function handleApi(req: IncomingMessage, res: ServerResponse): Prom
         googleEnabled: googleEnabled(),
         google: user ? googleAccount(user) : null,
         caldav: user ? listCaldav(user) : [],
-        integrations: { updown: user ? updownSource(user) : null, ollama: user ? ollamaSource(user) : null, openai: user ? chatProviderReady(user, 'chatgpt') || chatProviderReady(user, 'openai') : false, customOpenAI: user ? customOpenAICount(user) : 0 },
+        integrations: { updown: user ? updownSource(user) : null, ollama: user ? ollamaSource(user) : null, openai: user ? chatProviderReady(user, 'chatgpt') || chatProviderReady(user, 'openai') : false, claude: user ? claudeSource(user) : null, customOpenAI: user ? customOpenAICount(user) : 0 },
         seafile: user ? seafileInfo(user) : null,
       }, mergeHeaders(fix.length ? { 'Set-Cookie': fix } : {}, cachePurge(req)))
       return true
@@ -420,6 +421,7 @@ export async function handleApi(req: IncomingMessage, res: ServerResponse): Prom
     if (path === '/api/integrations/ollama' && method === 'PUT') return await setOllamaKey(requireUser(req), await readJson(req, 4096)), json(res, 200, { ok: true }), true
     if (path === '/api/integrations/ollama/test' && method === 'POST') return json(res, 200, await testOllamaKey(requireUser(req))), true
     if (path === '/api/integrations/ollama' && method === 'DELETE') return removeOllamaKey(requireUser(req)), json(res, 200, { ok: true }), true
+    if (path.startsWith('/api/integrations/claude') && (await handleClaudeApi(req, res, path, method, requireUser(req)))) return true
     if (path === '/api/agents/defaults' && read) return json(res, 200, await automaticModels(requireUser(req))), true
     if (path === '/api/agents/models' && read) return json(res, 200, await allModels(requireUser(req))), true
     if (path === '/api/agents/threads/search' && method === 'POST') return json(res, 200, searchPastThreads(requireUser(req), await readJson(req, 2048))), true

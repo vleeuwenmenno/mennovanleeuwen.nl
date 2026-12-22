@@ -382,6 +382,7 @@ export function AgentsCustomOpenAISettings({ heading = false }: { heading?: bool
               return (
                 <ProviderCard
                   key={ep.id}
+                  icon="local"
                   name={ep.name}
                   state={busy === `test:${ep.id}` ? 'busy' : t && !t.ok ? 'error' : 'connected'}
                   detail={`${t && !t.ok ? `${t.error || 'Could not reach it'} · ` : ''}${ep.url}${ep.hasKey ? ' · key set' : ''}${ep.customModels.length > 0 ? ` · ${ep.customModels.length} custom ${ep.customModels.length === 1 ? 'model' : 'models'}` : ''}`}
@@ -405,6 +406,7 @@ export function AgentsCustomOpenAISettings({ heading = false }: { heading?: bool
             })}
             {!endpoints.length && editing !== 'new' && (
               <ProviderCard
+                icon="local"
                 name="Custom API"
                 state="unset"
                 detail="Strata API, vLLM, llama.cpp, LM Studio, LiteLLM, OpenRouter or any OpenAI-compatible server"
@@ -416,7 +418,7 @@ export function AgentsCustomOpenAISettings({ heading = false }: { heading?: bool
               />
             )}
             {editing === 'new' && (
-              <ProviderCard name={form.name.trim() || 'New endpoint'} state="unset" detail="Checked when you add it">
+              <ProviderCard icon="local" name={form.name.trim() || 'New endpoint'} state="unset" detail="Checked when you add it">
                 {form_}
               </ProviderCard>
             )}

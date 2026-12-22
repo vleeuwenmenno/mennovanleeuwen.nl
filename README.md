@@ -2390,8 +2390,8 @@ Over the cap, or with sign-up closed, a new account gets a "We're full" (or
 "Sign-up is closed") dialog instead; existing accounts and admins can always sign in. GitHub accounts whose numeric id is in
 `ADMIN_GITHUB_IDS` (comma-separated, default `46482143`) are admins (the id never changes, a login can be renamed and taken by someone else; the old `ADMIN_USERS` is retired and grants nothing): Settings → Users lists the accounts (counts and
 sizes only, never their contents), sets their limits, bans, signs out and deletes them, opens or closes sign-up, and switches the [Python runner](#python-runner) on per account (admins' own included).
-Keys set on the server (`OLLAMA_API_KEY`, `UPDOWN_API_KEY`, `OPENAI_API_KEY`) are only used for admins; everyone
-else saves their own in Settings → Integrations.
+Keys set on the server (`OLLAMA_API_KEY`, `UPDOWN_API_KEY`, `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`) are only used for admins; everyone
+else saves their own in Settings → Integrations (the OpenAI and Claude keys in Settings → Agents → Providers).
 
 Users choose the addresses of their Gitea, CalDAV, Seafile, OnlyOffice and search servers, so the
 server only reaches public addresses for them, also after redirects
@@ -3034,7 +3034,7 @@ signed-in users ([`server/agents.ts`](server/agents.ts), [`src/apps/Agents.tsx`]
 Add an API key from ollama.com in Settings → Integrations (stored encrypted), or set
 `OLLAMA_API_KEY` on the server (admins only). Each thread is *Quick* (a search or two, a short answer) or *Deep*
 (searches from several angles, reads the sources with web fetch, and writes a structured answer
-with citations), on any of Ollama's cloud models that can call tools, or OpenAI's (see *Models, makers and thinking effort* below). Turns run on the server and
+with citations), on any of Ollama's cloud models that can call tools, OpenAI's, Claude or your own server's (see *Models, makers and thinking effort* below). Turns run on the server and
 stream to the window, with the model's thinking folded under each reply; Stop ends one. Answers stay
 plain by default: a thread's model, workflow, sampling and file names are named only when the user
 asks about them or is changing them, so swapping the model or the LoRA is one short paragraph rather
@@ -3413,7 +3413,8 @@ counts are the provider's: Ollama's last chunk gives `prompt_eval_count`, `eval_
 durations (`eval_duration` is the writing time, `prompt_eval_duration` and `load_duration` show
 too), but no cache figure, so the cache hit says *not reported by Ollama* (whether Ollama Cloud caches
 prompts is not known); OpenAI's Responses usage gives `input_tokens` with
-`input_tokens_details.cached_tokens` and `output_tokens` with `output_tokens_details.reasoning_tokens`.
+`input_tokens_details.cached_tokens` and `output_tokens` with `output_tokens_details.reasoning_tokens`;
+Claude counts what its cache read and wrote apart, so those are added to the input, and what was read is the cached share.
 A wrap-up round that adds nothing is not saved, and its call is not counted either.
 
 **Prompt caching.** Providers reuse the work on a prompt prefix they saw before, up to the first
@@ -3432,7 +3433,7 @@ todos are snapshotted into the compaction summary if a thread compacts while ite
 running subagents, round-budget notices and stale-todo reminders go in a single trailing transient
 app note at the end of `messages`. Saved tool outputs stay immutable across rounds and turns until
 compaction (individual tools bound their own output size on save), rather than being retroactively
-truncated. On budget-exhausted or text-only final rounds, ChatGPT, OpenAI and custom
+truncated. On budget-exhausted or text-only final rounds, ChatGPT, OpenAI, Claude and custom
 OpenAI-compatible endpoints keep the full `tools` list with `tool_choice: "none"` (falling back
 cleanly if a custom server rejects `tool_choice: "none"`), while Ollama omits `tools`. ChatGPT and
 OpenAI calls send a `prompt_cache_key` (and Codex's `session_id`) that is the thread's own. What
@@ -3849,15 +3850,21 @@ pnpm check:agents-terminal-exec   # the agents' terminal tool: fresh shell per c
 **Models, makers and thinking effort.** The model pill in the composer opens a picker
 ([`src/apps/AgentsModelPicker.tsx`](src/apps/AgentsModelPicker.tsx)): a search box (*Search models…*,
 matching the pretty name, the raw id, the maker and the provider or custom endpoint name, also with gaps, like `dsv41`), a
-rail of makers on the left (★ Favourites first, then All models, then each maker that has models),
-and the models as rows: the pretty name, a small variant tag (a size such as `120B`, or a dated
-build such as `1017`), the provider under it (*Ollama Cloud*, *ChatGPT*, *OpenAI API*, or the custom endpoint's name) with the
-raw id, badges (*sees* for vision, *thinks*, the context window) and a star. Ollama Cloud models only appear when the account has an Ollama Cloud API key (or `OLLAMA_API_KEY` on the server for admins); removing the key removes them from `/api/agents/models`, `/api/agents/defaults` and the picker immediately. Pretty names and makers
+rail on the left (★ Favourites first, then All models, then each provider that has models),
+and the models as rows: the provider's icon, the pretty name, a small variant tag (a size such as `120B`, or a dated
+build such as `1017`), the provider under it (*Ollama Cloud*, *ChatGPT*, *OpenAI API*, *Claude API*, or the custom endpoint's name) with the
+raw id, badges (*sees* for vision, *thinks*, the context window) and a star. The providers are
+**ChatGPT** (the sign-in and the OpenAI API key together; called *OpenAI* when an API key's models are
+among them), **Claude**, **Ollama** and the custom endpoints (named after the endpoint when there is
+one, else **Local AI** with a heading per endpoint). A long Ollama list has a plain heading per maker.
+The icons ([`src/apps/ProviderIcon.tsx`](src/apps/ProviderIcon.tsx), also on the provider cards) are
+the OpenAI, Claude and Ollama logos from [lobe-icons](https://github.com/lobehub/lobe-icons) (MIT) and
+our own computer for local models, drawn in the text colour. Ollama Cloud models only appear when the account has an Ollama Cloud API key (or `OLLAMA_API_KEY` on the server for admins); removing the key removes them from `/api/agents/models`, `/api/agents/defaults` and the picker immediately. Pretty names and makers
 come from patterns in [`src/data/agentModelNames.ts`](src/data/agentModelNames.ts): `deepseek-v4.1-flash:1017`
 is DeepSeek's "DeepSeek V4.1 Flash" with `1017`, `glm-5.3-flash` Z.ai's "GLM 5.3 Flash", `kimi-*`
 Moonshot AI, `minimax-*` MiniMax, `mistral-*`/`devstral-*` Mistral, `nemotron-*` NVIDIA, `gemma*`
 Google, `gpt-oss` and `gpt-*` OpenAI, `qwen*` Alibaba, `llama*` Meta; anything else is *Other*
-under its raw id. Makers are drawn as letter marks in the text colour, not logos. Stars follow the account
+under its raw id. Stars follow the account
 across devices and tabs, as a set of their own merged model by model
 ([`src/data/agentFavourites.ts`](src/data/agentFavourites.ts), key `agents:favourites`): stars and
 unstars made on two devices at once are both kept, and an older tab saving the agents settings no
@@ -3866,25 +3873,56 @@ check:agents-favourites` covers it). Ctrl+1…9 picks the first nine
 favourites while the picker or the composer has focus (Alt+1…9 stays the workspaces'). Arrow keys
 and Enter pick from the list, Esc closes it. The picker opens on ★ Favourites when there are any
 (else All models). The closed pill shows the full name and tag when the composer's bottom row has
-room, and steps down as it narrows: name without tag, "DS V4.1 Flash", the maker's mark alone (the
-full name stays in its tooltip). On a phone or a touch screen the picker is a bottom sheet
+room, after the provider's icon, and steps down as it narrows: the name without its tag, then a short
+form without the family where the rest still says which model it is ("V4.1 Flash", "Opus 5.5"; "GLM
+5.3" stays), cut off with … if even that does not fit (the full name stays in its tooltip). On a phone or a touch screen the picker is a bottom sheet
 ([`src/apps/AgentsSheet.tsx`](src/apps/AgentsSheet.tsx); a drag handle, a tap on the backdrop or a
-drag down closes it): a narrow rail of icons on the left (★ Favourites, all models, then each maker
-as its letter mark), the group's heading, big rows with the name, a *Default* badge on the model the
+drag down closes it): a narrow rail of icons on the left (★ Favourites, all models, then each
+provider), the group's heading, big rows with the name, a *Default* badge on the model the
 usual one is now, ✓ on the current one and ☆ to star, *Show more* after eight rows, an **Options**
 panel under the list with the thinking effort (*Auto* or a level; changing it keeps the sheet open,
 picking a model closes it), and the search at the bottom as a *Find a model* pill. *The usual one*
 is the first row, shown once. Settings → Agents → Models (Quick, Deep research,
 Thread titles, Safety check) and a task's model use the same picker (`ModelSelect`), with a search
 box (name, provider or model id), *Automatic* pinned on top, the current one marked, at most 400 px
-tall beside its row and a sheet on a phone; titles and the safety check always run on Ollama.
+tall beside its row and a sheet on a phone. All four take any model you have, from any provider.
 
-Beside the pill (in the model sheet's Options on a phone), for models that can think, the **thinking effort**: *As the mode* (Quick low, Deep
-high, as before; Ollama's on/off thinkers stay on) or a level the model takes, kept per thread
-(`effort` on the thread, `PATCH /api/agents/threads/<id>`). Ollama's models get `think` off or on,
+**Hiding models.** Settings → Agents → Models → **Shown models** lists every model by provider, in
+groups that open to a switch per model, each with how many are shown, *Show all* and *Hide all* (on a
+phone once the group is open), and a search over all of them. A hidden model is left out of every
+picker: the composer's (with its search and Ctrl+1…9), the model choices in Settings and on tasks, and
+`/model` in the terminal's agents command. A hidden favourite keeps its star. A model already chosen
+for a thread or a setting stays in that list, marked *hidden*, and running threads and *Automatic* are
+not affected. A provider with everything hidden loses its rail entry. *Manage models* in the picker
+opens the section. What is hidden is stored, so new models show by themselves; it follows the account
+like the stars, merged model by model
+([`src/data/agentHidden.ts`](src/data/agentHidden.ts), key `agents:hidden-models`). It is about the
+lists only: the server still takes any model. `node scripts/agents-model-names.ts` covers the merging
+and filtering.
+
+**Titles, suggested replies and the safety check on any model.** These are short calls beside the
+conversation (`askHelper` in `server/agents.ts`), made on the picked model's own provider, with or
+without an Ollama key. An Ollama model is held to a JSON schema and a short answer, as before; other
+models are asked for JSON by the prompt and read leniently, and get longer (two minutes for a title,
+half a minute for the safety check, against 30 and 10 seconds), so a slow local or reasoning model
+can finish. *Automatic* is a quick Ollama model and nothing without an Ollama key: then a thread is
+named by the first line of its question, and Auto asks you about every address its rules do not
+clear. A picked model whose provider was removed counts as Automatic. The safety check only lets an
+address through on a clear verdict: code fences and words around the JSON are fine, but no answer,
+an odd verdict, a missing reason, or verdicts that disagree ask you.
+
+Beside the pill (in the model sheet's Options on a phone), for models that can think, the **thinking effort**: *As the mode* or a level the model takes, kept per thread
+(`effort` on the thread, `PATCH /api/agents/threads/<id>`). What *As the mode* means is set in
+Settings → Agents → Models, where each of the four defaults has an effort beside its model
+(`quickEffort`, `deepEffort`, `titleEffort`, `checkEffort` in the synced settings; not shown for a
+model that has none). *Automatic* there is Low for Quick and High for Deep research (Ollama's on/off
+thinkers stay on), and off, or as little as the model can, for titles and the safety check. The
+setting is read when a turn starts, not copied into threads, so existing threads that never picked
+an effort follow it too, and so do subagents (by their thread's mode) and background tasks (as Deep
+research). The composer and the server work it out with the same function (`effortFor`). Ollama's models get `think` off or on,
 gpt-oss low, medium or high; OpenAI's get `reasoning.effort` from the levels their list names
-(ChatGPT's GPT-5.5: low to xhigh; some newer ones max), and a level the model lacks goes to the
-nearest it has.
+(ChatGPT's GPT-5.5: low to xhigh; some newer ones max); Claude's get `output_config.effort` or a
+thinking budget (below); and a level the model lacks goes to the nearest it has.
 
 **Custom OpenAI-compatible APIs** ([`server/agentCustomOpenAI.ts`](server/agentCustomOpenAI.ts),
 [`src/apps/AgentsCustomOpenAISettings.tsx`](src/apps/AgentsCustomOpenAISettings.tsx)). Add up to 8
@@ -4023,14 +4061,47 @@ message, `store: false`, `reasoning.effort` with `summary: "auto"`, `include:
 the usage fills the context ring. Stop aborts the request. A refused token is refreshed and the call
 tried once more, so a long thread survives the token's expiry; the backend's errors (a usage limit,
 a conversation too long for the window, which compacts as with Ollama) show as they are worded. A
-thread on an OpenAI model runs without an Ollama key, but its titles then fall back to the first
-line of the question and Ollama's web search and fetch are unavailable. It counts against the same
+thread on an OpenAI model runs without an Ollama key, but Ollama's web search and fetch are then
+unavailable, and so are titles until you pick a model for them (the first line of the question stands in). It counts against the same
 per-account limits as any turn and nothing new. This is the same unofficial sign-in as the pictures:
 OpenAI does not permit it for hosted apps and could restrict the account, which Settings says before
 the sign-in starts.
 
 ```sh
 pnpm check:agents-chatgpt-models   # Pretty names and makers for the known ids, search and effort; then, against fake Codex, auth and API servers: the model list, the request shape, streamed text and reasoning, parallel tool calls, effort, pictures, Stop, token refresh, errors and the API-key route
+```
+
+**Claude models** ([`server/agentClaude.ts`](server/agentClaude.ts)). A Claude (Anthropic) API key
+(Settings → Agents → Providers) adds Anthropic's models to the picker, as `anthropic/<id>`, billed to
+that key. It is checked with the model list, which costs nothing, stored encrypted like the others
+and never sent back; admins fall back to `ANTHROPIC_API_KEY` on the server. Changing or removing it
+ends calls still running on the old one. It is plain HTTP rather than Anthropic's SDK, as the server
+has no npm packages for this and every provider call goes through `privateFetch`. `ANTHROPIC_URL`
+points at a stand-in for tests.
+
+- **Models** come from `GET /v1/models` (every page), with their own names, context window, longest
+  reply, vision, thinking types and effort levels, so a new model needs no change here. One the list
+  says nothing about gets a 200k window and replies up to 32k tokens, and no thinking settings. With
+  only a Claude key, Quick starts on a Haiku and Deep research on an Opus.
+- **Effort**: the levels a model lists go as `output_config.effort` with adaptive thinking; *Off* is
+  only offered by models that can turn thinking off. Models that take a budget instead (Haiku 4.5)
+  offer off, low, medium and high, as 4,096, 12,000 and 24,000 tokens.
+- **Requests** go to `POST /v1/messages`, streamed: the system prompt apart, all results of a round of
+  tool calls in one user message, pictures as base64, up to 64,000 tokens a reply. The prompt cache is
+  marked after the tools, the system prompt, the conversation, and in front of the last message
+  (often the app's note for one round).
+- **Thinking during a turn**: Claude goes on from its own thinking between tool calls when its signed
+  thinking blocks come back unchanged. They are kept in memory only (at most 32 MB for the whole
+  server), and sent back for the turn in progress, all of them or none. The app's one-round notes,
+  compaction and tools loaded halfway change what came before a block; Anthropic is told to drop such
+  a block (`prefix_mismatch_behavior: "drop_block"`) rather than refuse the request. After a restart
+  a turn goes on without them; a budget model then answers that turn without thinking.
+- **Endings**: a refusal shows Claude's explanation (no other model is tried instead). A reply that
+  reaches its limit says so, and a tool call cut off by it never runs. A conversation too long for the
+  window compacts as with Ollama. A reply whose connection breaks off fails the turn, to Retry.
+
+```sh
+pnpm check:agents-claude   # Against a fake Anthropic: the key (saved, refused, removed), the paged model list, the request, streamed text and thinking, parallel tools, thinking sent back within a turn and left out otherwise, refusals, cut-off replies, errors, usage; titles and the safety check on a custom and a Claude model without an Ollama key; the default efforts on Ollama, custom and Claude models
 ```
 
 A reply that only thinks gets one more round asking for the answer, and an answer given while the
@@ -5210,7 +5281,8 @@ Settings → Agents (also the app's ⚙) picks the model for Quick, Deep and tit
 keep up to date (and how often they are checked), what a new thread starts with, whether and when long threads compact by themselves, and shows the system prompt: `~/AGENTS.md`, your own from Seafile when Seafile is
 home, otherwise a read-only built-in one ([`src/data/agentsPrompt.ts`](src/data/agentsPrompt.ts)).
 It is one component everywhere (the Agents window, the Agents page and Settings → Apps → Agents), and opens on an *Overview*: one card per section with a line on how it is set up (ComfyUI not connected, Ollama Cloud missing a key and failed checks are marked), and a card opens its section. The sections are grouped: **Models** (Providers, Models), **Chats** (New threads, Sidebar, System prompt, Memory, Archived), **Tools** (Plugins, Images, Web search, Skills, Dictation), **Automation** (Tasks) and **Safety & sharing** (Permissions, Shared links, Notifications). With room they are a list on the left; on a phone or in a narrow window the groups are tabs that scroll sideways, a group's sections a list under them, and a section opens over that list with a way back.
-- **Providers**: Ollama Cloud, the OpenAI API key, Sign in with ChatGPT and each custom API are cards of one shape (name, a *Connected* / *Not set* / *Error* badge, one line, and Test, Edit, Remove or Sign in / Sign out), set right there (`POST /api/integrations/ollama/test` and `POST /api/agents/openai/key/test` check the key in use). Agents with no provider yet shows these cards on its start screen. Settings → Integrations keeps its own Ollama form.
+- **Providers**: Ollama Cloud, the OpenAI API key, Sign in with ChatGPT, the Claude (Anthropic) API key and each custom API are cards of one shape (name, a *Connected* / *Not set* / *Error* badge, one line, and Test, Edit, Remove or Sign in / Sign out), set right there (`POST /api/integrations/ollama/test`, `POST /api/integrations/claude/test` and `POST /api/agents/openai/key/test` check the key in use). Agents with no provider yet shows these cards on its start screen. Settings → Integrations keeps its own Ollama form.
+- **Models**: the model and the thinking effort for Quick, Deep research, thread titles and the safety check, and which models the pickers show (see *Models, makers and thinking effort*).
 - **Memory**: what the agent remembers, yours or a project's, as a tree to search, add to, edit, move and forget (a project's *Project memory* opens it at that project).
 - **Archived**: archived threads, each to open, restore or delete (after asking). Archiving stays in a thread's menu and the selection bar; the window's sidebar buttons for Archived and Memory open these sections.
 - **Notifications**: the Agents and Agent tasks rows of Settings → Notifications and push on this device, the same components, so the page can set them.
@@ -9300,6 +9372,14 @@ rendering. Counts don't depend on the machine; time budgets are soft there as ev
   circles a blockade); put a marker's parts in one pin rather than sizing each (a system's planet
   dots); and give a size that is `max()` of screen and map units a floor on `--ik` (`data-ik-lo`), so
   it stops restyling once the map units take over.
+- **Cut long dashed lines to the view.** A dashed SVG stroke costs every dash along the whole path at
+  each step of a zoom, on screen or not, and in the browser's own paint work rather than the page's
+  scripts: the galaxy's lanes and borders, each kind one path across the map, took a zoom from 60 to
+  10 frames a second. `linePath` (`territory.ts`) gives only the parts inside the drawn region, with the
+  dashes kept in place; the galaxy scenes count the length drawn.
+- **Paint a big bitmap a step a frame.** The territories' picture is a tenth of a second of canvas work
+  on the CPU and is painted again whenever a system comes into or goes out of sight, so
+  `paintTerritory` is a generator the map takes one step of a frame, in a canvas out of sight.
 - **Keep text out of transformed SVG.** SVG text inside a zoomed SVG is laid out again at every step
   of a zoom; put labels in an HTML layer over it (the galaxy's `.ew-gover` pins).
 - **Pan by moving a layer, not by drawing again.** Changing an SVG's `viewBox` (or a transform

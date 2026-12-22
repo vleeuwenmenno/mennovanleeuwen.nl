@@ -6,8 +6,8 @@
 # PUBLIC_URL, SESSION_SECRET, GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET for Google Calendar,
 # GOOGLE_SIGNIN (and optionally GOOGLE_SIGNIN_CLIENT_ID / _SECRET) for Google sign-in,
 # TRUSTED_PROXIES, and
-# UPDOWN_API_KEY (updown.io's read-only key) for the Status widget and OLLAMA_API_KEY for the
-# Agents app (see README; both are the admins' own: other users save theirs in Settings).
+# UPDOWN_API_KEY (updown.io's read-only key) for the Status widget, OLLAMA_API_KEY and ANTHROPIC_API_KEY for the
+# Agents app (see README; all are the admins' own: other users save theirs in Settings).
 services:
   site:
     image: ghcr.io/vleeuwenmenno/mennovanleeuwen.nl:latest
@@ -46,6 +46,7 @@ services:
       TRUSTED_PROXIES: ${TRUSTED_PROXIES:-}
       UPDOWN_API_KEY: ${UPDOWN_API_KEY:-}
       OLLAMA_API_KEY: ${OLLAMA_API_KEY:-}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
       # Web Push for Agents answers (server/webpush.ts). Optional: without them the keys are made
       # once into the data volume. VAPID_SUBJECT defaults to PUBLIC_URL.
       VAPID_PUBLIC_KEY: ${VAPID_PUBLIC_KEY:-}

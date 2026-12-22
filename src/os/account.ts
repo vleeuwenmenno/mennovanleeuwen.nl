@@ -37,8 +37,8 @@ export type Account = {
   /** CalDAV accounts (Fastmail, Nextcloud...) for calendars */
   caldav: CaldavInfo[]
   /** Third-party services with a key on the server: saved in Settings, set on the server, or none */
-  /** `openai`: signed in with ChatGPT or an OpenAI API key; `customOpenAI`: number of custom OpenAI-compatible endpoints */
-  integrations: { updown: 'settings' | 'server' | null; ollama: 'settings' | 'server' | null; openai?: boolean; customOpenAI?: number }
+  /** `openai`: signed in with ChatGPT or an OpenAI API key; `claude`: a Claude (Anthropic) API key; `customOpenAI`: number of custom OpenAI-compatible endpoints */
+  integrations: { updown: 'settings' | 'server' | null; ollama: 'settings' | 'server' | null; openai?: boolean; claude?: 'settings' | 'server' | null; customOpenAI?: number }
   seafile: SeafileInfo | null
 }
 
@@ -108,8 +108,8 @@ export async function api<T>(path: string, init: RequestInit & { json?: unknown;
 export async function loadAccount() {
   try {
     await waitAccountSpace()
-    const me = await api<{ authEnabled: boolean; registration?: Registration | null; signIn?: SignInProviders; user: AccountUser | null; forges: ForgeInfo[]; googleEnabled?: boolean; google?: { email: string; canWrite?: boolean } | null; caldav?: CaldavInfo[]; integrations?: { updown: 'settings' | 'server' | null; ollama?: 'settings' | 'server' | null; openai?: boolean; customOpenAI?: number }; seafile?: SeafileInfo | null }>('/api/me')
-    const next: Account = { resolved: true, status: me.user ? 'user' : me.authEnabled ? 'anon' : 'off', user: me.user, registration: me.registration ?? null, signIn: { github: !!me.signIn?.github, google: !!me.signIn?.google }, forges: me.forges, googleEnabled: !!me.googleEnabled, google: me.google ?? null, caldav: me.caldav ?? [], integrations: { updown: me.integrations?.updown ?? null, ollama: me.integrations?.ollama ?? null, openai: !!me.integrations?.openai, customOpenAI: Number(me.integrations?.customOpenAI ?? 0) }, seafile: me.seafile ?? null }
+    const me = await api<{ authEnabled: boolean; registration?: Registration | null; signIn?: SignInProviders; user: AccountUser | null; forges: ForgeInfo[]; googleEnabled?: boolean; google?: { email: string; canWrite?: boolean } | null; caldav?: CaldavInfo[]; integrations?: { updown: 'settings' | 'server' | null; ollama?: 'settings' | 'server' | null; openai?: boolean; claude?: 'settings' | 'server' | null; customOpenAI?: number }; seafile?: SeafileInfo | null }>('/api/me')
+    const next: Account = { resolved: true, status: me.user ? 'user' : me.authEnabled ? 'anon' : 'off', user: me.user, registration: me.registration ?? null, signIn: { github: !!me.signIn?.github, google: !!me.signIn?.google }, forges: me.forges, googleEnabled: !!me.googleEnabled, google: me.google ?? null, caldav: me.caldav ?? [], integrations: { updown: me.integrations?.updown ?? null, ollama: me.integrations?.ollama ?? null, openai: !!me.integrations?.openai, claude: me.integrations?.claude ?? null, customOpenAI: Number(me.integrations?.customOpenAI ?? 0) }, seafile: me.seafile ?? null }
     // This tab took its account from the browser's cookie as it loaded (src/os/accountSpace.ts).
     // The server says otherwise (the session ran out, or the cookie was from before it was kept):
     // its answer has put the cookie right, so start again as that account, keeping this one's
@@ -236,8 +236,21 @@ export async function removeOllamaKey() {
   await loadAccount()
 }
 
-/** Whether the signed-in account has any chat model provider set up (Ollama Cloud, ChatGPT/OpenAI, or a custom OpenAI-compatible API). */
-export const hasAgentProvider = (a: Account) => !!a.integrations.ollama || !!a.integrations.openai || (a.integrations.customOpenAI ?? 0) > 0
+/** The Claude (Anthropic) API key, for the Agents app: checked by the server, then stored encrypted. */
+export async function setClaudeKey(key: string) {
+  await api('/api/integrations/claude', { method: 'PUT', json: { key } })
+  set({ ...account, integrations: { ...account.integrations, claude: 'settings' } })
+}
+/** Whether the Claude key in use still works (Settings → Agents → Providers' Test). */
+export const testClaudeKey = () => api<{ ok: boolean; error?: string }>('/api/integrations/claude/test', { method: 'POST', json: {} })
+
+export async function removeClaudeKey() {
+  await api('/api/integrations/claude', { method: 'DELETE' })
+  await loadAccount()
+}
+
+/** Whether the signed-in account has any chat model provider set up (Ollama Cloud, ChatGPT/OpenAI, Claude, or a custom OpenAI-compatible API). */
+export const hasAgentProvider = (a: Account) => !!a.integrations.ollama || !!a.integrations.openai || !!a.integrations.claude || (a.integrations.customOpenAI ?? 0) > 0
 
 /** Whether any calendar is connected (Google or CalDAV), for the Agenda widget and the clock. */
 export const hasCalendar = (a: Account) => a.status === 'user' && (!!a.google || a.caldav.length > 0)

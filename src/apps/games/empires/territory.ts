@@ -5,7 +5,7 @@
 //
 // The cells are worked out once per galaxy (the systems never move). The fills are painted into one
 // bitmap whenever a system changes hands (paintTerritory: nothing is painted while the map zooms or
-// pans, the bitmap is only scaled); the borders are a few SVG paths (borderPaths).
+// pans, the bitmap is only scaled); the borders are a few SVG paths (borderLines, linePath).
 //
 // No DOM here beyond the canvas context handed in, so the headless checks can load it.
 
@@ -103,15 +103,34 @@ type Quad = [Pt2, Pt2, Pt2, Pt2]
  * across; a bigger one is open space inside the territory, and keeps its edge.
  */
 const GAP = 0.5
-function edges(cells: Cell[], holder: (system: number) => Holder | null): { edge: boolean[][]; fill: Quad[][] } {
-  const gap = reachFor(cells) * GAP
+type Edges = { edge: boolean[][]; fill: Quad[][] }
+/** The last few worked out, by who holds what: the borders and the bitmap ask for the same ones, the
+ * minimap for its own, and a system coming into or going out of sight changes none of them. */
+const edgeCache = new WeakMap<Cell[], Map<string, Edges>>()
+function edges(cells: Cell[], holder: (system: number) => Holder | null): Edges {
   const hs = cells.map((c) => holder(c.id))
+  const key = hs.map((h) => h?.color ?? '-').join()
+  let kept = edgeCache.get(cells)
+  if (!kept) edgeCache.set(cells, (kept = new Map()))
+  const hit = kept.get(key)
+  if (hit) return hit
+  const made = edgesOf(cells, hs)
+  if (kept.size >= 4) kept.delete(kept.keys().next().value!)
+  kept.set(key, made)
+  return made
+}
+function edgesOf(cells: Cell[], hs: (Holder | null)[]): Edges {
+  const full = reachFor(cells)
+  const gap = full * GAP
+  // (Most cells are ruled out by how far their furthest corner is from their star.)
+  const far = new Map(cells.map((c) => [c, Math.max(0, ...c.pts.map((p) => (p[0] - c.x) ** 2 + (p[1] - c.y) ** 2)) + 0.01]))
+  const holds = (o: Cell, x: number, y: number) => (x - o.x) ** 2 + (y - o.y) ** 2 <= far.get(o)! && inside(o, x, y)
   const byId = new Map(cells.map((c, i) => [c.id, i]))
   const fill: Quad[][] = cells.map(() => [])
   const edge = cells.map((c, ci) => {
     const h = hs[ci]
     if (!h) return c.pts.map(() => false)
-    const near = cells.filter((o, oi) => oi !== ci && hs[oi]?.color === h.color && Math.hypot(o.x - c.x, o.y - c.y) < 4 * reachFor(cells))
+    const near = cells.filter((o, oi) => oi !== ci && hs[oi]?.color === h.color && Math.hypot(o.x - c.x, o.y - c.y) < 4 * full)
     /** How far out from the cell's rim at `p` the same holder's space begins again, or -1. */
     const out = (p: Pt2): number => {
       const len = Math.hypot(p[0] - c.x, p[1] - c.y) || 1
@@ -119,7 +138,7 @@ function edges(cells: Cell[], holder: (system: number) => Holder | null): { edge
       const uy = (p[1] - c.y) / len
       for (let k = 1; k <= 12; k++) {
         const t = (gap * k) / 12
-        if (near.some((o) => inside(o, p[0] + ux * t, p[1] + uy * t))) return t
+        if (near.some((o) => holds(o, p[0] + ux * t, p[1] + uy * t))) return t
       }
       return -1
     }
@@ -136,7 +155,7 @@ function edges(cells: Cell[], holder: (system: number) => Holder | null): { edge
         let hit = false
         for (let k = 1; k <= 8 && !hit; k++) {
           const r = (gap * 1.5 * k) / 8
-          hit = inside(c, qx + ux * r, qy + uy * r) || near.some((o) => inside(o, qx + ux * r, qy + uy * r))
+          hit = holds(c, qx + ux * r, qy + uy * r) || near.some((o) => holds(o, qx + ux * r, qy + uy * r))
         }
         if (!hit) return false
       }
@@ -174,14 +193,14 @@ const poly = (pts: Pt2[], n = (v: number) => +v.toFixed(2)) => `M${pts.map((p) =
 export const cellPath = (c: Cell) => poly(c.pts)
 
 /**
- * The territories' borders as path data: `ours` and `theirs`, the edge of each side's territory
+ * The territories' borders: `ours` and `theirs`, the edge of each side's territory
  * (where its cells meet open space, or a system nobody holds), and `front`, where ours meets
  * theirs. Sides of cells between two systems of the same holder are inside a territory and are
- * left out.
+ * left out. As lines, for `linePath`.
  */
-export function borderPaths(cells: Cell[], holder: (system: number) => Holder | null): { ours: string; theirs: string; front: string } {
-  const out = { ours: '', theirs: '', front: '' }
-  const n = (v: number) => +v.toFixed(2)
+export type Borders = { ours: Line[]; theirs: Line[]; front: Line[] }
+export function borderLines(cells: Cell[], holder: (system: number) => Holder | null): Borders {
+  const out: Borders = { ours: [], theirs: [], front: [] }
   const { edge } = edges(cells, holder)
   cells.forEach((c, ci) => {
     const h = holder(c.id)
@@ -198,17 +217,92 @@ export function borderPaths(cells: Cell[], holder: (system: number) => Holder | 
     // curve rather than starting again at every corner. Start where a run starts.
     let start = 0
     while (start < len && kind[start] === kind[(start + len - 1) % len]) start++
+    let run: Pt2[] = []
     for (let k = 0; k < len; k++) {
       const i = (start + k) % len
       const kd = kind[i]
       if (!kd) continue
       const a = c.pts[i]
       const b = c.pts[(i + 1) % len]
-      const runs = k > 0 && kind[(i + len - 1) % len] === kd
-      out[kd] += `${runs ? '' : `M${n(a[0])} ${n(a[1])}`}L${n(b[0])} ${n(b[1])}`
+      if (k > 0 && kind[(i + len - 1) % len] === kd) run.push(b)
+      else out[kd].push(lineOf((run = [a, b])))
     }
   })
+  for (const l of [...out.ours, ...out.theirs, ...out.front]) measure(l)
   return out
+}
+
+/** A line through points, with how far along it each one is. */
+export type Line = { pts: Pt2[]; at: number[] }
+function measure(l: Line): Line {
+  l.at = [0]
+  for (let i = 1; i < l.pts.length; i++) l.at.push(l.at[i - 1] + Math.hypot(l.pts[i][0] - l.pts[i - 1][0], l.pts[i][1] - l.pts[i - 1][1]))
+  return l
+}
+export const lineOf = (pts: Pt2[]): Line => measure({ pts, at: [] })
+
+export type Box = { x0: number; y0: number; x1: number; y1: number }
+/**
+ * Lines as path data; with `box`, only the parts of them inside it. A dashed line costs the browser
+ * every dash along the whole of it, on screen or not: zoomed in, the borders and lanes of a whole
+ * galaxy were tens of thousands of dashes at each step of a zoom. `period` is the dashes' length
+ * in map units: a part starts a whole number of them along its line, so the dashes stay where they
+ * are when the box moves.
+ */
+export function linePath(lines: readonly Line[], box?: Box, period = 0): string {
+  const n = (v: number) => +v.toFixed(4)
+  let d = ''
+  for (const { pts, at } of lines) {
+    if (!box) {
+      pts.forEach((p, i) => (d += `${i ? 'L' : 'M'}${n(p[0])} ${n(p[1])}`))
+      continue
+    }
+    /** The part from `from` to `to` along the line. */
+    const part = (from: number, to: number) => {
+      const a = period > 0 ? Math.floor(from / period) * period : from
+      const point = (i: number, s: number) => {
+        const f = (s - at[i]) / (at[i + 1] - at[i] || 1)
+        return `${n(pts[i][0] + (pts[i + 1][0] - pts[i][0]) * f)} ${n(pts[i][1] + (pts[i + 1][1] - pts[i][1]) * f)}`
+      }
+      let i = 0
+      while (i < pts.length - 2 && at[i + 1] <= a) i++
+      d += `M${point(i, a)}`
+      for (; i < pts.length - 2 && at[i + 1] < to; i++) d += `L${n(pts[i + 1][0])} ${n(pts[i + 1][1])}`
+      d += `L${point(i, to)}`
+    }
+    let from = -1
+    let to = -1
+    for (let i = 0; i < pts.length - 1; i++) {
+      // The stretch of this side inside the box, as fractions of it.
+      const [x, y] = pts[i]
+      const dx = pts[i + 1][0] - x
+      const dy = pts[i + 1][1] - y
+      let f0 = 0
+      let f1 = 1
+      for (const [q, dq, lo, hi] of [[x, dx, box.x0, box.x1], [y, dy, box.y0, box.y1]]) {
+        if (dq === 0) {
+          if (q < lo || q > hi) f1 = -1
+          continue
+        }
+        const u = (lo - q) / dq
+        const v = (hi - q) / dq
+        f0 = Math.max(f0, Math.min(u, v))
+        f1 = Math.min(f1, Math.max(u, v))
+      }
+      if (f0 >= f1) continue
+      const len = at[i + 1] - at[i]
+      // One that carries on from the last is drawn with it.
+      if (from >= 0 && f0 === 0 && to === at[i]) to = at[i] + len * f1
+      else {
+        if (from >= 0) part(from, to)
+        from = at[i] + len * f0
+        to = f1 === 1 ? at[i + 1] : at[i] + len * f1
+      }
+      if (f1 === 1) to = at[i + 1]
+    }
+    if (from >= 0) part(from, to)
+  }
+  return d
 }
 
 /** What the territories' bitmap was painted for: it is painted again only when this changes. */
@@ -228,8 +322,12 @@ export const TERR_MARGIN = 90
  * them are closed), ours plain and theirs hatched, so the two are told apart by more than their hue;
  * fainter where we only know the holder from an earlier look; and a soft band of the colour along
  * the inside of each territory's edge. `scratch` is a second canvas of the same size to work in.
+ *
+ * In steps, a `yield` between them: painted at once it is a tenth of a second on a machine that
+ * draws canvases on the CPU, and it is painted again whenever a system comes into or goes out of
+ * sight, so the map takes a step a frame (into a canvas nobody sees until it is done).
  */
-export function paintTerritory(ctx: CanvasRenderingContext2D, scratch: CanvasRenderingContext2D, cells: Cell[], holder: (system: number) => Holder | null, w: number, h: number, scale: number): void {
+export function* paintTerritory(ctx: CanvasRenderingContext2D, scratch: CanvasRenderingContext2D, cells: Cell[], holder: (system: number) => Holder | null, w: number, h: number, scale: number): Generator<void, void> {
   const { edge, fill } = edges(cells, holder)
   ctx.setTransform(1, 0, 0, 1, 0, 0)
   ctx.globalAlpha = 1
@@ -278,6 +376,7 @@ export function paintTerritory(ctx: CanvasRenderingContext2D, scratch: CanvasRen
     const know = hd.fog ? 0.5 : 1
     shape(at, hd.color)
     stamp((hd.ours ? 0.2 : 0.13) * know)
+    yield
     // Theirs: hatched, lines 7 map units apart down to the right, kept to the shape.
     if (!hd.ours) {
       s.globalCompositeOperation = 'source-in'
@@ -289,6 +388,7 @@ export function paintTerritory(ctx: CanvasRenderingContext2D, scratch: CanvasRen
       }
       s.stroke()
       stamp(0.3 * know)
+      yield
       shape(at, hd.color)
     }
     // The band along the inside of the territory's edge: a few strokes of the edge, each narrower
@@ -308,6 +408,7 @@ export function paintTerritory(ctx: CanvasRenderingContext2D, scratch: CanvasRen
       }
       s.stroke()
       stamp(alpha * know)
+      yield
       if (width > 5) shape(at, hd.color)
     }
   }

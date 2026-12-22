@@ -1,0 +1,80 @@
+/* Settings → Agents → Models → Shown models (AgentsShownModels.tsx). */
+.agt-shown-search {
+  width: 100%;
+  margin-bottom: 8px;
+  padding: 7px 10px;
+  border: 1px solid var(--line-strong);
+  background: var(--bg-dark);
+  color: var(--fg-bright);
+  font: inherit;
+}
+.agt-shown-group + .agt-shown-group {
+  border-top: 1px solid var(--line);
+}
+.agt-shown-head {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+.agt-shown-toggle {
+  flex: 1 1 14em;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  min-height: 34px;
+  text-align: left;
+  color: var(--fg-bright);
+}
+.agt-shown-chevron {
+  flex: none;
+  color: var(--muted);
+}
+.agt-shown-toggle[aria-expanded='true'] .agt-shown-chevron {
+  transform: rotate(90deg);
+}
+.agt-shown-name {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: 8px;
+  min-width: 0;
+}
+.agt-shown-name .muted {
+  font-size: 12px;
+}
+.agt-shown-all {
+  display: flex;
+  gap: 6px;
+}
+.agt-shown-models {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.agt-shown-models .set-row {
+  border-top: 1px solid var(--line);
+  padding-left: 28px;
+}
+.agt-shown-models .set-row-text {
+  flex: 1;
+  min-width: 0;
+}
+.agt-shown-models .is-hidden strong {
+  color: var(--muted);
+}
+@media (pointer: coarse) {
+  .agt-shown-search,
+  .agt-shown-toggle,
+  .agt-shown-all .btn {
+    min-height: 44px;
+  }
+  .agt-shown-models .set-row {
+    min-height: 48px;
+  }
+}
+/* A phone: a closed group is one line; its Show all and Hide all come with it opened. */
+@media (max-width: 560px) {
+  .agt-shown-toggle[aria-expanded='false'] + .agt-shown-all {
+    display: none;
+  }
+}

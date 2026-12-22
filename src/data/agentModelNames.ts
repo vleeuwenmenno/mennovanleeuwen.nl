@@ -1,32 +1,32 @@
 // Pretty names for the Agents app's model ids, and who made each model, for the model picker and
 // Settings. Ollama Cloud names models like "deepseek-v4.1-flash:1017" or "gpt-oss:120b", OpenAI's
-// come as "chatgpt/gpt-5.5" or "openai/gpt-4o" (server/agentChatGPT.ts): this turns them into
+// come as "chatgpt/gpt-5.5" or "openai/gpt-4o" (server/agentChatGPT.ts), Claude's as
+// "anthropic/claude-…" with a name of their own (server/agentClaude.ts): this turns them into
 // "DeepSeek V4.1 Flash" with a small "1017" variant tag, "GPT-OSS" with "120B", "GPT-5.5", and
 // files each under its maker. Recognised by patterns, so new versions of known families need no
 // change here; anything else is filed under Other with its raw id as the name.
 
 export type MakerId = 'openai' | 'anthropic' | 'google' | 'deepseek' | 'zai' | 'moonshot' | 'minimax' | 'mistral' | 'nvidia' | 'alibaba' | 'meta' | 'xai' | 'ibm' | 'microsoft' | 'cohere' | 'other'
-/** A model maker: its name and the letter mark the picker draws for it (no logos). */
-export type Maker = { id: MakerId; name: string; mark: string }
+export type Maker = { id: MakerId; name: string }
 
-/** In the order the picker's rail lists them. */
+/** In the order the picker lists them within a provider. */
 export const MAKERS: Maker[] = [
-  { id: 'openai', name: 'OpenAI', mark: 'OA' },
-  { id: 'anthropic', name: 'Anthropic', mark: 'An' },
-  { id: 'google', name: 'Google', mark: 'G' },
-  { id: 'deepseek', name: 'DeepSeek', mark: 'DS' },
-  { id: 'zai', name: 'Z.ai', mark: 'Z' },
-  { id: 'moonshot', name: 'Moonshot AI', mark: 'Ms' },
-  { id: 'minimax', name: 'MiniMax', mark: 'MM' },
-  { id: 'mistral', name: 'Mistral', mark: 'Mi' },
-  { id: 'nvidia', name: 'NVIDIA', mark: 'NV' },
-  { id: 'alibaba', name: 'Alibaba', mark: 'Qw' },
-  { id: 'meta', name: 'Meta', mark: 'Me' },
-  { id: 'xai', name: 'xAI', mark: 'x' },
-  { id: 'ibm', name: 'IBM', mark: 'IBM' },
-  { id: 'microsoft', name: 'Microsoft', mark: 'MS' },
-  { id: 'cohere', name: 'Cohere', mark: 'Co' },
-  { id: 'other', name: 'Other', mark: '?' },
+  { id: 'openai', name: 'OpenAI' },
+  { id: 'anthropic', name: 'Anthropic' },
+  { id: 'google', name: 'Google' },
+  { id: 'deepseek', name: 'DeepSeek' },
+  { id: 'zai', name: 'Z.ai' },
+  { id: 'moonshot', name: 'Moonshot AI' },
+  { id: 'minimax', name: 'MiniMax' },
+  { id: 'mistral', name: 'Mistral' },
+  { id: 'nvidia', name: 'NVIDIA' },
+  { id: 'alibaba', name: 'Alibaba' },
+  { id: 'meta', name: 'Meta' },
+  { id: 'xai', name: 'xAI' },
+  { id: 'ibm', name: 'IBM' },
+  { id: 'microsoft', name: 'Microsoft' },
+  { id: 'cohere', name: 'Cohere' },
+  { id: 'other', name: 'Other' },
 ]
 export const makerOf = (id: MakerId): Maker => MAKERS.find((m) => m.id === id) ?? MAKERS[MAKERS.length - 1]
 
@@ -57,9 +57,30 @@ const GLUED = new Set(['qwen', 'phi'])
 const SIZE = /^\d+(\.\d+)?[bmkt]$/i
 const word = (t: string) => WORDS[t] ?? (/^[a-z]\d/.test(t) ? t.toUpperCase() : /^\d/.test(t) ? t.toUpperCase() : t[0].toUpperCase() + t.slice(1))
 
-export type Provider = 'ollama' | 'chatgpt' | 'openai' | 'custom'
-export const PROVIDER_NAMES: Record<Provider, string> = { ollama: 'Ollama Cloud', chatgpt: 'ChatGPT', openai: 'OpenAI API', custom: 'Custom API' }
-export const providerOfModel = (raw: string): Provider => (raw.startsWith('chatgpt/') ? 'chatgpt' : raw.startsWith('openai/') ? 'openai' : raw.startsWith('custom/') ? 'custom' : 'ollama')
+export type Provider = 'ollama' | 'chatgpt' | 'openai' | 'anthropic' | 'custom'
+export const PROVIDER_NAMES: Record<Provider, string> = { ollama: 'Ollama Cloud', chatgpt: 'ChatGPT', openai: 'OpenAI API', anthropic: 'Claude API', custom: 'Custom API' }
+export const providerOfModel = (raw: string): Provider => (raw.startsWith('chatgpt/') ? 'chatgpt' : raw.startsWith('openai/') ? 'openai' : raw.startsWith('anthropic/') ? 'anthropic' : raw.startsWith('custom/') ? 'custom' : 'ollama')
+
+/** The pickers' groups: what a model runs on. ChatGPT's and the OpenAI API's are one. */
+export type ModelGroup = 'openai' | 'claude' | 'ollama' | 'local'
+export const MODEL_GROUPS: ModelGroup[] = ['openai', 'claude', 'ollama', 'local']
+const GROUP_OF: Record<Provider, ModelGroup> = { chatgpt: 'openai', openai: 'openai', anthropic: 'claude', ollama: 'ollama', custom: 'local' }
+export const groupOfModel = (raw: string): ModelGroup => GROUP_OF[providerOfModel(raw)]
+/** The custom endpoint a model is on ("custom/<endpoint>/<id>"), or ''. */
+export const endpointOfModel = (raw: string): string => (providerOfModel(raw) === 'custom' ? raw.split('/')[1] ?? '' : '')
+
+/**
+ * A group's name, fit to what is set up: "ChatGPT" with only the sign-in, "OpenAI" with an API key,
+ * and the endpoint's own name when there is only one, else "Local AI".
+ */
+export function groupName(group: ModelGroup, models: { name: string; providerLabel?: string }[]): string {
+  if (group === 'claude') return 'Claude'
+  if (group === 'ollama') return 'Ollama'
+  const here = models.filter((m) => groupOfModel(m.name) === group)
+  if (group === 'openai') return here.length && here.every((m) => providerOfModel(m.name) === 'chatgpt') ? 'ChatGPT' : 'OpenAI'
+  const endpoints = new Set(here.map((m) => endpointOfModel(m.name)))
+  return (endpoints.size === 1 && here[0].providerLabel) || 'Local AI'
+}
 
 /** The model ID without its provider (or custom endpoint) prefix. */
 export function modelRawId(raw: string): string {
@@ -125,7 +146,7 @@ export function modelName(raw: string, label?: string): ModelName {
 export function modelMatch(n: ModelName, query: string, providerLabel?: string): number {
   const words = query.toLowerCase().split(/\s+/).filter(Boolean)
   if (!words.length) return 1
-  const hay = `${n.name} ${n.variant ?? ''} ${n.raw} ${makerOf(n.maker).name} ${PROVIDER_NAMES[n.provider]} ${providerLabel ?? ''}`.toLowerCase()
+  const hay = `${n.name} ${n.variant ?? ''} ${n.raw} ${makerOf(n.maker).name} ${PROVIDER_NAMES[n.provider]} ${n.provider === 'custom' ? 'Local AI' : n.provider === 'anthropic' ? 'Anthropic' : ''} ${providerLabel ?? ''}`.toLowerCase()
   const compact = hay.replace(/[\s.:/-]+/g, '')
   let score = 0
   for (const w of words) {
@@ -155,14 +176,15 @@ export function modelMatch(n: ModelName, query: string, providerLabel?: string):
 
 /**
  * Thinking effort levels, lowest first (server/agentChatGPT.ts has the same). Ollama's models think
- * or not (off, on), gpt-oss takes low to high, OpenAI's take what their list says.
+ * or not (off, on), gpt-oss takes low to high, OpenAI's and Claude's take what their list says.
  */
 export const EFFORTS = ['off', 'on', 'none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra'] as const
 export type Effort = (typeof EFFORTS)[number]
 export const EFFORT_NAMES: Record<Effort, string> = { off: 'Off', on: 'On', none: 'Off', minimal: 'Minimal', low: 'Low', medium: 'Medium', high: 'High', xhigh: 'XHigh', max: 'Max', ultra: 'Ultra' }
 /**
  * The effort a thread runs with: its own pick when the model takes it (else the nearest the model
- * has), or what the mode means (quick low, deep high; Ollama's on/off models: on).
+ * has), or what the mode means (quick low, deep high; Ollama's on/off models: on). `picked` may also
+ * be what Settings has for the mode or the helper. The server resolves with this too (server/agents.ts).
  */
 export function effortFor(list: Effort[] | undefined, picked: Effort | null | undefined, mode: 'quick' | 'deep'): Effort | null {
   if (!list?.length) return null
