@@ -321,6 +321,18 @@ try {
   const storage = await other('GET', '/api/account/storage')
   check('storage counts it', storage.data.parts.find((p: J) => p.id === 'bank')?.count === 1 && storage.data.parts.find((p: J) => p.id === 'bank').bytes > 100)
 
+  // Some banks give each currency of an account its owner's name and the same number.
+  const theirApp = mock.apps.get(theirs.id)!
+  theirApp.accounts.push({ ...theirApp.accounts[0], hash: 'their-yen', currency: 'JPY', balances: [], tx: [] })
+  await connect(sids[1])
+  const twins = (await other('GET', '/api/bank')).data.accounts as J[]
+  check(`two accounts of the same name are told apart by currency (${twins.map((a) => a.name).join()})`, twins.map((a) => a.name).sort().join() === 'Someone else (EUR),Someone else (JPY)')
+  await other('PATCH', `/api/bank/accounts/${twins[1].id}`, { label: 'Travel' })
+  check('a name of your own ends that, for both', ((await other('GET', '/api/bank')).data.accounts as J[]).map((a) => a.name).sort().join() === 'Someone else,Travel')
+
+  theirApp.accounts.pop()
+  await connect(sids[1], 'Testbank', { renew: (await other('GET', '/api/bank')).data.connections[0].id })
+
   // --- 7. agents: off by default ---------------------------------------------------------------------
   await me('PUT', '/api/integrations/ollama', { key: 'ollama-key' })
   const endpoint = (await me('POST', '/api/agents/custom-openai', { name: 'Home', url: `${ownUrl}/v1` })).data.endpoint

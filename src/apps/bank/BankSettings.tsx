@@ -365,6 +365,7 @@ export function BankSettings({ result }: { result?: string }) {
   const [error, setError] = useState('')
   const [notice, setNotice] = useState<{ ok: boolean; text: string } | null>(() => (result ? (BANK_RESULTS[result] ?? null) : null))
   const [busy, setBusy] = useState<string | null>(null)
+  const [reading, setReading] = useState<string[]>([])
   const [adding, setAdding] = useState(false)
   const [replacing, setReplacing] = useState(false)
   useEffect(() => {
@@ -391,6 +392,14 @@ export function BankSettings({ result }: { result?: string }) {
     } finally {
       setBusy(null)
     }
+  }
+  // Reading an account can take the bank a minute, so it goes on by itself: only that account says so,
+  // and everything else here stays usable meanwhile.
+  const read = (id: string) => {
+    setReading((r) => [...r, id])
+    refreshBankAccount(id)
+      .then((v) => v.error && setError(v.error), (e: Error) => setError(e.message))
+      .finally(() => setReading((r) => r.filter((x) => x !== id)))
   }
   const ended = async (v: BankView) => {
     if (v.unconfirmed) await tell({ title: 'Disconnected here', body: <p>Everything is gone from this server, but Enable Banking did not confirm that the approval has ended. You can end it yourself at <Out href={CONSENTS}>enablebanking.com/data-sharing-consents</Out>.</p> })
@@ -472,12 +481,12 @@ export function BankSettings({ result }: { result?: string }) {
                   }}>
                     Rename
                   </button>
-                  <button type="button" className="btn btn-small" disabled={!!busy || !a.readable || c.status !== 'active' || a.refreshAt > view.now} onClick={() => void run(`read-${a.id}`, async () => { const v = await refreshBankAccount(a.id); if (v.error) throw new Error(v.error) })}>
-                    {busy === `read-${a.id}` ? 'Reading…' : 'Refresh'}
+                  <button type="button" className="btn btn-small" disabled={reading.includes(a.id) || !a.readable || c.status !== 'active' || a.refreshAt > view.now} onClick={() => read(a.id)}>
+                    {reading.includes(a.id) ? 'Reading…' : 'Refresh'}
                   </button>
                   <span className="bk-agents">
                     <span className="muted">Agents</span>
-                    <Toggle on={a.agents} disabled={!!busy} onChange={(on) => void run(`agents-${a.id}`, async () => { await changeBankAccount(a.id, { agents: on }); if (on && a.readable && c.status === 'active' && !a.transactionsAt) await refreshBankAccount(a.id) })} label={`Agents may see ${a.name}`} />
+                    <Toggle on={a.agents} disabled={!!busy} onChange={(on) => void run(`agents-${a.id}`, async () => { await changeBankAccount(a.id, { agents: on }); if (on && a.readable && c.status === 'active' && !a.transactionsAt && !reading.includes(a.id)) read(a.id) })} label={`Agents may see ${a.name}`} />
                   </span>
                 </span>
               </li>
