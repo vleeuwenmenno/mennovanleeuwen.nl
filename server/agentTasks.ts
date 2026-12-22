@@ -11,6 +11,7 @@ import { readState } from './state.ts'
 import { libraries, seafileInfo } from './seafile.ts'
 import type { CallSummary } from './agentCalendar.ts'
 import { branchThread, checkTaskModel, closeRunCalls, continuableThread, createRunThread, deleteRunThread, followThread, ownChatThread, postTaskReport, postTaskRun, requireTaskKey, runActive, runTaskTurn, seedRunThread, settleRunPending, stopRun, taskModel, taskSystemPrompt, threadTaskTools, type TaskPending, type TaskUsage } from './agents.ts'
+import { assistantShown, ensureAssistant } from './agentAssistant.ts'
 import { workdirOf } from './workdir.ts'
 import {
   DEFAULT_CAPS,
@@ -279,7 +280,7 @@ const clampInt = (v: unknown, lo: number, hi: number, fallback: number) => {
 function reportOf(v: unknown): ReportTargets {
   const r = (v && typeof v === 'object' ? v : {}) as Record<string, unknown>
   return {
-    thread: r.thread === 'new' || r.thread === 'fixed' || r.thread === 'origin' ? r.thread : 'none',
+    thread: r.thread === 'new' || r.thread === 'fixed' || r.thread === 'origin' || r.thread === 'assistant' ? r.thread : 'none',
     threadId: typeof r.threadId === 'string' && /^[0-9a-f-]{36}$/.test(r.threadId) ? r.threadId : null,
     notify: r.notify !== false,
     email: r.email === 'always' || r.email === 'unseen' ? r.email : 'off',
@@ -324,10 +325,10 @@ function taskSettings(user: User): TaskSettings {
 function defaultReport(user: User, from: string | null): ReportTargets {
   const d = taskSettings(user).report
   const set = (d as { thread?: unknown }).thread
-  const r = reportOf({ ...DEFAULT_REPORT, ...d, thread: set === 'new' || set === 'none' ? set : 'none' })
+  const r = reportOf({ ...DEFAULT_REPORT, ...d, thread: set === 'new' || set === 'none' || set === 'assistant' ? set : 'none' })
   // Settings: 'posted' (only the reports go to that thread), 'new', 'none', else (and 'fixed', from
   // before runs could continue their thread) its runs continue the thread it was made in.
-  const pref = set === 'posted' ? 'fixed' : set === 'new' || set === 'none' ? set : 'origin'
+  const pref = set === 'posted' ? 'fixed' : set === 'new' || set === 'none' || set === 'assistant' ? set : 'origin'
   if ((pref === 'fixed' || pref === 'origin') && from) (r.thread = pref), (r.threadId = from)
   return r
 }
@@ -356,6 +357,11 @@ export function cleanSpec(user: User, raw: unknown, base?: TaskSpec, from: strin
   if (report.thread === 'fixed' && (!report.threadId || !ownChatThread(user, report.threadId))) throw new HttpError(400, 'Pick the thread reports go to')
   // Continuing a thread: the one it was made in. Gone later, its runs fall back to a new thread each.
   if (report.thread === 'origin' && (!report.threadId || (!ownChatThread(user, report.threadId) && report.threadId !== base?.report.threadId))) throw new HttpError(400, 'Runs continue the thread a task was made in: make it from that thread, or pick where reports go')
+  if (report.thread === 'assistant' && base?.report.thread !== 'assistant' && !assistantShown(user.id)) {
+    // Switched off: a default from before it was is left out; asking for it says so.
+    if (has('report')) throw new HttpError(400, 'The assistant is switched off: pick another place for the reports')
+    report.thread = 'new'
+  }
   const mail = listMail(user)
   if (report.email !== 'off') {
     if (!mail.length) throw new HttpError(400, 'Email reports need a linked mail account (Settings → Integrations → Mail)')
@@ -837,9 +843,11 @@ async function report(user: User, task: TaskRow, runId: string, kind: 'report' |
   if (spec.report.thread !== 'none' && spec.report.thread !== 'origin') {
     const message = `**${title}**\n\n${body}\n\n_From the task “${spec.title}”: its runs are in Agents → Tasks._`
     try {
-      const posted = postTaskReport(user, spec.report.thread === 'fixed' ? spec.report.threadId : null, { title, model, text: message })
-      if (posted) delivered.push('thread')
-      else (addJob(user.id, runId, 'thread', clock() + 60_000, { target: spec.report.threadId, title, model, text: message, tries: 0 }), delivered.push('thread (when it is at rest)'))
+      // The assistant is made now if need be; switched off, the report gets a thread of its own.
+      const target = spec.report.thread === 'fixed' ? spec.report.threadId : spec.report.thread === 'assistant' ? await ensureAssistant(user).catch(() => null) : null
+      const posted = postTaskReport(user, target, { title, model, text: message })
+      if (posted) delivered.push(spec.report.thread === 'assistant' && target ? 'the assistant' : 'thread')
+      else (addJob(user.id, runId, 'thread', clock() + 60_000, { target, title, model, text: message, tries: 0 }), delivered.push('thread (when it is at rest)'))
     } catch (e) {
       delivered.push(`thread failed: ${(e as Error).message}`)
     }
@@ -1362,7 +1370,7 @@ const specProps = {
   allow: { type: 'array', items: { type: 'string' }, description: `Tools or groups that run without asking (${TASK_GROUPS.filter((g) => !['chat', 'tasks', 'run', 'files', 'terminal', 'images'].includes(g.id)).map((g) => g.id).join(', ')}, or tool names). Mail sends and calendar changes always ask.` },
   ask: { type: 'array', items: { type: 'string' }, description: 'Tools or groups that ask the user each time' },
   sites: { type: 'array', items: { type: 'string' }, description: 'Web sites it may read without asking, like github.com' },
-  report_to: { type: 'string', enum: ['continue_here', 'this_thread', 'new_thread', 'notification_only'], description: 'continue_here (default when made in a thread): each run continues this thread, with its context, and lands here as one block (quiet runs as one muted line); this_thread: only the reports are posted here; new_thread: a new thread each run; notification_only' },
+  report_to: { type: 'string', enum: ['continue_here', 'this_thread', 'assistant', 'new_thread', 'notification_only'], description: 'continue_here (default when made in a thread): each run continues this thread, with its context, and lands here as one block (quiet runs as one muted line); this_thread: only the reports are posted here; assistant: the reports are posted in the user\'s assistant (only when they ask); new_thread: a new thread each run; notification_only' },
   model: str("The model its runs use, by id (default: this thread's model). The user can ask for another one any time (update_task)"),
   report_when: { type: 'string', enum: ['condition', 'always', 'failure'], description: 'condition (default): when the condition is met; always: every run; failure: only when something fails' },
 }
@@ -1400,7 +1408,7 @@ const localTime = (ms: number | null, zone: string) => (ms === null ? null : new
 /** Where a task's reports go, in words (from the thread the call is made in). */
 function reportsTo(r: ReportTargets, thread: string): string {
   const where = [
-    r.thread === 'origin' ? `continues ${r.threadId === thread ? 'this thread' : `thread ${r.threadId ?? 'it was made in'}`} (report_to continue_here)` : r.thread === 'fixed' ? `reports in ${r.threadId === thread ? 'this thread' : `thread ${r.threadId}`} (report_to this_thread)` : r.thread === 'new' ? 'a new thread each run (report_to new_thread)' : '',
+    r.thread === 'origin' ? `continues ${r.threadId === thread ? 'this thread' : `thread ${r.threadId ?? 'it was made in'}`} (report_to continue_here)` : r.thread === 'fixed' ? `reports in ${r.threadId === thread ? 'this thread' : `thread ${r.threadId}`} (report_to this_thread)` : r.thread === 'new' ? 'a new thread each run (report_to new_thread)' : r.thread === 'assistant' ? 'reports in the assistant (report_to assistant)' : '',
     r.notify ? 'a notification' : '',
     r.email === 'always' ? 'email' : r.email === 'unseen' ? 'email when the notification is not seen' : '',
   ].filter(Boolean)
@@ -1547,6 +1555,7 @@ function specFromArgs(user: User, args: Record<string, unknown>, zone: string, t
     if ((args.report_to === 'this_thread' || args.report_to === 'continue_here') && thread) (r.thread = args.report_to === 'continue_here' ? 'origin' : 'fixed'), (r.threadId = thread)
     else if (args.report_to === 'this_thread' || args.report_to === 'continue_here') (r.thread = 'none'), (r.threadId = null)
     else if (args.report_to === 'new_thread') (r.thread = 'new'), (r.threadId = null)
+    else if (args.report_to === 'assistant') (r.thread = 'assistant'), (r.threadId = null)
     else if (args.report_to === 'notification_only') (r.thread = 'none'), (r.notify = true)
     if (args.report_when === 'always' || args.report_when === 'failure' || args.report_when === 'condition') r.when = args.report_when
     out.report = r
@@ -1562,7 +1571,7 @@ const REPORT_WHEN = { always: 'Every run', failure: 'Only when something fails o
  */
 function specRows(spec: TaskSpec, available?: (g: string) => boolean, o: { tools?: ThreadTools | null; before?: TaskSpec } = {}): [string, string][] {
   const s = policySummary(spec.policy, available as never)
-  const to = [spec.report.thread === 'new' ? 'a new thread each run' : spec.report.thread === 'origin' ? 'this thread: each run continues it (quiet runs as one line)' : spec.report.thread === 'fixed' ? (spec.report.threadId ? 'this thread' : 'a thread') : '', spec.report.notify ? 'a notification' : '', spec.report.email === 'always' ? 'email to you' : spec.report.email === 'unseen' ? 'email when the notification is not seen' : ''].filter(Boolean)
+  const to = [spec.report.thread === 'assistant' ? 'your assistant' : spec.report.thread === 'new' ? 'a new thread each run' : spec.report.thread === 'origin' ? 'this thread: each run continues it (quiet runs as one line)' : spec.report.thread === 'fixed' ? (spec.report.threadId ? 'this thread' : 'a thread') : '', spec.report.notify ? 'a notification' : '', spec.report.email === 'always' ? 'email to you' : spec.report.email === 'unseen' ? 'email when the notification is not seen' : ''].filter(Boolean)
   const same = o.tools ? samePolicy(spec.policy, o.tools.policy) && JSON.stringify(spec.workdir) === JSON.stringify(o.tools.workdir) : false
   const modelName = (m: string | null) => m ?? 'the task model from Settings'
   return [

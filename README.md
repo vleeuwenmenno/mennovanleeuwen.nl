@@ -3090,6 +3090,7 @@ GIF, camera raw or HEIC through the authenticated Photos proxy, not the thumbnai
 website: no boot log, desktop, top bar or dock ([`src/os/agentsPageMode.ts`](src/os/agentsPageMode.ts),
 [`src/apps/agentsPage/`](src/apps/agentsPage)). Every place on it has an address, so it can be
 bookmarked, opened in another tab or come back to after signing in:
+- **`/agents/assistant`** the assistant (see *The assistant*).
 - **`/agents/<thread id>`** a thread, **`/agents/settings`** and **`/agents/settings/<section>`**
   (`providers`, `models`, `memory`, `archived`, `permissions`, …) the settings, and
   **`/agents/tasks`** the background tasks and **`/agents/artifacts`** the artifact gallery. Older addresses still land in the right place:
@@ -3396,6 +3397,52 @@ row, otherwise (a phone, or a narrow window with the sidebar open) the back butt
 ⋯ are the first row and the chips (folder, Images, mail, permission) the second, wrapping further
 for a long folder name or every chip on. `pnpm check:agents-context-bar` covers this in a browser
 (scratch Vite server, mocked API), the Stats tab below included.
+
+**The assistant** ([`server/agentAssistant.ts`](server/agentAssistant.ts),
+[`src/apps/AgentsAssistant.tsx`](src/apps/AgentsAssistant.tsx)) is one conversation per account that
+stays: your personal assistant, fixed above the projects and recent threads in all four sidebar
+styles, the rail, the Agents page and the phone's list, with its own icon and the usual running,
+new-answer and needs-a-look marks. It is made the first time you use it, never before. It is an
+ordinary thread underneath, so tools, models, effort, modes, permissions, attachments, dictation,
+the queue, subagents, plugins, stats, costs, sharing, notifications and the `agents` command
+(`/assistant`, `/assistant fresh`) work as in any thread. What differs:
+
+- **It keeps its place.** It is never auto-titled, and it can't be renamed, archived, pinned, moved
+  to a project or deleted the way threads are, by the routes or by the agent's own thread tools
+  (`list_threads` marks it `assistant`). It is not listed a second time among the threads, in
+  Archived or in a selection. Its name (default *Assistant*) is a setting.
+- **Start fresh** (its menu, after asking) gives it a clean context. It is a compaction boundary with
+  no summary (`compact.fresh`): the model gets nothing said before it, everything stays above the
+  *Started fresh* line to read, search and share, and Retry doesn't reach back across it (Rewind
+  does: the line goes with what it removes). The plan, loaded tools, mail grants and results still
+  on their way go with the old context. Memory and skills stay. **Delete history…** (its menu, or
+  Settings) is the separate, final action: the thread and its shared links are deleted, and the next
+  use starts a new one.
+- **It lasts.** It always compacts itself, also with compaction switched off for other threads (at
+  the same percentage; a model that doesn't say its window size is taken as 128k). Its thread opens
+  on the latest part (`?tail=60`, from the start of a turn) and brings older messages as you scroll
+  up, or with *Earlier messages*; the server does this for the assistant only. Search, sharing,
+  stats and *Copy as Markdown* see the whole of it. Days are marked *Today*, *Yesterday* or the date,
+  and each of your messages reaches the model with when it was sent.
+- **Its prompt** gets a short, unchanging paragraph (it is your standing assistant, it answers
+  briefly, it remembers, and for long or separate jobs it offers a new thread or a background task
+  that reports back), so the cached prefix holds.
+
+**Asking it from elsewhere:** Spotlight has *Ask the assistant* next to *Ask Agents*. Its address on
+the Agents page is **`/agents/assistant`**. A background task can post its reports there (*In
+Assistant* in the task's Reports, `report_to: assistant` for the agent, or as the default for new
+tasks in Settings → Agents → Tasks); it is never the default unless you pick it.
+
+**Settings → Agents → Assistant** (synced as `agents-assistant`, a key of its own so a tab on an
+older version can't drop it): show it or not (on by default), its name, the model and thinking
+effort it starts with and gets again on Start fresh (Automatic: a new Quick thread's), and what
+opening Agents shows: where you left off (the default, as before) or the assistant. Switched off it
+leaves every list, search and entry point, including the agent's thread tools; nothing is deleted,
+and it comes back as it was.
+
+```sh
+pnpm check:agents-assistant   # one per account, the guards and thread tools, start fresh, windows, off and on, task reports
+```
 
 **When the model changes**, one quiet line across the conversation says so: a swap mark, *Switched
 model*, then the old model (dim) → the new one, each with its provider's icon and short name
@@ -5363,14 +5410,14 @@ thread's) and `DELETE /api/agents/shares/:token`.
 Settings → Agents (also the app's ⚙) picks the model for Quick, Deep and titles, whether titles
 keep up to date (and how often they are checked), what a new thread starts with, whether and when long threads compact by themselves, and shows the system prompt: `~/AGENTS.md`, your own from Seafile when Seafile is
 home, otherwise a read-only built-in one ([`src/data/agentsPrompt.ts`](src/data/agentsPrompt.ts)).
-It is one component everywhere (the Agents window, the Agents page and Settings → Apps → Agents), and opens on an *Overview*: one card per section with a line on how it is set up (ComfyUI not connected, Ollama Cloud missing a key and failed checks are marked), and a card opens its section. The sections are grouped: **Models** (Providers, Models), **Chats** (New threads, Sidebar, System prompt, Memory, Archived), **Tools** (Plugins, Images, Web search, Skills, Dictation), **Automation** (Tasks) and **Safety & sharing** (Permissions, Shared links, Notifications). With room they are a list on the left; on a phone or in a narrow window the groups are tabs that scroll sideways, a group's sections a list under them, and a section opens over that list with a way back.
+It is one component everywhere (the Agents window, the Agents page and Settings → Apps → Agents), and opens on an *Overview*: one card per section with a line on how it is set up (ComfyUI not connected, Ollama Cloud missing a key and failed checks are marked), and a card opens its section. The sections are grouped: **Models** (Providers, Models), **Chats** (Assistant, New threads, Sidebar, System prompt, Memory, Archived), **Tools** (Plugins, Images, Web search, Skills, Dictation), **Automation** (Tasks) and **Safety & sharing** (Permissions, Shared links, Notifications). With room they are a list on the left; on a phone or in a narrow window the groups are tabs that scroll sideways, a group's sections a list under them, and a section opens over that list with a way back.
 - **Providers**: Ollama Cloud, the OpenAI API key, Sign in with ChatGPT, the Claude (Anthropic) API key and each custom API are cards of one shape (name, a *Connected* / *Not set* / *Error* badge, one line, and Test, Edit, Remove or Sign in / Sign out), set right there (`POST /api/integrations/ollama/test`, `POST /api/integrations/claude/test` and `POST /api/agents/openai/key/test` check the key in use). The Claude and OpenAI cards also show what was spent and the credit left, and the ChatGPT card the plan's usage (see *Costs*). Agents with no provider yet shows these cards on its start screen. Settings → Integrations keeps its own Ollama form.
 - **Models**: the model and the thinking effort for Quick, Deep research, thread titles and the safety check, and which models the pickers show (see *Models, makers and thinking effort*).
 - **Memory**: what the agent remembers, yours or a project's, as a tree to search, add to, edit, move and forget (a project's *Project memory* opens it at that project).
 - **Archived**: archived threads, each to open, restore or delete (after asking). Archiving stays in a thread's menu and the selection bar; the window's sidebar buttons for Archived and Memory open these sections.
 - **Notifications**: the Agents and Agent tasks rows of Settings → Notifications and push on this device, the same components, so the page can set them.
 - Older section ids still work (`general` opens Providers), for addresses, links and `showAgentsSection`.
-Spotlight takes questions too: *Ask Agents* is under the web search, and a `?` in front makes it
+Spotlight takes questions too: *Ask Agents* is under the web search (with *Ask the assistant* below it), and a `?` in front makes it
 the top hit. `OLLAMA_URL` points it at a stand-in for ollama.com when testing.
 
 The Calendar tools ([`server/agentCalendar.ts`](server/agentCalendar.ts)) work on the calendars

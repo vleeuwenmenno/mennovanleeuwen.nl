@@ -24,6 +24,7 @@ import { claudeChat, claudeModels, usualClaude } from './agentClaude.ts'
 import { effortFor } from '../src/data/agentModelNames.ts'
 import { meter, ollamaStats, type CallStats, type ToolStats } from './agentStats.ts'
 import { withEstimate } from './agentSpend.ts'
+import { assistantLines, assistantPrefs, assistantShown, assistantThreadId, pageOf, syncAssistantTitle } from './agentAssistant.ts'
 import type { AnsweredBy } from '../src/data/modelSwitch.ts'
 import type { ServerResponse } from 'node:http'
 import { accounts, bindResponse, serverKey, type User } from './auth.ts'
@@ -414,7 +415,7 @@ function checkAttachments(v: unknown): Attachment[] {
 // --- threads -----------------------------------------------------------------------------------
 
 export type Todo = { text: string; status: 'pending' | 'active' | 'done' }
-export type Thread = { id: string; title: string; mode: Mode; model: string; archived: boolean; createdAt: number; updatedAt: number; running: boolean; projectId: number | null; pinned: boolean; todos: Todo[]; /** A title is being thought of */ titling: boolean; /** Tokens the last reply took up in the model's context, as Ollama counted them */ contextTokens: number | null; /** Tool groups it may use */ tools: ToolGroup[]; /** Asked from Spotlight and not continued in the app yet */ quick: boolean; /** The Seafile folder its file tools work in */ workdir: Workdir | null; /** How changes are allowed: ask each time, Auto (web addresses it built are checked), edits allowed, read only while planning, or Bypass */ permission: Permission; /** Messages waiting to be sent when the running turn is done, in order */ queue: QueuedInfo[]; /** How the last turn was cut short, when it was: Retry runs it again */ interrupted: Interruption | null; /** Who set the title: the title model, or the user by hand (never changed automatically) */ titleSource: TitleSource; /** Titles it had before, newest first, for "also known as" */ aliases: TitleAlias[]; /** The title is being checked against what the thread talks about now, in the background */ checkingTitle: boolean; /** Until when (server time) the user allowed mail reads in this thread without asking, while they do (mailReadsUntil) */ mailReadsUntil: number | null; /** The user allows mail reads always, in every thread (Settings → Agents → Permissions) */ mailReadsAlways: boolean; /** Always-on skills (by name) and rule instructions (rule:<id>) switched off in this thread */ skillsOff: string[]; /** The thinking effort picked for this thread (null: as the mode has it, quick low and deep high) */ effort: Effort | null; /** A short answer the user could give to what the agent's last message asked, while that message is the last (null: none) */ suggestedReply: string | null; /** A suggested reply is being thought of, in the background */ suggestingReply: boolean; /** The subagents it started (chat threads; empty elsewhere) */ subagents: SubagentInfo[]; /** Runs of tasks that continue this thread, going now (queued, running or waiting for the user) */ taskRuns: ThreadTaskRun[]; /** A subagent's own thread: its parent thread and name */ child: { parent: string; name: string } | null; /** The model of the turn answering now (null at rest): a model picked meanwhile is for the turns after it */ answeringModel: string | null; /** A queued message on its way: off the queue, not yet saved */ sending: QueuedInfo | null }
+export type Thread = { id: string; title: string; mode: Mode; model: string; archived: boolean; createdAt: number; updatedAt: number; running: boolean; projectId: number | null; pinned: boolean; todos: Todo[]; /** A title is being thought of */ titling: boolean; /** Tokens the last reply took up in the model's context, as Ollama counted them */ contextTokens: number | null; /** Tool groups it may use */ tools: ToolGroup[]; /** Asked from Spotlight and not continued in the app yet */ quick: boolean; /** The Seafile folder its file tools work in */ workdir: Workdir | null; /** How changes are allowed: ask each time, Auto (web addresses it built are checked), edits allowed, read only while planning, or Bypass */ permission: Permission; /** Messages waiting to be sent when the running turn is done, in order */ queue: QueuedInfo[]; /** How the last turn was cut short, when it was: Retry runs it again */ interrupted: Interruption | null; /** Who set the title: the title model, or the user by hand (never changed automatically) */ titleSource: TitleSource; /** Titles it had before, newest first, for "also known as" */ aliases: TitleAlias[]; /** The title is being checked against what the thread talks about now, in the background */ checkingTitle: boolean; /** Until when (server time) the user allowed mail reads in this thread without asking, while they do (mailReadsUntil) */ mailReadsUntil: number | null; /** The user allows mail reads always, in every thread (Settings → Agents → Permissions) */ mailReadsAlways: boolean; /** Always-on skills (by name) and rule instructions (rule:<id>) switched off in this thread */ skillsOff: string[]; /** The thinking effort picked for this thread (null: as the mode has it, quick low and deep high) */ effort: Effort | null; /** A short answer the user could give to what the agent's last message asked, while that message is the last (null: none) */ suggestedReply: string | null; /** A suggested reply is being thought of, in the background */ suggestingReply: boolean; /** The subagents it started (chat threads; empty elsewhere) */ subagents: SubagentInfo[]; /** Runs of tasks that continue this thread, going now (queued, running or waiting for the user) */ taskRuns: ThreadTaskRun[]; /** A subagent's own thread: its parent thread and name */ child: { parent: string; name: string } | null; /** The account's assistant (server/agentAssistant.ts) */ assistant: boolean; /** The model of the turn answering now (null at rest): a model picked meanwhile is for the turns after it */ answeringModel: string | null; /** A queued message on its way: off the queue, not yet saved */ sending: QueuedInfo | null }
 /** A run of a task that continues a thread ("Continue in the thread it was made in"), going now. */
 export type ThreadTaskRun = { run: string; task: string; title: string; status: 'queued' | 'running' | 'waiting'; number: number | null; asks: number }
 export type TitleSource = 'auto' | 'user'
@@ -448,9 +449,9 @@ export type MessageMeta =
   /** What wrote a reply in a branch, which keeps no stats of the calls it copied */
   | ({ kind: 'by' } & AnsweredBy)
 /** A seed of a task run's thread: the context of the thread it continues, as data (a compaction row with this). */
-export type Compaction = { /** A task run's seed: the thread it continues, by id */ seed?: string; auto: boolean; reason?: 'threshold' | 'overflow'; instructions?: string; messages: number; before: number; after: number; model: string; request?: string; files?: string[]; todos?: Todo[] }
+export type Compaction = { /** Start fresh (the assistant): a boundary with no summary */ fresh?: boolean; /** A task run's seed: the thread it continues, by id */ seed?: string; auto: boolean; reason?: 'threshold' | 'overflow'; instructions?: string; messages: number; before: number; after: number; model: string; request?: string; files?: string[]; todos?: Todo[] }
 
-type ThreadRow = { id: string; user_id: number; title: string; mode: string; model: string; archived: number; created_at: number; updated_at: number; context_tokens: number | null; tools: string | null; project_id: number | null; pinned: number; todos: string | null; quick: number; workdir: string | null; permission: string | null; queue: string | null; turn_at: number | null; interrupted: string | null; title_source: string | null; title_history: string | null; title_mark: number | null; skills_off?: string | null; effort?: string | null }
+type ThreadRow = { id: string; user_id: number; title: string; mode: string; model: string; archived: number; created_at: number; updated_at: number; context_tokens: number | null; tools: string | null; project_id: number | null; pinned: number; todos: string | null; quick: number; workdir: string | null; permission: string | null; queue: string | null; turn_at: number | null; interrupted: string | null; title_source: string | null; title_history: string | null; title_mark: number | null; skills_off?: string | null; effort?: string | null; assistant?: number }
 type MessageRow = { id: number; role: string; content: string; thinking: string | null; tool_calls: string | null; tool_name: string | null; attachments: string | null; checked: string | null; compact: string | null; meta?: string | null; created_at: number }
 
 const NEW_TITLE = 'New thread'
@@ -842,7 +843,7 @@ export function sendQueued(user: User, id: string, qid: string): { thread: Threa
  * A thread as the API gives it. `full` false (the lists): without its subagents and task runs, which
  * cost a query each and only the open thread shows.
  */
-const toThread = (r: ThreadRow, full = true): Thread => ({ id: r.id, title: r.title, mode: r.mode === 'deep' ? 'deep' : 'quick', model: r.model, archived: !!r.archived, createdAt: r.created_at, updatedAt: r.updated_at, running: running.has(r.id), projectId: r.project_id ?? null, pinned: !!r.pinned, todos: r.todos ? (JSON.parse(r.todos) as Todo[]) : [], titling: titling.has(r.id), contextTokens: r.context_tokens ?? null, tools: ((g) => (r.quick === 3 ? g : withAlwaysOn(g)))(storedGroups(r.tools) ?? [...TOOL_GROUPS]), quick: !!r.quick, workdir: r.workdir ? (JSON.parse(r.workdir) as Workdir) : null, permission: permissionOf(r.permission), queue: queueInfo(r.id, r.queue ? (JSON.parse(r.queue) as Queued[]) : []), interrupted: r.interrupted && !running.has(r.id) ? (JSON.parse(r.interrupted) as Interruption) : null, titleSource: r.title_source === 'user' ? 'user' : 'auto', aliases: aliasesOf(r), checkingTitle: checkingTitle.has(r.id), mailReadsUntil: mailReadsUntil(r.id), mailReadsAlways: mailReadsAlways(r.user_id), skillsOff: skillsOffOf(r.skills_off), effort: isEffort(r.effort) ? r.effort : null, suggestedReply: suggestionOf(r.id), suggestingReply: suggesting.has(r.id), subagents: full && r.quick === 0 ? subagentsOf(r.id) : [], taskRuns: full && r.quick === 0 ? taskRunsIn(r.id) : [], child: r.quick === 4 ? childLink(r.id) : null, answeringModel: turnModels.get(r.id) ?? null, sending: departing.get(r.id) ?? null })
+const toThread = (r: ThreadRow, full = true): Thread => ({ id: r.id, title: r.title, mode: r.mode === 'deep' ? 'deep' : 'quick', model: r.model, archived: !!r.archived, createdAt: r.created_at, updatedAt: r.updated_at, running: running.has(r.id), projectId: r.project_id ?? null, pinned: !!r.pinned, todos: r.todos ? (JSON.parse(r.todos) as Todo[]) : [], titling: titling.has(r.id), contextTokens: r.context_tokens ?? null, tools: ((g) => (r.quick === 3 ? g : withAlwaysOn(g)))(storedGroups(r.tools) ?? [...TOOL_GROUPS]), quick: !!r.quick, workdir: r.workdir ? (JSON.parse(r.workdir) as Workdir) : null, permission: permissionOf(r.permission), queue: queueInfo(r.id, r.queue ? (JSON.parse(r.queue) as Queued[]) : []), interrupted: r.interrupted && !running.has(r.id) ? (JSON.parse(r.interrupted) as Interruption) : null, titleSource: r.title_source === 'user' ? 'user' : 'auto', aliases: aliasesOf(r), checkingTitle: checkingTitle.has(r.id), mailReadsUntil: mailReadsUntil(r.id), mailReadsAlways: mailReadsAlways(r.user_id), skillsOff: skillsOffOf(r.skills_off), effort: isEffort(r.effort) ? r.effort : null, suggestedReply: suggestionOf(r.id), suggestingReply: suggesting.has(r.id), subagents: full && r.quick === 0 ? subagentsOf(r.id) : [], taskRuns: full && r.quick === 0 ? taskRunsIn(r.id) : [], child: r.quick === 4 ? childLink(r.id) : null, assistant: !!r.assistant, answeringModel: turnModels.get(r.id) ?? null, sending: departing.get(r.id) ?? null })
 /** Always-on skills and rule instructions switched off in a thread (its chips), as stored or as asked for. */
 const skillsOffOf = (v: unknown): string[] => {
   let list: unknown = v
@@ -958,7 +959,9 @@ export function deleteProject(user: User, id: unknown) {
 }
 
 export function listThreads(user: User, archived: boolean): Thread[] {
-  const rows = database().prepare('SELECT * FROM agent_threads WHERE user_id = ? AND archived = ? AND quick = 0 ORDER BY updated_at DESC LIMIT 500').all(user.id, archived ? 1 : 0) as ThreadRow[]
+  syncAssistantTitle(user.id)
+  // The assistant first, so it never falls off the end of a long list; left out while switched off.
+  const rows = database().prepare('SELECT * FROM agent_threads WHERE user_id = ? AND archived = ? AND quick = 0 AND (assistant = 0 OR ?) ORDER BY assistant DESC, updated_at DESC LIMIT 500').all(user.id, archived ? 1 : 0, assistantShown(user.id)) as ThreadRow[]
   return rows.map((r) => toThread(r, false))
 }
 
@@ -1012,9 +1015,14 @@ export async function createThread(user: User, body: { mode?: string; model?: st
 
 const messagesOf = (id: string) => (database().prepare('SELECT * FROM agent_messages WHERE thread_id = ? ORDER BY id').all(id) as MessageRow[]).map(toMessage)
 
-export function getThread(user: User, id: string): { thread: Thread; messages: AgentMessage[]; pending: PendingApproval[] } {
+/** The thread with its messages; with `page`, only a window of a long one (server/agentAssistant.ts pageOf). */
+export function getThread(user: User, id: string, page?: { tail: number; before?: number }): { thread: Thread; messages: AgentMessage[]; pending: PendingApproval[]; more?: boolean; by?: AnsweredBy | null } {
+  syncAssistantTitle(user.id)
   const row = ownThread(user, id, true)
-  return { thread: toThread(row), messages: messagesOf(row.id), pending: pendingOf(row.id).map(({ resolve: _, ...p }) => (p.gpt ? { ...p, gpt: { ...p.gpt, elapsed: Date.now() - p.gpt.startedAt } } : p)) }
+  // Windows are for the assistant alone: other threads are read whole, whatever is asked.
+  const window = page && row.assistant ? pageOf(row.id, page.tail, page.before) : null
+  const messages = window ? (database().prepare('SELECT * FROM agent_messages WHERE thread_id = ? AND id >= ? AND id < ? ORDER BY id').all(row.id, window.from, page!.before ?? Number.MAX_SAFE_INTEGER) as MessageRow[]).map(toMessage) : messagesOf(row.id)
+  return { ...(window ? { more: window.more, by: window.by } : {}), thread: toThread(row), messages, pending: pendingOf(row.id).map(({ resolve: _, ...p }) => (p.gpt ? { ...p, gpt: { ...p.gpt, elapsed: Date.now() - p.gpt.startedAt } } : p)) }
 }
 
 /**
@@ -1035,6 +1043,7 @@ export function threadStats(user: User, id: string): ThreadStats {
     }
   }
   for (const r of rows) {
+    if (r.role === 'compact' && parse<Compaction>(r.compact)?.fresh) continue
     const manual = r.role === 'compact' && !parse<Compaction>(r.compact)?.auto
     if (r.role === 'user' || manual || !turns.length) turns.push({ id: r.id, at: r.created_at, text: r.role === 'user' ? r.content.replace(/\s+/g, ' ').trim().slice(0, 80) : manual ? '/compact' : '', calls: [], tools: [] })
     const t = turns[turns.length - 1]
@@ -1142,6 +1151,7 @@ export function answer(user: User, id: string, body: { callId?: string; answers?
  */
 export async function updateThread(user: User, id: string, body: { title?: string; archived?: boolean; mode?: string; model?: string; tools?: unknown; pinned?: boolean; projectId?: unknown; quick?: boolean; todos?: null; workdir?: unknown; permission?: unknown; skillsOff?: unknown; effort?: unknown }): Promise<Thread> {
   const row = ownThread(user, id)
+  if (row.assistant && (body.title !== undefined || body.archived !== undefined || body.pinned !== undefined || body.projectId !== undefined)) throw new HttpError(409, 'The assistant keeps its name and its place: it is not renamed, archived, pinned or moved like a thread (its name is in Settings → Agents → Assistant)')
   // The thinking effort: one of the levels, or null to follow the mode again.
   if (body.effort !== undefined) database().prepare('UPDATE agent_threads SET effort = ? WHERE id = ?').run(effortOf(body.effort), row.id)
   // Dismissed in the window: the plan is gone, for the agent too.
@@ -1177,8 +1187,10 @@ export async function updateThread(user: User, id: string, body: { title?: strin
   return toThread(ownThread(user, row.id))
 }
 
-export function deleteThread(user: User, id: string) {
+/** `forget`: the assistant's "Delete history", the one way it goes. */
+export function deleteThread(user: User, id: string, forget = false) {
   const row = ownThread(user, id)
+  if (row.assistant && !forget) throw new HttpError(409, 'The assistant is not deleted like a thread: the user can delete its history from its menu or in Settings → Agents → Assistant')
   // Its subagents go with it: stopped, and their threads deleted; nothing of theirs is kept here.
   dropSubagents(user, row.id, 0)
   subagentBudgets.delete(row.id)
@@ -1512,6 +1524,7 @@ function requireTitleModel(user: User) {
 /** A new title to offer when renaming; nothing is saved. */
 export async function suggestTitle(user: User, id: string): Promise<{ title: string | null }> {
   const row = ownThread(user, id)
+  if (row.assistant) return { title: null }
   requireTitleModel(user)
   return { title: await makeTitle(user, row.id) }
 }
@@ -1773,6 +1786,7 @@ function suggestReply(user: User, thread: string, send: (e: TurnEvent) => void) 
  */
 export async function regenerateTitle(user: User, id: string): Promise<{ thread: Thread }> {
   const row = ownThread(user, id)
+  if (row.assistant) throw new HttpError(409, 'The assistant keeps its name')
   requireTitleModel(user)
   if (titling.has(row.id)) throw new HttpError(409, 'A title is being thought of already')
   titling.add(row.id)
@@ -1837,15 +1851,17 @@ export async function contextOf(user: User, id: string, terminal = terminals.has
   ]
   const info = await modelInfo(user, row.model)
   const settings = agentSettings(user)
+  // Since the last Start fresh, which is no summary.
+  const fresh = lastFresh(row.id)
   const compaction = boundary
     ? {
         at: boundary.createdAt,
         auto: !!boundary.compact?.auto,
-        hidden: (database().prepare("SELECT COUNT(*) AS n FROM agent_messages WHERE thread_id = ? AND id < ? AND role != 'compact'").get(row.id, boundary.id) as { n: number }).n,
-        times: (database().prepare("SELECT COUNT(*) AS n FROM agent_messages WHERE thread_id = ? AND role = 'compact'").get(row.id) as { n: number }).n,
+        hidden: (database().prepare("SELECT COUNT(*) AS n FROM agent_messages WHERE thread_id = ? AND id < ? AND id > ? AND role != 'compact'").get(row.id, boundary.id, fresh) as { n: number }).n,
+        times: (database().prepare("SELECT COUNT(*) AS n FROM agent_messages WHERE thread_id = ? AND role = 'compact' AND id > ?").get(row.id, fresh) as { n: number }).n,
       }
     : null
-  return { model: row.model, contextLength: info?.contextLength ?? null, measured: row.context_tokens ?? null, estimate: parts.reduce((n, p) => n + p.tokens, 0), parts, compaction, autoCompact: settings.autoCompact ? settings.compactAt : null }
+  return { model: row.model, contextLength: info?.contextLength ?? null, measured: row.context_tokens ?? null, estimate: parts.reduce((n, p) => n + p.tokens, 0), parts, compaction, autoCompact: settings.autoCompact || row.assistant ? settings.compactAt : null }
 }
 
 // --- memory -----------------------------------------------------------------------------------
@@ -2895,7 +2911,7 @@ function projectOrNone(user: User, ref: unknown): Project | null {
 function chatThreadRef(user: User, ref: unknown): ThreadRow {
   const s = String(ref ?? '').trim().toLowerCase()
   if (!s) throw new HttpError(400, 'Say which thread: its id from list_threads')
-  const rows = database().prepare('SELECT * FROM agent_threads WHERE user_id = ? AND quick = 0').all(user.id) as ThreadRow[]
+  const rows = database().prepare('SELECT * FROM agent_threads WHERE user_id = ? AND quick = 0 AND (assistant = 0 OR ?)').all(user.id, assistantShown(user.id)) as ThreadRow[]
   const hits = rows.filter((r) => r.id === s || (s.length >= 8 && s.length < 36 && r.id.startsWith(s)))
   if (!hits.length) throw new HttpError(404, 'No such thread')
   if (hits.length > 1) throw new HttpError(400, 'That start matches several threads: use the whole id')
@@ -2903,12 +2919,13 @@ function chatThreadRef(user: User, ref: unknown): ThreadRow {
 }
 
 /** What list_threads says of one chat thread. */
-type ThreadListing = { id: string; title: string; aliases: string[]; project: { id: number; name: string } | null; archived: boolean; pinned: boolean; running: boolean; created_at: string; updated_at: string; this_thread: boolean }
+type ThreadListing = { /** The user's assistant: not to be renamed, archived, moved or deleted */ assistant?: boolean; id: string; title: string; aliases: string[]; project: { id: number; name: string } | null; archived: boolean; pinned: boolean; running: boolean; created_at: string; updated_at: string; this_thread: boolean }
 
 /** The user's own chat threads, pinned and newest first, for the agent's list_threads (never a hidden thread nor another account's). */
 export function listChatThreads(user: User, current: string, args: Record<string, unknown>): { threads: ThreadListing[]; total: number; more: boolean } {
-  const where = ['t.user_id = ?', 't.quick = 0']
-  const params: (string | number)[] = [user.id]
+  const where = ['t.user_id = ?', 't.quick = 0', '(t.assistant = 0 OR ?)']
+  const params: (string | number)[] = [user.id, assistantShown(user.id)]
+  syncAssistantTitle(user.id)
   if (args.project !== undefined && args.project !== null && args.project !== '') {
     const p = projectOrNone(user, args.project)
     if (p) (where.push('t.project_id = ?'), params.push(p.id))
@@ -2931,7 +2948,7 @@ export function listChatThreads(user: User, current: string, args: Record<string
   const rows = database().prepare(`SELECT t.* FROM agent_threads t WHERE ${scope} ORDER BY t.pinned DESC, t.updated_at DESC, t.id DESC LIMIT ?`).all(...params, limit) as ThreadRow[]
   const projects = new Map(listProjects(user).map((p) => [p.id, p.name]))
   return {
-    threads: rows.map((r) => ({ id: r.id, title: r.title, aliases: aliasesOf(r).map((a) => a.title), project: r.project_id === null ? null : { id: r.project_id, name: projects.get(r.project_id) ?? '' }, archived: !!r.archived, pinned: !!r.pinned, running: running.has(r.id), created_at: new Date(r.created_at).toISOString(), updated_at: new Date(r.updated_at).toISOString(), this_thread: r.id === current })),
+    threads: rows.map((r) => ({ id: r.id, title: r.title, aliases: aliasesOf(r).map((a) => a.title), project: r.project_id === null ? null : { id: r.project_id, name: projects.get(r.project_id) ?? '' }, archived: !!r.archived, pinned: !!r.pinned, running: running.has(r.id), created_at: new Date(r.created_at).toISOString(), updated_at: new Date(r.updated_at).toISOString(), this_thread: r.id === current, ...(r.assistant ? { assistant: true } : {}) })),
     total,
     more: total > rows.length,
   }
@@ -3300,6 +3317,7 @@ async function runTool(user: User, key: string, thread: string, mode: Mode, call
       }
       case 'move_thread': {
         const target = args.thread_id === undefined || args.thread_id === null || args.thread_id === '' ? thread : chatThreadRef(user, args.thread_id).id
+        if (target === assistantThreadId(user.id)) throw new HttpError(409, 'The assistant is not moved into a project')
         const ref = argString(args, 'project')
         const to = !ref || /^(none|null|no project)$/i.test(ref) ? null : findProject(user, ref)
         database().prepare('UPDATE agent_threads SET project_id = ? WHERE id = ?').run(to?.id ?? null, target)
@@ -3465,7 +3483,7 @@ export function searchPastThreads(user: User, input: Record<string, unknown>) {
 }
 
 /** AGENTS.md, the mode, how to work, today's date, the project and the memories. */
-async function systemPrompt(user: User, mode: Mode, projectId: number | null = null, folder = '', skills: Skill[] = [], more: { zone?: string; calendar?: string; mail?: string; images?: boolean; threads?: boolean; artifacts?: boolean; python?: boolean; always?: string } = {}): Promise<string> {
+async function systemPrompt(user: User, mode: Mode, projectId: number | null = null, folder = '', skills: Skill[] = [], more: { zone?: string; calendar?: string; mail?: string; images?: boolean; threads?: boolean; artifacts?: boolean; python?: boolean; always?: string; assistant?: string } = {}): Promise<string> {
   const all = listMemories(user).filter((m) => !m.imageLearning && !m.imageProfile)
   const name = user.name || user.login
   // {{owner}}: what older AGENTS.md files say, from before anyone could sign up.
@@ -3481,6 +3499,8 @@ async function systemPrompt(user: User, mode: Mode, projectId: number | null = n
     base.trim(),
     modeLine(mode),
     furiganaLine(user),
+    // The account's assistant (server/agentAssistant.ts): the same text every round.
+    more.assistant ? assistantLines(more.assistant) : '',
     // How to draw ```visual blocks (src/data/visual/): static, so it stays in the cached prefix.
     VISUAL_PROMPT,
     // Every thread, not just image ones: a request for fiction, art or a mature theme is ordinary
@@ -3645,11 +3665,16 @@ function folderLines(t: Thread, terminal: boolean, instructions: { name: string;
  * The thread split at its last compaction: the compaction (null when there is none) and the
  * messages after it, which the model still gets as they are.
  */
-function sinceCompaction(thread: string): { boundary: AgentMessage | null; rest: AgentMessage[] } {
-  const all = messagesOf(thread)
-  const at = all.map((m) => m.role).lastIndexOf('compact')
-  return { boundary: at >= 0 ? all[at] : null, rest: all.slice(at + 1) }
+function sinceCompaction(thread: string): { boundary: AgentMessage | null; rest: AgentMessage[]; after: number } {
+  // Only what follows the last boundary is read: a thread can hold months of messages before it.
+  const at = database().prepare("SELECT * FROM agent_messages WHERE thread_id = ? AND role = 'compact' ORDER BY id DESC LIMIT 1").get(thread) as MessageRow | undefined
+  const rest = (database().prepare('SELECT * FROM agent_messages WHERE thread_id = ? AND id > ? ORDER BY id').all(thread, at?.id ?? 0) as MessageRow[]).map(toMessage)
+  const mark = at ? toMessage(at) : null
+  // Start fresh leaves no summary: what came before is simply not there for the model.
+  return { boundary: mark?.compact?.fresh ? null : mark, rest, after: at?.id ?? 0 }
 }
+/** The last Start fresh, by message id (0: never). */
+const lastFresh = (thread: string): number => (database().prepare("SELECT MAX(id) AS id FROM agent_messages WHERE thread_id = ? AND role = 'compact' AND json_extract(compact, '$.fresh') = 1").get(thread) as { id: number | null }).id ?? 0
 
 /**
  * A compaction as the model reads it: the summary, as a note from the app in place of the messages
@@ -3689,9 +3714,9 @@ ${info.request}
  * changes for a message (the system prompt has no clock, so the provider's cache holds).
  */
 function chatHistory(thread: string, vision = true, stamp: string | null = null, helper = false): ChatMessage[] {
-  const rows = database().prepare('SELECT id, attachments FROM agent_messages WHERE thread_id = ? AND attachments IS NOT NULL').all(thread) as { id: number; attachments: string }[]
+  const { boundary, rest: found, after } = sinceCompaction(thread)
+  const rows = database().prepare('SELECT id, attachments FROM agent_messages WHERE thread_id = ? AND id > ? AND attachments IS NOT NULL').all(thread, after) as { id: number; attachments: string }[]
   const files = new Map(rows.map((r) => [r.id, JSON.parse(r.attachments) as Attachment[]]))
-  const { boundary, rest: found } = sinceCompaction(thread)
   // The quiet line of a task's runs is the app's, for the user: never sent to the model.
   const all = found.filter((m) => m.meta?.kind !== 'taskQuiet')
   // In a subagent's thread its parent's message is where a turn starts.
@@ -4075,6 +4100,35 @@ async function compactTurn(user: User, thread: string, instructions: string | un
   }
 }
 
+/**
+ * Start fresh (the assistant only): the same thread with a clean context. It is a compaction
+ * boundary with no summary, so the model gets nothing said before it, while it all stays to read.
+ * The plan, loaded tools, what was allowed for this conversation and results still on their way go
+ * with the old context; memory, skills and the queue's room are as before.
+ */
+export function freshAssistant(user: User, id: string): { thread: Thread } {
+  const row = ownThread(user, id)
+  if (!row.assistant) throw new HttpError(404, 'No such thread')
+  if (running.has(row.id)) throw new HttpError(409, 'It is still answering: stop it or wait first')
+  if (queueOf(row.id).length) throw new HttpError(409, 'Messages are still queued: send or remove them first')
+  if ([...childRuns.values()].some((c) => c.parent === row.id)) throw new HttpError(409, 'Its subagents are still working: wait for them or stop them first')
+  const { boundary, rest } = sinceCompaction(row.id)
+  // Fresh already: no second divider.
+  if (!boundary && !rest.length) return { thread: toThread(row) }
+  const db = database()
+  addMessage(row.id, { role: 'compact', content: '', compact: { fresh: true, auto: false, messages: rest.length, before: requestTokens(chatHistory(row.id)), after: 0, model: row.model } })
+  clearTimeout(continuations.get(row.id)?.timer)
+  continuations.delete(row.id)
+  db.prepare('DELETE FROM agent_inbox WHERE thread_id = ?').run(row.id)
+  suggested.delete(row.id)
+  mailGrants.delete(row.id)
+  allowedCommands.delete(row.id)
+  // The model and effort Settings names for it, when it names one. updated_at stays: nothing new to read.
+  const prefs = assistantPrefs(user.id)
+  db.prepare('UPDATE agent_threads SET todos = NULL, loaded_tools = NULL, context_tokens = NULL, interrupted = NULL, model = COALESCE(?, model), effort = COALESCE(?, effort), updated_at = ? WHERE id = ?').run(prefs.model, prefs.effort, row.updated_at, row.id)
+  return { thread: toThread(ownThread(user, row.id)) }
+}
+
 /** One line of an answer for a push message, without Markdown's marks. */
 const pushLine = (s: string) =>
   s
@@ -4202,7 +4256,7 @@ export type TurnEvent =
   /** In a parent thread: its subagents changed (started, finished, stopped) */
   | { type: 'subagents'; subagents: SubagentInfo[] }
   /** First on a follow stream: the thread as it is, with the reply being written so far (null when not running) */
-  | { type: 'snapshot'; thread: Thread; messages: AgentMessage[]; pending: PendingApproval[]; live: { content: string; thinking: string } | null }
+  | { type: 'snapshot'; thread: Thread; messages: AgentMessage[]; pending: PendingApproval[]; live: { content: string; thinking: string } | null; more?: boolean; by?: AnsweredBy | null }
 
 /** How a turn ended: with an answer, with an error, or stopped. */
 type Outcome = 'answered' | 'failed' | 'stopped'
@@ -4359,6 +4413,7 @@ async function threadSystem(user: User, id: string, now: Thread, offered: Set<st
       artifacts: offered.has('artifact_create'),
       python: offered.has('python_run'),
       always: (await alwaysOnFor(user, now, o.alwaysTerminal).catch(() => null))?.text,
+      assistant: now.assistant && !child ? now.title : undefined,
     })) +
     (hasPlugins ? `\n\n${PLUGIN_PROMPT}` : '') +
     (deferred.length ? `\n\n${deferredPrompt(deferred)}` : '') +
@@ -4385,10 +4440,16 @@ async function turn(user: User, thread: string, ask: Ask, ctl: AbortController, 
     const mode = modeOf(row.mode)
     // The turn's model, for windows: a model picked while it answers is for the turns after it.
     turnModels.set(thread, row.model)
+    const isAssistant = !!row.assistant
+    if (isAssistant) syncAssistantTitle(user.id)
     const info = await modelInfo(user, row.model)
     // Compacting by itself (Settings → Agents): past this many tokens, when the window's size is known.
     const settings = agentSettings(user)
-    const limit = settings.autoCompact && info?.contextLength ? Math.floor((info.contextLength * settings.compactAt) / 100) : null
+    // The assistant is one conversation for months: it compacts whatever Settings says for other
+    // threads, taking a window of 128k tokens when the model does not say its own.
+    const compacts = settings.autoCompact || isAssistant
+    const contextWindow = info?.contextLength ?? (isAssistant ? 128_000 : null)
+    const limit = compacts && contextWindow ? Math.floor((contextWindow * settings.compactAt) / 100) : null
     const autoCompact = (reason: 'threshold' | 'overflow', request: boolean) => compactThread(user, key, row.id, { auto: true, reason, request, model: row.model }, ctl.signal, send)
     // Before the message goes in: when it would take the context past the threshold, what came
     // before is compacted first, so this turn starts fresh with the message and its files whole.
@@ -4411,7 +4472,7 @@ async function turn(user: User, thread: string, ask: Ask, ctl: AbortController, 
     // line of the question stands in if that fails. Once the answer is in, it is named again from
     // both (refineFirstTitle), at the end of the first turn that answers: title_source 'first' marks
     // a title that still waits for that.
-    if (asked && !plain && row.title === NEW_TITLE && !titling.has(row.id)) {
+    if (asked && !plain && !isAssistant && row.title === NEW_TITLE && !titling.has(row.id)) {
       titling.add(row.id)
       const fallback = fallbackTitle(text, files.map((f) => f.name))
       const first = makeTitle(user, row.id)
@@ -4440,7 +4501,7 @@ async function turn(user: User, thread: string, ask: Ask, ctl: AbortController, 
     const pictured = !info?.vision && !!database().prepare(`SELECT 1 FROM agent_messages WHERE thread_id = ? AND role = 'user' AND attachments LIKE '%"pdf":%' LIMIT 1`).get(row.id)
     const reader = pictured ? await pageReader(user, row.model) : null
     if (pictured) {
-      const read = await transcribePages(row.id, sinceCompaction(row.id).boundary?.id ?? 0, reader, ctl.signal)
+      const read = await transcribePages(row.id, sinceCompaction(row.id).after, reader, ctl.signal)
       for (const id of read.changed) {
         const m = database().prepare('SELECT * FROM agent_messages WHERE id = ?').get(id) as MessageRow | undefined
         if (m) send({ type: 'message', message: toMessage(m) })
@@ -4547,7 +4608,8 @@ async function turn(user: User, thread: string, ask: Ask, ctl: AbortController, 
       const toolChoice: 'auto' | 'none' | undefined = keepToolsWithNone ? 'none' : undefined
       // Calls are checked against what this round offered, not the thread's whole tool set.
       const offeredNow = new Set(disableTools || nudged ? [] : offer.map((t) => t.function.name))
-      const stamp = now.tools.includes('calendar') && calendarConnected(user) ? zone : null
+      // The assistant's messages say when they were sent too: its conversation spans weeks.
+      const stamp = isAssistant || (now.tools.includes('calendar') && calendarConnected(user)) ? zone : null
       const build = () => {
         const notes = [...trailingNotes]
         if (open > 0) {
@@ -4585,7 +4647,7 @@ async function turn(user: User, thread: string, ask: Ask, ctl: AbortController, 
       } catch (e) {
         // The model said it is too long for its window: compacted, and asked once more. When even
         // compacting fails, the model's own refusal is what the user sees.
-        if (!tooLong(e) || ctl.signal.aborted || !settings.autoCompact || !worthCompacting(row.id)) throw e
+        if (!tooLong(e) || ctl.signal.aborted || !compacts || !worthCompacting(row.id)) throw e
         try {
           await autoCompact('overflow', true)
         } catch (failed) {
@@ -4959,8 +5021,10 @@ async function turn(user: User, thread: string, ask: Ask, ctl: AbortController, 
     if (plain) return { outcome: 'answered' }
     // The title (in the background): named again from the first answer, else checked now and then
     // against what the thread talks about by now. Also after a turn that ended in an image.
-    if (titling.has(row.id) || ownThread(user, row.id).title_source === 'first') void refineFirstTitle(user, row.id, send)
-    else keepTitleFresh(user, row.id, send)
+    if (!isAssistant) {
+      if (titling.has(row.id) || ownThread(user, row.id).title_source === 'first') void refineFirstTitle(user, row.id, send)
+      else keepTitleFresh(user, row.id, send)
+    }
     suggestReply(user, row.id, send)
     return { outcome: 'answered' }
   } catch (e) {
@@ -4982,15 +5046,15 @@ async function turn(user: User, thread: string, ask: Ask, ctl: AbortController, 
  * thread as it is now, the reply being written so far, then the turn's events as they happen,
  * until it ends. A thread that is not answering gets its snapshot and the end straight away.
  */
-export function followThread(res: ServerResponse, user: User, id: string, client: string | null = null) {
+export function followThread(res: ServerResponse, user: User, id: string, client: string | null = null, page?: { tail: number }) {
   const row = ownThread(user, id, true)
   res.writeHead(200, { 'Content-Type': 'application/x-ndjson; charset=utf-8', 'Cache-Control': 'no-store', 'X-Accel-Buffering': 'no', ...SECURITY })
   if (!bindResponse(res, user.id)) return
   attach(row.id, res, client)
   const send = (e: TurnEvent) => void (!res.writableEnded && !res.destroyed && res.write(`${JSON.stringify(e)}\n`))
-  const { thread, messages, pending: waiting } = getThread(user, row.id)
+  const { thread, messages, pending: waiting, more, by } = getThread(user, row.id, page)
   const live = partial.get(row.id)
-  send({ type: 'snapshot', thread, messages, pending: waiting, live: live ? { ...live } : null })
+  send({ type: 'snapshot', thread, messages, pending: waiting, live: live ? { ...live } : null, ...(page ? { more, by } : {}) })
   if (!running.has(row.id)) return void res.end()
   const follower = { send, close: () => res.end() }
   const set = followers.get(row.id) ?? new Set()
@@ -5158,6 +5222,7 @@ export async function retryTurn(res: ServerResponse, user: User, id: string, bod
   const cut = row.interrupted ? (JSON.parse(row.interrupted) as Interruption) : null
   const last = [...messagesOf(row.id)].reverse().find((m) => m.role === 'user')
   if (!last && !cut?.compact) throw new HttpError(400, 'There is nothing to try again')
+  if (!cut?.compact && last!.id < lastFresh(row.id)) throw new HttpError(400, 'There is nothing to try again since you started fresh')
   checkTurnRoom(user)
   const again = !cut?.compact && last?.checked?.startsWith('image-again:') ? last.checked.slice('image-again:'.length) : undefined
   const upscale = !cut?.compact && last?.checked?.startsWith('image-upscale:') ? JSON.parse(last.checked.slice('image-upscale:'.length)) as ImageInput : undefined

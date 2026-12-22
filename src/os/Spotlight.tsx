@@ -40,6 +40,8 @@ import { clearSpotlightQuery, setOverlay, spotlightStartQuery } from './overlays
 import { useHomeCurrency } from '../data/currency'
 import { answerText, QuickAnswerView, useQuickAnswer } from './SpotlightAnswer'
 import type { QuickAnswerInfo } from '../data/agents'
+import { useAssistantPrefs } from '../data/assistant'
+import { assistantName } from '../data/assistantPrefs'
 import { THEMES } from './omarchyThemes'
 import { ACCENTS, setAccent, setMode, setTheme, themeLabel, themeSettings } from './theme'
 import { ALWAYS_NEW, SINGLE_INSTANCE, useWM, type AppId } from './wm'
@@ -576,6 +578,7 @@ export function Spotlight() {
   const mc = useMinecraft()
   const recents = useRecents()
   const account = useAccount()
+  const assistant = useAssistantPrefs()
   const notes = useAllNotes()
   const launchers = useLaunchers()
   // "go <alias>": the go links account, like the terminal's go command, with its suggestions.
@@ -1188,6 +1191,19 @@ export function Spotlight() {
             alt: { label: 'Deep research', run: () => wm.open('agents', { ask: question, mode: 'deep', t: String(Date.now()) }) },
           }
         : null
+    // And the standing assistant (server/agentAssistant.ts), in its own conversation.
+    const mine: Result | null =
+      agent && assistant.on
+        ? {
+            id: 'assistant',
+            group: 'Fallback',
+            title: `Ask ${assistant.name.trim() ? assistantName(assistant) : 'the assistant'} “${question}”`,
+            subtitle: 'In your standing conversation, in Agents',
+            icon: <AppIcon app="agents" size={28} />,
+            run: () => wm.open('agents', { ask: question, ask_to: 'assistant', t: String(Date.now()) }),
+            enterLabel: 'Ask',
+          }
+        : null
     const asking = !!agent && q.trim().startsWith('?')
     if (agent && asking) out.unshift({ ...agent, group: 'Top hit' })
     else if (!out.length || out[0].group === 'Web') out.unshift({ ...first, group: 'Top hit' })
@@ -1195,8 +1211,9 @@ export function Spotlight() {
     if (asking) out.push(first)
     out.push(second)
     if (agent && !asking) out.push(agent)
+    if (mine) out.splice(out.findIndex((r) => r.id === 'agent') + 1, 0, mine)
     return out
-  }, [q, all, calc, code, suggestions, engine, sub, wm, recentHits, visits, prefs, favourites, favouriteKeys, address, page, goAlias, goTemplate, goSuggestions, account, quick.ask, quick.recent, quick.show, quick.adopt, quick.forget, contacts, mailQuery, mail, mailAccounts])
+  }, [q, all, calc, code, suggestions, engine, sub, wm, recentHits, visits, prefs, favourites, favouriteKeys, address, page, goAlias, goTemplate, goSuggestions, account, quick.ask, quick.recent, quick.show, quick.adopt, quick.forget, contacts, mailQuery, mail, mailAccounts, assistant])
 
   useEffect(() => {
     setActive(0)

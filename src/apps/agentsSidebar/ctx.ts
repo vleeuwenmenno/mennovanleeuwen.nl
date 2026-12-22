@@ -43,6 +43,12 @@ export type SideCtx = {
   listError: string | null
   /** Every thread loaded (not the archived ones). */
   threads: Thread[]
+  /**
+   * The account's assistant, shown fixed above the lists (AgentsAssistant.tsx); null while it is
+   * switched off. It is in none of `threads`, `shown` or a selection. `thread`: null until it is
+   * first used.
+   */
+  assistant: { name: string; thread: Thread | null; active: boolean; open: () => void; menu: () => MenuItem[] } | null
   /** The threads the search lets through. */
   shown: Thread[]
   projects: Project[]

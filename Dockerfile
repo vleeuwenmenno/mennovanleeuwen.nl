@@ -63,8 +63,8 @@ COPY src/data/artifacts.ts src/data/artifactPaths.ts ./src/data/
 COPY src/data/limits.ts ./src/data/
 # Thinking effort levels (server/agents.ts, server/agentClaude.ts): the same resolution as the app's.
 COPY src/data/agentModelNames.ts ./src/data/
-# Where the answering model changes (server/shares.ts).
-COPY src/data/modelSwitch.ts ./src/data/
+# The assistant's settings and where the answering model changes (server/agentAssistant.ts, server/shares.ts).
+COPY src/data/assistantPrefs.ts src/data/modelSwitch.ts ./src/data/
 # PDF attachment caps (server/agentPdf.ts).
 COPY src/data/pdfLimits.ts ./src/data/
 # Provider logos for shared pages (server/shares.ts).

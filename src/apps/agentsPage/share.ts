@@ -17,6 +17,9 @@ export type Shared = { errors: string[] }
 
 const hasCaches = () => typeof caches !== 'undefined'
 
+/** A share was taken on this load: the page opens on the new chat that holds it. */
+export let shareArrived = false
+
 async function meta(): Promise<Meta | null> {
   if (!hasCaches() || !(await caches.has(CACHE))) return null
   const m = (await (await caches.open(CACHE)).match('/__share/meta').then((r) => r?.json()).catch(() => null)) as Meta | null
@@ -57,6 +60,7 @@ export function takeShare(): Promise<Shared | null> {
 async function readShare(): Promise<Shared | null> {
   const m = await meta().catch(() => null)
   if (!m) return null
+  shareArrived = true
   const cache = await caches.open(CACHE)
   const errors = m.left.map((n) => `${n} is too large to attach`)
   const read = await Promise.allSettled(

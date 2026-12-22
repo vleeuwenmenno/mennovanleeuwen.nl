@@ -1,0 +1,138 @@
+/* The assistant's row above the thread lists, the day lines in its conversation and its setting
+   (AgentsAssistant.tsx). The row is an .agt-item, so each sidebar style and the page give it their
+   own look; this only fixes it in place and marks it. */
+.agt-assistant {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 2px;
+  padding: 6px 8px 7px;
+  border-bottom: 1px solid var(--line);
+}
+
+.agt-assistant .agt-assistant-entry {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+}
+
+.agt-assistant-entry .agt-assistant-icon,
+.agt-assistant-chip .agt-assistant-icon {
+  flex: none;
+  color: var(--accent);
+}
+
+.agt-assistant-entry .agt-item-title {
+  font-weight: 600;
+}
+
+.agt-assistant-state {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+
+.agt-assistant-state.is-running {
+  animation: agt-pulse 1.2s ease-in-out infinite;
+}
+
+.agt-assistant-state.is-attention {
+  background: var(--yellow);
+}
+
+/* The conversation's title: the icon beside the name, as in the lists. */
+.agt-toolbar .agt-assistant-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.agt-assistant-title .agt-assistant-icon {
+  flex: none;
+  color: var(--accent);
+}
+
+/* The folded sidebar's chip, filled with the accent while it is open. */
+.agt-assistant-chip.is-active .agt-assistant-icon {
+  color: inherit;
+}
+
+/* Start fresh: the compaction's line, with nothing to open. */
+.agt-fresh {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--accent);
+}
+
+.agt-fresh::before,
+.agt-fresh::after {
+  content: '';
+  flex: 1;
+  min-width: 12px;
+  border-top: 1px solid color-mix(in srgb, var(--accent) 55%, transparent);
+}
+
+.agt-assistant-set .set-row {
+  flex-wrap: wrap;
+  row-gap: 8px;
+}
+
+.agt-assistant-set .set-row > .set-row-text {
+  flex: 1 1 240px;
+}
+
+.agt-assistant-set .set-row-text > * {
+  overflow: visible;
+  white-space: normal;
+}
+
+.agt-assistant-set .set-row > :last-child:not(.set-row-text) {
+  margin-left: auto;
+}
+
+.agt-daysep {
+  max-width: 760px;
+  margin: 6px 0 10px;
+  color: var(--muted);
+  font-size: 11px;
+  text-align: center;
+}
+
+.agt-daysep > span {
+  display: inline-block;
+  padding: 2px 10px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+}
+
+.agt-assistant-name {
+  width: 220px;
+  max-width: 100%;
+  padding: 5px 8px;
+  border: 1px solid var(--line-strong);
+  background: transparent;
+  color: var(--fg);
+  font: inherit;
+}
+
+.agt-older {
+  display: flex;
+  justify-content: center;
+  max-width: 760px;
+  margin: 0 0 8px;
+}
+
+@media (pointer: coarse) {
+  .agt-assistant-name {
+    font-size: 16px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .agt-assistant-state.is-running {
+    animation: none;
+  }
+}

@@ -525,10 +525,12 @@ export type ThreadTools = { thread: string; title: string; policy: TaskPolicy; w
 /** Where a run's report goes: a thread (a new one each run, or one fixed thread), a notification, email. */
 export type ReportTargets = {
   /**
+   * 'assistant': reports go to the account's assistant (server/agentAssistant.ts), made then if need
+   * be; with it switched off, to a new thread.
    * 'origin': each run continues the thread the task was made in (seeded with its context) and lands
    * there when it is at rest, a block for a report and one muted line for quiet runs.
    */
-  thread: 'none' | 'new' | 'fixed' | 'origin'
+  thread: 'none' | 'new' | 'fixed' | 'origin' | 'assistant'
   /** The fixed thread, or the thread runs continue (defaults to the thread the task was made in) */
   threadId: string | null
   notify: boolean

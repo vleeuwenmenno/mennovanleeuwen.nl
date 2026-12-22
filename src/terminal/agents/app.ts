@@ -6,6 +6,7 @@ import { accountGuard, TAB_ACCOUNT } from '../../os/accountSpace'
 import { artMode, artBytes, decodeArt, ART_BYTES } from './imageArt'
 import { threadsCommand, threadSearchLines } from './threads'
 import { lastAnswered, modelSwitches, pendingModel } from '../../data/modelSwitch'
+import { openAssistantThread, startFresh } from '../../data/assistant'
 import { reportLines, tasksCommand } from './tasks'
 import { subagentLines, subagentsCommand, SUBAGENTS_HELP } from './subagents'
 import { mentionAt, mentionText } from '../../data/agentMentions'
@@ -143,6 +144,7 @@ const SLASH: [string, string][] = [
   ['/help', 'keys and commands'],
   ['/clear', 'start a new thread (also /new)'],
   ['/resume', 'continue an earlier thread'],
+  ['/assistant', 'your assistant: the one conversation that stays (fresh: start it with a clean context)'],
   ['/threads', 'search past threads: <words>, this [words], open <id>'],
   ['/model', 'pick the model'],
   ['/images', 'image settings (show, set JSON, reset); inline preview: art on|off'],
@@ -1938,6 +1940,21 @@ export class Session {
         this.loadSkills()
         this.draw()
         return true
+      case '/assistant': {
+        if (busy()) return true
+        try {
+          const mine = await openAssistantThread()
+          if (arg === 'fresh') {
+            const sure = await this.choose(`Start ${mine.title} fresh? It forgets this conversation; the messages stay to read.`, [{ value: 'no', label: 'No' }, { value: 'yes', label: 'Yes, start fresh' }])
+            if (sure?.[0] !== 'yes') return true
+            await startFresh()
+          }
+          await this.open(mine.id)
+        } catch (e) {
+          this.say((e as Error).message, 'red')
+        }
+        return true
+      }
       case '/resume': {
         if (busy()) return true
         const threads = await listThreads(false).catch(() => [] as Thread[])
@@ -2188,11 +2205,13 @@ export class Session {
       }
       case '/pin':
         if (!this.thread) return this.say('Nothing to pin yet'), true
+        if (this.thread.assistant) return this.say('The assistant is always on top'), true
         await this.patch({ pinned: !this.thread.pinned })
         this.say(this.thread.pinned ? 'Pinned' : 'Unpinned')
         return true
       case '/archive':
         if (busy() || !this.thread) return true
+        if (this.thread.assistant) return this.say('The assistant is not archived: /assistant fresh clears its context'), true
         await this.patch({ archived: true })
         this.say('Archived; starting a new thread')
         this.thread = null
@@ -2201,6 +2220,7 @@ export class Session {
         return true
       case '/delete': {
         if (busy() || !this.thread) return true
+        if (this.thread.assistant) return this.say('The assistant is not deleted like a thread: its history is deleted in the Agents app (its menu, or Settings → Agents → Assistant). /assistant fresh clears its context.'), true
         const ok = await this.choose(`Delete “${this.thread.title}”? This cannot be undone.`, [{ value: 'no', label: 'No' }, { value: 'yes', label: 'Yes, delete it' }])
         if (ok?.[0] !== 'yes') return true
         await deleteThread(this.thread.id).catch((e: Error) => this.say(e.message, 'red'))
@@ -2276,7 +2296,7 @@ export class Session {
       }
       case '/summary': {
         const last = [...this.messages].reverse().find((m) => m.role === 'compact')
-        if (!last) return this.say('This thread has not been compacted. /compact does it.'), true
+        if (!last || last.compact?.fresh) return this.say('There is no summary: the agent has not been compacted since it started. /compact does it.'), true
         this.out([...compactLines(last, w, true), []])
         return true
       }

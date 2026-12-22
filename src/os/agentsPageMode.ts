@@ -5,6 +5,7 @@
 //
 //   /agents                       a new chat
 //   /agents/<thread id>           a thread (thread ids are UUIDs, so never one of the words below)
+//   /agents/assistant             the account's assistant, whatever its thread id is
 //   /agents/settings[/<section>]  Agents settings, at a section (overview when there is none);
 //                                 /agents/settings/memory and /agents/settings/archived are the
 //                                 memory and the archived threads
@@ -44,6 +45,7 @@ export function routeOf(pathname: string = location.pathname): PageRoute {
   const [a, b] = pathname.replace(/\/+$/, '').split('/').slice(2)
   if (!a) return { kind: 'thread', thread: null }
   if (THREAD.test(a) && !b) return { kind: 'thread', thread: a }
+  if (a === 'assistant' && !b) return { kind: 'thread', thread: 'assistant' }
   if (a === 'settings') return { kind: 'settings', section: b && SECTION.test(b) && b !== 'overview' ? b : null }
   if (a === 'tasks' && !b) return { kind: 'tasks' }
   if (a === 'artifacts' && !b) return { kind: 'artifacts' }
@@ -53,7 +55,7 @@ export function routeOf(pathname: string = location.pathname): PageRoute {
 
 /** The address of a place on the page. */
 export function pathOf(r: PageRoute): string {
-  if (r.kind === 'thread') return r.thread && THREAD.test(r.thread) ? `/agents/${r.thread}` : '/agents'
+  if (r.kind === 'thread') return r.thread && (THREAD.test(r.thread) || r.thread === 'assistant') ? `/agents/${r.thread}` : '/agents'
   if (r.kind === 'settings') return r.section && SECTION.test(r.section) && r.section !== 'overview' ? `/agents/settings/${r.section}` : '/agents/settings'
   if (r.kind === 'artifacts') return '/agents/artifacts'
   return '/agents/tasks'

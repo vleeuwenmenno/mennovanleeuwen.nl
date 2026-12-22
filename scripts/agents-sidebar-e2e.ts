@@ -398,7 +398,7 @@ try {
       if (!phone) {
         await tapSel(p, '.agt-side-head .agt-icon[aria-label="Hide the sidebar"]', false)
         check(`${tag}: hiding the sidebar leaves the rail`, !!(await rect(p, '.agt-rail')) && !(await rect(p, '.agt-side')))
-        check(`${tag}: the rail lists the threads as chips`, (await count(p, '.agt-rail .agt-rail-chip')) === LIVE, await count(p, '.agt-rail .agt-rail-chip'))
+        check(`${tag}: the rail lists the threads as chips`, (await count(p, '.agt-rail .agt-rail-chip:not(.agt-assistant-chip)')) === LIVE, await count(p, '.agt-rail .agt-rail-chip:not(.agt-assistant-chip)'))
         check(`${tag}: the rail marks the 3 that run and the open thread`, (await count(p, '.agt-rail .agt-rail-dot.is-running')) === 3 && !!(await rect(p, '.agt-rail-chip.is-active')))
         await shot(p, `${kind}-${style}-rail`)
         await tapSel(p, '.agt-rail .agt-icon[aria-label="Search threads"]', false)

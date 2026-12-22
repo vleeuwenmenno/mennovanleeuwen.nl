@@ -47,6 +47,7 @@ export function thinkingLines(thinking: string, verbose: boolean, w: number): Li
  */
 export function compactLines(m: AgentMessage, w: number, full: boolean): Line[] {
   const c = m.compact
+  if (c?.fresh) return [ruleLine('Started fresh: what is above is no longer in mind', w)]
   const head: Line = [seg('── ', 'accent'), seg(`✻ ${compactionText(c)}`, 'accent'), ...(c?.instructions ? [seg(` · ${oneLine(c.instructions, 60)}`, 'muted')] : []), seg(' ')]
   // The rule stops a little short: a line as wide as the screen wraps when ✻ is drawn two cells wide.
   const out: Line[] = [clipLine([...head, seg('─'.repeat(Math.max(0, w - width(head) - 2)), 'accent')], w)]
