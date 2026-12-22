@@ -75,6 +75,8 @@ COPY src/data/checkinPrefs.ts ./src/data/
 COPY src/data/pdfLimits.ts ./src/data/
 # Provider logos for shared pages (server/shares.ts).
 COPY src/data/providerLogos.ts ./src/data/
+# The named viewport sizes of artifact_view (server/agentArtifactView.ts).
+COPY src/data/viewSizes.ts ./src/data/
 # Sign-in sessions, linked instances and synced notes live here (a volume in compose.yml).
 RUN mkdir -p /app/data && chown node:node /app/data
 ENV DATA_DIR=/app/data

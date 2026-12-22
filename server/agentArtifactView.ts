@@ -2,6 +2,7 @@ import { request } from 'node:http'
 import { brotliDecompressSync, gunzipSync, inflateSync } from 'node:zlib'
 import { contentTypeFor, LIBRARY_HOSTS, renderHeaders } from './artifactHeaders.ts'
 import { ARTIFACT_SANDBOX } from '../src/data/artifacts.ts'
+import { VIEW_SIZES } from '../src/data/viewSizes.ts'
 import { getArtifact, listFiles, readFile, renderInfo } from './artifactStore.ts'
 import type { User } from './auth.ts'
 import { database } from './db.ts'
@@ -76,15 +77,6 @@ const num = (description: string) => ({ type: 'number', description })
 const str = (description: string) => ({ type: 'string', description })
 const ACTIONS = ['wait', 'click', 'tap', 'move', 'drag', 'type', 'press', 'hold', 'scroll', 'resize', 'screenshot'] as const
 
-/** The named sizes. `touch`: a phone or tablet (touch events, a coarse pointer). */
-export const VIEW_SIZES: Record<string, { width: number; height: number; touch: boolean }> = {
-  phone: { width: 390, height: 844, touch: true },
-  'phone-landscape': { width: 844, height: 390, touch: true },
-  tablet: { width: 820, height: 1180, touch: true },
-  desktop: { width: 1440, height: 900, touch: false },
-  square: { width: 1000, height: 1000, touch: false },
-  ultrawide: { width: 2560, height: 1080, touch: false },
-}
 const SIZE_LIST = Object.entries(VIEW_SIZES).map(([n, s]) => `${n} ${s.width}×${s.height}${s.touch ? ' touch' : ''}`).join(', ')
 type Size = { name: string; width: number; height: number; touch: boolean }
 
