@@ -73,7 +73,6 @@ jobs:
       - run: rustup toolchain install 1.100.0 --profile minimal && rustup default 1.100.0
       - working-directory: desktop
         run: |
-          cargo test --locked
           cargo install tauri-cli --version "$TAURI_CLI" --locked
           cargo tauri build --target aarch64-apple-darwin --bundles app -- --locked
           ditto -c -k --keepParent "target/aarch64-apple-darwin/release/bundle/macos/MvL Agents.app" mvl-agents-macos-arm64.zip
@@ -81,3 +80,7 @@ jobs:
         with:
           name: mvl-agents-macos-arm64
           path: desktop/mvl-agents-macos-arm64.zip
+      # After the app, so a failing test still leaves one to look at.
+      - if: ${{ !cancelled() }}
+        working-directory: desktop
+        run: cargo test --locked -- --test-threads=1

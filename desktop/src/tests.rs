@@ -26,9 +26,11 @@ fn app(bridge: bool) -> WebviewWindow<MockRuntime> {
     // The real manifest and access list (build.rs), not the mock's empty ones.
     let mut real: tauri::Context<MockRuntime> = crate::context();
     std::mem::swap(context.runtime_authority_mut(), real.runtime_authority_mut());
-    let app = mock_builder()
-        .plugin(tauri_plugin_window_state::Builder::default().build())
-        .plugin(tauri_plugin_global_shortcut::Builder::new().build())
+    let builder = mock_builder().plugin(tauri_plugin_window_state::Builder::default().build());
+    // macOS takes one key handler per process, and every test makes an app.
+    #[cfg(not(target_os = "macos"))]
+    let builder = builder.plugin(tauri_plugin_global_shortcut::Builder::new().build());
+    let app = builder
         .invoke_handler(tauri::generate_handler![notify::bridge::notify])
         .build(context)
         .unwrap();

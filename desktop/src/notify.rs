@@ -36,12 +36,13 @@ pub mod bridge {
         app.add_capability(CapabilityBuilder::new(format!("notify {origin}")).local(false).remote(format!("{origin}/*")).webview("main").permission("allow-notify"))
     }
 
-    #[cfg(target_os = "macos")]
+    #[cfg(all(target_os = "macos", not(test)))]
     fn show<R: Runtime>(_app: &tauri::AppHandle<R>, title: &str, body: &str) {
         crate::macos::notify(title, body);
     }
 
-    #[cfg(not(target_os = "macos"))]
+    // Tests run outside an app bundle, where macOS has no notifications.
+    #[cfg(any(not(target_os = "macos"), test))]
     fn show<R: Runtime>(_app: &tauri::AppHandle<R>, title: &str, body: &str) {
         println!("notify: {title:?} {body:?}");
     }
