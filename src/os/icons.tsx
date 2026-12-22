@@ -387,6 +387,16 @@ const tiles: Record<AppId, { bg: string; fg: string; glyph: ReactElement }> = {
       </>
     ),
   },
+  bank: {
+    bg: 'linear-gradient(160deg,#4fc1a6,#1f6f6a)',
+    fg: '#fff',
+    glyph: (
+      <>
+        <path d="M11 20l13-8 13 8z" />
+        <path d="M15 24v8M21 24v8M27 24v8M33 24v8M11 36h26" />
+      </>
+    ),
+  },
   settings: {
     bg: 'linear-gradient(160deg,#9aa5b8,#5a6478)',
     fg: '#fff',
@@ -449,6 +459,7 @@ const HUES: Record<AppId, string> = {
   changelog: 'var(--green)',
   about: 'var(--accent)',
   git: 'var(--orange)',
+  bank: 'var(--green)',
   settings: 'var(--text)',
   trash: 'var(--muted)',
 }

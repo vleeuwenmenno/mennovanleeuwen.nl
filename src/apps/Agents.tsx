@@ -20,6 +20,10 @@ import { useMediaQuery } from '../os/useMediaQuery'
 import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import {
   ALL_TOOLS,
+  allowThreadBank,
+  groupOffered,
+  USUAL_TOOLS,
+  usualOn,
   watchSubagents,
   ALWAYS_ON_TOOLS,
   choosableTools,
@@ -140,7 +144,7 @@ import { AttachedFiles, memoryPicture, sentPages, sentPicture, ImageCard, Thumbn
 import { ACTION, ActionRow, MoreButton, tidy } from './AgentsActions'
 import { WebFetchRecovery, READ_FAILED, askPageText, type PastePage } from './AgentsWebRecovery'
 import { failedWebRead, appendToDraft, pageTextParts } from '../data/agentWebRecovery'
-import { MarkdownPreview } from '../data/markdown/MarkdownPreview'
+import { HoldPictures, MarkdownPreview } from '../data/markdown/MarkdownPreview'
 import { xedThreads } from '../data/xedThreads'
 import { seafileAt } from '../data/agentPlaces'
 import { currenciesIn } from '../data/money'
@@ -1526,6 +1530,42 @@ export function Conversation({ embedded, id, draftProject, projects, listThread,
     }
   }
   const pasteHere: PastePage | undefined = thread ? { run: (url) => void pastePage(thread.id, url), blocked: editingQ ? 'Finish editing the queued message first' : undefined } : undefined
+  const askingBank = useRef(false)
+  /**
+   * A thread with bank data on a model that may not see it: asks before anything is sent. The server
+   * refuses such a turn whatever this says.
+   */
+  const mayRunWithBank = async (): Promise<boolean> => {
+    if (!thread?.bank || thread.bank.allowed) return true
+    if (askingBank.current) return false
+    askingBank.current = true
+    const info = models.find((m) => m.name === thread.model)
+    const name = modelName(thread.model, info?.label).name
+    const pick = await choose({
+      title: `Let ${name} see this thread's bank data?`,
+      body: (
+        <>
+          <p>The agent read your bank accounts in this thread. {name} runs {thread.model.startsWith('custom/') ? 'on one of your own endpoints' : 'at another company, which would get all of this thread, amounts and names included'}, and you have not allowed it to see that.</p>
+          <p className="muted">This is for this thread only. Which models may always see bank data is in Settings → Integrations → Bank accounts.</p>
+        </>
+      ),
+      buttons: [{ id: 'no', label: 'Cancel' }, { id: 'yes', label: 'Allow for this thread', danger: true }],
+    })
+    askingBank.current = false
+    if (pick !== 'yes') return false
+    try {
+      setThread(await allowThreadBank(thread.id, thread.model, true))
+      return true
+    } catch (e) {
+      setError((e as Error).message)
+      return false
+    }
+  }
+  const tellBank = () =>
+    tell({
+      title: 'This thread has bank data in it',
+      body: 'Only models you allowed can go on with it. Anything that could take some of it elsewhere (a web search, an address the agent made up, a note, a file, a plugin) asks you first, in every mode. Sharing it warns you.',
+    })
   const send = async (asked?: string) => {
     const typed = (asked ?? text).trim()
     let attached = asked === undefined ? files : []
@@ -1549,6 +1589,7 @@ export function Conversation({ embedded, id, draftProject, projects, listThread,
     if (isCompact(message) && !attached.length && !hasConversation) return setError('There is nothing to compact yet: /compact summarises the conversation so far')
     // While it works, a message waits in the queue; while it waits on you (changes to allow, a
     // plan, a form), it answers all of that instead.
+    if (!(await mayRunWithBank())) return
     if (answering && thread && asked === undefined) {
       queueing.current = true
       setError(null)
@@ -1664,7 +1705,7 @@ export function Conversation({ embedded, id, draftProject, projects, listThread,
 
   // Retry: the last turn again (what it left goes), streamed into this window like a message.
   const retry = async () => {
-    if (!thread || sending.current) return
+    if (!thread || sending.current || !(await mayRunWithBank())) return
     sending.current = true
     setError(null)
     setDropped(false)
@@ -2109,7 +2150,7 @@ export function Conversation({ embedded, id, draftProject, projects, listThread,
   const toolMenu = (e: React.MouseEvent) =>
     openMenuAt(e.currentTarget, [
       ...TOOL_CATEGORIES.map((c) => {
-        const groups = c.groups.flatMap((id) => TOOL_GROUPS.find((g) => g.id === id && (!g.python || account.user?.python)) ?? [])
+        const groups = c.groups.flatMap((id) => TOOL_GROUPS.find((g) => g.id === id && groupOffered(g, account)) ?? [])
         const enabled = groups.filter((g) => tools.includes(g.id)).length
         return {
           label: c.name,
@@ -2124,7 +2165,7 @@ export function Conversation({ embedded, id, draftProject, projects, listThread,
         }
       }),
       { separator: true },
-      { label: tools.length === ALL_TOOLS.length ? 'Turn all off (just the model)' : 'Turn all on', onSelect: () => (tools.length === ALL_TOOLS.length ? setTools([]) : setTools(ALL_TOOLS)) },
+      { label: usualOn(tools) === USUAL_TOOLS.length ? 'Turn all off (just the model)' : 'Turn all on', onSelect: () => (usualOn(tools) === USUAL_TOOLS.length ? setTools([]) : setTools(ALL_TOOLS.filter((t) => USUAL_TOOLS.includes(t) || tools.includes(t)))) },
     ], 'above')
   const setTools = (next: ToolGroup[]) => {
     setAgentSettings({ tools: next })
@@ -2192,7 +2233,7 @@ export function Conversation({ embedded, id, draftProject, projects, listThread,
   const compact = phone && !embedded
   const toolItems = (): SheetItem[] => [
     ...TOOL_CATEGORIES.map((c) => {
-      const groups = c.groups.flatMap((id) => TOOL_GROUPS.find((g) => g.id === id && (!g.python || account.user?.python)) ?? [])
+      const groups = c.groups.flatMap((id) => TOOL_GROUPS.find((g) => g.id === id && groupOffered(g, account)) ?? [])
       const enabled = groups.filter((g) => tools.includes(g.id)).length
       return {
         label: c.name,
@@ -2206,7 +2247,7 @@ export function Conversation({ embedded, id, draftProject, projects, listThread,
       }
     }),
     { separator: true },
-    { label: tools.length === ALL_TOOLS.length ? 'Turn all off (just the model)' : 'Turn all on', stay: true, onSelect: () => (tools.length === ALL_TOOLS.length ? setTools([]) : setTools(ALL_TOOLS)) },
+    { label: usualOn(tools) === USUAL_TOOLS.length ? 'Turn all off (just the model)' : 'Turn all on', stay: true, onSelect: () => (usualOn(tools) === USUAL_TOOLS.length ? setTools([]) : setTools(ALL_TOOLS.filter((t) => USUAL_TOOLS.includes(t) || tools.includes(t)))) },
   ]
   const plusItems = (): SheetItem[] => [
     ...(account.seafile ? [{ label: 'Files', hint: 'From Seafile', icon: <Icon name="folder" size={18} />, disabled: answering, onSelect: () => void pickFiles({ title: 'Attach files' }).then((p) => void (p?.length && fromPaths(p))) }] : []),
@@ -2214,7 +2255,7 @@ export function Conversation({ embedded, id, draftProject, projects, listThread,
     { label: 'This device', hint: 'A file or picture from this phone', icon: <Icon name="clip" size={18} />, disabled: answering, onSelect: () => pcFiles.current?.click() },
     { separator: true },
     { label: 'Mode', icon: <Icon name={mode === 'deep' ? 'deep' : 'bolt'} size={18} />, shortcut: mode === 'deep' ? 'Deep research' : 'Quick', disabled: answering, submenu: (['quick', 'deep'] as Mode[]).map((m) => ({ label: m === 'quick' ? 'Quick' : 'Deep research', hint: MODE_HELP[m], checked: mode === m, onSelect: () => setMode(m) })) },
-    { label: 'Tools', icon: <Icon name="tools" size={18} />, shortcut: `${tools.length} of ${ALL_TOOLS.length}`, disabled: answering, submenu: toolItems() },
+    { label: 'Tools', icon: <Icon name="tools" size={18} />, shortcut: `${usualOn(tools)} of ${USUAL_TOOLS.length}${tools.includes('bank') ? ' and bank' : ''}`, disabled: answering, submenu: toolItems() },
     ...(account.seafile || workdir
       ? [{ label: 'Work folder', icon: <Icon name="folder" size={18} />, shortcut: workdir ? workdir.label : 'None', disabled: answering, submenu: [
           { label: 'Choose a folder…', hint: 'In Seafile: the agent reads, searches and edits files there', disabled: !account.seafile, onSelect: () => void chooseFolder() },
@@ -2225,7 +2266,7 @@ export function Conversation({ embedded, id, draftProject, projects, listThread,
     { label: 'Permissions', icon: <Icon name="check" size={18} />, shortcut: PERMISSION_LABEL[permission], submenu: PERMISSIONS.map((p) => ({ label: PERMISSION_LABEL[p], hint: PERMISSION_HELP[p], checked: permission === p, onSelect: () => setPermission(p) })) },
   ]
   // "+" says when something differs from a plain chat: Deep research, fewer tools, a folder, Bypass.
-  const plusFlags = [mode === 'deep' && 'Deep research', tools.length < ALL_TOOLS.length && `${tools.length} of ${ALL_TOOLS.length} tools`, workdir && `folder ${workdir.label}`, permission === 'bypass' && 'Bypass'].filter(Boolean) as string[]
+  const plusFlags = [mode === 'deep' && 'Deep research', usualOn(tools) < USUAL_TOOLS.length && `${usualOn(tools)} of ${USUAL_TOOLS.length} tools`, tools.includes('bank') && 'bank accounts', workdir && `folder ${workdir.label}`, permission === 'bypass' && 'Bypass'].filter(Boolean) as string[]
   // The model sheet's Options: the thinking effort, for models that take one.
   const effortOptions = efforts.length > 0 && effort && (
     <div className="agt-opt">
@@ -2349,6 +2390,11 @@ export function Conversation({ embedded, id, draftProject, projects, listThread,
           </button>
         )}
         {!embedded && !compact && <button type="button" className="agt-chip" disabled={answering || openingImages} onClick={() => void sessionImages()} title="Image models and generation defaults for this session">Images</button>}
+        {thread?.bank && (
+          <button type="button" className={`agt-chip agt-chip-bank ${thread.bank.allowed ? '' : 'is-blocked'}`} onClick={() => (thread.bank?.allowed ? void tellBank() : void mayRunWithBank())} title="The agent read your bank accounts in this thread">
+            <span className="agt-chip-label">{thread.bank.allowed ? 'Bank data' : 'Bank data: model not allowed'}</span>
+          </button>
+        )}
         {!embedded && thread && <MailReadsChip thread={thread} onChange={setThread} onError={setError} />}
         {!compact && (
           <button className={`agt-chip is-${permission}`} onClick={permissionMenu} title={PERMISSION_HELP[permission]}>
@@ -2415,6 +2461,7 @@ export function Conversation({ embedded, id, draftProject, projects, listThread,
             <p className="muted agt-empty-tools">Tools on: {tools.length ? TOOL_GROUPS.filter((g) => tools.includes(g.id)).map((g) => g.name).join(', ') : 'none, just the model'}.</p>
           </div>
         )}
+        <HoldPictures.Provider value={!!thread?.bank}>
         <MoneyThread currencies={threadCurrencies}>
           <Messages mailAlways={!!thread?.mailReadsAlways} threadId={thread?.id ?? null} messages={messages} pending={pendingUser} answering={answering} approvals={approvals.filter((a) => !a.child)} onOpenRun={(task, run) => onOpenRun({ task, run })} onOpenArtifact={onOpenArtifact} onDecide={decide} onAnswer={respond} onRewind={(m, edit) => void rewindTo(m, edit)} onShare={(m) => thread && void openShareDialog(thread, m)} retry={retryAt !== null && !answering && !reconnecting && !dropped && !thread?.interrupted ? { at: retryAt, onRetry: () => void retry() } : undefined} actions={messageActions} onInpaint={(input) => void again(input.source_image_id, input)} onRefine={(input) => void again(input.source_image_id, input)} onUpscale={(input) => void again(input.source_image_id, input)} onAgain={(imageId) => void again(imageId)} imagesOn={tools.includes('images')} onEditPicture={tools.includes('gpt_images') ? (name, ref) => void editPicture(name, ref) : undefined} onEditImage={(name, sourceId) => {
             if (files.filter((f) => f.source !== 'Image-to-image source').length >= 10) { setError('Remove an attachment before selecting an image source (10 attachments maximum).'); return }
@@ -2443,6 +2490,7 @@ export function Conversation({ embedded, id, draftProject, projects, listThread,
         ) : (
           answering && <p className="agt-wait muted">Working…</p>
         )}
+        </HoldPictures.Provider>
         {/* Not under a compaction that went well: Retry would answer the message before it again. A
             turn that ended well has Retry in its last answer's (or image's) row; this line is for
             a dropped or interrupted turn, or one that left nothing to put it under. */}
@@ -2468,7 +2516,7 @@ export function Conversation({ embedded, id, draftProject, projects, listThread,
       </div>
 
       {thread && <TaskRunStrip thread={thread} onOpenRun={(task, run) => onOpenRun({ task, run })} onError={setError} />}
-      {thread && <SubagentStrip thread={thread} approvals={approvals} onDecide={(callId, allow) => decide(callId, allow)} onOpenThread={onOpenThread} onError={setError} />}
+      {thread && <HoldPictures.Provider value={!!thread.bank}><SubagentStrip thread={thread} approvals={approvals} onDecide={(callId, allow) => decide(callId, allow)} onOpenThread={onOpenThread} onError={setError} /></HoldPictures.Provider>}
       {!!thread?.todos.length && (
         <TodoChip
           todos={thread.todos}
@@ -2597,7 +2645,7 @@ export function Conversation({ embedded, id, draftProject, projects, listThread,
               <span className="agt-pill-label">{mode === 'deep' ? 'Deep' : 'Quick'}</span>
               <Icon name="chevron" size={12} />
             </button>
-            <button type="button" className={`agt-pill ${tools.length < ALL_TOOLS.length ? 'is-limited' : ''}`} onClick={toolMenu} disabled={answering} title={`Tools it may use: ${tools.length} of ${ALL_TOOLS.length}`}>
+            <button type="button" className={`agt-pill ${usualOn(tools) < USUAL_TOOLS.length ? 'is-limited' : ''}`} onClick={toolMenu} disabled={answering} title={`Tools it may use: ${usualOn(tools)} of ${USUAL_TOOLS.length}${tools.includes('bank') ? ', and bank accounts' : ''}`}>
               <Icon name="tools" size={13} />
               <span className="agt-pill-label">Tools</span>
               <span className="agt-count">{tools.length}</span>
@@ -3012,6 +3060,13 @@ function ToolCard({ tag, call, result, checked, pending, approval, inTerminal, s
             <p className="muted agt-ask-why">This address did not come from your messages, a search result or a page it read. Allow it only if it looks right: an address can carry what the agent knows to someone else's site.</p>
             <pre className="agt-tool-body agt-ask-url">{call.arguments.url.slice(0, 2000)}</pre>
             {check && <p className="muted agt-ask-why agt-ask-check">{check}</p>}
+          </>
+        )}
+        {/* A call that only asks because of what is in the thread: everything it would send along. */}
+        {check && call.name !== 'web_fetch' && (
+          <>
+            <p className="muted agt-ask-why agt-ask-check">{check}</p>
+            {!summary && call.name !== 'terminal' && <pre className="agt-tool-body agt-ask-url">{JSON.stringify(call.arguments, null, 2).slice(0, 6000)}</pre>}
           </>
         )}
         <ApprovalPreview call={call} />

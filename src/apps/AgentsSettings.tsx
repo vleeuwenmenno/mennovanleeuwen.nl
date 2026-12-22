@@ -20,7 +20,7 @@ import { ShownModels } from './AgentsShownModels'
 import { showShownModels } from '../data/agentHidden'
 import { TASK_KEEP } from '../data/agents'
 import { MAIL_BUDGET_RUNS, MAIL_BUDGET_TOKENS } from '../data/agentTaskMail'
-import { agentModels, COMPACT_AT, getDefaults, getPrompt, listMemories, setAgentSettings, SIDEBAR_STYLES, TITLE_EVERY, TOOL_GROUPS, toolState, useAgentModelsVersion, useAgentSettings, type ModelInfo, type Mode, type PromptInfo } from '../data/agents'
+import { agentModels, COMPACT_AT, getDefaults, getPrompt, listMemories, setAgentSettings, SIDEBAR_STYLES, TITLE_EVERY, groupOffered, TOOL_GROUPS, toolState, USUAL_TOOLS, usualOn, useAgentModelsVersion, useAgentSettings, type ModelInfo, type Mode, type PromptInfo } from '../data/agents'
 import { useMounts, whereIs } from '../data/mounts'
 import { syncAgentPlaces } from '../data/agentPlaces'
 import { getWebSearch, PROVIDERS, resetWebSearch, saveWebSearch, testWebSearch, type Provider, type ResultMap, type SearchResult, type WebSearchInput, type WebSearchView } from '../data/websearch'
@@ -35,6 +35,7 @@ import { DictationSettings } from './AgentsDictationSettings'
 import { listTerms } from '../data/dictationTerms'
 import { WHISPER_LANGUAGES } from '../data/vocabulary'
 import { ArchivedSettings } from './AgentsArchived'
+import { BankSettings } from './bank/BankSettings'
 import { MemorySettings } from './AgentsMemory'
 import { AlwaysOnSettings, AlwaysToggle } from './AgentsSkillRules'
 import { HOME } from '../terminal/vfs'
@@ -70,7 +71,7 @@ export function usePromptLocation() {
  * The sections, each a page of its own, in groups (GROUPS). To add one: its id here, a line in
  * SECTIONS, its id in a group, its page in `pages` and, if it fits, an Overview card.
  */
-export type SectionId = 'overview' | 'providers' | 'models' | 'threads' | 'sidebar' | 'prompt' | 'memory' | 'archived' | 'plugins' | 'images' | 'search' | 'skills' | 'dictation' | 'tasks' | 'permissions' | 'shares' | 'notifications'
+export type SectionId = 'overview' | 'providers' | 'models' | 'threads' | 'sidebar' | 'prompt' | 'memory' | 'archived' | 'plugins' | 'images' | 'search' | 'skills' | 'bank' | 'dictation' | 'tasks' | 'permissions' | 'shares' | 'notifications'
 /** Older section ids that still arrive (addresses, links, showAgentsSection callers): where they land now. */
 const MOVED: Record<string, SectionId> = { general: 'providers' }
 const icon = (d: ReactNode) => (
@@ -91,6 +92,7 @@ const SECTIONS: { id: SectionId; label: string; blurb: string; icon: ReactNode }
   { id: 'search', label: 'Web search', blurb: 'Where the agent searches the web. Reading pages always goes through Ollama.', icon: icon(<><circle cx="11" cy="11" r="6" /><path d="M20 20l-4.5-4.5" /></>) },
   { id: 'skills', label: 'Skills', blurb: 'Instructions for kinds of tasks, in SKILL.md folders: the agent reads one when a task matches it, or you start one with /name. Skills can also be always on, per project, or turned on by rules.', icon: icon(<path d="M12 3l2.5 5.5L20 9l-4 4 1 6-5-3-5 3 1-6-4-4 5.5-.5z" />) },
   { id: 'plugins', label: 'Plugins', blurb: 'MCP servers you connect: their tools become available to your agents in threads with the Plugins tool group on. Anything a server does not mark read-only asks you first, every time.', icon: icon(<path d="M9 3v5M15 3v5M6 8h12v4a6 6 0 0 1-12 0zM12 18v3" />) },
+  { id: 'bank', label: 'Bank accounts', blurb: 'Your own bank accounts, read only, through Enable Banking: connect them, choose which ones agents may see, and which models.', icon: icon(<path d="M3 10l9-6 9 6M5 10v8M10 10v8M14 10v8M19 10v8M3 20h18" />) },
   { id: 'dictation', label: 'Dictation', blurb: 'Speaking into the message box: the language, where it is written down, and your vocabulary of names and words it should get right.', icon: icon(<><path d="M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3z" /><path d="M5 11a7 7 0 0 0 14 0M12 18v3" /></>) },
   { id: 'prompt', label: 'System prompt', blurb: 'The instructions every thread starts with, from ~/AGENTS.md.', icon: icon(<path d="M6 3h9l4 4v14H6zM14 3v5h5M9 13h7M9 17h5" />) },
   { id: 'shares', label: 'Shared links', blurb: 'Threads and answers you shared: anyone with a link can read it, on a plain page, until it expires or you stop sharing.', icon: icon(<><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1" /><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1" /></>) },
@@ -102,7 +104,7 @@ const GROUPS: { label: string; ids: SectionId[] }[] = [
   { label: '', ids: ['overview'] },
   { label: 'Models', ids: ['providers', 'models'] },
   { label: 'Chats', ids: ['threads', 'sidebar', 'prompt', 'memory', 'archived'] },
-  { label: 'Tools', ids: ['plugins', 'images', 'search', 'skills', 'dictation'] },
+  { label: 'Tools', ids: ['plugins', 'images', 'search', 'skills', 'bank', 'dictation'] },
   { label: 'Automation', ids: ['tasks'] },
   { label: 'Safety & sharing', ids: ['permissions', 'shares', 'notifications'] },
 ]
@@ -287,6 +289,7 @@ export function AgentsSettings({ layout = 'tabs', onSection }: { layout?: 'sideb
       </>
     ),
     providers: <ProvidersSettings />,
+    bank: <BankSettings />,
     sidebar: (
       <>
       <div className="set-radios agt-set-styles" role="radiogroup" aria-label="Sidebar style">
@@ -361,7 +364,7 @@ export function AgentsSettings({ layout = 'tabs', onSection }: { layout?: 'sideb
             options={(['quick', 'deep'] as Mode[]).map((m) => ({ value: m, label: MODE_LABEL[m] }))}
           />
         </li>
-        {TOOL_GROUPS.filter((g) => !g.python || account.user?.python).map((g) => {
+        {TOOL_GROUPS.filter((g) => groupOffered(g, account)).map((g) => {
           const blocked = !!((g.seafile && !account.seafile) || (g.calendar && !hasCalendar(account)) || (g.mail && !mailAccounts?.length))
           const on = settings.tools.includes(g.id)
           const { hint, muted } = toolState(g, on, blocked)
@@ -719,7 +722,7 @@ function AgentsOverview({ pick, models, auto, prompt, memories }: { pick: (id: S
       ...(canChat ? {} : { fix: 'Set up', tone: 'error' as const }),
     },
     { id: 'models', summary: canChat && !models.length && !auto ? loading : `Quick: ${model(settings.quickModel, auto?.quick)} · Deep: ${model(settings.deepModel, auto?.deep)}` },
-    { id: 'threads', summary: `${MODE_LABEL[settings.mode]} · ${settings.tools.length} of ${plural(TOOL_GROUPS.length, 'tool group')} on${settings.autoCompact ? ' · compacts long threads' : ''}${settings.replySuggestions ? ' · suggests replies' : ''}` },
+    { id: 'threads', summary: `${MODE_LABEL[settings.mode]} · ${usualOn(settings.tools)} of ${plural(USUAL_TOOLS.length, 'tool group')} on${settings.autoCompact ? ' · compacts long threads' : ''}${settings.replySuggestions ? ' · suggests replies' : ''}` },
     { id: 'tasks', summary: `Model: ${model(settings.taskModel, settings.quickModel ?? auto?.quick)} · ${settings.taskKeep} runs kept · mail: ${settings.taskMailRuns} runs an hour` },
     { id: 'prompt', summary: !prompt ? loading : prompt.source === 'seafile' ? 'Your own ~/AGENTS.md' : prompt.error ? `Built in: ~/AGENTS.md could not be read` : 'Built in', ...(prompt?.error ? { tone: 'warn' as const } : {}) },
     failed('permissions', mail, sites) ?? { id: 'permissions', summary: !mail || !sites ? loading : `Mail reads: ${mail && 'value' in mail && mail.value.mode === 'always' ? 'always allowed' : 'ask first'} · ${plural(sites && 'value' in sites ? sites.value.length : 0, 'web site')} allowed` },
@@ -731,6 +734,7 @@ function AgentsOverview({ pick, models, auto, prompt, memories }: { pick: (id: S
     failed('plugins', plugins) ?? { id: 'plugins', summary: !plugins ? loading : 'value' in plugins && plugins.value.length ? `${plugins.value.filter((p) => p.status === 'connected' && p.enabled).length} of ${plural(plugins.value.length, 'server')} connected${plugins.value.some((p) => p.enabled && p.status !== 'connected') ? ' · some need attention' : ''}` : 'No MCP servers', ...(plugins && 'value' in plugins && plugins.value.some((p) => p.enabled && p.status !== 'connected') ? { tone: 'warn' as const } : {}) },
     failed('dictation', vocab) ?? { id: 'dictation', summary: `${settings.dictationLanguage ? WHISPER_LANGUAGES[settings.dictationLanguage] : 'Detects the language'}${vocab && 'value' in vocab ? ` · ${plural(vocab.value.length, 'word')} in your vocabulary` : ''}` },
     failed('shares', shares) ?? { id: 'shares', summary: !shares ? loading : shares && 'value' in shares && shares.value.length ? `${plural(shares.value.length, 'link')} shared` : 'Nothing shared' },
+    { id: 'bank', summary: account.integrations.bank ? 'Connected, read only' : 'No bank connected' },
     { id: 'sidebar', summary: SIDEBAR_STYLES.find((x) => x.id === settings.sidebarStyle)?.label ?? 'Classic' },
     { id: 'notifications', summary: notifyOff('agents') ? 'Answers: off' : 'Answers: on' + (notifyOff('agenttasks') ? ' · task reports: off' : ' · task reports: on') },
     { id: 'memory', summary: memories === null ? (canChat ? loading : 'Nothing remembered yet') : memories ? `${plural(memories, 'thing')} remembered` : 'Nothing remembered yet' },

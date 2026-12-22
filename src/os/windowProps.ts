@@ -11,6 +11,7 @@ const ONE_SHOT_PROPS: Partial<Record<AppId, string[]>> = {
   tasks: ['task'],
   contacts: ['contact', 'email', 'name', 'import'],
   mail: ['compose', 'email', 'search'],
+  settings: ['bank'],
 }
 /** The props of a window worth saving: no undefined, transient or one-shot ones. */
 export function persistentProps(app: AppId, props: Record<string, string | undefined>): Record<string, string | undefined> {

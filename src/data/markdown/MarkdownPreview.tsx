@@ -48,8 +48,22 @@ function MdLink({ href, title, children }: { href: string; title?: string; child
   )
 }
 
+/**
+ * Pictures from other sites wait for a click: in an Agents thread with bank data, loading one would
+ * tell that site whatever the model put in its address, with nobody asked.
+ */
+export const HoldPictures = createContext(false)
+
 function MdImage({ src, alt, title }: { src: string; alt: string; title?: string }) {
   const resolve = useContext(ResolveUrl)
+  const hold = useContext(HoldPictures)
+  const [show, setShow] = useState(false)
+  if (hold && !show && /^https?:/i.test(src.trim()))
+    return (
+      <button type="button" className="md-held" onClick={() => setShow(true)} title="Pictures from other sites do not load by themselves in a thread with bank data: the address can carry some of it">
+        Load the picture{alt ? ` “${alt.slice(0, 80)}”` : ''} from {src.trim()}
+      </button>
+    )
   return <img className="md-img" src={resolve ? resolve(src, true) : src} alt={alt} title={title} loading="lazy" referrerPolicy="no-referrer" />
 }
 

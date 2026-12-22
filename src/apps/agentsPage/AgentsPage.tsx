@@ -32,7 +32,7 @@ const CARRIED: Partial<Record<AppId, string[]>> = {
   mail: ['account', 'email', 'message'],
   calendar: ['date', 'event'],
   contacts: ['contact'],
-  settings: ['section'],
+  settings: ['section', 'sub'],
   artifacts: ['artifact'],
   zed: ['artifact', 'version'],
 }

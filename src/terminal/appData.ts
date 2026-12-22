@@ -42,5 +42,5 @@ export async function readAppData(args: string[], signal: AbortSignal, get: AppD
   const serialize = (value: unknown) => boundedJson(value, { signal, budget })
   if (kind === 'notes') return serialize({ notes: list(record(result.notes).value).filter(n => !record(n).deleted && !record(n).purged).map(n => pick(n, ['id', 'text', 'created', 'updated', 'events'])) })
   if (kind === 'calendar') return serialize({ events: list(result.events), errors: list(result.errors) })
-  return serialize({ enabled: result.enabled === true, tasks: list(result.tasks).map(t => pick(t, ['id', 'title', 'status', 'createdAt', 'updatedAt', 'nextRunAt', 'lastRunAt', 'active', 'failures', 'stateNote'])) })
+  return serialize({ enabled: result.enabled === true, tasks: list(result.tasks).map(t => record(t).bank === true ? { ...record(t), stateNote: 'has bank data: open it in Agents' } : t).map(t => pick(t, ['id', 'title', 'status', 'createdAt', 'updatedAt', 'nextRunAt', 'lastRunAt', 'active', 'failures', 'stateNote'])) })
 }

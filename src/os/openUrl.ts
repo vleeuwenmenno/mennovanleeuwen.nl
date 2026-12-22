@@ -16,7 +16,7 @@ const PROPS: Partial<Record<AppId, string[]>> = {
   mail: ['account', 'email', 'message'],
   calendar: ['date', 'event'],
   contacts: ['contact'],
-  settings: ['section'],
+  settings: ['section', 'sub', 'bank'],
   artifacts: ['artifact'],
   // Xed with an artifact as its project, at a version (Open in Xed from the Agents page).
   zed: ['artifact', 'version'],
@@ -42,6 +42,7 @@ export function openFromParams(params: URLSearchParams, open: (app: AppId, props
   for (const k of ['task', 'run'] as const) if (props[k] && !/^[0-9a-f-]{36}$/.test(props[k])) delete props[k]
   if (props.tab && !/^[a-z]{1,20}$/.test(props.tab)) delete props.tab
   if (props.section && !/^[a-z]{1,20}$/.test(props.section)) delete props.section
+  for (const k of ['sub', 'bank'] as const) if (props[k] && !/^[a-zA-Z]{1,20}$/.test(props[k])) delete props[k]
   if (props.project && !/^[0-9a-f-]{36}$/.test(props.project)) delete props.project
   if (props.artifact && !/^[0-9a-f]{16}$/.test(props.artifact)) delete props.artifact
   if (props.version && !/^\d{1,9}$/.test(props.version)) delete props.version

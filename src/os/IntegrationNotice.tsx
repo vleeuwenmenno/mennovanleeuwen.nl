@@ -5,7 +5,7 @@ import { useWM } from './wm'
 // Integrations, so an app's pane keeps only what is about the app; this says so, with a button
 // that opens that integration's pane. Without an account it is an invitation instead.
 
-export type IntegrationSub = 'calendars' | 'contacts' | 'mail' | 'immich' | 'seafile' | 'ollama' | 'onlyoffice' | 'updown'
+export type IntegrationSub = 'calendars' | 'contacts' | 'mail' | 'immich' | 'seafile' | 'ollama' | 'onlyoffice' | 'updown' | 'bank'
 
 type Props = {
   /** The integration's pane in Settings → Integrations */

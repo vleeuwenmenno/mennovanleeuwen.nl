@@ -120,14 +120,19 @@ export function isPrivate(ip: string): boolean {
  * address is ignored. IPv6 by its /64 (what one home or server gets), however it is written.
  */
 export function clientIp(req: IncomingMessage) {
+  const ip = clientAddress(req)
+  if (isIP(ip) !== 6) return ip
+  const g = v6Groups(ip)
+  return g ? `${g.slice(0, 4).map((n) => n.toString(16)).join(':')}::/64` : ip
+}
+
+/** The same address in full, by the same rules: for what a bank is told about its own customer (server/enableBanking.ts). */
+export function clientAddress(req: IncomingMessage) {
   const bare = (ip: string) => ip.trim().replace(/^::ffff:/i, '')
   const peer = bare(req.socket.remoteAddress ?? '?')
   const trusted = process.env.TRUSTED_PROXIES ? process.env.TRUSTED_PROXIES.split(',').map(bare).includes(peer) : isIP(peer) !== 0 && isPrivate(peer)
   const fwd = String(req.headers['x-forwarded-for'] ?? '').split(',').map(bare).filter(Boolean).at(-1)
-  const ip = trusted && fwd && isIP(fwd) ? fwd : peer
-  if (isIP(ip) !== 6) return ip
-  const g = v6Groups(ip)
-  return g ? `${g.slice(0, 4).map((n) => n.toString(16)).join(':')}::/64` : ip
+  return trusted && fwd && isIP(fwd) ? fwd : peer
 }
 
 /**
