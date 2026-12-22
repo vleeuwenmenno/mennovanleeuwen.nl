@@ -105,8 +105,35 @@ let slowClosed = false
 let claudeTitle = '{"title": "Claude Title"}'
 let claudeVerdict = '{"verdict": "safe", "reason": "Plain documentation"}'
 
+/** The fields the API knows, for what we send: anything else is refused, as the real one does. */
+const FIELDS: Record<string, string[]> = {
+  request: ['model', 'max_tokens', 'stream', 'system', 'tools', 'tool_choice', 'thinking', 'output_config', 'messages'],
+  message: ['role', 'content'],
+  tool: ['name', 'description', 'input_schema', 'cache_control'],
+  text: ['type', 'text', 'cache_control'],
+  image: ['type', 'source', 'cache_control'],
+  thinking: ['type', 'thinking', 'signature'],
+  redacted_thinking: ['type', 'data'],
+  tool_use: ['type', 'id', 'name', 'input', 'cache_control'],
+  tool_result: ['type', 'tool_use_id', 'content', 'is_error', 'cache_control'],
+}
+function extraField(b: Body): string {
+  const extra = (o: object, kind: string, at: string) => {
+    const key = Object.keys(o).find((k) => !FIELDS[kind]?.includes(k))
+    return key ? `${at}${key}: Extra inputs are not permitted` : ''
+  }
+  return [
+    extra(b, 'request', ''),
+    ...(b.system ?? []).map((c, i) => extra(c, 'text', `system.${i}.`)),
+    ...(b.tools ?? []).map((t, i) => extra(t, 'tool', `tools.${i}.`)),
+    ...b.messages.flatMap((m, i) => [extra(m, 'message', `messages.${i}.`), ...m.content.map((c, j) => extra(c, c.type, `messages.${i}.content.${j}.`))]),
+  ].find(Boolean) ?? ''
+}
+
 /** What the real API would refuse about a request, or ''. */
 function wrong(b: Body, beta: string): string {
+  const extra = extraField(b)
+  if (extra) return extra
   const types = MODELS.find((m) => m.id === b.model)?.capabilities?.thinking.types
   if (!MODELS.some((m) => m.id === b.model)) return `model: ${b.model}`
   if ('temperature' in b || 'top_p' in b || 'top_k' in b) return 'sampling parameters are not supported'
@@ -315,6 +342,16 @@ try {
   check('a retired model is left out', !get('claude-gone-1'))
   const defaults = await api<Record<string, string>>('GET', '/api/agents/defaults')
   check('with only Claude: Quick on a Haiku, Deep on an Opus, nothing for titles and the check', defaults.quick === 'anthropic/claude-haiku-4-9' && defaults.deep === 'anthropic/claude-opus-9' && defaults.title === '' && defaults.check === '')
+
+  // --- a second question that uses tools, in a thread with earlier answers and tool calls
+  await settings({})
+  for (const model of ['claude-opus-9', 'claude-haiku-4-9']) {
+    const id = await newThread({ model: `anthropic/${model}`, tools: ['threads'], effort: 'medium' })
+    const first = await turn(id, 'tools')
+    const second = await turn(id, 'tools')
+    check(`${model}: tools work in a second question too (${first.error ?? second.error ?? second.last?.content})`, !first.error && !second.error && second.last?.content === 'DONE tools' && second.calls.length === 3)
+    check(`${model}: with that question's thinking sent back, not the first one's`, thinkingIn(second.calls[2]).join('|') === 'Round 0 thought. More.|Round 1 thought. More.')
+  }
 
   // --- one turn
   await settings({})

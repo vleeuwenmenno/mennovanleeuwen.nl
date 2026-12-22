@@ -1,36 +1,61 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { favouriteNames, toggleFavourite, useFavouriteNames } from '../data/agentFavourites'
 import { tokenCount, type ModelInfo } from '../data/agents'
-import { MAKERS, makerOf, modelMatch, modelName, modelRawId, PROVIDER_NAMES, type MakerId, type ModelName } from '../data/agentModelNames'
+import { hiddenNames, showShownModels, useHiddenNames } from '../data/agentHidden'
+import { shownModels } from '../data/agentModelSet'
+import { endpointOfModel, groupName, groupOfModel, MAKERS, makerOf, MODEL_GROUPS, modelMatch, modelName, modelRawId, PROVIDER_NAMES, type ModelGroup, type ModelName } from '../data/agentModelNames'
+import { useMaybeWM } from '../os/wm'
+import { openAgentsSettings } from './agentsTarget'
+import { ProviderIcon } from './ProviderIcon'
 import { useIsMobile } from '../os/useIsMobile'
 import { useMediaQuery } from '../os/useMediaQuery'
 import { BottomSheet } from './AgentsSheet'
 import './AgentsModelPicker.css'
 import { toUi, uiRect, viewH, viewW } from '../os/uiScale'
 
-// The Agents composer's model picker: a rail of makers on the left (favourites first), a search
-// box, and the models as rows with their pretty name (src/data/agentModelNames.ts), the provider
-// under it (Ollama Cloud, ChatGPT, OpenAI API, Claude API), what they can do and a star. Starred models are
+// The Agents composer's model picker: a rail on the left (favourites, all, then a provider each:
+// ChatGPT/OpenAI, Claude, Ollama, Local AI), a search box, and the models as rows with their
+// provider's icon, their pretty name (src/data/agentModelNames.ts), the provider under it, what
+// they can do and a star. Models hidden in Settings (src/data/agentHidden.ts) are left out, except
+// the one in use. Starred models are
 // synced with the account (src/data/agentFavourites.ts); Ctrl+1…9 picks the first nine
 // while the picker or the composer has focus (Alt+1…9 stays the workspaces'). On a phone or a touch
 // screen it is a bottom sheet (AgentsSheet.tsx) instead: the rail a narrow column of icons on the
 // left, big rows with ✓ on the current model and ☆ to star, the model's options (the thinking
 // effort) in a panel under the list, and the search at the bottom, within reach of a thumb.
 
-type Row = { info: ModelInfo; n: ModelName }
+type Row = { info: ModelInfo; n: ModelName; group: ModelGroup }
+type Rail = ModelGroup | 'favourites' | 'all'
 
-/** The models as named rows, in rail order: by maker, then by name. */
+/** The models as named rows, in list order: by provider, custom endpoint, maker, then name. */
 export function namedModels(models: ModelInfo[]): Row[] {
   const order = new Map(MAKERS.map((m, i) => [m.id, i]))
   return models
-    .map((info) => ({ info, n: modelName(info.name, info.label) }))
-    .sort((a, b) => (order.get(a.n.maker)! - order.get(b.n.maker)!) || a.n.name.localeCompare(b.n.name, undefined, { numeric: true }) || a.n.raw.localeCompare(b.n.raw))
+    .map((info) => ({ info, n: modelName(info.name, info.label), group: groupOfModel(info.name) }))
+    .sort((a, b) => MODEL_GROUPS.indexOf(a.group) - MODEL_GROUPS.indexOf(b.group) || endpointOfModel(a.n.raw).localeCompare(endpointOfModel(b.n.raw)) || order.get(a.n.maker)! - order.get(b.n.maker)! || a.n.name.localeCompare(b.n.name, undefined, { numeric: true }) || a.n.raw.localeCompare(b.n.raw))
 }
 
-/** The favourites that are offered now, in the order they were starred: Ctrl+1…9 picks these. */
-export function favouriteModels(models: ModelInfo[], favs = favouriteNames()): ModelInfo[] {
-  return favs.flatMap((f) => models.filter((m) => m.name === f))
+/** The favourites that are offered and not hidden, in the order they were starred: Ctrl+1…9 picks these. */
+export function favouriteModels(models: ModelInfo[], favs = favouriteNames(), hidden = hiddenNames()): ModelInfo[] {
+  const shown = shownModels(models, hidden)
+  return favs.flatMap((f) => shown.filter((m) => m.name === f))
+}
+
+/** Under Ollama, maker headings once the list is long enough to need them. */
+const MAKER_HEADINGS_FROM = 8
+
+/**
+ * The plain heading inside a provider's part of a list that row `i` starts: a custom endpoint's
+ * name when there are several, the maker in a long Ollama list. Else null.
+ */
+function subheading(rows: Row[], i: number): string | null {
+  const r = rows[i]
+  const here = rows.filter((x) => x.group === r.group)
+  const key = r.group === 'local' ? (x: Row) => x.info.providerLabel || endpointOfModel(x.n.raw) : r.group === 'ollama' && here.length >= MAKER_HEADINGS_FROM ? (x: Row) => makerOf(x.n.maker).name : null
+  if (!key || new Set(here.map(key)).size < 2) return null
+  const prev = rows[i - 1]
+  return prev && prev.group === r.group && key(prev) === key(r) ? null : key(r)
 }
 
 /** Ctrl+1…9 (no other modifier): the favourite's index, else null. */
@@ -40,18 +65,11 @@ export function favouriteKey(e: { ctrlKey: boolean; altKey: boolean; metaKey: bo
   return d ? Number(d[1]) - 1 : null
 }
 
-/** A maker's letter mark, drawn in the text colour (no logos). */
-export function MakerMark({ maker, size = 22 }: { maker: MakerId | 'favourites' | 'all'; size?: number }) {
-  if (maker === 'favourites' || maker === 'all')
-    return (
-      <span className="amp-mark is-glyph" style={{ width: size, height: size }} aria-hidden>
-        {maker === 'favourites' ? <Star on /> : <svg viewBox="0 0 16 16" width={size * 0.6} height={size * 0.6}><path d="M2 3h12M2 8h12M2 13h12" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" /></svg>}
-      </span>
-    )
-  const m = makerOf(maker)
+/** The icon of a rail entry or heading: a provider's mark, a star, or the list of all. */
+function RailMark({ id, size = 22 }: { id: Rail; size?: number }) {
   return (
-    <span className={`amp-mark ${m.mark.length > 2 ? 'is-long' : ''}`} style={{ width: size, height: size }} aria-hidden>
-      {m.mark}
+    <span className="amp-mark" style={{ width: size, height: size }} aria-hidden>
+      {id === 'favourites' ? <Star on /> : id === 'all' ? <svg viewBox="0 0 16 16" width={size * 0.6} height={size * 0.6}><path d="M2 3h12M2 8h12M2 13h12" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" /></svg> : <ProviderIcon group={id} size={Math.round(size * 0.75)} />}
     </span>
   )
 }
@@ -101,22 +119,39 @@ type Props = {
   defaultName?: string | null
   /** The sheet's Options panel, under the list (the thinking effort): changing one keeps the sheet open */
   options?: ReactNode
+  /** What "Manage models" does; opens Settings → Agents → Models when not given */
+  onManage?: () => void
 }
 
 /** How many rows a group shows in the sheet before "Show more". */
 const SHEET_ROWS = 8
 
-export function ModelPicker({ models, value, usual, onPick, onClose, status, anchor, maxHeight = 480, defaultName, options }: Props) {
+export function ModelPicker({ models, value, usual, onPick, onClose, status, anchor, maxHeight = 480, defaultName, options, onManage }: Props) {
+  const wm = useMaybeWM()
   const coarse = useMediaQuery('(pointer: coarse)')
   const mobile = useIsMobile() || coarse
   const [more, setMore] = useState(false)
   const favs = useFavouriteNames()
-  const rows = useMemo(() => namedModels(models), [models])
+  const hidden = useHiddenNames()
+  // Every model but the hidden ones; the one in use stays, marked as hidden.
+  const rows = useMemo(() => namedModels(shownModels(models, hidden, value)), [models, hidden, value])
+  const isHidden = (name: string) => hidden.includes(name)
+  const visible = rows.filter((r) => !isHidden(r.info.name))
   const favRows = useMemo(() => favs.flatMap((f) => rows.filter((r) => r.info.name === f)), [favs, rows])
-  const makers = useMemo(() => MAKERS.filter((m) => rows.some((r) => r.n.maker === m.id)), [rows])
+  // Ctrl+1…9 leaves the hidden ones out, the one in use too.
+  const keyed = favRows.filter((r) => !isHidden(r.info.name))
+  const groups = MODEL_GROUPS.filter((g) => visible.some((r) => r.group === g))
+  const nameOf = (g: ModelGroup) => groupName(g, models)
+  const allHidden = models.length > 0 && !visible.length
   const current = rows.find((r) => r.info.name === value)
   // Opens on ★ Favourites when there are any, else on all models.
-  const [rail, setRail] = useState<MakerId | 'favourites' | 'all'>(() => (favs.some((f) => models.some((m) => m.name === f)) ? 'favourites' : 'all'))
+  const [rail, setRail] = useState<Rail>(() => (favouriteModels(models, favs, hidden).length ? 'favourites' : 'all'))
+  const manage = onManage ?? (wm ? () => openAgentsSettings(wm.open, 'models') : null)
+  const openManage = () => {
+    onClose()
+    showShownModels()
+    manage?.()
+  }
   const [query, setQuery] = useState('')
   const [active, setActive] = useState(0)
   const box = useRef<HTMLDivElement>(null)
@@ -147,13 +182,14 @@ export function ModelPicker({ models, value, usual, onPick, onClose, status, anc
     const q = query.trim()
     if (q)
       return rows
-        .map((r) => ({ r, s: modelMatch(r.n, q, r.info.providerLabel) }))
+        .map((r) => ({ r, s: modelMatch(r.n, q, `${r.info.providerLabel ?? ''} ${nameOf(r.group)}`) }))
         .filter((x) => x.s > 0)
         .sort((a, b) => b.s - a.s)
         .map((x) => x.r)
     if (rail === 'favourites') return favRows
     if (rail === 'all') return rows
-    return rows.filter((r) => r.n.maker === rail)
+    return rows.filter((r) => r.group === rail)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [query, rail, rows, favRows])
   // The usual one (Automatic) stays on top while searching too.
   const withUsual = !!usual && (!!query.trim() || rail === 'all' || rail === 'favourites')
@@ -199,7 +235,7 @@ export function ModelPicker({ models, value, usual, onPick, onClose, status, anc
     if (fav !== null) {
       e.preventDefault()
       e.stopPropagation()
-      const m = favRows[fav]
+      const m = keyed[fav]
       if (m) onPick(m.info.name)
       return
     }
@@ -219,16 +255,34 @@ export function ModelPicker({ models, value, usual, onPick, onClose, status, anc
     }
   }
 
-  const railItems: { id: MakerId | 'favourites' | 'all'; name: string; n: number }[] = [
+  const railItems: { id: Rail; name: string; n: number }[] = [
     ...(favRows.length ? [{ id: 'favourites' as const, name: 'Favourites', n: favRows.length }] : []),
     { id: 'all', name: 'All models', n: rows.length },
-    ...makers.map((m) => ({ id: m.id, name: m.name, n: rows.filter((r) => r.n.maker === m.id).length })),
+    ...groups.map((g) => ({ id: g, name: nameOf(g), n: rows.filter((r) => r.group === g).length })),
   ]
+  // Headings while browsing (not searching): the provider in All models, then the plain ones.
+  const headings = (i: number) => {
+    if (query.trim() || rail === 'favourites') return null
+    const r = shown[i]
+    const sub = subheading(shown, i)
+    return (
+      <>
+        {rail === 'all' && shown[i - 1]?.group !== r.group && (
+          <div className="amp-heading is-provider" role="presentation">
+            <ProviderIcon group={r.group} size={13} />
+            {nameOf(r.group)}
+          </div>
+        )}
+        {sub && <div className="amp-heading is-sub" role="presentation">{sub}</div>}
+      </>
+    )
+  }
+  const hiddenNote = allHidden && !query.trim() && <p className="amp-empty muted">All models are hidden.</p>
 
-  const rowFor = (r: Row, i: number, showMaker: boolean) => {
+  const rowFor = (r: Row, i: number) => {
     const index = i + (withUsual ? 1 : 0)
-    const favAt = favRows.findIndex((f) => f.info.name === r.info.name)
-    const fav = favAt >= 0
+    const favAt = keyed.findIndex((f) => f.info.name === r.info.name)
+    const fav = favs.includes(r.info.name)
     return (
       <div
         key={r.info.name}
@@ -240,11 +294,14 @@ export function ModelPicker({ models, value, usual, onPick, onClose, status, anc
         onClick={() => onPick(r.info.name)}
         title={r.n.raw}
       >
-        {showMaker && <MakerMark maker={r.n.maker} size={20} />}
+        <span className="amp-row-icon" title={nameOf(r.group)}>
+          <ProviderIcon group={r.group} size={16} />
+        </span>
         <span className="amp-row-text">
           <span className="amp-row-name">
             {r.n.name}
             {r.n.variant && <span className="amp-variant">{r.n.variant}</span>}
+            {isHidden(r.info.name) && <span className="amp-variant">hidden</span>}
           </span>
           <span className="amp-row-sub">
             {r.info.providerLabel || PROVIDER_NAMES[r.n.provider]}
@@ -252,7 +309,7 @@ export function ModelPicker({ models, value, usual, onPick, onClose, status, anc
           </span>
         </span>
         <Badges info={r.info} />
-        {fav && favAt < 9 && <kbd className="amp-kbd" title={`Ctrl+${favAt + 1} picks it`}>Ctrl+{favAt + 1}</kbd>}
+        {favAt >= 0 && favAt < 9 && <kbd className="amp-kbd" title={`Ctrl+${favAt + 1} picks it`}>Ctrl+{favAt + 1}</kbd>}
         <button
           type="button"
           className={`amp-star ${fav ? 'is-on' : ''}`}
@@ -270,10 +327,6 @@ export function ModelPicker({ models, value, usual, onPick, onClose, status, anc
     )
   }
 
-  // With every maker shown (no search), the list has a heading per maker.
-  const grouped = !query.trim() && rail === 'all'
-  let lastMaker: MakerId | null = null
-
   if (mobile) {
     const q = query.trim()
     const capped = !q && !more && shown.length > SHEET_ROWS + 2
@@ -286,12 +339,15 @@ export function ModelPicker({ models, value, usual, onPick, onClose, status, anc
       const caps = [r.info.vision && 'sees', !!r.info.efforts?.length && 'thinks', r.info.contextLength && tokenCount(r.info.contextLength)].filter(Boolean).join(' · ')
       return (
         <div key={r.info.name} role="option" aria-selected={current} data-active={index === active} className={`amp-srow ${current ? 'is-current' : ''} ${index === active ? 'is-active' : ''}`} onClick={() => onPick(r.info.name)} title={r.n.raw}>
-          {(q || rail === 'favourites' || rail === 'all') && <MakerMark maker={r.n.maker} size={22} />}
+          <span className="amp-row-icon">
+            <ProviderIcon group={r.group} size={18} />
+          </span>
           <span className="amp-srow-text">
             <span className="amp-srow-name">
               <span className="amp-srow-label">{r.n.name}</span>
               {r.n.variant && <span className="amp-variant">{r.n.variant}</span>}
               {defaultName === r.info.name && <span className="amp-default">Default</span>}
+              {isHidden(r.info.name) && <span className="amp-variant">hidden</span>}
             </span>
             <span className="amp-srow-sub">{[r.info.providerLabel || PROVIDER_NAMES[r.n.provider], caps].filter(Boolean).join(' · ')}</span>
           </span>
@@ -333,7 +389,7 @@ export function ModelPicker({ models, value, usual, onPick, onClose, status, anc
         }
       >
         <div ref={box} className="amp-sheet-body">
-          <div className="amp-srail" role="tablist" aria-label="Makers" aria-orientation="vertical">
+          <div className="amp-srail" role="tablist" aria-label="Providers" aria-orientation="vertical">
             {railItems.map((m) => (
               <button
                 key={m.id}
@@ -347,7 +403,7 @@ export function ModelPicker({ models, value, usual, onPick, onClose, status, anc
                   setRail(m.id)
                 }}
               >
-                <MakerMark maker={m.id} size={24} />
+                <RailMark id={m.id} size={24} />
               </button>
             ))}
           </div>
@@ -357,7 +413,7 @@ export function ModelPicker({ models, value, usual, onPick, onClose, status, anc
                 <span className="amp-shead-name">Results for “{q}”</span>
               ) : (
                 <>
-                  <MakerMark maker={rail} size={20} />
+                  <RailMark id={rail} size={20} />
                   <span className="amp-shead-name">{here?.name ?? 'Models'}</span>
                 </>
               )}
@@ -375,13 +431,24 @@ export function ModelPicker({ models, value, usual, onPick, onClose, status, anc
                 <span className="amp-star-gap" aria-hidden />
               </div>
             )}
-            {rowsShown.map(sheetRow)}
+            {rowsShown.map((r, i) => (
+              <Fragment key={r.info.name}>
+                {headings(i)}
+                {sheetRow(r, i)}
+              </Fragment>
+            ))}
             {capped && (
               <button type="button" className="amp-more" onClick={() => setMore(true)}>
                 Show {shown.length - SHEET_ROWS} more
               </button>
             )}
-            {!shown.length && <p className="amp-empty muted">{status ?? (q ? `No model matches “${q}”.` : rail === 'favourites' ? 'Tap ☆ on a model to keep it here.' : 'No models.')}</p>}
+            {!shown.length && !allHidden && <p className="amp-empty muted">{status ?? (q ? `No model matches “${q}”.` : rail === 'favourites' ? 'Tap ☆ on a model to keep it here.' : 'No models.')}</p>}
+            {hiddenNote}
+            {manage && (
+              <button type="button" className="amp-more" onClick={openManage}>
+                Manage models
+              </button>
+            )}
             {options && (
               <section className="amp-options" aria-label="Options">
                 <h4 className="amp-options-title">Options</h4>
@@ -414,7 +481,7 @@ export function ModelPicker({ models, value, usual, onPick, onClose, status, anc
           />
         </div>
         <div className="amp-body">
-          <div className="amp-rail" role="tablist" aria-label="Makers">
+          <div className="amp-rail" role="tablist" aria-label="Providers">
             {railItems.map((m) => (
               <button
                 key={m.id}
@@ -423,12 +490,13 @@ export function ModelPicker({ models, value, usual, onPick, onClose, status, anc
                 aria-selected={!query.trim() && rail === m.id}
                 className={`amp-rail-item ${!query.trim() && rail === m.id ? 'is-on' : ''}`}
                 title={`${m.name} (${m.n})`}
+                aria-label={`${m.name} (${m.n})`}
                 onClick={() => {
                   setQuery('')
                   setRail(m.id)
                 }}
               >
-                <MakerMark maker={m.id} size={24} />
+                <RailMark id={m.id} size={24} />
               </button>
             ))}
           </div>
@@ -441,24 +509,31 @@ export function ModelPicker({ models, value, usual, onPick, onClose, status, anc
                 </span>
               </div>
             )}
-            {!query.trim() && rail !== 'all' && rail !== 'favourites' && <div className="amp-heading">{makerOf(rail).name}</div>}
+            {!query.trim() && rail !== 'all' && rail !== 'favourites' && (
+              <div className="amp-heading is-provider" role="presentation">
+                <ProviderIcon group={rail} size={13} />
+                {nameOf(rail)}
+              </div>
+            )}
             {rail === 'favourites' && !query.trim() && <div className="amp-heading">Favourites</div>}
-            {shown.map((r, i) => {
-              const head = grouped && r.n.maker !== lastMaker
-              lastMaker = r.n.maker
-              return (
-                <div key={r.info.name} className="amp-group">
-                  {head && <div className="amp-heading">{makerOf(r.n.maker).name}</div>}
-                  {rowFor(r, i, !!query.trim())}
-                </div>
-              )
-            })}
-            {!shown.length && <p className="amp-empty muted">{status ?? (query.trim() ? `No model matches “${query.trim()}”.` : rail === 'favourites' ? 'Star a model to keep it here.' : 'No models.')}</p>}
+            {shown.map((r, i) => (
+              <Fragment key={r.info.name}>
+                {headings(i)}
+                {rowFor(r, i)}
+              </Fragment>
+            ))}
+            {!shown.length && !allHidden && <p className="amp-empty muted">{status ?? (query.trim() ? `No model matches “${query.trim()}”.` : rail === 'favourites' ? 'Star a model to keep it here.' : 'No models.')}</p>}
+            {hiddenNote}
           </div>
         </div>
         <div className="amp-foot">
           <span className="amp-foot-model">{current ? <>{current.n.name}{current.n.variant && <span className="amp-variant">{current.n.variant}</span>}</> : value || (usual?.label ?? 'The usual one')}</span>
-          <span className="amp-foot-hint muted">{favRows.length ? `Ctrl+1…${Math.min(9, favRows.length)} picks a favourite` : '☆ stars a favourite'}</span>
+          <span className="amp-foot-hint muted">{keyed.length ? `Ctrl+1…${Math.min(9, keyed.length)} picks a favourite` : '☆ stars a favourite'}</span>
+          {manage && (
+            <button type="button" className="amp-link" onClick={openManage}>
+              Manage models
+            </button>
+          )}
         </div>
       </div>
     </>,
@@ -471,7 +546,7 @@ export function ModelPicker({ models, value, usual, onPick, onClose, status, anc
  * the composer's picker (search, makers, keyboard, a sheet on a phone) with "Automatic" pinned on
  * top. `models` are what it may offer (Ollama's only, for titles and the safety check).
  */
-export function ModelSelect({ models, value, automatic, automaticLabel = 'Automatic', onChange, label, disabled }: { models: ModelInfo[]; value: string | null; /** What Automatic is now, by name */ automatic?: string; /** The name of the no-choice row ("Automatic") */ automaticLabel?: string; onChange: (v: string | null) => void; label: string; disabled?: boolean }) {
+export function ModelSelect({ models, value, automatic, automaticLabel = 'Automatic', onChange, label, disabled, onManage }: { models: ModelInfo[]; value: string | null; /** What Automatic is now, by name */ automatic?: string; /** The name of the no-choice row ("Automatic") */ automaticLabel?: string; onChange: (v: string | null) => void; label: string; disabled?: boolean; onManage?: () => void }) {
   const [open, setOpen] = useState(false)
   const button = useRef<HTMLButtonElement>(null)
   const named = (raw: string) => {
@@ -497,6 +572,7 @@ export function ModelSelect({ models, value, automatic, automaticLabel = 'Automa
           anchor={button.current}
           maxHeight={400}
           defaultName={automatic ?? null}
+          onManage={onManage}
         />
       )}
     </>

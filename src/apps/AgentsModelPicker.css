@@ -1,5 +1,5 @@
 /* The Agents composer's model picker (AgentsModelPicker.tsx): fixed over everything like a menu,
-   a maker rail on the left, the models on the right. Colours only from the theme's variables. */
+   a provider rail on the left, the models on the right. Colours only from the theme's variables. */
 .amp {
   position: fixed;
   z-index: 300000;
@@ -70,18 +70,24 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  border: 1.5px solid currentColor;
-  border-radius: 6px;
-  font-size: 10px;
-  font-weight: 700;
-  letter-spacing: -0.02em;
-  line-height: 1;
 }
-.amp-mark.is-long {
-  font-size: 8px;
+.provider-icon {
+  flex: none;
 }
-.amp-mark.is-glyph {
-  border-color: transparent;
+/* The provider's icon in front of a model row. */
+.amp-row-icon {
+  flex: none;
+  display: inline-flex;
+  justify-content: center;
+  width: 20px;
+  color: var(--muted);
+}
+.amp-link {
+  flex: none;
+  color: var(--accent);
+}
+.amp-link:hover {
+  text-decoration: underline;
 }
 .amp-list {
   flex: 1;
@@ -97,6 +103,23 @@
   font-weight: 600;
   text-transform: uppercase;
   letter-spacing: 0.05em;
+}
+.amp-heading.is-provider {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--fg);
+}
+/* A maker or a custom endpoint inside a provider: plain text, quieter. */
+.amp-heading.is-sub {
+  padding-top: 5px;
+  text-transform: none;
+  letter-spacing: 0;
+  font-weight: 500;
+}
+.amp-slist .amp-heading {
+  padding: 8px 6px 2px;
+  font-size: var(--ph-label, 11.5px);
 }
 .amp-row {
   display: flex;
@@ -223,6 +246,9 @@
 /* Narrow (a small window): the badges give way to the name. */
 @media (max-width: 560px) {
   .amp-badges .amp-badge:not(:first-child) {
+    display: none;
+  }
+  .amp-foot-hint {
     display: none;
   }
 }

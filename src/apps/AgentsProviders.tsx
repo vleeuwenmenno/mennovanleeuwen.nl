@@ -5,6 +5,8 @@ import { loadAccount, removeClaudeKey, removeOllamaKey, setClaudeKey, setOllamaK
 import { ask } from '../os/Dialogs'
 import { SecretInput } from '../os/SecretInput'
 import { AgentsCustomOpenAISettings } from './AgentsCustomOpenAISettings'
+import type { ModelGroup } from '../data/agentModelNames'
+import { ProviderIcon } from './ProviderIcon'
 
 // Settings → Agents → Providers: where the agents' models come from. Ollama Cloud, an OpenAI API
 // key, Sign in with ChatGPT, a Claude API key and each custom OpenAI-compatible API are a card each, of one shape:
@@ -17,13 +19,13 @@ export type ProviderState = 'connected' | 'unset' | 'error' | 'busy'
 const BADGE: Record<ProviderState, string> = { connected: 'Connected', unset: 'Not set', error: 'Error', busy: 'Checking…' }
 
 /** One provider: name and badge, a line under it, its buttons, and what opens under it (a form, steps). */
-export function ProviderCard({ name, state, detail, actions, children }: { name: string; state: ProviderState; detail: ReactNode; actions?: ReactNode; children?: ReactNode }) {
+export function ProviderCard({ name, icon, state, detail, actions, children }: { name: string; icon: ModelGroup; state: ProviderState; detail: ReactNode; actions?: ReactNode; children?: ReactNode }) {
   return (
     <li className={`agt-prov is-${state}`}>
       <div className="agt-prov-head">
         <span className="agt-prov-text">
           <strong>
-            {name} <span className={`agt-prov-badge is-${state}`}>{BADGE[state]}</span>
+            <ProviderIcon group={icon} size={15} /> {name} <span className={`agt-prov-badge is-${state}`}>{BADGE[state]}</span>
           </strong>
           <span className="muted">{detail}</span>
         </span>
@@ -55,6 +57,7 @@ function OllamaCard() {
   return (
     <KeyCard
       name="Ollama Cloud"
+      icon="ollama"
       keyName="Ollama API key"
       source={useAccount().integrations.ollama}
       env="OLLAMA_API_KEY"
@@ -74,6 +77,7 @@ function ClaudeCard() {
   return (
     <KeyCard
       name="Claude (Anthropic) API key"
+      icon="claude"
       keyName="Claude API key"
       source={useAccount().integrations.claude ?? null}
       env="ANTHROPIC_API_KEY"
@@ -89,7 +93,7 @@ function ClaudeCard() {
 }
 
 /** A provider that is only an API key: its card, with the form to set one. `first`: Add key stands out while there is none. */
-function KeyCard({ name, keyName, source, env, connected, unset, page, set, test, forget, warning, first }: { name: string; keyName: string; source: 'settings' | 'server' | null; env: string; connected: string; unset: string; page: { url: string; label: string }; set: (key: string) => Promise<void>; test: () => Promise<{ ok: boolean; error?: string }>; forget: () => Promise<void>; warning: { title: string; body: string }; first?: boolean }) {
+function KeyCard({ name, icon, keyName, source, env, connected, unset, page, set, test, forget, warning, first }: { name: string; icon: ModelGroup; keyName: string; source: 'settings' | 'server' | null; env: string; connected: string; unset: string; page: { url: string; label: string }; set: (key: string) => Promise<void>; test: () => Promise<{ ok: boolean; error?: string }>; forget: () => Promise<void>; warning: { title: string; body: string }; first?: boolean }) {
   const [editing, setEditing] = useState(false)
   const [key, setKey] = useState('')
   const [busy, setBusy] = useState<'save' | 'test' | 'remove' | null>(null)
@@ -129,6 +133,7 @@ function KeyCard({ name, keyName, source, env, connected, unset, page, set, test
   return (
     <ProviderCard
       name={name}
+      icon={icon}
       state={state}
       detail={detail}
       actions={
@@ -191,7 +196,7 @@ function OpenAIKeyCard() {
   useEffect(() => void getOpenAIImages().then(setView, (e: Error) => setLoadError(e.message)), [])
   if (!view)
     return (
-      <ProviderCard name="OpenAI" state={loadError ? 'error' : 'busy'} detail={loadError || 'Loading…'}>
+      <ProviderCard name="OpenAI" icon="openai" state={loadError ? 'error' : 'busy'} detail={loadError || 'Loading…'}>
         {null}
       </ProviderCard>
     )
@@ -247,6 +252,7 @@ function OpenAIKey({ view, onView }: { view: OpenAIImagesView; onView: (v: OpenA
   return (
     <ProviderCard
       name="OpenAI API key"
+      icon="openai"
       state={state}
       detail={detail}
       actions={
@@ -330,6 +336,7 @@ export function ChatGPTSignIn({ view, onView }: { view: OpenAIImagesView; onView
   return (
     <ProviderCard
       name="ChatGPT sign-in"
+      icon="openai"
       state={state}
       detail={view.chatgpt ? `Signed in${view.chatgpt.email ? ` as ${view.chatgpt.email}` : ''}${view.chatgpt.plan ? ` · ${view.chatgpt.plan} plan` : ''}` : 'Unofficial: uses your ChatGPT plan through the Codex sign-in; OpenAI could restrict the account'}
       actions={

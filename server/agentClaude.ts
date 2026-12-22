@@ -339,7 +339,8 @@ function turnThinking(scope: string | null, replies: Assistant[]): { hash: strin
 function withThinking(messages: Message[], replies: Assistant[], layouts: Layout[]): Message[] {
   return messages.map((m) => {
     const layout = layouts[replies.indexOf(m as Assistant)]
-    if (!layout?.some(isThinking)) return m
+    // Never `m` itself: it carries our own `reply`, which Anthropic refuses as an extra field.
+    if (!layout?.some(isThinking)) return { role: m.role, content: m.content }
     const calls = m.content.filter((b) => b.type === 'tool_use')
     return { role: m.role, content: layout.flatMap((b) => (isThinking(b) ? [b] : b.at === 'text' ? textBlock(b.text) : [calls[b.index]])) }
   })
