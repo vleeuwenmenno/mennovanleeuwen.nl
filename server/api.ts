@@ -33,7 +33,7 @@ import { setSttAdmin, sttAdminView, testStt } from './stt.ts'
 import { handleAgentTasksApi } from './agentTasks.ts'
 import { handleArtifactsApi } from './artifactApi.ts'
 import { chatProviderReady } from './agentChatGPT.ts'
-import { addMemory, allowSite, listSites, removeSite, agentsPrompt, messagePicture, messagePictureSource, messagePagePicture, messagePagePictureSource, gptPreview, answer, approve, retryTurn, rewind, branchThread, generateAnother, upscaleImage, inpaintImage, enqueue, override, editQueued, removeQueued, moveQueued, sendQueued, automaticModels, clientResult, claimClientCall, mentionTools, skillInfo, skillsInstall, skillsList, skillsRemove, createProject, deleteProject, followThread, listProjects, orderProjects, renameProject, updateMemory, contextOf, threadStats, createThread, listQuick, clearQuick, suggestTitle, regenerateTitle, deleteMemory, deleteThread, getThread, getMailReads, revokeMailReads, setMailReads, listMemories, listThreads, allModels, ollamaSource, removeOllamaKey, runTurn, setOllamaKey, testOllamaKey, stopThread, updateThread, listSubagents, messageSubagentAsUser, stopSubagentAsUser, watchSubagents } from './agents.ts'
+import { addMemory, allowSite, listSites, removeSite, agentsPrompt, messagePicture, messagePictureSource, messagePagePicture, messagePagePictureSource, gptPreview, answer, approve, retryTurn, rewind, branchThread, generateAnother, upscaleImage, inpaintImage, enqueue, override, editQueued, removeQueued, moveQueued, sendQueued, automaticModels, clientResult, claimClientCall, mentionTools, skillInfo, skillsInstall, skillsList, skillsRemove, createProject, deleteProject, followThread, listProjects, orderProjects, renameProject, updateMemory, contextOf, threadStats, createThread, listQuick, clearQuick, suggestTitle, regenerateTitle, deleteMemory, deleteThread, getThread, getMailReads, revokeMailReads, revokePluginGrantInThread, setMailReads, listMemories, listThreads, allModels, ollamaSource, removeOllamaKey, runTurn, setOllamaKey, testOllamaKey, stopThread, updateThread, listSubagents, messageSubagentAsUser, stopSubagentAsUser, watchSubagents } from './agents.ts'
 import { adminStats, adminUser, banUser, listUsers, removeUser, setPythonRunner, signOutUser, unbanUser, updateSettings } from './admin.ts'
 import { pythonAllowed, runnerHealth } from './agentPython.ts'
 import { accountMismatch, bindResponse, requireStillSignedIn, chooseRepoScope, authEnabled, currentUser, finishLogin, identitiesOf, signInProviders, startGithubLink, logout, registration, requireAdmin, requireUser, sessionKey, startLogin, uidCookieFix } from './auth.ts'
@@ -510,7 +510,7 @@ export async function handleApi(req: IncomingMessage, res: ServerResponse): Prom
       if (action === 'message' && method === 'POST') return json(res, 200, messageSubagentAsUser(requireUser(req), tid, child, await readJson(req, 64 * 1024))), true
       if (action === 'stop' && method === 'POST') return json(res, 200, stopSubagentAsUser(requireUser(req), tid, child)), true
     }
-    const agentThread = /^\/api\/agents\/threads\/([0-9a-f-]{36})(\/messages|\/follow|\/stop|\/approve|\/answer|\/result|\/claim|\/title|\/retitle|\/context|\/stats|\/queue|\/override|\/retry|\/rewind|\/branch|\/share|\/bank|\/mail-reads|\/queue\/[0-9a-f-]{36}(?:\/send|\/move)?)?$/.exec(path)
+    const agentThread = /^\/api\/agents\/threads\/([0-9a-f-]{36})(\/messages|\/follow|\/stop|\/approve|\/answer|\/result|\/claim|\/title|\/retitle|\/context|\/stats|\/queue|\/override|\/retry|\/rewind|\/branch|\/share|\/bank|\/mail-reads|\/plugin-grants|\/queue\/[0-9a-f-]{36}(?:\/send|\/move)?)?$/.exec(path)
     if (agentThread) {
       const [, tid, sub] = agentThread
       // ?tail= (and &before=): a window of a long thread, its latest messages or the ones before an id.
@@ -535,6 +535,7 @@ export async function handleApi(req: IncomingMessage, res: ServerResponse): Prom
       if (sub === '/bank' && method === 'POST') return json(res, 200, setThreadBank(requireUser(req), tid, await readJson(req, 1024))), true
       // Mail reads allowed for a while (from a read's card) end now: the × on the thread's chip.
       if (sub === '/mail-reads' && method === 'DELETE') return json(res, 200, revokeMailReads(requireUser(req), tid)), true
+      if (sub === '/plugin-grants' && method === 'DELETE') return json(res, 200, revokePluginGrantInThread(requireUser(req), tid, url.searchParams.get('plugin') ?? '', url.searchParams.get('tool') ?? '')), true
       // Retry runs the last turn again (streamed like a message); Rewind cuts the thread back to one of your messages.
       if (sub === '/retry' && method === 'POST') {
         const user = requireUser(req)
@@ -589,7 +590,7 @@ export async function handleApi(req: IncomingMessage, res: ServerResponse): Prom
     if ((path.startsWith('/api/agents/openai') || path.startsWith('/api/agents/icons')) && (await handleOpenAIApi(req, res, path, method, requireUser(req)))) return true
     // Custom OpenAI-compatible API endpoints (server/agentCustomOpenAI.ts).
     if ((path === '/api/agents/custom-openai' || path.startsWith('/api/agents/custom-openai/')) && (await handleCustomOpenAIApi(req, res, path, method, requireUser(req)))) return true
-    if ((path === '/api/agents/plugins' || path.startsWith('/api/agents/plugins/')) && (await handlePluginsApi(req, res, url, method))) return true
+    if ((path === '/api/agents/plugins' || path.startsWith('/api/agents/plugins/') || path === '/api/agents/plugin-grants') && (await handlePluginsApi(req, res, url, method))) return true
     // Pictures find_image kept (server/findImage.ts): /api/agents/images/w…, the account's own only.
     if (path.startsWith('/api/agents/images/w') && handleFoundImageApi(req, res, path, method, requireUser(req))) return true
     if (path.startsWith('/api/agents/images') && (await handleImageApi(req, res, url, method, requireUser(req)))) return true

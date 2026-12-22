@@ -2924,26 +2924,63 @@ textarea.agt-q-input {
   color: var(--red);
   border-color: var(--red);
 }
-/* Mail reads allowed in the thread for a while: the minutes left, and an × to end it now. */
-.agt-chip-grant {
-  cursor: default;
+/* What runs without asking in the thread (mail reads, plugin tools): one chip that opens the list.
+   Never narrower than its words; where room is short it says only how long is left. */
+.agt-chip.agt-perm,
+.agt-toolbar .agt-bar-chips .agt-chip.agt-perm {
+  flex: none;
+  max-width: none;
   color: var(--text);
   border-color: color-mix(in srgb, var(--accent) 55%, transparent);
   background: color-mix(in srgb, var(--accent) 10%, transparent);
-  max-width: 40%;
 }
-.agt-chip-x {
+/* Bank data's mark: its words, except on a phone's one-row top bar, where the title needs them. */
+.agt-bank-icon {
+  display: none;
+}
+.agt-toolbar .agt-bar-chips .agt-chip.agt-chip-bank:not(.is-blocked) {
   flex: none;
-  padding: 0 2px;
-  border: 0;
-  background: transparent;
-  color: var(--muted);
-  font: inherit;
-  line-height: 1;
-  cursor: pointer;
 }
-.agt-chip-x:hover {
-  color: var(--text);
+.agp.is-phone .agt-bank-icon {
+  display: inline-flex;
+}
+.agp.is-phone .agt-chip-bank .agt-chip-label {
+  display: none;
+}
+.agp.is-phone .agp-conv .agt-toolbar .agt-bar-chips .agt-chip.agt-chip-bank {
+  flex: none;
+  justify-content: center;
+  min-width: 30px;
+  max-width: none;
+}
+.agt-perm-short,
+.agp.is-phone .agt-perm-long {
+  display: none;
+}
+.agp.is-phone .agt-perm-short {
+  display: inline;
+}
+@container agtbar (max-width: 480px) {
+  .agt-perm-long {
+    display: none;
+  }
+  .agt-perm-short {
+    display: inline;
+  }
+}
+@media (pointer: coarse) {
+  .agt-perm {
+    position: relative;
+  }
+  .agt-perm::after {
+    content: '';
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    width: max(100%, 44px);
+    height: 44px;
+    transform: translate(-50%, -50%);
+  }
 }
 /* Always-on skills over the message box: on chips are filled, off ones struck through. */
 .agt-always {

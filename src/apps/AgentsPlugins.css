@@ -21,6 +21,7 @@
 .plg-tools, .plg-calls { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
 .plg-tools > li { padding: 6px 8px; border: 1px solid var(--line); }
 .plg-tool-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; justify-content: space-between; }
+.plg-tool-marks { display: inline-flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 6px; }
 .plg-tool-head code { overflow-wrap: anywhere; color: var(--fg-bright); }
 .plg-tool-desc { margin: 4px 0 0; font-size: 12px; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
 .plg-calls-title { margin: 6px 0 0; font-size: 12px; color: var(--muted); font-weight: normal; text-transform: uppercase; letter-spacing: 0.04em; }

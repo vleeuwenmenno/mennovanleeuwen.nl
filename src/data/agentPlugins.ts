@@ -1,11 +1,12 @@
 import { api } from '../os/account'
+import type { Thread } from './agents'
 
 // Client helpers for the Agents app's plugins (server/agentPlugins.ts): MCP servers an account
 // added. Tokens, static headers and environment values stay encrypted on the server; the browser
 // only sees whether a header is set and which environment variables there are.
 
 export type PluginStatus = 'new' | 'connected' | 'needs_auth' | 'needs_reauth' | 'needs_credentials' | 'error' | 'disabled'
-export type PluginTool = { name: string; exposed: string | null; title?: string; description: string; readOnly: boolean; destructive: boolean; /** Read-only, no required arguments: dictation can learn names from it */ learnable?: boolean }
+export type PluginTool = { name: string; exposed: string | null; title?: string; description: string; readOnly: boolean; destructive: boolean; /** Read-only, no required arguments: dictation can learn names from it */ learnable?: boolean; /** Always allowed; `changed`: the tool is not what was allowed, so it asks again */ allowed?: { since: number; changed: boolean } }
 export type Plugin = {
   id: string
   kind: string
@@ -44,3 +45,19 @@ export const signOutPlugin = (id: string) => api<Plugin>(`${one(id)}/signout`, {
 export const pluginCalls = (id: string) => api<{ calls: PluginCall[] }>(`${one(id)}/calls`).then((r) => r.calls)
 /** Where Connect goes for a server's sign-in page (a browser navigation, not a fetch). */
 export const pluginSignInUrl = (id: string) => `${one(id)}/oauth/start`
+
+/** What the account allowed to run without asking: tools for good, and tools for a while in a thread. */
+export type PluginGrants = {
+  always: { pluginId: string; server: string; tool: string; since: number; changed: boolean }[]
+  timed: { pluginId: string; server: string; tool: string; until: number; threadId: string; thread: string }[]
+}
+/** Said on window when what is allowed changes here; the detail, when there is one, is how it is now. */
+export const PLUGIN_GRANTS_EVENT = 'mvlos:agents-plugin-grants'
+const said = (grants?: PluginGrants) => void window.dispatchEvent(new CustomEvent(PLUGIN_GRANTS_EVENT, { detail: grants }))
+export const pluginGrantsChanged = () => said()
+const which = (pluginId: string, tool: string) => `?plugin=${encodeURIComponent(pluginId)}&tool=${encodeURIComponent(tool)}`
+export const getPluginGrants = () => api<PluginGrants>('/api/agents/plugin-grants')
+/** Revokes one tool (always, and for a while in every thread), or with none named, everything. */
+export const revokePluginGrants = (only?: { pluginId: string; tool: string }) => api<PluginGrants>(`/api/agents/plugin-grants${only ? which(only.pluginId, only.tool) : ''}`, { method: 'DELETE' }).then((r) => (said(r), r))
+/** Ends one tool allowed for a while in one thread. */
+export const revokeThreadPluginGrant = (threadId: string, pluginId: string, tool: string) => api<Thread>(`/api/agents/threads/${threadId}/plugin-grants${which(pluginId, tool)}`, { method: 'DELETE' })

@@ -777,6 +777,16 @@ export function database(): DatabaseSync {
     created_at INTEGER NOT NULL
   )`)
   db.exec('CREATE INDEX IF NOT EXISTS agent_plugin_calls_user ON agent_plugin_calls (user_id, plugin_id, id)')
+  // Plugin tools the user always allows (server/agentPlugins.ts): by the server's own tool name, with
+  // a fingerprint of what was approved. A tool that changed since then asks again.
+  db.exec(`CREATE TABLE IF NOT EXISTS agent_plugin_grants (
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    plugin_id TEXT NOT NULL,
+    tool TEXT NOT NULL,
+    fingerprint TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    PRIMARY KEY (user_id, plugin_id, tool)
+  )`)
   // Storage sums per account (server/quota.ts) on tables whose other indexes don't start with the account.
   db.exec('CREATE INDEX IF NOT EXISTS task_lists_user ON task_lists (user_id)')
   db.exec('CREATE INDEX IF NOT EXISTS agent_task_runs_user ON agent_task_runs (user_id)')

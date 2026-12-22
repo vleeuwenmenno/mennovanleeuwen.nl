@@ -27,7 +27,7 @@ export const CALENDAR_WRITES = new Set(['calendar_create_event', 'calendar_updat
 export const CALENDAR_TOOLS = new Set(['calendar_list_calendars', 'calendar_list_events', ...CALENDAR_WRITES])
 
 /** A short summary of a change for the approval card: a headline, then label and value rows, and a text shown whole (an email's body). */
-export type CallSummary = { image?: { name: string; url: string; size: number }; title: string; rows: [string, string][]; body?: string; /** create_task and update_task: the task as the server checked it, for the card's editor */ spec?: unknown }
+export type CallSummary = { image?: { name: string; url: string; size: number }; title: string; rows: [string, string][]; body?: string; /** create_task and update_task: the task as the server checked it, for the card's editor */ spec?: unknown; /** A plugin call whose tool can be allowed for a while or always from this card (server/agentPlugins.ts) */ plugin?: { server: string; tool: string; destructive: boolean } }
 /** A calendar call checked and ready: what the user is shown (for a change), and running it. `scope`: what it is about, for a task's policy (src/data/agentTaskPolicy.ts). */
 export type Prepared = { summary?: CallSummary; run: () => Promise<string>; scope?: CallScope }
 

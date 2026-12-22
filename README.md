@@ -3122,7 +3122,7 @@ tasks, memory, settings, sharing, the model and effort pickers, attachments and 
 - The conversation is a centred column: answers as full-width prose, your messages as bubbles on
   the right. An empty thread is a greeting with the message box under it and a few ideas to start
   from; once it has messages, the box sits at the bottom. The thin top bar has the title, the
-  thread's chips (folder, images, mail reads, permission), the context ring, Share and the menu.
+  thread's chips (folder, images, permissions, permission mode), the context ring, Share and the menu.
 - Settings and Tasks are the window's own panes in the page's look: a centred column with
   the same type and room, rounded cards, lists, fields and switches (`.agp-panel` in `page.css`; the
   window keeps its dense look).
@@ -4259,14 +4259,36 @@ the plugin).
   as given. With no plugin connected the tool list and the system prompt are exactly as before;
   with plugin tools, the prompt gets one line about them. A tool runs without asking only when the
   server marks it `readOnlyHint` and not `destructiveHint`; every other call shows the approval
-  card (server, tool, the full arguments) in every permission mode, Bypass too, with no "allow
-  always" (one function, `pluginDecision`, decides), and Plan refuses it. Results go to the model
+  card (server, tool, the full arguments) in every permission mode, Bypass too, unless you allowed
+  that tool (below), and Plan refuses it whatever you allowed (one function, `pluginDecision`,
+  decides). Results go to the model
   fenced in `<mcp_result server="…" tool="…">` as data from an outside server, not instructions:
   text parts, structured content as JSON when there's no text, placeholders for audio and
   resources, cut in the middle past about 24,000 characters; `isError` comes back as an error.
   A plugin result counts as private data for the web-read rules. Every call (allowed,
   failed, declined, refused or needing re-auth) is logged with its arguments (to 4 KB) and time,
   the last 1,000 per account; each server's recent calls show in Settings.
+- *Allowing a tool*: besides *Allow* and *Decline*, a plugin call's card has **Allow for…** (5, 15
+  or 60 minutes: that tool of that plugin, in this thread; kept in the server's memory, so a restart
+  ends it) and the quieter **Always allow…** (every thread, until revoked). *Always* asks once more,
+  in a dialog that names the tool and server, says it will run without asking with whatever
+  arguments the agent picks, and warns harder when the server marks it destructive; the API takes it
+  only with `confirmed: true`. Both are accepted only from the card of that call, allowed, by the
+  thread's owner. A call that ran on one says so on its row, and is in the plugin's call log like
+  any other. Always grants are stored per account (table `agent_plugin_grants`, by plugin and the
+  server's own tool name) with a fingerprint of the server's address or command, and the tool's
+  description, input schema and annotations: when any of those changes, the tool asks again and the
+  settings say *Changed since you allowed it* (the order of keys in the schema doesn't count).
+  Removing the plugin or the account removes its grants; a plugin added again starts clean. Neither
+  kind lifts anything else: Plan refuses, and with bank data in the thread a call with arguments
+  still asks (its card then doesn't offer to allow the tool). Subagent cards are answered once, and
+  the parent thread's grants cover its subagents. Background tasks are offered no plugin tools at
+  all, so no grant reaches them. **Settings → Agents → Permissions → Plugin tools** lists what is
+  allowed (always, and for a while by thread) with *Revoke*, and *Revoke all* when there are
+  several; a plugin's own page marks its always allowed tools. A revoke holds from the next call, in
+  open threads too (`GET`/`DELETE /api/agents/plugin-grants`, `DELETE
+  /api/agents/threads/:id/plugin-grants`). In the terminal, the card offers *this thread for 15 min*
+  and *always*, the latter with a second yes.
 - *Pictures in results* (a screenshot from Playwright's MCP server, say): an `image` part is
   kept when its bytes really are a PNG, JPEG, WebP or GIF (the type is read from the first bytes,
   not taken from what the server says; SVG and anything else is never kept), at most 4 MB each,
@@ -4300,6 +4322,7 @@ the plugin).
   again after a crash with a growing wait.
 
 ```sh
+pnpm check:agents-plugin-allow  # allowing a plugin tool for a while or always: scope, confirmation, fingerprint, revoke, bank data, subagents, background tasks
 pnpm check:agents-mcp     # OAuth (discovery, path insertion, PKCE, CIMD vs DCR, scopes, encryption at rest, refresh ahead of expiry and after a 401, failed refresh, one refresh at a time), then end to end: Streamable HTTP (JSON, SSE, sessions), list_changed, HTTP+SSE fallback, header and OAuth servers, stdio and its flag, names, results (pictures in them: kept, shown, seen by a vision model, words for one that can't see, private to the owner), approvals in every mode, the call log, names learned for dictation (tool choice, once a day, tombstones, removal), isolation between accounts, and the unchanged tool list without plugins
 ```
 
@@ -5583,14 +5606,21 @@ searches and reads too, in every permission mode, Auto, Edits allowed and Bypass
 offers only the reads, which ask as well), and no "allow from now on" reaches it. The one way
 round it is on a search or read card: *Allow mail reads for 15 min* lets `mail_list_accounts`,
 `mail_search` and `mail_read` run without a card in that thread only, in every mode, for 15 minutes
-from then (kept on the server, which checks the time; a restart ends it). The thread shows a chip
-with the minutes left and an × to end it early (`DELETE /api/agents/threads/:id/mail-reads`), and
-the prompt says so; drafts, sends and changes ask every time all the same. Or for good: Settings →
+from then (kept on the server, which checks the time; a restart ends it). The thread's *permissions
+chip* (below) shows the minutes left and can end it early (`DELETE /api/agents/threads/:id/mail-reads`),
+and the prompt says so; drafts, sends and changes ask every time all the same. Or for good: Settings →
 Agents → Permissions has *Mail searches and reads: Ask (default) / Always allow*, per user (table
 `agent_mail_reads`, `GET`/`PUT /api/agents/mail-reads`), also set by the quieter *Always allow mail
 reads* on a read's card. With it on, reads run without a card in every thread and mode, the
-15-minute button goes away and the thread's chip says *Mail reads always allowed* (it opens that
-setting); drafts, sends and changes still ask, Bypass included. Each call is
+15-minute button goes away and the thread's permissions chip says *Mail reads always allowed*;
+drafts, sends and changes still ask, Bypass included.
+
+**The permissions chip.** Everything that runs without asking in a thread right now is one chip in
+its top bar: mail reads (for a while or always) and plugin tools allowed for a while (tools allowed
+always don't raise it by themselves). It says what it is, or *2 permissions · 5 min* (the time left
+until the first one ends); on a phone, and in a narrow window, only an icon and that time. Pressing
+it lists each in plain words with until when and *Stop allowing*, and a link to the Permissions
+settings (a menu; a sheet on a phone). Each call is
 checked first (the account, the ids, the recipients, the mailbox) and the card shows what will
 happen: for a send the account, From, To, Cc, Bcc, Subject and the whole text that goes out.
 Message ids are the account's number and the server's own id, so they only resolve within your own
@@ -6329,7 +6359,8 @@ every mode, Bypass included: a web search, a web address the agent built (allowe
 check do not count), notes, memory, artifacts, Python, pictures, new threads, Seafile and terminal
 changes, and plugin calls with any arguments, also read-only ones
 ([`src/data/bankRules.ts`](src/data/bankRules.ts) lists what may run; a new tool asks until it is added).
-Pictures from other sites in an answer wait for a click. A plugin's changes ask as they always do.
+Pictures from other sites in an answer wait for a click. A plugin's changes ask as they always do, and
+a tool you allowed for a while or always asks too when the call has arguments.
 Sharing such a thread warns first. Its push messages, and a task's notification or email, only say that
 there is something to read.
 

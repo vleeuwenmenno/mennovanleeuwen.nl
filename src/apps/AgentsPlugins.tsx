@@ -4,7 +4,7 @@ import { ask } from '../os/Dialogs'
 import { SecretInput } from '../os/SecretInput'
 import { Select } from '../os/Select'
 import { useAccount } from '../os/account'
-import { addPlugin, changePlugin, connectPlugin, listPlugins, pluginCalls, pluginSignInUrl, removePlugin, signOutPlugin, type Plugin, type PluginCall, type PluginStatus } from '../data/agentPlugins'
+import { revokePluginGrants, addPlugin, changePlugin, connectPlugin, listPlugins, pluginCalls, pluginSignInUrl, removePlugin, signOutPlugin, type Plugin, type PluginCall, type PluginStatus } from '../data/agentPlugins'
 import './AgentsPlugins.css'
 
 // Settings → Agents → Plugins: the MCP servers this account added (server/agentPlugins.ts). Each
@@ -191,7 +191,7 @@ export function PluginsSettings() {
         <>
           <ul className="set-list plg-list">
             {plugins.map((p) => (
-              <PluginRow key={p.id} plugin={p} open={open === p.id} onOpen={(o) => setOpen(o ? p.id : null)} busy={busy} connect={() => connect(p)} toggle={(on) => toggle(p, on)} remove={() => void remove(p)} forget={() => void forget(p)} saveHeader={(n, v, c) => void saveHeader(p, n, v, c)} learnFrom={(tool) => learnFrom(p, tool)} />
+              <PluginRow key={p.id} plugin={p} open={open === p.id} onOpen={(o) => setOpen(o ? p.id : null)} busy={busy} connect={() => connect(p)} toggle={(on) => toggle(p, on)} remove={() => void remove(p)} forget={() => void forget(p)} saveHeader={(n, v, c) => void saveHeader(p, n, v, c)} learnFrom={(tool) => learnFrom(p, tool)} revoke={(tool) => void revokePluginGrants({ pluginId: p.id, tool }).then(() => load(), (e: Error) => setError(e.message))} />
             ))}
             {!plugins.length && !form && (
               <li className="set-row">
@@ -285,7 +285,7 @@ export function PluginsSettings() {
   )
 }
 
-function PluginRow({ plugin: p, open, onOpen, busy, connect, toggle, remove, forget, saveHeader, learnFrom }: { plugin: Plugin; open: boolean; onOpen: (open: boolean) => void; busy: string | null; connect: () => void; toggle: (on: boolean) => void; remove: () => void; forget: () => void; saveHeader: (name: string, value: string, clear: boolean) => void; learnFrom: (tool: string | null) => void }) {
+function PluginRow({ plugin: p, open, onOpen, busy, connect, toggle, remove, forget, saveHeader, learnFrom, revoke }: { revoke: (tool: string) => void; plugin: Plugin; open: boolean; onOpen: (open: boolean) => void; busy: string | null; connect: () => void; toggle: (on: boolean) => void; remove: () => void; forget: () => void; saveHeader: (name: string, value: string, clear: boolean) => void; learnFrom: (tool: string | null) => void }) {
   const status = STATUS[p.status]
   const [calls, setCalls] = useState<PluginCall[] | null>(null)
   const [header, setHeader] = useState<{ name: string; value: string } | null>(null)
@@ -423,7 +423,17 @@ function PluginRow({ plugin: p, open, onOpen, busy, connect, toggle, remove, for
                 <li key={t.name}>
                   <div className="plg-tool-head">
                     <code>{t.name}</code>
-                    <span className={`set-badge plg-kind ${t.readOnly ? 'is-ok' : t.destructive ? 'is-bad' : 'is-warn'}`}>{t.readOnly ? 'Read-only' : t.destructive ? 'Destructive · asks' : 'Write · asks'}</span>
+                    <span className="plg-tool-marks">
+                      <span className={`set-badge plg-kind ${t.readOnly ? 'is-ok' : t.destructive ? 'is-bad' : 'is-warn'}`}>{t.readOnly ? 'Read-only' : `${t.destructive ? 'Destructive' : 'Write'} · ${t.allowed && !t.allowed.changed ? 'always allowed' : 'asks'}`}</span>
+                      {t.allowed && (
+                        <>
+                          {t.allowed.changed && <span className="set-badge">Changed since you allowed it</span>}
+                          <button type="button" className="btn btn-small" onClick={() => revoke(t.name)} aria-label={`Revoke always allowing ${t.name}`}>
+                            Revoke
+                          </button>
+                        </>
+                      )}
+                    </span>
                   </div>
                   {(t.title || t.description) && <p className="muted plg-tool-desc">{t.title && t.description ? `${t.title}: ${t.description}` : t.title || t.description}</p>}
                 </li>
