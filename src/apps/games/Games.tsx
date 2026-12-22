@@ -5,6 +5,7 @@ import { playUrl } from '../../os/playMode'
 import { useWM, type WinState } from '../../os/wm'
 import { Breakout } from './Breakout'
 import { GAME_CATALOG } from './catalog'
+import { GameLoading } from './GameLoading'
 import { Library } from './Library'
 import { lazyGame } from './lazyGame'
 import { notePlayed } from './prefs'
@@ -167,7 +168,7 @@ function GameWindow({ win, game }: { win: WinState; game: (typeof GAMES)[number]
         </button>
         <button className="games-handle" onClick={bar.toggle} aria-label={bar.shown ? 'Hide the game bar' : 'Show the game bar'} aria-expanded={bar.shown} />
       </div>
-      <Suspense fallback={<div className="game"><p className="muted">Loading…</p></div>}>
+      <Suspense fallback={<GameLoading />}>
         <Game key={session} win={win} />
       </Suspense>
     </div>

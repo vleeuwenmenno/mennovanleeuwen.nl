@@ -315,6 +315,9 @@
   width: 100%;
   max-width: var(--agp-col);
 }
+.agp-conv .agt-scroll > .agt-jump-latest {
+  width: auto;
+}
 .agp-conv .agt-scroll > .agt-user-wrap {
   width: auto;
   max-width: min(var(--agp-col), 85%);

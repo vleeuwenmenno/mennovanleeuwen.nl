@@ -80,7 +80,8 @@ function installed(reg: ServiceWorkerRegistration): Promise<ServiceWorker | null
 // Installable app and offline boot (see pwa/sw.js). Production builds only: in development the
 // worker would cache files Vite is still changing.
 
-export function registerServiceWorker() {
+/** `after`: held back until then (a game's own page, while the game downloads). */
+export function registerServiceWorker(after?: Promise<unknown>) {
   if (!import.meta.env.PROD || !('serviceWorker' in navigator)) return
   // The Android app's on-device desktop (src/os/nativeApp.ts) ships its files in the APK: a worker
   // there would keep serving the previous APK's files after an update. Earlier builds registered
@@ -103,7 +104,7 @@ export function registerServiceWorker() {
     event.preventDefault()
     void reloadIntoLatest()
   })
-  window.addEventListener('load', async () => {
+  const register = async () => {
     let reg: ServiceWorkerRegistration
     try {
       // In the native apps the worker starts the app from its cache without waiting for the
@@ -133,13 +134,18 @@ export function registerServiceWorker() {
         if (worker.state === 'installed' && navigator.serviceWorker.controller) offer(worker)
       })
     })
+    // The first worker of a first visit takes over a page that is already this release: nothing to
+    // start again for (it would throw a player out of the game they just opened).
+    let first = !navigator.serviceWorker.controller
     let reloading = false
     navigator.serviceWorker.addEventListener('controllerchange', () => {
+      if (first) return void (first = false)
       if (reloading) return
       reloading = true
       location.reload()
     })
     // Long-open tabs (installed apps stay open for days) still hear about releases.
     setInterval(() => reg.update().catch(() => {}), 30 * 60 * 1000)
-  })
+  }
+  void (after ?? new Promise((resolve) => (document.readyState === 'complete' ? resolve(null) : window.addEventListener('load', resolve)))).then(register)
 }

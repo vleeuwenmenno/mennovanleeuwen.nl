@@ -4,8 +4,9 @@ import { Dialogs, tell } from '../../os/Dialogs'
 import { Notifications } from '../../os/Notifications'
 import { notify } from '../../os/notify'
 import { playGameId } from '../../os/playMode'
-import { REFUSED } from '../../os/Shell'
+import { REFUSED } from '../../os/refused'
 import { SoloWindowProvider, type WinState } from '../../os/wm'
+import { GameLoading } from './GameLoading'
 import { FullscreenIcon, GAMES, useGameBar } from './Games'
 import { Library } from './Library'
 import { notePlayed } from './prefs'
@@ -127,7 +128,7 @@ function PlayGame({ game }: { game: Game }) {
           </span>
           <button className="games-handle" onClick={bar.toggle} aria-label={bar.shown ? 'Hide the game bar' : 'Show the game bar'} aria-expanded={bar.shown} />
         </div>
-        <Suspense fallback={<div className="game"><p className="muted">Loading…</p></div>}>
+        <Suspense fallback={<GameLoading name={game.name} />}>
           <Game key={session} win={win} />
         </Suspense>
       </div>

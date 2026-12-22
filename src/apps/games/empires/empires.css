@@ -430,6 +430,18 @@
   font-size: var(--ew-fs-sm);
   text-align: left;
 }
+.ew-nowplaying {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.ew-playlist + .ew-playlist {
+  margin-top: 8px;
+}
+.ew-deck .ew-playlist button.is-off {
+  opacity: 0.55;
+  text-decoration: line-through;
+}
 .ew-keys {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));

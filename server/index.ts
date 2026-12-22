@@ -223,8 +223,13 @@ async function serve(req: IncomingMessage, res: ServerResponse) {
     res.writeHead(404, { 'Content-Type': 'text/plain', ...SECURITY }).end('Not found\n')
     return
   }
-  if (served === '/index.html') {
-    const play = playHead(path)
+  // A game's own page has a document of its own, without the desktop (play.html).
+  const play = playHead(served === '/play.html' ? '/play' : path)
+  if (play && served !== '/play.html') {
+    const own = await file('/play.html')
+    if (own) [found, served] = [own, '/play.html']
+  }
+  if (served === '/index.html' || served === '/play.html') {
     const template = play
       ? await indexTemplate(found.full, play.key, play.meta, play.noscript)
       : /^\/cv\/?$/.test(path)
