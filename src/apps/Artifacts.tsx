@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { ARTIFACT_LIMITS, ARTIFACT_SANDBOX, type ArtifactDetail, type ArtifactListResponse } from '../data/artifacts'
+import { ARTIFACT_LIMITS, type ArtifactDetail, type ArtifactListResponse } from '../data/artifacts'
 import { createArtifact, getArtifact, listArtifacts, renderUrl } from '../data/artifactsClient'
 import { importArtifact } from '../data/artifactExport'
 import { useLaunchers } from '../data/launchers'
@@ -10,6 +10,7 @@ import { artifactMenuItems, MenuIcon, openMenuButton } from './artifactMenu'
 import { useAccount } from '../os/account'
 import { askText, tell } from '../os/Dialogs'
 import { ArtifactsEditor } from './ArtifactsEditor'
+import { ArtifactFrame } from './ArtifactFrame'
 import { useIsMobile } from '../os/useIsMobile'
 import { useWM, type WinState } from '../os/wm'
 import './Artifacts.css'
@@ -299,14 +300,7 @@ export function Artifacts({ win, onBack }: { win: WinState; /** When shown insid
         )}
         {render.url ? (
           <div className="art-frame">
-            <iframe
-              key={`${d.id}:${version ?? d.currentVersion}:${frameTick}:${runTick}`}
-              src={render.url}
-              sandbox={ARTIFACT_SANDBOX}
-              allow=""
-              referrerPolicy="no-referrer"
-              title={d.title}
-            />
+            <ArtifactFrame key={`${d.id}:${version ?? d.currentVersion}:${frameTick}:${runTick}`} artifactId={d.id} src={render.url} title={d.title} stateClass="art-frame-state muted" />
           </div>
         ) : render.error ? (
           <div className="art-frame-state">
@@ -402,14 +396,7 @@ export function Artifacts({ win, onBack }: { win: WinState; /** When shown insid
               onClose={() => setEditing(false)}
             />
           ) : render.url ? (
-            <iframe
-              key={`${d.id}:${version ?? d.currentVersion}:${frameTick}`}
-              src={render.url}
-              sandbox={ARTIFACT_SANDBOX}
-              allow=""
-              referrerPolicy="no-referrer"
-              title={d.title}
-            />
+            <ArtifactFrame key={`${d.id}:${version ?? d.currentVersion}:${frameTick}`} artifactId={d.id} src={render.url} title={d.title} stateClass="art-frame-state muted" />
           ) : render.error ? (
             <div className="art-frame-state">
               <p className="art-error" role="alert">
