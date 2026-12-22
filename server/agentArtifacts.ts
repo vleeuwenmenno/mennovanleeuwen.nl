@@ -1,8 +1,8 @@
 import type { User } from './auth.ts'
 import { HttpError } from './http.ts'
-import { addVersion, createArtifact, getArtifact, listArtifacts, listFiles, readFile, usage } from './artifactStore.ts'
+import { addVersion, createArtifact, getArtifact, listArtifacts, listFiles, readFile, updateArtifact, usage } from './artifactStore.ts'
 import { checkArtifactPath } from '../src/data/artifactPaths.ts'
-import type { ArtifactFileInput } from '../src/data/artifacts.ts'
+import type { ArtifactFileInput, ArtifactKind } from '../src/data/artifacts.ts'
 
 // The agent's artifact tools (the "artifacts" tool group in server/agents.ts): list, read,
 // create and change the user's artifacts through server/artifactStore.ts. Writes make a new
@@ -28,6 +28,9 @@ const FILES = {
   },
 }
 
+const kind = { type: 'string', enum: ['normal', 'game'], description: "'game' when it is something the user plays: installed as an app it is listed with the games. Give a game a short title and a fitting icon." }
+const icon = str("The icon: an emoji, icon:<slug> from the icon library (list_icons), or the path of a picture file in the artifact that you wrote, like icon.svg or icon.png (square, at most 512 KB). null or '' for the default.")
+
 /** Tools that change something: refused in Plan mode. */
 export const ARTIFACT_WRITES = new Set(['artifact_create', 'artifact_update'])
 export const ARTIFACT_TOOLS = new Set(['artifact_list', 'artifact_read', ...ARTIFACT_WRITES])
@@ -51,14 +54,17 @@ export function artifactTools(): ToolDef[] {
     tool(
       'artifact_create',
       "Create a new artifact: a self-contained web page with a root index.html plus any CSS, JS and asset files, shown in a sandboxed frame in the Artifacts app. The frame has no access to the user's account, cookies or this site's API. It may load libraries from cdn.jsdelivr.net, cdnjs.cloudflare.com, unpkg.com or esm.sh (for example three.js through an import map) and Google Fonts; any other network access is off unless the user turns it on for that artifact. alert/confirm/prompt do not work in the sandbox, so put messages in the page. Prefer one index.html with inline CSS and JS for small things. Returns the id and version. " + SAVES_NOTE,
-      { title: str('A short title'), files: FILES, note },
+      { title: str('A short title'), files: FILES, note, kind, icon },
       ['title', 'files'],
     ),
     tool(
       'artifact_update',
-      "Change an artifact by id: makes a new version with `files` written over `base` (default: the current version) and `remove` taken out; earlier versions stay. Use artifact_read first and send only the files that changed. Every version needs a root index.html; the frame is sandboxed with no access to the user's account, cookies or this site's API, libraries may load only from cdn.jsdelivr.net, cdnjs.cloudflare.com, unpkg.com or esm.sh and Google Fonts (other network access is off unless the user turns it on), and alert/confirm/prompt do not work there. localStorage does not work there either: keep data with the storage messages artifact_create describes.",
+      "Change an artifact by id. Only its title, kind or icon (no files): changes those, with no new version. Otherwise: makes a new version with `files` written over `base` (default: the current version) and `remove` taken out; earlier versions stay. Use artifact_read first and send only the files that changed. Every version needs a root index.html; the frame is sandboxed with no access to the user's account, cookies or this site's API, libraries may load only from cdn.jsdelivr.net, cdnjs.cloudflare.com, unpkg.com or esm.sh and Google Fonts (other network access is off unless the user turns it on), and alert/confirm/prompt do not work there. localStorage does not work there either: keep data with the storage messages artifact_create describes.",
       {
         id,
+        title: str('A new title (optional)'),
+        kind,
+        icon,
         files: FILES,
         remove: { type: 'array', items: { type: 'string' }, description: 'Paths to remove from the base version' },
         note,
@@ -101,6 +107,8 @@ async function run(user: User, name: string, args: Record<string, unknown>): Pro
         versions: a.versions,
         bytes: a.bytes,
         updated: new Date(a.updatedAt).toISOString(),
+        kind: a.kind,
+        icon: a.icon,
       }))
       const use = usage(user.id)
       return { artifacts, usage: { bytes: use.bytes, accountBytes: use.used, accountLimit: use.limit, artifacts: use.artifacts, maxArtifacts: use.maxArtifacts } }
@@ -114,7 +122,7 @@ async function run(user: User, name: string, args: Record<string, unknown>): Pro
       const v = version ?? detail.currentVersion
       if (path === undefined) {
         const files = listFiles(user.id, id, v)
-        return { id: detail.id, title: detail.title, version: v, files: files.map((f) => ({ path: f.path, size: f.size })) }
+        return { id: detail.id, title: detail.title, kind: detail.kind, icon: detail.icon, version: v, files: files.map((f) => ({ path: f.path, size: f.size })) }
       }
       const checked = checkArtifactPath(path)
       if (!checked.ok) throw new HttpError(400, checked.reason)
@@ -132,7 +140,7 @@ async function run(user: User, name: string, args: Record<string, unknown>): Pro
       const title = stringArg(args.title, 'title')
       const files = fileArgs(args.files, 'files')
       const note = args.note === undefined ? undefined : stringArg(args.note, 'note')
-      const detail = await createArtifact(user.id, { title, files, ...(note !== undefined ? { note } : {}), author: 'agent' })
+      const detail = await createArtifact(user.id, { title, files, ...metaArgs(args), ...(note !== undefined ? { note } : {}), author: 'agent' })
       return { id: detail.id, version: 1, open: 'Shown in the Artifacts app' }
     }
     case 'artifact_update': {
@@ -141,7 +149,14 @@ async function run(user: User, name: string, args: Record<string, unknown>): Pro
       const remove = args.remove === undefined ? undefined : removeArg(args.remove)
       const note = args.note === undefined ? undefined : stringArg(args.note, 'note')
       const base = args.base === undefined ? undefined : intArg(args.base, 'base')
+      const meta = { ...(args.title === undefined ? {} : { title: stringArg(args.title, 'title') }), ...metaArgs(args) }
+      // Only what it is called or looks like: no new version.
+      if (Object.keys(meta).length && files === undefined && remove === undefined && base === undefined && note === undefined) {
+        const d = updateArtifact(user.id, id, meta)
+        return { id: d.id, version: d.currentVersion, title: d.title, kind: d.kind, icon: d.icon }
+      }
       const detail = await addVersion(user.id, id, {
+        ...meta,
         ...(base !== undefined ? { base } : {}),
         ...(files !== undefined ? { files } : {}),
         ...(remove !== undefined ? { remove } : {}),
@@ -159,6 +174,13 @@ async function run(user: User, name: string, args: Record<string, unknown>): Pro
 function stringArg(value: unknown, field: string): string {
   if (typeof value !== 'string') throw new HttpError(400, `${field} must be a string`)
   return value
+}
+
+function metaArgs(args: Record<string, unknown>): { kind?: ArtifactKind; icon?: string | null } {
+  return {
+    ...(args.kind === undefined ? {} : { kind: stringArg(args.kind, 'kind') as ArtifactKind }),
+    ...(args.icon === undefined ? {} : { icon: args.icon === null || args.icon === '' ? null : stringArg(args.icon, 'icon') }),
+  }
 }
 
 function intArg(value: unknown, field: string): number {

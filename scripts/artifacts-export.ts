@@ -20,7 +20,7 @@ async function makeZip(files: { path: string; bytes: Uint8Array }[]): Promise<Bl
   return new Blob(chunks as BlobPart[], { type: 'application/zip' })
 }
 
-const manifest = { format: 'mvlos-artifact', formatVersion: 1, title: 'My Site', icon: '🚀', network: true, version: 3 } as const
+const manifest = { format: 'mvlos-artifact', formatVersion: 1, title: 'My Site', icon: '🚀', kind: 'game', network: true, version: 3 } as const
 const binary = new Uint8Array([0, 1, 255])
 const html = '<!doctype html><p>héllo</p>'
 const js = 'console.log(1)'
@@ -59,6 +59,7 @@ await group('zip round trip', async () => {
   const got = await readArtifactZip(await makeZip(packageEntries()))
   assert.equal(got.title, 'My Site')
   assert.equal(got.icon, '🚀')
+  assert.equal(got.kind, 'game')
   assert.equal(got.network, true)
   assert.deepEqual(
     got.files.map((f) => f.path).sort(),
@@ -79,6 +80,7 @@ await group('zipFiles and manifest', async () => {
   const got = await readArtifactZip(blob)
   assert.equal(got.title, 'My Site')
   assert.equal(got.icon, '🚀')
+  assert.equal(got.kind, 'game')
   assert.equal(got.network, true)
   assert.deepEqual(got.files.map((f) => f.path).sort(), ['index.html', 'js/app.js'])
   const text = await got.files.find((f) => f.path === 'index.html')
@@ -103,6 +105,7 @@ await group('manifest is optional and checked', async () => {
   const plain = await readArtifactZip(await makeZip([{ path: 'index.html', bytes: enc.encode(html) }]))
   assert.equal(plain.title, null)
   assert.equal(plain.icon, null)
+  assert.equal(plain.kind, 'normal')
   assert.equal(plain.network, false)
 
   for (const bad of ['not json', '{"format":"other"}', 'null', '{"format":"mvlos-artifact","title":5,"icon":true,"network":"yes"}']) {

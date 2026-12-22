@@ -20,7 +20,20 @@ export const ARTIFACT_LIMITS = {
   pathChars: 200,
   /** Characters of a version note */
   noteChars: 200,
+  /** Bytes of a picture file used as the artifact's icon */
+  iconBytes: 512 * 1024,
 } as const
+
+/** A game is one the user plays: installed, it is listed with the games. */
+export type ArtifactKind = 'normal' | 'game'
+
+/** What an icon value is: an emoji, a picture from the icon library (`icon:<slug>`), or a picture
+ * file in the artifact (a path like icon.svg). Null: none of those (old words are kept as stored). */
+export function artifactIconType(icon: string): 'emoji' | 'library' | 'file' | null {
+  if (/^icon:[a-z0-9_-]{1,64}$/.test(icon)) return 'library'
+  if (icon.length <= ARTIFACT_LIMITS.pathChars && /\.(svg|png|jpe?g|gif|webp|avif|ico)$/i.test(icon) && !icon.includes(':')) return 'file'
+  return icon.length <= 16 && [...icon].length <= 8 && /[^\x00-\x7f]/.test(icon) && !/[\s\/:;]/.test(icon) ? 'emoji' : null
+}
 
 /** What an artifact's page may keep through the frame's storage messages (src/data/artifactSaves.ts,
  * server/artifactSaves.ts), per account and artifact. Bytes are UTF-8 bytes; the total counts keys too. */
@@ -48,8 +61,12 @@ export type ArtifactSummary = {
   /** 16 lowercase hex characters */
   id: string
   title: string
-  /** An emoji or a short word, or null for the default icon */
+  /** An emoji, `icon:<slug>` or a picture file's path (artifactIconType), or null for the default icon */
   icon: string | null
+  kind: ArtifactKind
+  /** Where the signed-in owner's browser gets the icon's picture, when it has one that is there
+   * (stable but for `?v=`, which changes with the picture); null for an emoji or no icon */
+  iconUrl: string | null
   /** The version shown by default (the newest one unless the user picked another) */
   currentVersion: number
   /** How many versions are kept */
@@ -108,6 +125,7 @@ export type ArtifactShare = {
 // GET    /api/artifacts                              -> ArtifactListResponse
 // POST   /api/artifacts                    CreateArtifactRequest  -> ArtifactDetail
 // GET    /api/artifacts/:id                          -> ArtifactDetail
+// GET    /api/artifacts/:id/icon                     -> the icon's picture (see ArtifactSummary.iconUrl)
 // PATCH  /api/artifacts/:id                UpdateArtifactRequest  -> ArtifactDetail
 // DELETE /api/artifacts/:id                          -> { ok: true }
 // POST   /api/artifacts/:id/versions       NewVersionRequest      -> ArtifactDetail
@@ -131,8 +149,8 @@ export type PutSaveRequest = { key: string; value: string; writer: string; seq: 
 export type PutSaveResponse = { ok: true; stale?: true; value?: string | null }
 
 export type ArtifactListResponse = { artifacts: ArtifactSummary[]; usage: ArtifactUsage }
-export type CreateArtifactRequest = { title: string; icon?: string | null; files: ArtifactFileInput[]; note?: string }
-export type UpdateArtifactRequest = { title?: string; icon?: string | null; network?: boolean; currentVersion?: number }
+export type CreateArtifactRequest = { title: string; icon?: string | null; kind?: ArtifactKind; files: ArtifactFileInput[]; note?: string }
+export type UpdateArtifactRequest = { title?: string; icon?: string | null; kind?: ArtifactKind; network?: boolean; currentVersion?: number }
 /** A new version: the files of `base` (default: the current version), with `files` written over
  * them and `remove` taken out. It becomes the current version. */
 export type NewVersionRequest = { base?: number; files?: ArtifactFileInput[]; remove?: string[]; note?: string }

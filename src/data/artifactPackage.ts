@@ -2,7 +2,7 @@
 // importing an artifact (src/data/artifactExport.ts has the browser and API side). Shared with
 // scripts/artifacts-export.ts, so no browser-only APIs.
 
-import { ARTIFACT_LIMITS, type ArtifactFileInput } from './artifacts.ts'
+import { ARTIFACT_LIMITS, type ArtifactFileInput, type ArtifactKind } from './artifacts.ts'
 import { checkArtifactPath } from './artifactPaths.ts'
 import { readEntry, readZip, writeZip, type ZipInput } from './zip.ts'
 
@@ -13,11 +13,13 @@ export type ArtifactManifest = {
   formatVersion: 1
   title: string
   icon: string | null
+  /** Absent in packages from before games */
+  kind?: ArtifactKind
   network: boolean
   version: number
 }
 
-export type ImportedFiles = { title: string | null; icon: string | null; network: boolean; files: ArtifactFileInput[] }
+export type ImportedFiles = { title: string | null; icon: string | null; kind: ArtifactKind; network: boolean; files: ArtifactFileInput[] }
 
 /** A file name for downloads and folders: lower-case, dashes, at most 60 characters. */
 export function slugOf(title: string): string {
@@ -59,6 +61,7 @@ export async function readArtifactZip(zip: Blob): Promise<ImportedFiles> {
 
   let title: string | null = null
   let icon: string | null = null
+  let kind: ArtifactKind = 'normal'
   let network = false
   const manifestEntry = index.entries.find((e) => e.path === MANIFEST && !e.dir)
   if (manifestEntry) {
@@ -68,6 +71,7 @@ export async function readArtifactZip(zip: Blob): Promise<ImportedFiles> {
         const m = parsed as Record<string, unknown>
         if (typeof m.title === 'string') title = m.title
         if (typeof m.icon === 'string') icon = m.icon
+        if (m.kind === 'game') kind = 'game'
         if (typeof m.network === 'boolean') network = m.network
       }
     } catch {
@@ -106,5 +110,5 @@ export async function readArtifactZip(zip: Blob): Promise<ImportedFiles> {
   }
   if (!files.some((f) => f.path === 'index.html')) throw new Error('No index.html in this zip')
 
-  return { title, icon, network, files }
+  return { title, icon, kind, network, files }
 }

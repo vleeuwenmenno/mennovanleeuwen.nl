@@ -1,8 +1,8 @@
 import { randomBytes } from 'node:crypto'
 import { readdir } from 'node:fs/promises'
 import { join } from 'node:path'
-import type { ArtifactAuthor, ArtifactDetail, ArtifactFile, ArtifactFileInput, ArtifactSummary, ArtifactUsage, ArtifactVersion } from '../src/data/artifacts.ts'
-import { ARTIFACT_LIMITS } from '../src/data/artifacts.ts'
+import type { ArtifactAuthor, ArtifactDetail, ArtifactFile, ArtifactFileInput, ArtifactKind, ArtifactSummary, ArtifactUsage, ArtifactVersion } from '../src/data/artifacts.ts'
+import { ARTIFACT_LIMITS, artifactIconType } from '../src/data/artifacts.ts'
 import { checkArtifactPath, checkFileSet } from '../src/data/artifactPaths.ts'
 import { blobRoot, deleteBlob, hashBytes, putBlob, readBlob } from './artifactBlobs.ts'
 import { database, onUserGone } from './db.ts'
@@ -18,7 +18,7 @@ onUserGone((id) => void deleteUserArtifacts(id).catch(() => {}))
 // Tables:
 //   artifacts          (id TEXT PRIMARY KEY, user_id INTEGER NOT NULL, title TEXT NOT NULL, icon TEXT,
 //                       current_version INTEGER NOT NULL, epoch INTEGER NOT NULL DEFAULT 0,
-//                       network INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL)
+//                       network INTEGER NOT NULL DEFAULT 0, kind TEXT NOT NULL DEFAULT 'normal', created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL)
 //   artifact_versions  (artifact_id TEXT NOT NULL, version INTEGER NOT NULL, note TEXT NOT NULL, author TEXT NOT NULL,
 //                       pinned INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL, PRIMARY KEY (artifact_id, version))
 //   artifact_files     (artifact_id TEXT NOT NULL, version INTEGER NOT NULL, path TEXT NOT NULL, hash TEXT NOT NULL,
@@ -91,6 +91,8 @@ export function ensureArtifactTables(): void {
     CREATE INDEX IF NOT EXISTS artifact_files_hash ON artifact_files (hash);
     CREATE INDEX IF NOT EXISTS artifacts_user ON artifacts (user_id);
   `)
+  // Databases from before games: the column, every artifact a normal one.
+  if (!(database().prepare('PRAGMA table_info(artifacts)').all() as { name: string }[]).some((c) => c.name === 'kind')) database().exec("ALTER TABLE artifacts ADD COLUMN kind TEXT NOT NULL DEFAULT 'normal'")
   tablesReady = true
 }
 
@@ -104,12 +106,54 @@ function cleanTitle(title: unknown): string {
   return t
 }
 
-function cleanIcon(icon: unknown): string | null {
+/** A new icon value: an emoji, a library icon the user has, or a picture among `files` (path → size). */
+function cleanIcon(userId: number, icon: unknown, files: ReadonlyMap<string, number>): string | null {
   if (icon === undefined || icon === null) return null
   if (typeof icon !== 'string') throw new HttpError(400, 'icon must be a string')
   const s = icon.trim()
-  if (!s || s.length > 16) throw new HttpError(400, 'icon must be 1 to 16 characters')
-  return s
+  const type = artifactIconType(s)
+  if (type === 'emoji') return s
+  if (type === 'library') {
+    if (!libraryIcon(userId, s.slice(5))) throw new HttpError(400, `icon: there is no ${s} in the icon library`)
+    return s
+  }
+  if (type === 'file') {
+    const checked = checkArtifactPath(s)
+    const size = checked.ok ? files.get(checked.path) : undefined
+    if (!checked.ok || size === undefined) throw new HttpError(400, `icon: there is no file '${s}' in the artifact`)
+    if (size > ARTIFACT_LIMITS.iconBytes) throw new HttpError(400, `icon: ${s} is larger than ${ARTIFACT_LIMITS.iconBytes} bytes`)
+    return checked.path
+  }
+  throw new HttpError(400, 'icon must be an emoji, icon:<slug> from the icon library, or a picture file in the artifact (like icon.svg)')
+}
+
+function cleanKind(kind: unknown): ArtifactKind {
+  if (kind !== 'normal' && kind !== 'game') throw new HttpError(400, "kind must be 'normal' or 'game'")
+  return kind
+}
+
+const libraryIcon = (userId: number, slug: string) => database().prepare('SELECT body, updated_at FROM agent_icons WHERE user_id = ? AND slug = ?').get(userId, slug) as { body: Uint8Array; updated_at: number } | undefined
+
+/** The picture behind an artifact's icon: a file of its current version, or a library icon. */
+function iconSource(userId: number, id: string, icon: string | null, version: number): { tag: string; hash: string; path: string } | { tag: string; body: Uint8Array } | null {
+  const type = icon === null ? null : artifactIconType(icon)
+  if (type === 'library') {
+    const row = libraryIcon(userId, icon!.slice(5))
+    return row ? { tag: String(row.updated_at), body: row.body } : null
+  }
+  if (type !== 'file') return null
+  const row = database().prepare('SELECT hash, size FROM artifact_files WHERE artifact_id = ? AND version = ? AND path = ?').get(id, version, icon) as { hash: string; size: number } | undefined
+  return row && Number(row.size) <= ARTIFACT_LIMITS.iconBytes ? { tag: String(row.hash).slice(0, 16), hash: String(row.hash), path: icon! } : null
+}
+
+/** The bytes and name (for the type) of an artifact's icon picture, or null. 404 for another's artifact. */
+export async function readIconPicture(userId: number, id: string): Promise<{ tag: string; name: string; bytes: Buffer } | null> {
+  ensureArtifactTables()
+  const row = requireArtifact(userId, id)
+  const source = iconSource(userId, id, row.icon === null ? null : String(row.icon), Number(row.current_version))
+  if (!source) return null
+  if ('body' in source) return { tag: source.tag, name: 'icon.png', bytes: Buffer.from(source.body) }
+  return { tag: source.tag, name: source.path, bytes: await readBlob(source.hash) }
 }
 
 function cleanNote(note: unknown): string {
@@ -168,11 +212,15 @@ function checkPaths(paths: string[]): void {
   if (reason) throw new HttpError(400, reason)
 }
 
-function summaryRow(row: Record<string, unknown>): ArtifactSummary {
+function summaryRow(userId: number, row: Record<string, unknown>): ArtifactSummary {
+  const icon = row.icon === null ? null : String(row.icon)
+  const picture = iconSource(userId, String(row.id), icon, Number(row.current_version))
   return {
     id: String(row.id),
     title: String(row.title),
-    icon: row.icon === null ? null : String(row.icon),
+    icon,
+    kind: row.kind === 'game' ? 'game' : 'normal',
+    iconUrl: picture ? `/api/artifacts/${row.id}/icon?v=${picture.tag}` : null,
     currentVersion: Number(row.current_version),
     versions: Number(row.versions),
     bytes: Number(row.bytes),
@@ -183,7 +231,7 @@ function summaryRow(row: Record<string, unknown>): ArtifactSummary {
 }
 
 const SUMMARY_SQL = `
-  SELECT a.id, a.title, a.icon, a.current_version, a.network, a.created_at, a.updated_at,
+  SELECT a.id, a.title, a.icon, a.kind, a.current_version, a.network, a.created_at, a.updated_at,
     (SELECT COUNT(*) FROM artifact_versions v WHERE v.artifact_id = a.id) AS versions,
     (SELECT COALESCE(SUM(f.size), 0) FROM artifact_files f
       WHERE f.artifact_id = a.id AND f.version = a.current_version) AS bytes
@@ -193,7 +241,7 @@ const SUMMARY_SQL = `
 export function listArtifacts(userId: number): ArtifactSummary[] {
   ensureArtifactTables()
   const rows = database().prepare(`${SUMMARY_SQL} WHERE a.user_id = ? ORDER BY a.updated_at DESC, a.id`).all(userId)
-  return (rows as unknown as Record<string, unknown>[]).map(summaryRow)
+  return (rows as unknown as Record<string, unknown>[]).map((r) => summaryRow(userId, r))
 }
 
 /** Null when it does not exist or is not this user's. versionList newest first. */
@@ -219,7 +267,7 @@ export function getArtifact(userId: number, id: string): ArtifactDetail | null {
     pinned: Number(v.pinned) !== 0,
   }))
   const { n: saved } = db.prepare('SELECT COALESCE(SUM(bytes), 0) AS n FROM artifact_saves WHERE user_id = ? AND artifact_id = ?').get(userId, id) as { n: number }
-  return { ...summaryRow(row), versionList, savedBytes: Number(saved) }
+  return { ...summaryRow(userId, row), versionList, savedBytes: Number(saved) }
 }
 
 /**
@@ -272,14 +320,15 @@ async function storeBlobs(files: DecodedFile[]): Promise<void> {
  * have yet). Bytes go to the blob store before the rows are written in one transaction.
  * id: 16 random lowercase hex characters.
  */
-async function createNow(userId: number, input: { title: string; icon?: string | null; files: ArtifactFileInput[]; note?: string; author: ArtifactAuthor }): Promise<ArtifactDetail> {
+async function createNow(userId: number, input: { title: string; icon?: string | null; kind?: ArtifactKind; files: ArtifactFileInput[]; note?: string; author: ArtifactAuthor }): Promise<ArtifactDetail> {
   ensureArtifactTables()
   const title = cleanTitle(input.title)
-  const icon = cleanIcon(input.icon)
   const note = cleanNote(input.note)
   const files = decodeFiles(input.files)
   checkPaths(files.map((f) => f.path))
   checkVersionSize(files)
+  const icon = cleanIcon(userId, input.icon, new Map(files.map((f) => [f.path, f.size])))
+  const kind = input.kind === undefined ? 'normal' : cleanKind(input.kind)
 
   const db = database()
   const { n: count } = db.prepare('SELECT COUNT(*) AS n FROM artifacts WHERE user_id = ?').get(userId) as { n: number }
@@ -300,8 +349,8 @@ async function createNow(userId: number, input: { title: string; icon?: string |
   db.exec('BEGIN IMMEDIATE')
   try {
     db.prepare(`INSERT INTO artifacts
-      (id, user_id, title, icon, current_version, epoch, network, created_at, updated_at)
-      VALUES (?, ?, ?, ?, 1, 0, 0, ?, ?)`).run(id, userId, title, icon, now, now)
+      (id, user_id, title, icon, kind, current_version, epoch, network, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, 1, 0, 0, ?, ?)`).run(id, userId, title, icon, kind, now, now)
     db.prepare(`INSERT INTO artifact_versions
       (artifact_id, version, note, author, pinned, created_at)
       VALUES (?, 1, ?, ?, 0, ?)`).run(id, note, input.author, now)
@@ -321,7 +370,7 @@ async function createNow(userId: number, input: { title: string; icon?: string |
  * written over them (paths canonicalised first), `remove` (canonical paths, each must exist in
  * base) taken out. Same checks as createArtifact. It becomes the current version; then pruneVersions.
  */
-async function addVersionNow(userId: number, id: string, input: { base?: number; files?: ArtifactFileInput[]; remove?: string[]; note?: string; author: ArtifactAuthor }): Promise<ArtifactDetail> {
+async function addVersionNow(userId: number, id: string, input: { title?: string; icon?: string | null; kind?: ArtifactKind; base?: number; files?: ArtifactFileInput[]; remove?: string[]; note?: string; author: ArtifactAuthor }): Promise<ArtifactDetail> {
   ensureArtifactTables()
   const db = database()
   const row = requireArtifact(userId, id)
@@ -351,6 +400,9 @@ async function addVersionNow(userId: number, id: string, input: { base?: number;
   const finalFiles = [...baseFiles.entries()].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
   checkPaths(finalFiles.map(([path]) => path))
   checkVersionSize(finalFiles.map(([, f]) => f))
+  const title = input.title === undefined ? String(row.title) : cleanTitle(input.title)
+  const icon = input.icon === undefined ? (row.icon === null ? null : String(row.icon)) : cleanIcon(userId, input.icon, new Map(finalFiles.map(([path, f]) => [path, f.size])))
+  const kind = input.kind === undefined ? String(row.kind) : cleanKind(input.kind)
 
   const owned = ownedHashes(userId)
   const fresh = new Map<string, number>()
@@ -374,7 +426,7 @@ async function addVersionNow(userId: number, id: string, input: { base?: number;
     const insertFile = db.prepare(`INSERT INTO artifact_files
       (artifact_id, version, path, hash, size) VALUES (?, ?, ?, ?, ?)`)
     for (const [path, f] of finalFiles) insertFile.run(id, version, path, f.hash, f.size)
-    db.prepare('UPDATE artifacts SET current_version = ?, updated_at = ? WHERE id = ? AND user_id = ?').run(version, now, id, userId)
+    db.prepare('UPDATE artifacts SET title = ?, icon = ?, kind = ?, current_version = ?, updated_at = ? WHERE id = ? AND user_id = ?').run(title, icon, kind, version, now, id, userId)
     db.exec('COMMIT')
   } catch (err) {
     db.exec('ROLLBACK')
@@ -398,13 +450,13 @@ function requireVersion(id: string, version: number): void {
   }
 }
 
-/** title (same rule as create), icon (null or 1..16 characters), network, currentVersion (must exist). */
-export function updateArtifact(userId: number, id: string, patch: { title?: string; icon?: string | null; network?: boolean; currentVersion?: number }): ArtifactDetail {
+/** title and icon (same rules as create), kind, network, currentVersion (must exist). Never a new version. */
+export function updateArtifact(userId: number, id: string, patch: { title?: string; icon?: string | null; kind?: ArtifactKind; network?: boolean; currentVersion?: number }): ArtifactDetail {
   ensureArtifactTables()
   const db = database()
   const row = requireArtifact(userId, id)
   const title = patch.title === undefined ? String(row.title) : cleanTitle(patch.title)
-  const icon = patch.icon === undefined ? (row.icon === null ? null : String(row.icon)) : cleanIcon(patch.icon)
+  const kind = patch.kind === undefined ? String(row.kind) : cleanKind(patch.kind)
   let network = Number(row.network) !== 0
   if (patch.network !== undefined) {
     if (typeof patch.network !== 'boolean') throw new HttpError(400, 'network must be a boolean')
@@ -415,8 +467,13 @@ export function updateArtifact(userId: number, id: string, patch: { title?: stri
     requireVersion(id, patch.currentVersion)
     current = patch.currentVersion
   }
-  db.prepare(`UPDATE artifacts SET title = ?, icon = ?, network = ?, current_version = ?, updated_at = ?
-    WHERE id = ? AND user_id = ?`).run(title, icon, network ? 1 : 0, current, Date.now(), id, userId)
+  let icon = row.icon === null ? null : String(row.icon)
+  if (patch.icon !== undefined) {
+    const files = db.prepare('SELECT path, size FROM artifact_files WHERE artifact_id = ? AND version = ?').all(id, current) as unknown as { path: string; size: number }[]
+    icon = cleanIcon(userId, patch.icon, new Map(files.map((f) => [String(f.path), Number(f.size)])))
+  }
+  db.prepare(`UPDATE artifacts SET title = ?, icon = ?, kind = ?, network = ?, current_version = ?, updated_at = ?
+    WHERE id = ? AND user_id = ?`).run(title, icon, kind, network ? 1 : 0, current, Date.now(), id, userId)
   return getArtifact(userId, id)!
 }
 
