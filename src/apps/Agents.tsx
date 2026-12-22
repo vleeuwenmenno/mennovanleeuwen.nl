@@ -2259,6 +2259,7 @@ export function Conversation({ embedded, id, draftProject, projects, listThread,
       }),
       { separator: true },
       { label: usualOn(tools) === USUAL_TOOLS.length ? 'Turn all off (just the model)' : 'Turn all on', onSelect: () => (usualOn(tools) === USUAL_TOOLS.length ? setTools([]) : setTools(ALL_TOOLS.filter((t) => USUAL_TOOLS.includes(t) || tools.includes(t)))) },
+      ...(embedded ? [] : [{ label: 'Image settings…', hint: 'Which model, size and style pictures in this chat are made with', disabled: openingImages, onSelect: () => void sessionImages() }]),
     ], 'above')
   const setTools = (next: ToolGroup[]) => {
     setAgentSettings({ tools: next })
@@ -2355,7 +2356,7 @@ export function Conversation({ embedded, id, draftProject, projects, listThread,
           { label: 'No work folder', checked: !workdir, onSelect: () => setWorkdir(null) },
         ] }]
       : []),
-    { label: 'Image settings', icon: <Icon name="studio" size={18} />, hint: 'Image models and generation defaults for this session', disabled: answering || openingImages, onSelect: () => void sessionImages() },
+    { label: 'Image settings', icon: <Icon name="studio" size={18} />, hint: 'Which model, size and style pictures in this chat are made with', disabled: answering || openingImages, onSelect: () => void sessionImages() },
     ...(fixed ? [] : [{ label: 'Permissions', icon: <Icon name="check" size={18} />, shortcut: PERMISSION_LABEL[permission], submenu: PERMISSIONS.map((p) => ({ label: PERMISSION_LABEL[p], hint: PERMISSION_HELP[p], checked: permission === p, onSelect: () => setPermission(p) })) }]),
   ]
   // "+" says when something differs from a plain chat: Deep research, fewer tools, a folder, Bypass.
@@ -2484,7 +2485,6 @@ export function Conversation({ embedded, id, draftProject, projects, listThread,
             <Icon name="folder" size={13} /> <span className="agt-chip-label">{workdir ? workdir.label : 'No folder'}</span>
           </button>
         )}
-        {!embedded && !compact && <button type="button" className="agt-chip" disabled={answering || openingImages} onClick={() => void sessionImages()} title="Image models and generation defaults for this session">Images</button>}
         {thread?.bank && (
           <button type="button" className={`agt-chip agt-chip-bank ${thread.bank.allowed ? '' : 'is-blocked'}`} onClick={() => (thread.bank?.allowed ? void tellBank() : void mayRunWithBank())} title="The agent read your bank accounts in this thread">
             <span className="agt-chip-label">{thread.bank.allowed ? 'Bank data' : 'Bank data: model not allowed'}</span>

@@ -381,6 +381,9 @@
 }
 /* The thread's chips (folder, images, mail, permission). On a desktop the wrapper adds no box of
    its own; on a phone it is the toolbar's second row. */
+.agt-bar-chips:empty {
+  display: none;
+}
 .agt-bar-chips {
   display: contents;
 }
