@@ -193,7 +193,7 @@ export function Agents({ win, page = false }: { win: WinState; page?: boolean })
         )}
       </div>
     )
-  // Any configured provider is enough: Ollama Cloud, ChatGPT/OpenAI, or a custom OpenAI-compatible API.
+  // Any configured provider is enough: Ollama Cloud, ChatGPT/OpenAI, Claude, or a custom OpenAI-compatible API.
   const canChat = hasAgentProvider(account)
   if (!canChat)
     return (
@@ -201,7 +201,7 @@ export function Agents({ win, page = false }: { win: WinState; page?: boolean })
       <div className="nb-blank agt-connect">
         <div className="agt-connect-box">
           <h3>Connect a model provider to start</h3>
-          <p className="muted">Ollama Cloud, an OpenAI API key, Sign in with ChatGPT, or your own OpenAI-compatible API.</p>
+          <p className="muted">Ollama Cloud, an OpenAI API key, Sign in with ChatGPT, a Claude (Anthropic) API key, or your own OpenAI-compatible API.</p>
           <ProvidersSettings />
           <button className="btn btn-small" onClick={() => wm.open('imagestudio', { t: String(Date.now()) })} title="Generate pictures with your own ComfyUI; no model provider needed">
             {leaveLabel('Open Image Studio')}
@@ -2146,7 +2146,9 @@ export function Conversation({ embedded, id, draftProject, projects, listThread,
   // The pill's compact forms: "DeepSeek V4.1 Flash" → "DS V4.1 Flash" (the maker's mark and the rest of the name).
   const shortName = pretty ? `${makerOf(pretty.maker).mark}${pretty.name.startsWith(pretty.family) && pretty.name.length > pretty.family.length ? pretty.name.slice(pretty.family.length) : ` ${pretty.name}`}` : ''
   const efforts = shownInfo?.efforts ?? []
-  const effort = effectiveEffort(shownInfo, effortPicked, mode)
+  const effort = effectiveEffort(shownInfo, effortPicked, mode, settingsNow)
+  const modeEffort = effectiveEffort(shownInfo, null, mode, settingsNow)
+  const modeEffortHint = settingsNow[mode === 'deep' ? 'deepEffort' : 'quickEffort'] ? 'Set in Settings → Agents → Models' : mode === 'deep' ? 'Deep research thinks harder' : 'Quick thinks briefly'
   // The pill shows as much of the name as the bar has room for: full + tag, full, short, mark only
   // (data-level; CSS shows the matching form). Measured when the bar resizes or the name changes, never per frame.
   const fitKey = `${pretty?.name}|${pretty?.variant}|${pretty?.maker}`
@@ -2174,7 +2176,7 @@ export function Conversation({ embedded, id, draftProject, projects, listThread,
     openMenuAt(
       e.currentTarget,
       [
-        { label: `As the mode (${EFFORT_NAMES[effectiveEffort(shownInfo, null, mode) ?? 'low']})`, hint: mode === 'deep' ? 'Deep research thinks harder' : 'Quick thinks briefly', checked: !effortPicked, onSelect: () => setEffort(null) },
+        { label: `As the mode (${EFFORT_NAMES[modeEffort ?? 'low']})`, hint: modeEffortHint, checked: !effortPicked, onSelect: () => setEffort(null) },
         { separator: true },
         ...efforts.map((x) => ({ label: EFFORT_NAMES[x], checked: !!effortPicked && x === effort, onSelect: () => setEffort(x) })),
       ],
@@ -2229,7 +2231,7 @@ export function Conversation({ embedded, id, draftProject, projects, listThread,
         <span className="agt-opt-hint">{effortPicked ? EFFORT_NAMES[effort] : `As the mode (${EFFORT_NAMES[effort]})`}</span>
       </span>
       <div className="agt-seg" role="radiogroup" aria-label="Thinking effort">
-        <button type="button" role="radio" aria-checked={!effortPicked} className={!effortPicked ? 'is-on' : ''} onClick={() => setEffort(null)} title={mode === 'deep' ? 'Deep research thinks harder' : 'Quick thinks briefly'}>
+        <button type="button" role="radio" aria-checked={!effortPicked} className={!effortPicked ? 'is-on' : ''} onClick={() => setEffort(null)} title={modeEffortHint}>
           Auto
         </button>
         {efforts.map((x) => (

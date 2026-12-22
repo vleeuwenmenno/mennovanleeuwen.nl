@@ -11,7 +11,7 @@ import { toUi, uiRect, viewH, viewW } from '../os/uiScale'
 
 // The Agents composer's model picker: a rail of makers on the left (favourites first), a search
 // box, and the models as rows with their pretty name (src/data/agentModelNames.ts), the provider
-// under it (Ollama Cloud, ChatGPT, OpenAI API), what they can do and a star. Starred models are
+// under it (Ollama Cloud, ChatGPT, OpenAI API, Claude API), what they can do and a star. Starred models are
 // synced with the account (src/data/agentFavourites.ts); Ctrl+1…9 picks the first nine
 // while the picker or the composer has focus (Alt+1…9 stays the workspaces'). On a phone or a touch
 // screen it is a bottom sheet (AgentsSheet.tsx) instead: the rail a narrow column of icons on the

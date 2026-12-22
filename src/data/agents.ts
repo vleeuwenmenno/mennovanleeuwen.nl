@@ -7,7 +7,7 @@ import { parseSkillConfig, type SkillConfig } from './agentSkillRules'
 import { getNote } from './notes'
 import type { ImageProgress } from './imageModels'
 import { generateImageLabel, modelDetailsLabel } from './imageToolLabel'
-import { effortFor, type Effort } from './agentModelNames'
+import { EFFORTS, effortFor, type Effort } from './agentModelNames'
 import type { ThreadStats } from './agentStats'
 import type { SubagentInfo, SubagentOverview } from './agentSubagents'
 import { labelUrl } from './agentWebRecovery'
@@ -156,15 +156,17 @@ const LEGACY_TOOLS: ToolGroup[] = ['web', 'notes', 'code', 'seafile', 'seafile_w
 export type Memory = { id: number; text: string; category: string; projectId: number | null; threadId: string | null; createdAt: number; updatedAt: number | null; imageLearning?: boolean; imageProfile?: boolean }
 export { EFFORTS, EFFORT_NAMES, type Effort } from './agentModelNames'
 /**
- * A model a thread can run on: Ollama Cloud's, or OpenAI's (ids prefixed chatgpt/ or openai/).
+ * A model a thread can run on: Ollama Cloud's, OpenAI's (ids prefixed chatgpt/ or openai/), Claude
+ * (anthropic/) or a custom endpoint's (custom/).
  * `label` is the provider's own name for it; `efforts` the thinking levels it takes (none: it cannot be set).
  */
-export type ModelInfo = { name: string; thinking: boolean; vision: boolean; contextLength: number | null; provider?: 'ollama' | 'chatgpt' | 'openai' | 'custom'; providerLabel?: string; label?: string; efforts?: Effort[]; defaultEffort?: Effort }
+export type ModelInfo = { name: string; thinking: boolean; vision: boolean; contextLength: number | null; provider?: 'ollama' | 'chatgpt' | 'openai' | 'anthropic' | 'custom'; providerLabel?: string; label?: string; efforts?: Effort[]; defaultEffort?: Effort }
 /**
  * The effort a thread runs with: its own pick when the model takes it (else the nearest the model
- * has), or what the mode means (quick low, deep high; Ollama's on/off models: on).
+ * has), else what Settings has for the mode, else what the mode means (quick low, deep high;
+ * Ollama's on/off models: on). The server resolves it the same way when a turn runs (effortWanted).
  */
-export const effectiveEffort = (m: ModelInfo | undefined, picked: Effort | null | undefined, mode: Mode): Effort | null => effortFor(m?.efforts, picked, mode)
+export const effectiveEffort = (m: ModelInfo | undefined, picked: Effort | null | undefined, mode: Mode, settings: Pick<AgentSettings, 'quickEffort' | 'deepEffort'>): Effort | null => effortFor(m?.efforts, picked ?? settings[mode === 'deep' ? 'deepEffort' : 'quickEffort'], mode)
 
 /**
  * A form from the agent's ask_user. Each question has a type the window draws (and any other type
@@ -345,6 +347,12 @@ export type AgentSettings = {
   /** The model a new Quick or Deep thread gets (null: the usual one) */
   quickModel: string | null
   deepModel: string | null
+  /** The thinking effort of threads that have not picked one, by their mode (null: Quick low, Deep high) */
+  quickEffort: Effort | null
+  deepEffort: Effort | null
+  /** The thinking effort of the title and safety check models (null: off, or as little as the model can) */
+  titleEffort: Effort | null
+  checkEffort: Effort | null
   /** The mode a new thread starts in */
   mode: Mode
   promptFile: { repo: string; path: string } | null
@@ -421,7 +429,8 @@ export const sidebarStyleOf = (v: unknown): SidebarStyle => SIDEBAR_STYLES.find(
 export const TITLE_EVERY = [3, 4, 6, 10]
 /** How full the context may get before a thread is compacted by itself, as Settings offers it (server/agents.ts has the same). */
 export const COMPACT_AT = [60, 70, 80, 85, 90, 95]
-const settingsStore = synced<AgentSettings>('agents', { titleModel: null, checkModel: null, quickModel: null, deepModel: null, mode: 'quick', promptFile: null, tools: ALL_TOOLS, seenTools: ALL_TOOLS, skillsFolder: null, skillsOff: [], titleRefresh: true, titleEvery: 3, autoCompact: true, compactAt: 85, replySuggestions: true, favoriteModels: [], sidebarStyle: 'classic', taskModel: null, taskReport: TASK_REPORT_DEFAULTS, taskKeep: 100, taskMailRuns: DEFAULT_BUDGET_RUNS, taskMailTokens: DEFAULT_BUDGET_TOKENS, dictationLanguage: '' }, {
+const effortOf = (v: unknown): Effort | null => EFFORTS.find((e) => e === v) ?? null
+const settingsStore = synced<AgentSettings>('agents', { titleModel: null, checkModel: null, quickModel: null, deepModel: null, quickEffort: null, deepEffort: null, titleEffort: null, checkEffort: null, mode: 'quick', promptFile: null, tools: ALL_TOOLS, seenTools: ALL_TOOLS, skillsFolder: null, skillsOff: [], titleRefresh: true, titleEvery: 3, autoCompact: true, compactAt: 85, replySuggestions: true, favoriteModels: [], sidebarStyle: 'classic', taskModel: null, taskReport: TASK_REPORT_DEFAULTS, taskKeep: 100, taskMailRuns: DEFAULT_BUDGET_RUNS, taskMailTokens: DEFAULT_BUDGET_TOKENS, dictationLanguage: '' }, {
   normalize: (v) => {
     const s = (v ?? {}) as Partial<AgentSettings>
     return {
@@ -429,6 +438,10 @@ const settingsStore = synced<AgentSettings>('agents', { titleModel: null, checkM
       checkModel: typeof s.checkModel === 'string' ? s.checkModel : null,
       quickModel: typeof s.quickModel === 'string' ? s.quickModel : null,
       deepModel: typeof s.deepModel === 'string' ? s.deepModel : null,
+      quickEffort: effortOf(s.quickEffort),
+      deepEffort: effortOf(s.deepEffort),
+      titleEffort: effortOf(s.titleEffort),
+      checkEffort: effortOf(s.checkEffort),
       mode: s.mode === 'deep' ? 'deep' : 'quick',
       promptFile: s.promptFile && typeof s.promptFile.repo === 'string' && typeof s.promptFile.path === 'string' ? s.promptFile : null,
       // Groups added since the choice was saved are on, like every group is for someone new.
@@ -548,7 +561,7 @@ let modelList: Promise<ModelInfo[]> | null = null
 let modelVersion = 0
 const modelListeners = new Set<() => void>()
 
-/** Asks for the model list again next time (after changing Ollama, OpenAI/ChatGPT, or custom endpoints). */
+/** Asks for the model list again next time (after changing Ollama, OpenAI/ChatGPT, Claude or custom endpoints). */
 export function forgetAgentModels() {
   modelList = null
   modelVersion++
@@ -569,7 +582,7 @@ export function useAgentModelsVersion() {
 
 const providerStamp = () => {
   const a = getAccount()
-  return `${a.status}:${a.user?.id ?? ''}:${a.integrations.ollama ?? ''}:${a.integrations.openai ? 1 : 0}:${a.integrations.customOpenAI ?? 0}`
+  return `${a.status}:${a.user?.id ?? ''}:${a.integrations.ollama ?? ''}:${a.integrations.openai ? 1 : 0}:${a.integrations.claude ?? ''}:${a.integrations.customOpenAI ?? 0}`
 }
 let lastProviderStamp = providerStamp()
 subscribeAccount(() => {
@@ -580,7 +593,7 @@ subscribeAccount(() => {
   }
 })
 
-/** The models a thread can run on (Ollama Cloud's when connected, OpenAI's and custom endpoints once set up). */
+/** The models a thread can run on (Ollama Cloud's when connected, OpenAI's, Claude and custom endpoints once set up). */
 export function agentModels(): Promise<ModelInfo[]> {
   modelList ??= api<ModelInfo[]>('/api/agents/models').catch((e) => {
     modelList = null

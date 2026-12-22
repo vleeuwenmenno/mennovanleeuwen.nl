@@ -86,7 +86,7 @@ const PERMS: Permission[] = ['default', 'auto', 'acceptEdits', 'plan', 'bypass']
 function needAgents() {
   const a = getAccount()
   if (a.status !== 'user') throw new CmdError('agents: sign in with GitHub first (the agents are for signed-in users)')
-  if (!hasAgentProvider(a)) throw new CmdError('agents: connect Ollama Cloud, OpenAI/ChatGPT, or a custom OpenAI-compatible API in Settings first')
+  if (!hasAgentProvider(a)) throw new CmdError('agents: connect Ollama Cloud, OpenAI/ChatGPT, Claude, or a custom OpenAI-compatible API in Settings first')
 }
 
 /** The current folder as a work folder, when it is on Seafile. */
