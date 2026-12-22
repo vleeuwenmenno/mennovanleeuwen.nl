@@ -34,12 +34,18 @@ const SHOT_SIDE = 1280
  * The page around the artifact, standing in for the app: the same sandboxed frame, filling the
  * window, focused so keys reach it.
  *
- * Parent-frame protocols go in the <script> here: the frame's messages arrive at this window. An
- * in-memory stand-in for artifact storage ({mvl:'storage', op, key} → {mvl:'storage', key, value})
- * belongs there, with `event.source === frame.contentWindow` checked.
+ * It also answers the page's storage messages (README "Saved data", src/data/artifactSaves.ts), from
+ * memory: empty at the start of every view, so the user's own saves are neither seen nor changed.
  */
 const hostPage = (sandbox: string) => `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>html,body{margin:0;height:100%;overflow:hidden}iframe{border:0;width:100%;height:100%;display:block}</style><iframe id="frame" sandbox="${sandbox.replace(/[^a-z -]/g, '')}" allow="" onload="this.focus()"></iframe><script>
 const frame = document.getElementById('frame')
+const saved = new Map()
+addEventListener('message', (e) => {
+  const d = e.data
+  if (e.source !== frame.contentWindow || !d || d.mvl !== 'storage' || typeof d.key !== 'string') return
+  if (d.op === 'get') e.source.postMessage({ mvl: 'storage', key: d.key, value: saved.get(d.key) ?? null }, '*')
+  else if (d.op === 'set' && typeof d.value === 'string' && d.value.length <= 262144 && (saved.has(d.key) || saved.size < 100)) saved.set(d.key, d.value)
+})
 frame.src = '${BASE}'
 </script>`
 

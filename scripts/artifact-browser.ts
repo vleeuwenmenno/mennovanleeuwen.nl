@@ -167,6 +167,15 @@ show()
 </script>`
 const FIXED = `<!doctype html><title>Fixed</title><body style="margin:0"><div style="width:900px;height:100px;background:#c33">A page 900 wide</div>`
 
+/** Asks for a save, stores one on the button, and asks again. */
+const SAVES = `<!doctype html><title>Saves</title><button id="b">save</button><p id="p"></p><script>
+let n = 0
+addEventListener('message', (e) => { if (e.source === parent && e.data.mvl === 'storage') p.textContent += (n++ ? ' then ' : 'start ') + e.data.value })
+const get = () => parent.postMessage({ mvl: 'storage', op: 'get', key: 'best' }, '*')
+b.onclick = () => { parent.postMessage({ mvl: 'storage', op: 'set', key: 'best', value: '7' }, '*'); get() }
+get()
+</script>`
+
 const LOOP = `<!doctype html><title>Stuck</title><p>Start</p><button id="b">go</button><script>console.error('before the loop'); b.onclick = () => { for (;;) {} }</script>`
 const LOOP_AT_ONCE = `<!doctype html><title>Stuck at once</title><p>x</p><script>for (;;) {}</script>`
 
@@ -215,6 +224,14 @@ try {
   check('A tap is a touch, on a phone-sized screen', /touched/.test(touched.page.text) && !touched.failed_steps && touched.shots.length === 1, touched)
   const missing = await view(game, { steps: [{ action: 'click', selector: '#nothing' }] })
   check('A step that fails says which and why, with a screenshot', missing.failed_steps?.[0].step === 1 && /nothing matches/.test(missing.failed_steps[0].error) && missing.shots.length === 1, missing.failed_steps)
+
+  // --- saved data ------------------------------------------------------------------------------------
+
+  const saves = await make('Saves', SAVES)
+  for (const round of ['first', 'second']) {
+    const s = await view(saves, { steps: [{ action: 'click', selector: '#b' }, { action: 'wait', ms: 200 }] })
+    check(`Storage messages are answered, empty at the start (${round} view)`, /start null/.test(s.page.text) && /then 7/.test(s.page.text), s.page?.text)
+  }
 
   // --- WebGL, errors ---------------------------------------------------------------------------------
 

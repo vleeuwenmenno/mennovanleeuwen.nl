@@ -18,6 +18,7 @@ import {
 import { artifactsOrigin } from './artifactHeaders.ts'
 import { renderToken } from './artifactTokens.ts'
 import { createShare, deleteShare, listShares } from './artifactShares.ts'
+import { clearSaves, listSaves, putSave, SAVE_BODY } from './artifactSaves.ts'
 import { HttpError, json, readJson, SECURITY, UNTRUSTED } from './http.ts'
 
 // /api/artifacts…: the HTTP API in src/data/artifacts.ts, over server/artifactStore.ts.
@@ -37,6 +38,7 @@ const R_RAW = new RegExp(`^/api/artifacts/${ID}/versions/${VERSION}/raw$`)
 const R_RENDER = new RegExp(`^/api/artifacts/${ID}/render$`)
 const R_ROTATE = new RegExp(`^/api/artifacts/${ID}/rotate$`)
 const R_SHARES = new RegExp(`^/api/artifacts/${ID}/shares$`)
+const R_SAVES = new RegExp(`^/api/artifacts/${ID}/saves$`)
 const R_SHARE = new RegExp(`^/api/artifacts/${ID}/shares/([A-Za-z0-9_-]+)$`)
 
 function bad(): never {
@@ -237,6 +239,15 @@ export async function handleArtifactsApi(req: IncomingMessage, res: ServerRespon
         true
       )
     }
+    throw new HttpError(405, 'Method not allowed')
+  }
+
+  m = R_SAVES.exec(path)
+  if (m) {
+    const id = m[1]
+    if (method === 'GET') return json(res, 200, listSaves(user.id, id)), true
+    if (method === 'PUT') return json(res, 200, putSave(user.id, id, object(await readJson<unknown>(req, SAVE_BODY)))), true
+    if (method === 'DELETE') return clearSaves(user.id, id), json(res, 200, { ok: true }), true
     throw new HttpError(405, 'Method not allowed')
   }
 
