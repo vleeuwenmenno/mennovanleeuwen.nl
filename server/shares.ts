@@ -228,7 +228,7 @@ export function createShare(req: IncomingMessage, user: User, threadId: string, 
   prune()
   const db = database()
   // The Image Studio's hidden thread (quick = 2) is not a chat, so it is not shared; nor is a task run's transcript (quick = 3: Continue in thread first).
-  const thread = db.prepare('SELECT id, title, model, bank FROM agent_threads WHERE id = ? AND user_id = ? AND quick NOT IN (2, 3)').get(threadId, user.id) as { id: string; title: string; model: string; bank: number } | undefined
+  const thread = db.prepare('SELECT id, title, model, bank, assistant FROM agent_threads WHERE id = ? AND user_id = ? AND quick NOT IN (2, 3)').get(threadId, user.id) as { id: string; title: string; model: string; bank: number; assistant: number } | undefined
   if (!thread) throw new HttpError(404, 'No such thread')
   // The window warns first and says so (`bank: true`); anything else that asks is told why not.
   if (thread.bank && body.bank !== true) throw new HttpError(409, 'This thread has bank data in it. Share it from the Agents app, which shows you what that means first')
@@ -249,6 +249,11 @@ export function createShare(req: IncomingMessage, user: User, threadId: string, 
     let from = at
     while (from > 0 && rows[from].role !== 'user') from--
     rows = rows.slice(from, at + 1)
+  }
+  // The assistant holds months of everything: a link to it has only what came since it last started fresh.
+  else if (thread.assistant) {
+    const { fresh } = db.prepare("SELECT MAX(id) AS fresh FROM agent_messages WHERE thread_id = ? AND role = 'compact' AND json_extract(compact, '$.fresh') = 1").get(thread.id) as { fresh: number | null }
+    rows = rows.filter((r) => r.id > (fresh ?? 0))
   }
   const items = itemsOf(rows)
   if (!items.some((i) => i.role === 'assistant')) throw new HttpError(400, 'There is no answer to share yet')

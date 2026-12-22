@@ -3411,9 +3411,11 @@ the queue, subagents, plugins, stats, costs, sharing, notifications and the `age
   to a project or deleted the way threads are, by the routes or by the agent's own thread tools
   (`list_threads` marks it `assistant`). It is not listed a second time among the threads, in
   Archived or in a selection. Its name (default *Assistant*) is a setting.
+- **Share** asks first, and a link to it has only what came since it last started fresh, never the whole
+  history. Sharing one answer works as in any thread.
 - **Start fresh** (its menu, after asking) gives it a clean context. It is a compaction boundary with
   no summary (`compact.fresh`): the model gets nothing said before it, everything stays above the
-  *Started fresh* line to read, search and share, and Retry doesn't reach back across it (Rewind
+  *Started fresh* line to read and search, and Retry doesn't reach back across it (Rewind
   does: the line goes with what it removes). The plan, loaded tools, mail grants and results still
   on their way go with the old context. Memory and skills stay. **Delete history…** (its menu, or
   Settings) is the separate, final action: the thread and its shared links are deleted, and the next

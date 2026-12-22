@@ -217,6 +217,10 @@ try {
   check('compacting after it summarises only what came since', (await thread(me)).messages.at(-1)!.compact.messages === 2)
   await assistant({ name: 'Nova', model: B })
   await say(me, 'one more before the next fresh start')
+  const link = await api('POST', `/api/agents/threads/${me}/share`, { kind: 'thread' })
+  const shared = await fetch(`${server.origin}/s/${new URL(link.url).pathname.split('/').pop()}`).then((r) => r.text())
+  const older = (await thread(me)).messages.find((m) => m.role === 'user')!.content
+  check('a link to it has only what came since the last fresh start', shared.includes('one more before the next fresh start') && older !== 'one more before the next fresh start' && !shared.includes(older))
   await api('POST', '/api/agents/assistant/fresh')
   check("a model named in Settings is what Start fresh goes back to", (await thread(me)).thread.model === B)
 
