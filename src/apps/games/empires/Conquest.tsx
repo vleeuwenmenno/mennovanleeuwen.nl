@@ -23,7 +23,7 @@ import { autoLayoutOf, mapToPolar, planetMap } from './conquestMap'
 // (Imports of their own, clear of the lines other work adds to below.)
 import { structArt, structWork, withWork, workProgress } from './Orbit'
 import { byPointer } from './Touch'
-import { TERR_MARGIN, borderPaths, cellPath, paintTerritory, territoryCells, territoryKey, type Holder } from './territory'
+import { TERR_MARGIN, borderLines, cellPath, lineOf, linePath, paintTerritory, territoryCells, territoryKey, type Borders, type Holder, type Line } from './territory'
 import { PlanetMapPanel, orbitFrame, placesOf, useShownLayout, type OrbitFrame, type Slot } from './PlanetMap'
 import { LayoutSection, Modal, SettingsPanel } from './Menus'
 import { actionFor, getSettings, keyName, useSettings, type Action } from './settings'
@@ -808,16 +808,40 @@ function laneKinds(g: Galaxy): LaneKind[] {
     return oa !== ob ? 'front' : oa === ME ? 'ours' : 'theirs'
   })
 }
-/** Every lane of each kind as one path's data (at the zoom's detail `d`, see laneEnds): a step of
- * the zoom that opens the systems up changes four paths, not a line a lane. */
-function lanePaths(g: Galaxy, kinds: LaneKind[], d: number): Record<LaneKind, string> {
-  const out: Record<LaneKind, string> = { open: '', theirs: '', ours: '', front: '' }
-  const ends = laneEnds(g, d)
-  for (let i = 0; i < ends.length; i++) {
-    const [x1, y1, x2, y2] = ends[i]
-    out[kinds[i]] += `M${n4(x1)} ${n4(y1)}L${n4(x2)} ${n4(y2)}`
-  }
+/** The lanes of each kind as lines (at the zoom's detail `d`, see laneEnds), each kind one path. */
+function laneLines(g: Galaxy, kinds: LaneKind[], d: number): Record<LaneKind, Line[]> {
+  const out: Record<LaneKind, Line[]> = { open: [], theirs: [], ours: [], front: [] }
+  laneEnds(g, d).forEach(([x1, y1, x2, y2], i) => out[kinds[i]].push(lineOf([[x1, y1], [x2, y2]])))
   return out
+}
+/** The dashes' length on screen of each kind of lane and border, as .ew-glane and .ew-gborder in
+ * empires.css draw them (0: solid). */
+const LANE_DASH: Record<LaneKind, number> = { open: 6.5, theirs: 12, ours: 0, front: 7 }
+const BORDER_DASH: Record<keyof Borders, number> = { theirs: 15, ours: 0, front: 0 }
+/** What the lanes and borders were last drawn for (see placeLines). */
+type LinesAt = { reg: Region | null; d: number; kinds: string; borders: Borders | null }
+/**
+ * Draws the lanes and the territories' borders inside the region `reg` of the map, and nothing
+ * beyond it (see linePath): eight or so paths' data at a step of a zoom. A pan inside the region
+ * changes nothing.
+ */
+function placeLines(lanes: SVGGElement, borderBox: SVGGElement, g: Galaxy, kinds: LaneKind[], borders: Borders, d: number, reg: Region, at: LinesAt) {
+  const key = kinds.join()
+  if (at.reg === reg && at.d === d && at.kinds === key && at.borders === borders) return
+  Object.assign(at, { reg, d, kinds: key, borders })
+  // (A little past it: a wide line's edge, and its round ends.)
+  const m = 12 / reg.k
+  const area = { x0: reg.x0 - m, y0: reg.y0 - m, x1: reg.x0 + reg.w / reg.k + m, y1: reg.y0 + reg.h / reg.k + m }
+  const put = (box: SVGGElement, path: (kind: string) => string) => {
+    const done: Record<string, string> = {}
+    for (const el of box.children) {
+      const kind = el.getAttribute('data-kind')!
+      el.setAttribute('d', (done[kind] ??= path(kind)))
+    }
+  }
+  const lines = laneLines(g, kinds, d)
+  put(lanes, (k) => linePath(lines[k as LaneKind], area, LANE_DASH[k as LaneKind] / reg.k))
+  put(borderBox, (k) => linePath(borders[k as keyof Borders], area, BORDER_DASH[k as keyof Borders] / reg.k))
 }
 
 /** The sector grid's lines, 100 map units apart, out to the territories' margin. */
@@ -990,10 +1014,9 @@ function GalaxyView({ g, view, sel, mini = false, orbit = -1, on }: {
   const world2 = useRef<HTMLDivElement>(null)
   // What the moving layer has drawn (see Region).
   const region = useRef<Region | null>(null)
-  // The lanes stop short of opened-up systems by the zoom's detail: drawn for it here, and moved
-  // by the camera (only while it changes, between zooms of 2.4 and 5).
+  // The lanes stop short of opened-up systems by the zoom's detail. They and the borders are drawn
+  // by the camera, for what is in view (see placeLines).
   const lanes = useRef<SVGGElement>(null)
-  const laneD = view ? detail(view.cam.k) : 0
   const kinds = laneKinds(g)
   // The territories (territory.ts): the fills one bitmap, painted again only when a system changes
   // hands (or comes into or goes out of sight), and the borders a few paths.
@@ -1004,18 +1027,70 @@ function GalaxyView({ g, view, sel, mini = false, orbit = -1, on }: {
   }
   const terrKey = territoryKey(cells, holder)
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  const borders = useMemo(() => borderPaths(cells, holder), [cells, terrKey])
+  const borders = useMemo(() => borderLines(cells, holder), [cells, terrKey])
+  const borderBox = useRef<SVGGElement>(null)
+  const linesAt = useRef<LinesAt>({ reg: null, d: 0, kinds: '', borders: null })
   const terr = useRef<HTMLCanvasElement>(null)
-  const terrWork = useRef<HTMLCanvasElement | null>(null)
+  /** Two canvases to paint in, kept: they are as big as the one shown. */
+  const terrWork = useRef<HTMLCanvasElement[]>([])
+  const terrPainted = useRef<object | null>(null)
+  /** The painting under way, a step a frame, and the one to do after it. One under way is finished
+   * first: at full speed systems come into and go out of sight faster than a painting takes. */
+  const terrJob = useRef<{ raf: number; next: (() => Generator<void, void>) | null }>({ raf: 0, next: null })
+  useEffect(() => {
+    const job = terrJob.current
+    return () => {
+      cancelAnimationFrame(job.raf)
+      job.raf = 0
+      job.next = null
+      terrPainted.current = null
+    }
+  }, [])
   useLayoutEffect(() => {
     const ctx = terr.current?.getContext('2d')
     if (!ctx) return
-    // (A second canvas to work in, kept: it is as big as the first.)
-    const work = (terrWork.current ??= document.createElement('canvas'))
-    work.width = ctx.canvas.width
-    work.height = ctx.canvas.height
-    const sc = work.getContext('2d')
-    if (sc) paintTerritory(ctx, sc, cells, holder, W, H, TERR_SCALE)
+    while (terrWork.current.length < 2) terrWork.current.push(document.createElement('canvas'))
+    const [back, work] = terrWork.current.map((c) => {
+      if (c.width !== ctx.canvas.width || c.height !== ctx.canvas.height) {
+        c.width = ctx.canvas.width
+        c.height = ctx.canvas.height
+      }
+      return c.getContext('2d')
+    })
+    if (!back || !work) return
+    // (Who holds what as it is now: the campaign moves on while it is painted.)
+    const now = new Map(cells.map((c) => [c.id, holder(c.id)]))
+    const paint = () => paintTerritory(back, work, cells, (sid) => now.get(sid) ?? null, W, H, TERR_SCALE)
+    const show = () => {
+      ctx.clearRect(0, 0, ctx.canvas.width, ctx.canvas.height)
+      ctx.drawImage(back.canvas, 0, 0)
+    }
+    // The first at once, so the map never opens without its territories; then a step a frame.
+    if (terrPainted.current !== cells) {
+      cancelAnimationFrame(terrJob.current.raf)
+      Object.assign(terrJob.current, { raf: 0, next: null })
+      for (const _ of paint());
+      terrPainted.current = cells
+      show()
+      return
+    }
+    const job = terrJob.current
+    job.next = paint
+    if (job.raf) return
+    let steps = null as Generator<void, void> | null
+    const step = () => {
+      job.raf = 0
+      if (!steps && job.next) {
+        steps = job.next()
+        job.next = null
+      }
+      if (steps?.next().done) {
+        steps = null
+        show()
+      }
+      if (steps || job.next) job.raf = requestAnimationFrame(step)
+    }
+    job.raf = requestAnimationFrame(step)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [cells, terrKey])
   // The backdrop's far layers, moved a little with the camera (see SKY_PARALLAX).
@@ -1024,7 +1099,7 @@ function GalaxyView({ g, view, sel, mini = false, orbit = -1, on }: {
   const blocks = useRef<SVGGElement>(null)
   const blockList = useRef<Block[]>([])
   const blocksAt = useRef<BlocksAt>({ list: null, k: 0, reg: null })
-  const drawn = useRef({ g, d: laneD, kinds })
+  const drawn = useRef({ g, kinds, borders })
   // What this render draws (see Area), and a redraw for when the camera leaves it.
   const area = view ? areaAt(view.cam, view.size, 3) : null
   const drawnArea = useRef<Area | null>(null)
@@ -1037,7 +1112,7 @@ function GalaxyView({ g, view, sel, mini = false, orbit = -1, on }: {
   // clock by `fly` rather than at the map's redraws.
   const flying = useRef<{ f: Fleet; el: HTMLElement; route: SVGPolylineElement | null; rest: string }[]>([])
   useLayoutEffect(() => {
-    drawn.current = { g, d: laneD, kinds }
+    drawn.current = { g, kinds, borders }
     drawnArea.current = area
     const b = box.current
     if (!view || !b) return
@@ -1045,7 +1120,10 @@ function GalaxyView({ g, view, sel, mini = false, orbit = -1, on }: {
       const [x, y, r] = el.getAttribute('data-cull')!.split(' ').map(Number)
       return { el, x, y, r }
     })
-    if (region.current) cull(cullable.current, region.current)
+    if (region.current) {
+      cull(cullable.current, region.current)
+      if (lanes.current && borderBox.current) placeLines(lanes.current, borderBox.current, g, kinds, borders, detail(view.cam.k), region.current, linesAt.current)
+    }
     users.current = scaleUsers(b)
     scaleVars(users.current, view.cam.k)
     blockList.current = blocked
@@ -1084,6 +1162,8 @@ function GalaxyView({ g, view, sel, mini = false, orbit = -1, on }: {
       region.current = r
       drawRegion(el, wo, wo2, r)
       cull(cullable.current, r)
+      const at = drawn.current
+      if (lanes.current && borderBox.current) placeLines(lanes.current, borderBox.current, at.g, at.kinds, at.borders, detail(r.k), r, linesAt.current)
     }
     const aim = () => {
       const c = view.cam
@@ -1124,15 +1204,6 @@ function GalaxyView({ g, view, sel, mini = false, orbit = -1, on }: {
           const el = layers[i] as HTMLElement
           if (el.style.transform !== t) el.style.transform = t
         }
-      const d = detail(view.cam.k)
-      const at = drawn.current
-      if (d === at.d || !lanes.current) return
-      at.d = d
-      const paths = lanePaths(at.g, at.kinds, d)
-      for (const el of lanes.current.children) {
-        const path = paths[el.getAttribute('data-kind') as LaneKind] ?? ''
-        if (el.getAttribute('d') !== path) el.setAttribute('d', path)
-      }
     }
     aim()
     const unsub = view.sub(aim)
@@ -1222,21 +1293,24 @@ function GalaxyView({ g, view, sel, mini = false, orbit = -1, on }: {
       {view && <path d={GRID_PATH} className="ew-ggrid" vectorEffect="non-scaling-stroke" />}
       {/* The territories' edges: ours a solid line, theirs dashed, and the front where they meet a
           bright one over a red band, so who holds what never rests on two hues alone. */}
-      <g className="ew-gborders">
-        {borders.theirs && <path d={borders.theirs} className="ew-gborder is-theirs" stroke={color(g, 1 - ME)} vectorEffect="non-scaling-stroke" />}
-        {borders.ours && <path d={borders.ours} className="ew-gborder is-ours" stroke={color(g, ME)} vectorEffect="non-scaling-stroke" />}
-        {borders.front && <path d={borders.front} className="ew-gborder is-frontband" vectorEffect="non-scaling-stroke" />}
-        {borders.front && <path d={borders.front} className="ew-gborder is-front" vectorEffect="non-scaling-stroke" />}
+      <g ref={borderBox} className="ew-gborders">
+        {([['theirs', 'is-theirs', color(g, 1 - ME)], ['ours', 'is-ours', color(g, ME)], ['front', 'is-frontband', undefined], ['front', 'is-front', undefined]] as const).map(([k, cls, stroke]) =>
+          borders[k].length ? <path key={cls} data-kind={k} d={view ? undefined : linePath(borders[k])} className={`ew-gborder ${cls}`} stroke={stroke} vectorEffect="non-scaling-stroke" /> : null)}
       </g>
       {/* The hyperlanes, as routes: a soft band with a line down it, by who holds their ends (all
-          of a kind one path, see lanePaths). */}
+          of a kind one path, see placeLines). */}
       <g ref={lanes} className="ew-glanes">
         {(() => {
-          const paths = lanePaths(g, kinds, laneD)
-          return LANE_KINDS.flatMap((k) => (kinds.includes(k) ? [
-            <path key={`${k}b`} data-kind={k} d={paths[k]} className={`ew-glane is-band is-${k}`} stroke={k === 'ours' ? color(g, ME) : k === 'theirs' ? color(g, 1 - ME) : undefined} vectorEffect="non-scaling-stroke" />,
-            <path key={k} data-kind={k} d={paths[k]} className={`ew-glane is-${k}`} stroke={k === 'ours' ? color(g, ME) : k === 'theirs' ? color(g, 1 - ME) : undefined} vectorEffect="non-scaling-stroke" />,
-          ] : []))
+          const lines = view ? null : laneLines(g, kinds, 0)
+          return LANE_KINDS.flatMap((k) => {
+            if (!kinds.includes(k)) return []
+            const d = lines ? linePath(lines[k]) : undefined
+            const stroke = k === 'ours' ? color(g, ME) : k === 'theirs' ? color(g, 1 - ME) : undefined
+            return [
+              <path key={`${k}b`} data-kind={k} d={d} className={`ew-glane is-band is-${k}`} stroke={stroke} vectorEffect="non-scaling-stroke" />,
+              <path key={k} data-kind={k} d={d} className={`ew-glane is-${k}`} stroke={stroke} vectorEffect="non-scaling-stroke" />,
+            ]
+          })
         })()}
       </g>
       {routes.map((route, i) => (
@@ -3545,11 +3619,19 @@ function GalaxyMinimap({ g, view, onLook, onCapital, onIdle, idle, onEconomy, ec
   // Only what we can see, and what we last saw where we can't (faded).
   const showFleet = (f: Fleet) => canSee(g, ME, f) && (filter === 'all' || filter === 'fleets' || (filter === 'enemies' && f.owner !== ME))
   const showSystem = (s: StarSystem) => filter !== 'fleets' && (filter !== 'enemies' || s.planets.some((p) => ownerFor(g, ME, g.planets[p]) >= 0 && ownerFor(g, ME, g.planets[p]) !== ME))
-  // The territories' borders, for the systems the filter shows.
-  const miniBorders = borderPaths(territoryCells(g.systems), (sid) => {
+  // The territories' borders, for the systems the filter shows: worked out again only when one
+  // changes hands, not at each of the map's ten redraws a second.
+  const cells = territoryCells(g.systems)
+  const miniHolder = (sid: number): Holder | null => {
     const o = systemOwner(g, sid, ME)
     return o >= 0 && showSystem(g.systems[sid]) ? { color: color(g, o), ours: o === ME, fog: false } : null
-  })
+  }
+  const miniKey = territoryKey(cells, miniHolder)
+  const miniBorders = useMemo(() => {
+    const b = borderLines(cells, miniHolder)
+    return { ours: linePath(b.ours), theirs: linePath(b.theirs), front: linePath(b.front) }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [cells, miniKey])
   const filters: [GMapFilter, string][] = [
     ['all', 'All'],
     ['fleets', 'Fleets'],
