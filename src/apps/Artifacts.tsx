@@ -46,6 +46,13 @@ const STARTER = `<!doctype html>
 </html>
 `
 
+/** An artifact's picture, or its emoji; the default mark when it has neither or the picture won't load. */
+function GalleryIcon({ icon, url }: { icon: string | null; url: string | null }) {
+  const [broken, setBroken] = useState<string>()
+  if (url && broken !== url) return <img src={url} alt="" onError={() => setBroken(url)} />
+  return <>{(icon && !/^icon:|\.\w+$/.test(icon) && icon) || '◈'}</>
+}
+
 // The Artifacts app: the gallery of the account's artifacts and the read-only viewer (a sandboxed
 // frame per version). The server API is in src/data/artifacts.ts; the wrappers in artifactsClient.ts.
 export function Artifacts({ win, onBack, returnTo }: { win: WinState; /** When shown inside another app (Agents' Artifacts view): back to it */ onBack?: () => void; /** Opened from somewhere (a chat): the viewer's Back goes there, not to the gallery, for the artifact asked for */ returnTo?: () => void }) {
@@ -116,7 +123,7 @@ export function Artifacts({ win, onBack, returnTo }: { win: WinState; /** When s
         if (!alive) return
         setDetail({ detail: d, loading: false, error: '' })
         setVersion(installedId !== null && pin.current !== null && d.versionList.some((v) => v.version === pin.current) ? pin.current : d.currentVersion)
-        noteArtifactVersion(d.id, d.currentVersion)
+        noteArtifactVersion(d.id, d.currentVersion, d)
       },
       (e) => {
         if (alive) setDetail({ detail: null, loading: false, error: message(e) })
@@ -408,10 +415,11 @@ export function Artifacts({ win, onBack, returnTo }: { win: WinState; /** When s
               <li key={a.id}>
                 <button type="button" className="art-card" onClick={() => setOpenId(a.id)}>
                   <span className="art-icon" aria-hidden>
-                    {a.icon || '◈'}
+                    <GalleryIcon icon={a.icon} url={a.iconUrl} />
                   </span>
                   <span className="art-card-text">
                     <span className="art-card-title">{a.title}</span>
+                    {a.kind === 'game' && <span className="art-badge">Game</span>}
                     <span className="muted art-card-meta">updated {timeAgo(new Date(a.updatedAt).toISOString())}</span>
                     <span className="muted art-card-meta">
                       {formatBytes(a.bytes)} · v{a.currentVersion}

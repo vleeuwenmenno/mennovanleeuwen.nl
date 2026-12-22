@@ -97,6 +97,26 @@ try {
   assert.equal(renamed.body.icon, null)
   console.log('rename: PATCH title and icon')
 
+  // Kind and icon over HTTP, and the icon picture: the owner only, sandboxed.
+  const svg = '<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>'
+  const g = await call('POST', '/api/artifacts', { title: 'G', kind: 'game', icon: 'icon.svg', files: [{ path: 'index.html', text: 'x' }, { path: 'icon.svg', text: svg }] })
+  assert.equal(g.status, 200, JSON.stringify(g.body))
+  assert.equal(g.body.kind, 'game')
+  const picture = await call('GET', g.body.iconUrl)
+  assert.equal(picture.status, 200)
+  assert.equal(picture.headers.get('content-type'), 'image/svg+xml')
+  assert.match(picture.headers.get('content-security-policy')!, /^sandbox; default-src 'none'/)
+  assert.equal(picture.headers.get('x-content-type-options'), 'nosniff')
+  assert.equal(picture.bytes.toString(), svg)
+  assert.equal((await call('GET', g.body.iconUrl, undefined, 2)).status, 404)
+  for (const bad of [{ icon: 'nope.svg' }, { icon: 'words' }, { kind: 'toy' }]) assert.equal((await call('PATCH', `/api/artifacts/${g.body.id}`, bad)).status, 400, JSON.stringify(bad))
+  assert.equal((await call('PATCH', `/api/artifacts/${g.body.id}`, { kind: 'normal' }, 2)).status, 404)
+  const plain = await call('PATCH', `/api/artifacts/${g.body.id}`, { kind: 'normal', icon: '🎲' })
+  assert.deepEqual([plain.body.kind, plain.body.iconUrl, plain.body.versions], ['normal', null, 1])
+  assert.equal((await call('GET', `/api/artifacts/${g.body.id}/icon`)).status, 404)
+  assert.equal((await call('DELETE', `/api/artifacts/${g.body.id}`)).status, 200)
+  console.log('kind and icon: PATCH, owner-only sandboxed picture, bad values refused')
+
   // New version over the base, with one file removed; then pin version 1.
   const v2 = await call('POST', `/api/artifacts/${id}/versions`, {
     files: [

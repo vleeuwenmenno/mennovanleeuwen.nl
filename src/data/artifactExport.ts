@@ -19,7 +19,7 @@ export async function artifactZip(a: ArtifactDetail, version: number): Promise<B
     const blob = await readFile(a.id, version, f.path)
     bytes.push({ path: f.path, bytes: new Uint8Array(await blob.arrayBuffer()) })
   }
-  const manifest: ArtifactManifest = { format: 'mvlos-artifact', formatVersion: 1, title: a.title, icon: a.icon, network: a.network, version }
+  const manifest: ArtifactManifest = { format: 'mvlos-artifact', formatVersion: 1, title: a.title, icon: a.icon, kind: a.kind, network: a.network, version }
   return zipFiles(manifest, bytes)
 }
 
@@ -56,8 +56,13 @@ export async function importArtifact(file: File): Promise<ArtifactDetail> {
   const pkg = await readArtifactZip(file)
   const fallback = file.name.replace(/\.zip$/i, '').trim().slice(0, ARTIFACT_LIMITS.titleChars) || 'Imported artifact'
   const title = (pkg.title ?? fallback).trim().slice(0, ARTIFACT_LIMITS.titleChars) || fallback
-  const icon = pkg.icon && pkg.icon.trim().length <= 16 ? pkg.icon.trim() || null : null
+  const icon = pkg.icon?.trim() || null
   // The manifest's network switch is not taken over: a downloaded zip should not open the network
   // by itself. The user turns it on in the app.
-  return createArtifact({ title, icon, files: pkg.files, note: 'Imported' })
+  const make = (icon: string | null) => createArtifact({ title, icon, kind: pkg.kind, files: pkg.files, note: 'Imported' })
+  // An icon that isn't here (a library picture of someone else's) or isn't one any more: without it.
+  return make(icon).catch((e: Error) => {
+    if (icon && /icon/i.test(e.message)) return make(null)
+    throw e
+  })
 }

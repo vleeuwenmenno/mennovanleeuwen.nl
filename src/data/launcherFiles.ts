@@ -100,6 +100,8 @@ export function launcherFromText(text: string, file: string, opts: { desktop?: b
  * ones too, so a rename shows in every language.
  */
 export function launcherText(l: Omit<Launcher, 'file' | 'desktop'>, previous?: string): string {
+  // An installed artifact marked as a game is filed with the games, as other desktops read it.
+  const categories = l.app && l.props?.kind === 'game' ? 'Game;' : null
   const icon = l.glyph?.trim() || l.image?.trim() || null
   const props = l.props && Object.keys(l.props).length ? joinList(Object.entries(l.props).map(([k, v]) => `${k}=${v}`)) : null
   const base = previous ? tryParseDesktopFile(previous) : null
@@ -112,6 +114,7 @@ export function launcherText(l: Omit<Launcher, 'file' | 'desktop'>, previous?: s
               ['Name', l.label],
               ['Exec', `open ${l.app}`],
               ['Icon', icon],
+              ['Categories', categories],
               [APP_KEY, l.app],
               [PROPS_KEY, props],
               [ID_KEY, l.id],
@@ -131,6 +134,7 @@ export function launcherText(l: Omit<Launcher, 'file' | 'desktop'>, previous?: s
   if (l.app) {
     f = setValue(f, APP_KEY, l.app)
     f = setValue(f, PROPS_KEY, props)
+    if (categories || getValue(f, 'Categories') === 'Game;') f = setValue(f, 'Categories', categories)
   } else f = setValue(f, 'URL', l.url)
   f = setValue(f, 'Icon', icon)
   f = setValue(f, ID_KEY, l.id)

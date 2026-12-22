@@ -531,7 +531,8 @@ are not involved: locks are per browser.
 
 The dock keeps the pinned apps and launchers, and every open app that isn't pinned gets an item of
 its own after them, past a thin divider, like macOS ([`src/os/Shell.tsx`](src/os/Shell.tsx),
-`Dock`). So a minimized window can always be brought back, on a phone too, where the dock comes
+`Dock`). An installed artifact's window counts as its launcher's, not Artifacts' (`windowDockId`).
+So a minimized window can always be brought back, on a phone too, where the dock comes
 back with the bar at the bottom. An app's dots show how many windows it has (with a count when
 there is more than one), on every workspace. Clicking an app opens it or brings its most recent
 window back, switching to that window's workspace; clicking again minimizes it, or with several
@@ -5705,7 +5706,7 @@ Artifacts are small web projects (HTML, CSS, JavaScript and assets) that you or 
 - **The viewer's bar** is one row, on phones too: Back, the version (`v2 ▾`, the system picker,
   each version with its note), the title, and a menu button (≡) with Reload, Open in new tab,
   Edit/Preview, **Open in Xed**, Share (admins), Install as app, Download .zip, Save to Files,
-  the network switch, Rename and Delete. The menu is the OS's own (touch, keyboard, Escape or a
+  the network switch, Rename, Change icon, Mark as game and Delete. The menu is the OS's own (touch, keyboard, Escape or a
   tap outside closes it).
 - **In ~/Artifacts: Files, Xed and the terminal.** The account's artifacts are mounted on
   `~/Artifacts` ([`src/data/artifactfs.ts`](src/data/artifactfs.ts), wired into
@@ -5739,8 +5740,13 @@ Artifacts are small web projects (HTML, CSS, JavaScript and assets) that you or 
   (`~/Artifacts` itself, an artifact's own folder, an older version `<title>@v<N>`), the items
   are there but disabled, saying why.
 - **Install as app.** *≡ → Install as app…* makes a launcher for the artifact (`X-MvL-App=artifacts`, `X-MvL-Props=installed=<id>`), so it is in All apps and Spotlight and can go in the dock. It opens in its own window (one per artifact) that shows only the frame, at the current version, and shows each new version once it is made; the window menu's *Open in Artifacts* opens it in the app to edit or share. Xed's **Run** uses this same window (see [Xed](#xed-msh-editing-and-debugging)). Settings → Launchers removes it.
+
+  An installed artifact is an app of its own: the launcher has its name and icon, and its window has its own dock item (not grouped under Artifacts) and title, one item when it is pinned and open. One marked as **game** is listed with the games: the Games library (*All* and search; *Played* and *Starred* stay the built-in games'), All apps' *Games* and Spotlight's *Games*, and its `.desktop` file says `Categories=Game;`. The launcher follows the artifact's name, icon and kind ([`src/data/artifactApps.ts`](src/data/artifactApps.ts), [`src/os/useArtifactApps.ts`](src/os/useArtifactApps.ts)), checked when the desktop loads, comes back into view and every minute, unless you gave the launcher a name or emoji of your own (`X-MvL-Props` records what was written from the artifact). The `~/games` folder and the terminal's `games` command list the built-in games only.
 - **Saved data.** An artifact's page can keep progress, settings or scores for you (see [below](#saved-data)). *≡ → Clear saved data…* (shown when there is some, with its size) deletes it on all your devices; deleting the artifact deletes it too.
-- **Export.** *≡ → Download .zip* gives the files plus `mvlos-artifact.json` (title, icon, network switch, version), so the zip imports back. Saved data is left out of the zip and of *Save to Files…*. *Save to Files…* writes the plain files into a folder you pick, in Seafile or this browser's files. An imported manifest never turns the network on by itself.
+- **Icon and games.** An artifact has an icon and a kind, *normal* or *game*, stored with the artifact rather than per version; changing them (or the title) makes no new version. Set them in the ≡ menu (*Change icon…*, *Mark as game* / *Not a game*) or let the agent do it (`artifact_create` and `artifact_update` take `kind` and `icon`; `artifact_list` and `artifact_read` show them). An icon is an emoji, `icon:<slug>` from the icon library, or a picture file in the artifact such as `icon.svg` or `icon.png` (SVG, PNG, JPEG, WebP, GIF, AVIF or ICO, at most 512 KB). A picture follows the current version; a missing or broken one shows the default icon. The gallery shows the icon and a *Game* badge. Marking something a game installs nothing.
+
+  Pictures are served to the signed-in owner only, from `/api/artifacts/<id>/icon?v=<tag>` on the site itself (never the render route or its tokens, which expire), with a `sandbox; default-src 'none'` policy, and shown only through `<img>`, so a script in an SVG never runs.
+- **Export.** *≡ → Download .zip* gives the files plus `mvlos-artifact.json` (title, icon, kind, network switch, version), so the zip imports back. Importing installs nothing; an icon that isn't there (another account's library picture) is left out. Saved data is left out of the zip and of *Save to Files…*. *Save to Files…* writes the plain files into a folder you pick, in Seafile or this browser's files. An imported manifest never turns the network on by itself.
 - **Sharing.** Admins can share one version publicly at `/a/s/<token>`, for a day, a week or until removed. The page has no script of its own and shows the version in a sandboxed frame under a "User-made content" bar.
 - **Limits** (`src/data/artifacts.ts`): 300 files and 25 MB per version, 10 MB per file. How many artifacts an account may have (200) and how many versions each keeps (the newest 50, plus pinned, current and shared ones) are per-account limits (Settings → Users → Limits). Artifacts count toward the account's Storage with everything else, each distinct file content once, however many versions or artifacts use it; there is no separate artifacts quota. The app shows what artifacts use next to the account's storage.
 
@@ -7462,6 +7468,10 @@ out large above it, and a search and two filters (*Played*, *Starred*) over both
 titled with the game's name and grouped under Games in the dock. Each game has one window; picking
 it again (in the library, Spotlight, Launchpad, or `games tetris` and `./tetris.game` in the
 terminal) brings that window forward.
+
+Artifacts installed as apps and marked as games ([Artifacts](#artifacts)) stand after the built-in
+ones in *All* and in search, with their own icon for a cover, and open in their own window with
+their own dock item. They have no `/play` page, star or *Played* entry.
 
 A cover is drawn, not downloaded ([`covers.tsx`](src/apps/games/covers.tsx)): plain shapes over the
 game's own colour, so it costs nothing, takes the theme's colours and still reads at 130px wide. A

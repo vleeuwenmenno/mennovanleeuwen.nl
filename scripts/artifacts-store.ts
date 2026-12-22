@@ -37,9 +37,18 @@ try {
     return true
   }
 
+  // A database from before games gets the column; its artifacts are normal ones.
+  {
+    const { database } = await import('../server/db.ts')
+    database().exec(`CREATE TABLE artifacts (id TEXT PRIMARY KEY, user_id INTEGER NOT NULL, title TEXT NOT NULL, icon TEXT, current_version INTEGER NOT NULL, epoch INTEGER NOT NULL DEFAULT 0, network INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL);
+      INSERT INTO artifacts VALUES ('00000000000000aa', 99, 'Old', 'rocket', 1, 0, 0, 1, 1)`)
+  }
   ensureArtifactTables()
   ensureArtifactTables()
-  console.log('ensureArtifactTables: idempotent')
+  const migrated = listArtifacts(99)
+  assert.deepEqual(migrated.map((m) => [m.title, m.icon, m.kind, m.iconUrl]), [['Old', 'rocket', 'normal', null]])
+  assert.equal(updateArtifact(99, '00000000000000aa', { title: 'Still old' }).icon, 'rocket')
+  console.log('ensureArtifactTables: idempotent, migrates an old database (old word icons kept)')
 
   const nfdPath = 'caf\u00e9.txt'.normalize('NFD')
   const html = '<h1>hello</h1>'
@@ -202,6 +211,39 @@ try {
   assert.throws(() => updateArtifact(1, a.id, { icon: '' }), hasStatus(400))
   await assert.rejects(readFile(1, a.id, 99, 'index.html'), hasStatus(404))
   console.log('setPinned/updateArtifact/listFiles: pin, rename, unknown version 404')
+
+  // Kind and icon: a library icon must be the user's own, a picture file must be there and small.
+  const { database } = await import('../server/db.ts')
+  const now = Date.now()
+  for (const u of [20, 21]) database().prepare("INSERT INTO users (id, github_id, login, github_token, created_at, updated_at) VALUES (?, ?, ?, 'x', ?, ?)").run(u, u, `u${u}`, now, now)
+  database().prepare('INSERT INTO agent_icons (user_id, slug, prompt, body, created_at, updated_at) VALUES (21, ?, ?, ?, ?, ?)').run('die', 'a die', Buffer.from([1]), now, now)
+  const g = await createArtifact(20, { title: 'G', author: 'user', kind: 'game', files: [{ path: 'index.html', text: 'x' }, { path: 'icon.png', base64: 'AAEC' }, { path: 'big.svg', text: ' '.repeat(ARTIFACT_LIMITS.iconBytes + 1) }] })
+  assert.deepEqual([g.kind, g.icon, g.iconUrl], ['game', null, null])
+  assert.throws(() => updateArtifact(20, g.id, { icon: 'icon:die' }), hasStatus(400))
+  assert.throws(() => updateArtifact(20, g.id, { icon: 'big.svg' }), hasStatus(400))
+  assert.throws(() => updateArtifact(20, g.id, { kind: 'toy' as 'game' }), hasStatus(400))
+  assert.throws(() => updateArtifact(21, g.id, { kind: 'normal' }), hasStatus(404))
+  const pictured = updateArtifact(20, g.id, { icon: 'icon.png' })
+  assert.match(pictured.iconUrl!, new RegExp(`^/api/artifacts/${g.id}/icon\\?v=[0-9a-f]{16}$`))
+  assert.equal(pictured.versions, 1)
+  // A later version without the file: no picture, no error.
+  assert.equal((await addVersion(20, g.id, { remove: ['icon.png'], author: 'user' })).iconUrl, null)
+  console.log('kind and icon: checked, owner only, a removed picture leaves none')
+
+  // An installed artifact's launcher follows it, until the user names it or picks an icon.
+  const { artifactLauncher, followArtifact } = await import('../src/data/artifactApps.ts')
+  const art = { id: g.id, title: 'One', icon: '🎲', iconUrl: null, kind: 'game' as const }
+  const l = { id: 'l', url: '', app: 'artifacts', ...artifactLauncher(art) }
+  assert.equal(followArtifact(l, art), null)
+  const later = { ...art, title: 'Two', icon: 'icon.svg', iconUrl: '/api/artifacts/x/icon?v=1', kind: 'normal' as const }
+  assert.deepEqual(followArtifact(l, later), { label: 'Two', glyph: undefined, image: later.iconUrl, props: { installed: g.id, title: 'Two', icon: later.iconUrl } })
+  const own = followArtifact({ ...l, label: 'Mine', glyph: '⭐' }, later)!
+  assert.deepEqual([own.label, own.glyph, own.image], ['Mine', '⭐', undefined])
+  // Installed before games (only installed and title recorded): keeps its own emoji, follows the default icon.
+  const old = { id: 'o', url: '', app: 'artifacts', label: 'One', props: { installed: g.id, title: 'One' } }
+  assert.equal(followArtifact({ ...old, glyph: '⭐' }, { ...art, kind: 'normal' as const }), null)
+  assert.equal(followArtifact(old, art)!.glyph, '🎲')
+  console.log('followArtifact: follows name, icon and kind; a name or icon of one\'s own stays')
 
   assert.deepEqual(renderInfo(a.id), { epoch: 0, network: true })
   rotateEpoch(1, a.id)
