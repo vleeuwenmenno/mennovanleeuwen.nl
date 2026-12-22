@@ -70,8 +70,9 @@ export function artifactTools(): ToolDef[] {
 }
 
 /** One paragraph for the system prompt while the group is on: when and how to make artifacts. */
-export function artifactPrompt(): string {
-  return 'Artifacts are small self-contained web projects (HTML, CSS, JS and assets) that run in a sandboxed frame in the user\'s Artifacts app. Use them when the user asks for something interactive or visual to run: a small game, a chart, a simulation, a 3D scene or a tool. Make one with artifact_create (prefer one index.html with inline CSS and JS; external libraries only from the allowed CDNs), and when changing it read it first and send only changed files. Tell the user the title of the artifact you made.'
+export function artifactPrompt(viewer = false): string {
+  const look = viewer ? ' After making or changing something visual, look at it once with artifact_view (errors first, then the screenshots; with a layout or a canvas at least on phone and desktop, sizes), fix what is broken and do not loop.' : ''
+  return 'Artifacts are small self-contained web projects (HTML, CSS, JS and assets) that run in a sandboxed frame in the user\'s Artifacts app. Use them when the user asks for something interactive or visual to run: a small game, a chart, a simulation, a 3D scene or a tool. Make one with artifact_create (prefer one index.html with inline CSS and JS; external libraries only from the allowed CDNs), and when changing it read it first and send only changed files. Tell the user the title of the artifact you made.' + look
 }
 
 /** Runs one artifact tool for the user and returns its result as a JSON string for the model.

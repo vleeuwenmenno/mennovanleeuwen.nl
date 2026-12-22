@@ -86,6 +86,7 @@ export function stepLabel(name: string, args: Record<string, unknown>): string {
     case 'artifact_read':
     case 'artifact_create':
     case 'artifact_update':
+    case 'artifact_view':
       return 'Worked on an artifact'
     case 'python_run':
       return 'Ran a Python script'

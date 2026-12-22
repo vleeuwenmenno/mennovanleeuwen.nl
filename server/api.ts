@@ -34,7 +34,8 @@ import { handleAgentTasksApi } from './agentTasks.ts'
 import { handleArtifactsApi } from './artifactApi.ts'
 import { chatProviderReady } from './agentChatGPT.ts'
 import { addMemory, allowSite, listSites, removeSite, agentsPrompt, messagePicture, messagePictureSource, messagePagePicture, messagePagePictureSource, gptPreview, answer, approve, retryTurn, rewind, branchThread, generateAnother, upscaleImage, inpaintImage, enqueue, override, editQueued, removeQueued, moveQueued, sendQueued, automaticModels, clientResult, claimClientCall, mentionTools, skillInfo, skillsInstall, skillsList, skillsRemove, createProject, deleteProject, followThread, listProjects, orderProjects, renameProject, updateMemory, contextOf, threadStats, createThread, listQuick, clearQuick, suggestTitle, regenerateTitle, deleteMemory, deleteThread, getThread, getMailReads, revokeMailReads, revokePluginGrantInThread, setMailReads, listMemories, listThreads, allModels, ollamaSource, removeOllamaKey, runTurn, setOllamaKey, testOllamaKey, stopThread, updateThread, listSubagents, messageSubagentAsUser, stopSubagentAsUser, watchSubagents } from './agents.ts'
-import { adminStats, adminUser, banUser, listUsers, removeUser, setPythonRunner, signOutUser, unbanUser, updateSettings } from './admin.ts'
+import { adminStats, adminUser, banUser, listUsers, removeUser, setArtifactViewer, setPythonRunner, signOutUser, unbanUser, updateSettings } from './admin.ts'
+import { browserHealth } from './agentArtifactView.ts'
 import { pythonAllowed, runnerHealth } from './agentPython.ts'
 import { accountMismatch, bindResponse, requireStillSignedIn, chooseRepoScope, authEnabled, currentUser, finishLogin, identitiesOf, signInProviders, startGithubLink, logout, registration, requireAdmin, requireUser, sessionKey, startLogin, uidCookieFix } from './auth.ts'
 import { addForge, listForges, removeForge } from './forges.ts'
@@ -237,6 +238,9 @@ export async function handleApi(req: IncomingMessage, res: ServerResponse): Prom
     if (path === '/api/admin/users' && read) return requireAdmin(req), json(res, 200, listUsers(url.searchParams.get('q'), url.searchParams.get('cursor'))), true
     // The Python runner (server/agentPython.ts): whether it answers, and who may use it.
     if (path === '/api/admin/runner' && read) return requireAdmin(req), json(res, 200, await runnerHealth()), true
+    if (path === '/api/admin/browser' && read) return requireAdmin(req), json(res, 200, await browserHealth()), true
+    const viewerTarget = /^\/api\/admin\/users\/(\d+)\/artifact-view$/.exec(path)
+    if (viewerTarget && method === 'PUT') return requireAdmin(req), json(res, 200, setArtifactViewer(viewerTarget[1], await readJson(req, 1024))), true
     const pythonTarget = /^\/api\/admin\/users\/(\d+)\/python$/.exec(path)
     if (pythonTarget && method === 'PUT') return requireAdmin(req), json(res, 200, setPythonRunner(pythonTarget[1], await readJson(req, 1024))), true
     const adminTarget = /^\/api\/admin\/users\/(\d+)(\/ban|\/unban|\/signout|\/limits)?$/.exec(path)

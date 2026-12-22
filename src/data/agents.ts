@@ -799,6 +799,16 @@ export function toolLabel(call: ToolCall, result?: string): string {
     case 'artifact_read': return s('path') ? `Read ${s('path')} of an artifact` : 'Looked at an artifact'
     case 'artifact_create': return `Made the artifact “${s('title') || 'Untitled'}”`
     case 'artifact_update': return 'Changed an artifact'
+    case 'artifact_view': {
+      const seen = /"artifact":\{"id":"[0-9a-f]{16}","title":("(?:[^"\\]|\\.)*")/.exec(result ?? '')
+      let title = ''
+      try {
+        title = seen ? String(JSON.parse(seen[1])) : ''
+      } catch {
+        /* cut off: no title */
+      }
+      return title ? `Looked at “${title.slice(0, 80)}”` : 'Looked at an artifact'
+    }
     case 'python_run': return s('title') ? `Ran a Python script for “${s('title')}”` : 'Ran a Python script'
     case 'list_threads': return a.query ? `Looked for the thread “${s('query')}”` : 'Listed the threads'
     case 'create_thread': return `Started the thread “${s('title') || 'New thread'}”`
