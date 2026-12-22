@@ -1,5 +1,5 @@
 // Per-account limits (server/limits.ts, Settings → Users) against a scratch server: how a limit is
-// resolved (built in, USER_STORAGE_MB, the older storage setting, the tier defaults, an account's
+// resolved (built in, the environment variables, the older storage setting, the tier defaults, an account's
 // override), that only admins may read or change them, that a change applies at once where the
 // limit is enforced, that storage counts artifacts and the stores added to it (tasks, shared links,
 // notifications, background tasks, plugins), that an artifact is refused when the account's storage
@@ -8,7 +8,7 @@ import assert from 'node:assert/strict'
 import { randomBytes, randomUUID } from 'node:crypto'
 import { Server } from './empires-harness.ts'
 
-const server = new Server({ GITHUB_CLIENT_ID: 'x', GITHUB_CLIENT_SECRET: 'x', ADMIN_GITHUB_IDS: '1', NOTIFY_WATCH: 'off', USER_STORAGE_MB: '300' })
+const server = new Server({ GITHUB_CLIENT_ID: 'x', GITHUB_CLIENT_SECRET: 'x', ADMIN_GITHUB_IDS: '1', NOTIFY_WATCH: 'off', USER_STORAGE_MB: '300', RUNNER_RUNS_PER_HOUR: '7', BROWSER_VIEWS_PER_HOUR: '' })
 process.env.DATA_DIR = server.data
 const { database, encrypt, sha256 } = await import('../server/db.ts')
 
@@ -75,6 +75,22 @@ try {
   assert.deepEqual((await defaults()).user.storageMb, { value: 500, source: 'set' }, 'the older settings route sets the users default')
   assert.equal((await call('GET', '/api/admin/stats', ADMIN)).body.storageMb, 500)
   step('defaults: built in, then USER_STORAGE_MB, then the older storage setting, then the users default; admins Unlimited')
+
+  // The hourly limits: the environment variable is the default for both tiers; empty is not set.
+  d = await defaults()
+  for (const tier of ['user', 'admin']) assert.deepEqual(d[tier].pythonRuns, { value: 7, source: 'env' }, tier)
+  assert.deepEqual(d.user.artifactViews, { value: 240, source: 'builtin' }); assert.deepEqual(d.admin.artifactViews, { value: 1200, source: 'builtin' })
+  const hourly = async (id: string) => (await storage(USER)).limits.find((l: { id: string }) => l.id === id)
+  assert.deepEqual(await hourly('pythonRuns'), { id: 'pythonRuns', value: 7, source: 'default', tierDefault: 7, used: 0 })
+  await call('PUT', '/api/admin/limits', ADMIN, { user: { pythonRuns: 12 } })
+  assert.equal((await hourly('pythonRuns')).value, 12)
+  await call('PUT', '/api/admin/users/2/limits', ADMIN, { pythonRuns: null })
+  assert.deepEqual(await hourly('pythonRuns'), { id: 'pythonRuns', value: null, source: 'override', tierDefault: 12, used: 0 })
+  assert.equal((await call('PUT', '/api/admin/users/2/limits', ADMIN, { artifactViews: 0 })).status, 400)
+  await call('DELETE', '/api/admin/users/2/limits', ADMIN)
+  await call('PUT', '/api/admin/limits', ADMIN, { user: { pythonRuns: 'default' } })
+  assert.equal((await hourly('pythonRuns')).value, 7)
+  step('hourly limits: env default on both tiers (empty: built in), tier value, account override, Unlimited')
 
   // Validation.
   for (const bad of [{ user: { memories: -1 } }, { user: { storageMb: 0 } }, { user: { storageMb: 1.5 } }, { user: { nope: 1 } }, { admin: { memories: 'lots' } }, { user: [1] }, { user: { memories: true } }]) {

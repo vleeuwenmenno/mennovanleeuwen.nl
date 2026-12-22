@@ -1,13 +1,16 @@
 import { checkLimitValue, isLimitId, LIMITS, limitDef, type EffectiveLimit, type LimitDefaults, type LimitId, type LimitTier, type LimitValues, type TierDefault } from '../src/data/limits.ts'
 import { isAdmin } from './auth.ts'
 import { appSetting, database, setAppSetting } from './db.ts'
+import { usedThisHour } from './hourlyBudget.ts'
 import { HttpError } from './http.ts'
 
 // Per-account limits (src/data/limits.ts lists them). An account's limit is, in this order:
 //   1. its own override (user_limits, set by an admin in Settings → Users → the account),
 //   2. its tier's default: admins (ADMIN_GITHUB_IDS) or regular accounts, set by an admin
 //      (app_settings `limits_admin` / `limits_user`, JSON {id: number | null}),
-//   3. for storage on regular accounts only: the older `user_storage_mb` setting, then USER_STORAGE_MB,
+//   3. its environment variable: for the hourly limits (RUNNER_RUNS_PER_HOUR,
+//      BROWSER_VIEWS_PER_HOUR) on both tiers; for storage on regular accounts only, after the older
+//      `user_storage_mb` setting (USER_STORAGE_MB),
 //   4. the built-in default.
 // null is Unlimited. Read on every check (a few primary-key lookups), so a change applies at once.
 
@@ -31,20 +34,25 @@ function readTier(tier: LimitTier): LimitValues {
   }
 }
 
-/** The older single storage setting (Settings → Users before per-tier limits), else USER_STORAGE_MB. */
+/** A limit's environment variable as a default; empty or not a whole number above 0 is not set. */
+function envDefault(id: LimitId): TierDefault | null {
+  const { env, max } = limitDef(id)
+  const n = Number((env && process.env[env]) || NaN)
+  return Number.isInteger(n) && n > 0 ? { value: Math.min(n, max), source: 'env' } : null
+}
+
+/** The older single storage setting (Settings → Users before per-tier limits). */
 function legacyStorage(): TierDefault | null {
   const set = Number(appSetting('user_storage_mb'))
-  if (Number.isInteger(set) && set > 0) return { value: set, source: 'set' }
-  const env = Number(process.env.USER_STORAGE_MB)
-  if (Number.isInteger(env) && env > 0) return { value: env, source: 'env' }
-  return null
+  return Number.isInteger(set) && set > 0 ? { value: set, source: 'set' } : null
 }
 
 function tierDefault(tier: LimitTier, id: LimitId, values = readTier(tier)): TierDefault {
   if (id in values) return { value: values[id]!, source: 'set' }
-  if (tier === 'user' && id === 'storageMb') {
-    const legacy = legacyStorage()
-    if (legacy) return legacy
+  // Storage's older sources were for regular accounts only: admins stay Unlimited.
+  if (id !== 'storageMb' || tier === 'user') {
+    const other = (id === 'storageMb' ? legacyStorage() : null) ?? envDefault(id)
+    if (other) return other
   }
   return { value: limitDef(id)[tier], source: 'builtin' }
 }
@@ -100,6 +108,8 @@ function usage(userId: number, storageBytes: number | null): Record<LimitId, num
     sharedLinks: count('SELECT COUNT(*) AS n FROM agent_shares WHERE user_id = ?'),
     plugins: count('SELECT COUNT(*) AS n FROM agent_plugins WHERE user_id = ?'),
     mailAccounts: count('SELECT COUNT(*) AS n FROM jmap_accounts WHERE user_id = ?'),
+    pythonRuns: usedThisHour('pythonRuns', userId),
+    artifactViews: usedThisHour('artifactViews', userId),
   }
 }
 

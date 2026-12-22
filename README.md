@@ -2371,15 +2371,19 @@ default for regular accounts and one for admins:
 | Shared links | 500 | 500 |
 | Agents plugins | 50 | 50 |
 | Mail accounts | 5 | 5 |
+| [Python runs](#python-runner) an hour | 120 (`RUNNER_RUNS_PER_HOUR`) | 1,200 (`RUNNER_RUNS_PER_HOUR`) |
+| Artifact views an hour (`artifact_view`) | 240 (`BROWSER_VIEWS_PER_HOUR`) | 1,200 (`BROWSER_VIEWS_PER_HOUR`) |
 
 An account's page in Settings → Users shows each of its limits with what it uses and where the
 limit comes from, and can give that account its own value (*Change…*) or put it back on the
 default (*Use default*, *Use defaults for all*). That works on any account, admins and your own
 included; banning, signing out and deleting still don't. An account's limit is its own value, else
 its tier's default as set, else (Storage for regular accounts) the older single *Room per account*
-setting, then `USER_STORAGE_MB`, else the built-in value above. Every check reads it again, so a
-change applies on the next save without a restart; lowering a limit below what an account has
-deletes nothing, it only refuses adding more. Per-item sizes and safety caps (a file in an
+setting, then `USER_STORAGE_MB`, else (the hourly limits, both tiers) the environment variable in the
+table, else the built-in value above. An empty or invalid variable counts as unset. Every check reads
+it again, so a change applies at once without a restart; lowering a limit below what an account has
+deletes nothing, it only refuses adding more. The hourly limits count starts in any 60 minutes, in
+memory, so a restart forgets them; a refusal says how long to wait. Per-item sizes and safety caps (a file in an
 artifact, a task's size, uploads) stay fixed in the code. The server checks everything: only
 admins reach `GET`/`PUT /api/admin/limits` (`{user, admin}` of `{limit: number | null}`, `"default"`
 removes a setting) and `PUT`/`DELETE /api/admin/users/<id>/limits` (`{limit: number | null |
@@ -5814,8 +5818,9 @@ account an admin switches on in **Settings → Users → (an account) → Agents
 *Artifacts* tool group, only reads, so it runs without a card, in Plan mode too, and subagents have
 it like `artifact_read`; task runs don't (like the other artifact tools). In a thread that holds
 bank data it asks first, since a page could put data into the address of a library it loads. Each
-account may start `BROWSER_VIEWS_PER_HOUR` views an hour (default 60; each of `sizes` counts), one at a time, with at most
-8 waiting over all accounts; the budget is in memory, so a restart forgets it.
+account has an hourly limit of views (*Artifact views an hour* in Settings → Users → Limits; 240, admins
+1,200, each of `sizes` counts) and one view at a time, with at most 8 waiting over all accounts; the count is in memory,
+so a restart forgets it.
 
 **Switching it on.** The browser is a separate container: [`browser/`](browser) (Node on Debian
 slim, Chromium's headless shell at the build pinned by the Playwright version in its Dockerfile,
@@ -5895,9 +5900,9 @@ not merely failing) and again on every call; the switch's route (`PUT /api/admin
 is admins only. In a thread it is the **Python** tool group (in *Files & code*, listed only for
 accounts that have it). Plan mode doesn't offer it and refuses a stale call; in the other modes it
 runs without a card, like an artifact write, since it is sandboxed and only adds an artifact. Task
-runs don't get it (yet). Each account may start `RUNNER_RUNS_PER_HOUR` runs an hour (default 30)
-and one at a time, and the site sends the runner one run at a time with at most 8 waiting; the
-budget is kept in memory, so a restart forgets it.
+runs don't get it (yet). Each account has an hourly limit of runs (*Python runs an hour* in
+Settings → Users → Limits; 120, admins 1,200) and one run at a time, and the site sends the runner one
+run at a time with at most 8 waiting; the count is kept in memory, so a restart forgets it.
 
 **The tool.** `python_run({ code, files?, timeout_s?, title?, artifact_id? })`
 ([`server/agentPython.ts`](server/agentPython.ts)). `files` puts input files in the working
