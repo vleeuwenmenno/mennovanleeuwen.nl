@@ -153,7 +153,8 @@ export async function readIconPicture(userId: number, id: string): Promise<{ tag
   const source = iconSource(userId, id, row.icon === null ? null : String(row.icon), Number(row.current_version))
   if (!source) return null
   if ('body' in source) return { tag: source.tag, name: 'icon.png', bytes: Buffer.from(source.body) }
-  return { tag: source.tag, name: source.path, bytes: await readBlob(source.hash) }
+  const bytes = await readBlob(source.hash)
+  return bytes && { tag: source.tag, name: source.path, bytes }
 }
 
 function cleanNote(note: unknown): string {
