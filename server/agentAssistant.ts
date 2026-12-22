@@ -37,6 +37,13 @@ export function syncAssistantTitle(userId: number) {
 export const assistantLines = (name: string): string =>
   `This thread is the user's standing personal assistant, called ${name}: one conversation they come back to for months, for anything. Answer briefly and directly. Use what you remember, and remember what will matter later. When a job is long, or a subject of its own, offer to start a new thread for it, or a background task that reports back here (create_task with report_to this_thread), and do it once they agree. Each of their messages ends with when it was sent.`
 
+/**
+ * What is not a choice in the assistant, so the windows don't show it: it answers in Quick, on Auto
+ * and without a work folder (a thread or a task is there for the rest). A window from before, or a
+ * terminal, that sends something else changes nothing.
+ */
+export const ASSISTANT_FIXED = { mode: 'quick', permission: 'auto', workdir: null } as const
+
 /** One in the making per account, so two first uses at once make one thread. */
 const making = new Map<number, Promise<string>>()
 
@@ -56,7 +63,7 @@ export function ensureAssistant(user: User): Promise<string> {
 
 async function make(user: User, prefs: AssistantPrefs): Promise<string> {
   const tools = (readState(user).agents?.value as { tools?: unknown } | undefined)?.tools
-  const made = await createThread(user, { mode: 'quick', ...(prefs.model ? { model: prefs.model } : {}), ...(prefs.effort ? { effort: prefs.effort } : {}), ...(Array.isArray(tools) ? { tools: tools.filter((g) => g !== 'bank') } : {}) })
+  const made = await createThread(user, { ...ASSISTANT_FIXED, ...(prefs.model ? { model: prefs.model } : {}), ...(prefs.effort ? { effort: prefs.effort } : {}), ...(Array.isArray(tools) ? { tools: tools.filter((g) => g !== 'bank') } : {}) })
   // Made while this one was being made (another server process): that one stays.
   const have = assistantThreadId(user.id)
   if (have) return deleteThread(user, made.id), have
@@ -149,8 +156,8 @@ export function pageOf(thread: string, tail: number, before = Number.MAX_SAFE_IN
   const from = start?.id ?? 0
   const more = from > 0 && !!db.prepare('SELECT 1 FROM agent_messages WHERE thread_id = ? AND id < ? LIMIT 1').get(thread, from)
   const prev = more ? (db.prepare("SELECT stats FROM agent_messages WHERE thread_id = ? AND id < ? AND role = 'assistant' AND stats IS NOT NULL ORDER BY id DESC LIMIT 1").get(thread, from) as { stats: string } | undefined) : undefined
-  const last = prev ? (JSON.parse(prev.stats) as { model?: string; effort?: string }) : null
-  return { from, more, by: last?.model ? { model: last.model, ...(last.effort ? { effort: last.effort } : {}) } : null }
+  const last = prev ? (JSON.parse(prev.stats) as { model?: string; effort?: string; insteadOf?: string }) : null
+  return { from, more, by: last?.model ? { model: last.model, ...(last.effort ? { effort: last.effort } : {}), ...(last.insteadOf ? { insteadOf: last.insteadOf } : {}) } : null }
 }
 
 /** /api/agents/assistant: GET says whether there is one yet, POST opens it (making it), DELETE forgets it. */

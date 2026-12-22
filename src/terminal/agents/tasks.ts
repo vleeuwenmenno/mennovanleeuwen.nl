@@ -104,6 +104,8 @@ export function runDetailLines(r: TaskRunInfo, title: string, messages: AgentMes
  */
 export function reportLines(content: string, cols: number, meta?: MessageMeta): Line[] {
   if (meta?.kind === 'taskQuiet') return [[seg(`· ${content}`, 'muted')]]
+  // The morning check-in: its words as text (its cards are pressed in the app).
+  if (meta?.kind === 'checkin') return [[seg('▍ Morning check-in', 'cyan')], ...content.replace(/\*\*/g, '').split('\n').flatMap((l) => wrap([seg(l)], cols, [seg('▍ ', 'cyan')]))]
   const head: Line = meta?.kind === 'taskRun' ? [seg(`▍ Task: ${meta.title}`, 'cyan'), seg(` · run #${meta.number ?? '?'} · /tasks log ${meta.run.slice(0, 8)}`, 'muted')] : [seg('▍ Task report', 'cyan'), seg(' · from a background task', 'muted')]
   const body = meta?.kind === 'taskRun' ? content.replace(/^Task “[^”]*”, run #[^\n]*\n\n/, '') : content
   return [head, ...body.split('\n').flatMap((l) => wrap([seg(l)], cols, [seg('▍ ', 'cyan')]))]

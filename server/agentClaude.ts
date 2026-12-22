@@ -3,6 +3,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import { serverKey, type User } from './auth.ts'
 import { database, decrypt, encrypt, onUserGone } from './db.ts'
 import { HttpError, json, readJson } from './http.ts'
+import { brokeOff, networkError, retryAfterMs, unreachableStatus, unreachableText, UnreachableError } from './agentUnreachable.ts'
 import { privateFetch as fetch, privateRequestAuthority, withProviderLifetime } from './privateRequest.ts'
 import { claudeStats, meter, type CallStats, type ClaudeUsage } from './agentStats.ts'
 import { refreshPrices } from './agentPrices.ts'
@@ -353,21 +354,24 @@ function withThinking(messages: Message[], replies: Assistant[], layouts: Layout
 const TOO_LONG = /prompt is too long|input length|too long for|exceeds?.{0,40}context|context (window|limit|length)|too many (input )?tokens/i
 
 /** An error from Anthropic, worded for the window; a too-long one so the turn compacts (tooLong in agents.ts). */
-function failure(status: number, type: string, text: string): HttpError {
+function failure(status: number, type: string, text: string, retryAfter?: number): HttpError {
   const message = text.replace(/\s+/g, ' ').trim().slice(0, 300)
   const said = message ? `: ${message}` : ''
   if (type === 'request_too_large' || status === 413 || ((status === 400 || type === 'invalid_request_error') && TOO_LONG.test(message))) return new HttpError(502, `${WHO}: the conversation is too long for the model's context window${message ? ` (${message})` : ''}`)
   if (type === 'authentication_error' || status === 401) return new HttpError(409, `Anthropic refused the API key: set it again in ${WHERE}`)
   if (type === 'permission_error' || status === 403) return new HttpError(409, `Anthropic refused the request${said}`)
   if (type === 'billing_error' || status === 402) return new HttpError(409, `Anthropic says there is a problem with the account's billing${said}`)
-  if (type === 'rate_limit_error' || status === 429) return new HttpError(429, message ? `${WHO}: ${message}` : 'Anthropic says the usage limit is reached for now')
-  if (type === 'overloaded_error' || status === 529) return new HttpError(503, `${WHO} is overloaded right now: try again in a moment`)
+  if (type === 'rate_limit_error' || status === 429) return new UnreachableError(429, message ? `${WHO}: ${message}` : 'Anthropic says the usage limit is reached for now', 'rate', retryAfter)
+  if (type === 'overloaded_error' || status === 529) return new UnreachableError(503, `${WHO} is overloaded right now: try again in a moment`, 'overloaded')
+  if (type === 'not_found_error' && /model/i.test(message)) return new UnreachableError(400, `${WHO}${said}`, 'missing')
   // Not a 502: that status with wording like "exceeds the maximum" would read as too long.
   if (status === 400 || status === 404 || type === 'invalid_request_error' || type === 'not_found_error') return new HttpError(400, `${WHO}${said || ' refused the request'}`)
-  return new HttpError(502, message ? `${WHO}: ${message}` : `Anthropic answered ${status}`)
+  const last = message ? `${WHO}: ${message}` : `Anthropic answered ${status}`
+  // An error inside a stream that began well has no status of its own.
+  return (status >= 500 || type === 'api_error' ? unreachableStatus(Math.max(status, 500), '', last) : unreachableText(`${type} ${message}`, last)) ?? new HttpError(502, last)
 }
 
-function failureOf(status: number, text: string): { type: string; message: string; error: HttpError } {
+function failureOf(status: number, text: string, retryAfter?: number): { type: string; message: string; error: HttpError } {
   let type = ''
   let message = ''
   try {
@@ -377,7 +381,7 @@ function failureOf(status: number, text: string): { type: string; message: strin
   } catch {
     message = text.slice(0, 200)
   }
-  return { type, message, error: failure(status, type, message) }
+  return { type, message, error: failure(status, type, message, retryAfter) }
 }
 
 type StreamEvent = {
@@ -475,7 +479,7 @@ async function readStream(res: Response, model: string, onDelta: (d: { content?:
   }
   event(buffer)
   // The connection went before Claude said it was done: what came may be half a sentence or half a call.
-  if (!stop) throw new HttpError(502, `${WHO}'s reply broke off: try again`)
+  if (!stop) throw new UnreachableError(502, `${WHO}'s reply broke off: try again`, 'broke')
   if (stop === 'refusal') {
     const why = (details as { explanation?: string | null } | null)?.explanation?.replace(/\s+/g, ' ').trim().slice(0, 400)
     throw new HttpError(422, `${WHO} declined to answer this${why ? `: ${why}` : '.'} Rephrase it, or pick another model for this thread.`)
@@ -598,7 +602,7 @@ export async function claudeChat(user: User, req: ClaudeRequest, signal: AbortSi
           (res) => ({ res, replay }),
           (e: Error) => {
             if (signal.aborted || e instanceof HttpError) throw e
-            throw new HttpError(502, 'Anthropic did not answer')
+            throw networkError('Anthropic did not answer', e)
           },
         )
       }
@@ -606,11 +610,11 @@ export async function claudeChat(user: User, req: ClaudeRequest, signal: AbortSi
       const timer = meter()
       let { res, replay } = await send(layouts)
       if (!res.ok) {
-        const failed = failureOf(res.status, await res.text().catch(() => ''))
+        const failed = failureOf(res.status, await res.text().catch(() => ''), retryAfterMs(res.headers))
         // The thinking sent back was refused after all: once more without it, rather than a failed turn.
         if (res.status !== 400 || !replay || !/thinking|signature/i.test(failed.message)) throw failed.error
         ;({ res } = await send(null))
-        if (!res.ok) throw failureOf(res.status, await res.text().catch(() => '')).error
+        if (!res.ok) throw failureOf(res.status, await res.text().catch(() => ''), retryAfterMs(res.headers)).error
       }
       // Paid for once it streams: a reply that is stopped, refused or breaks off is billed for what
       // Anthropic said it used by then.
@@ -619,7 +623,7 @@ export async function claudeChat(user: User, req: ClaudeRequest, signal: AbortSi
         if (seen.usage) charge(user, claudeStats(req.model, seen.usage, timer.end()))
         if (signal.aborted || e instanceof HttpError) throw e
         assertVersion(user, version) // ended because the key changed: says so
-        throw new HttpError(502, `${WHO}'s reply broke off: try again`)
+        throw brokeOff(WHO, e, signal)
       })
       charge(user, reply.stats!)
       assertVersion(user, version)

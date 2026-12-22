@@ -153,12 +153,15 @@ import { TaskEditDialog, TasksView, type TasksFocus } from './AgentsTasks'
 import { Artifacts } from './Artifacts'
 import { AgentsArtifactCard } from './AgentsArtifactCard'
 import { PythonFiles, PythonResult, pythonAnswer, pythonStatus } from './AgentsPythonResult'
-import { useTaskBadge, useTasksChanged } from '../data/agentTasks'
+import { useTaskBadge, useTasksChanged, type TasksChange } from '../data/agentTasks'
 import { ParentMessage, SubagentResult, SubagentStrip, TaskQuietLine, TaskRunBlock, TaskRunStrip } from './AgentsSubagents'
 import type { TaskSpec } from '../data/agentTaskPolicy'
 import { accountStorage } from '../os/accountSpace'
 import { localPref } from '../os/localPref'
 import { favouriteKey, favouriteModels, ModelPicker } from './AgentsModelPicker'
+import { UnreachableCut } from './AgentsUnreachable'
+import { CheckinMessage, NewLine } from './AgentsCheckin'
+import { useNewSince } from './agentsSidebar/unread'
 import { MenuSheet, type SheetItem } from './AgentsSheet'
 import { agentsPageUrl, pathOf, routeOf, type PageRoute } from '../os/agentsPageMode'
 import { AgentsPageLayout, PageLead, pageGreeting, pageSuggestions, type PageChrome } from './agentsPage/PageLayout'
@@ -1411,6 +1414,7 @@ export function Conversation({ embedded, id, draftProject, projects, listThread,
     window.addEventListener(ASSISTANT_FRESH, reread)
     return () => window.removeEventListener(ASSISTANT_FRESH, reread)
   }, [thread?.assistant, reread])
+  useTasksChanged(useCallback((c: TasksChange) => { if (c.thread && c.thread === thread?.id) reread() }, [thread?.id, reread]))
   useEffect(() => {
     if (thread?.assistant && listThread && !thread.running && !listThread.running && listThread.updatedAt > thread.updatedAt) reread()
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -1451,21 +1455,24 @@ export function Conversation({ embedded, id, draftProject, projects, listThread,
   // scrolls back up on someone reading further down.
   const [scrolledUp, setScrolledUp] = useState(false)
   const [queueBelow, setQueueBelow] = useState(false)
+  const paneHeight = useRef(0)
   const followNow = useCallback(() => {
     const el = scroller.current
     if (!el) return
+    paneHeight.current = el.clientHeight
     if (pinned.current) el.scrollTop = Math.max(el.scrollTop, latestTop(el))
     setQueueBelow(queuedBelow(el))
   }, [])
   useEffect(followNow, [messages, live, pendingUser, thread?.queue, thread?.sending, followNow])
   // The files of messages queued here, for their pictures until they are sent.
   const queuedFiles = useRef(new Map<string, Attachment[]>())
-  // Growth that is not a new message (an image frame, a tool card, progress text) follows too.
+  // Growth that is not a new message (an image frame, a tool card, progress text) follows too, and
+  // so does the pane itself getting shorter: a phone's keyboard opening, a message box growing.
   useEffect(() => {
     const el = scroller.current
     if (!el) return
     const sizes = new ResizeObserver(followNow)
-    const watch = () => { sizes.disconnect(); for (const child of Array.from(el.children)) sizes.observe(child) }
+    const watch = () => { sizes.disconnect(); sizes.observe(el); for (const child of Array.from(el.children)) sizes.observe(child) }
     const children = new MutationObserver(() => { watch(); followNow() })
     watch()
     children.observe(el, { childList: true })
@@ -1531,6 +1538,8 @@ export function Conversation({ embedded, id, draftProject, projects, listThread,
       { label: 'Choose a folder…', hint: 'In Seafile: the agent reads, searches and edits files there', disabled: !account.seafile, onSelect: () => void chooseFolder() },
       { label: 'No work folder', checked: !workdir, onSelect: () => setWorkdir(null) },
     ])
+  // The assistant has no mode, work folder or permissions to choose: Quick, on Auto (server/agentAssistant.ts ASSISTANT_FIXED).
+  const fixed = !!thread?.assistant
   const permissionMenu = (e: React.MouseEvent) =>
     openMenuAt(e.currentTarget, PERMISSIONS.map((p) => ({ label: PERMISSION_LABEL[p], hint: PERMISSION_HELP[p], checked: permission === p, onSelect: () => setPermission(p) })))
   useEffect(() => {
@@ -1768,22 +1777,25 @@ export function Conversation({ embedded, id, draftProject, projects, listThread,
   }, [ask, !!thread])
 
   // Retry: the last turn again (what it left goes), streamed into this window like a message.
-  const retry = async () => {
-    if (!thread || sending.current || !(await mayRunWithBank())) return
+  const retry = async (other?: string) => {
+    // Another model is checked by the server: the thread's own is not the one asked.
+    if (!thread || sending.current || (!other && !(await mayRunWithBank()))) return
     sending.current = true
     setError(null)
     setDropped(false)
     setBusy(true)
     pinned.current = true
     // A /compact cut short is compacted again: nothing goes.
-    const at = thread.interrupted?.compact ? -1 : messages.map((m) => m.role).lastIndexOf('user')
+    let at = thread.interrupted?.compact ? -1 : messages.map((m) => m.role).lastIndexOf('user')
+    // Another model goes on from what already ran, so nothing runs twice (server/agents.ts retryTurn).
+    if (other && at >= 0 && messages.slice(at).some((m) => m.role === 'tool')) at = -1
     setMessages((ms) => (at >= 0 ? ms.slice(0, at) : ms))
     setThread((t) => (t ? { ...t, interrupted: null } : t))
     setLive({ content: '', thinking: '' })
     const ctl = new AbortController()
     abort.current = ctl
     try {
-      await retryTurn(thread.id, onEvent, ctl.signal, { exec: true })
+      await retryTurn(thread.id, onEvent, ctl.signal, { exec: true, ...(other ? { model: other } : {}) })
     } catch (e) {
       if (isDropped(e) && !ctl.signal.aborted) lose()
       else if ((e as Error).name !== 'AbortError') {
@@ -2134,9 +2146,11 @@ export function Conversation({ embedded, id, draftProject, projects, listThread,
         { label: 'Attach from Photos…', onSelect: () => setPhotoPicker(true) },
         { label: 'Attach from this computer…', onSelect: () => pcFiles.current?.click() },
         { separator: true },
-        { label: 'Quick', checked: mode === 'quick', disabled: answering, onSelect: () => setMode('quick') },
-        { label: 'Deep research', checked: mode === 'deep', disabled: answering, onSelect: () => setMode('deep') },
-        { separator: true },
+        ...(fixed ? [] : [
+          { label: 'Quick', checked: mode === 'quick', disabled: answering, onSelect: () => setMode('quick') },
+          { label: 'Deep research', checked: mode === 'deep', disabled: answering, onSelect: () => setMode('deep') },
+          { separator: true as const },
+        ]),
         ...(answering ? [{ label: 'Stop', onSelect: stop }] : []),
         { label: editingQ ? 'Save queued message' : waiting ? 'Send instead' : answering ? 'Queue' : 'Send', shortcut: 'Enter', disabled: (!text.trim() && !files.length) || reading > 0, onSelect: () => void send() },
       ]),
@@ -2157,8 +2171,14 @@ export function Conversation({ embedded, id, draftProject, projects, listThread,
   // or waiting, where a model picked meanwhile will take over.
   const runningModel = answering ? (thread?.answeringModel ?? null) : null
   const writing = !!live?.content
-  const switches = useMemo(() => modelSwitches(messages, { before: older?.by, running: runningModel ? { model: runningModel } : null, writing }), [messages, older?.by, runningModel, writing])
-  const pendingNext = thread ? pendingModel({ set: thread.model, busy: !!runningModel || (!answering && thread.queue.length > 0), answering: runningModel, last: lastAnswered(messages, older?.by) }) : null
+  // In the assistant: what arrived since you last looked gets a line above it, like the list's dot.
+  // (Asked for by id, so it is read before the list marks the thread seen.)
+  const since = useNewSince(id, messages)
+  const newFrom = thread?.assistant ? since : null
+  const standingIn = answering ? (thread?.answeringInsteadOf ?? null) : null
+  const switches = useMemo(() => modelSwitches(messages, { before: older?.by, running: runningModel ? { model: runningModel, ...(standingIn ? { insteadOf: standingIn } : {}) } : null, writing }), [messages, older?.by, runningModel, standingIn, writing])
+  // A stand-in for one turn is no switch: the thread's model is still the thread's.
+  const pendingNext = thread && !standingIn ? pendingModel({ set: thread.model, busy: !!runningModel || (!answering && thread.queue.length > 0), answering: runningModel, last: lastAnswered(messages, older?.by) }) : null
   useEffect(() => { embedded?.onState(thread, answering) }, [thread, answering])
   // Messages left in the queue after a stop: another window (or the terminal) may send, edit or
   // drop them, and nothing streams while the thread is at rest, so look now and then.
@@ -2255,6 +2275,7 @@ export function Conversation({ embedded, id, draftProject, projects, listThread,
       }),
       { separator: true },
       { label: usualOn(tools) === USUAL_TOOLS.length ? 'Turn all off (just the model)' : 'Turn all on', onSelect: () => (usualOn(tools) === USUAL_TOOLS.length ? setTools([]) : setTools(ALL_TOOLS.filter((t) => USUAL_TOOLS.includes(t) || tools.includes(t)))) },
+      ...(embedded ? [] : [{ label: 'Image settings…', hint: 'Which model, size and style pictures in this chat are made with', disabled: openingImages, onSelect: () => void sessionImages() }]),
     ], 'above')
   const setTools = (next: ToolGroup[]) => {
     setAgentSettings({ tools: next })
@@ -2309,7 +2330,7 @@ export function Conversation({ embedded, id, draftProject, projects, listThread,
     openMenuAt(
       e.currentTarget,
       [
-        { label: `As the mode (${EFFORT_NAMES[modeEffort ?? 'low']})`, hint: modeEffortHint, checked: !effortPicked, onSelect: () => setEffort(null) },
+        { label: `${fixed ? 'Automatic' : 'As the mode'} (${EFFORT_NAMES[modeEffort ?? 'low']})`, hint: modeEffortHint, checked: !effortPicked, onSelect: () => setEffort(null) },
         { separator: true },
         ...efforts.map((x) => ({ label: EFFORT_NAMES[x], checked: !!effortPicked && x === effort, onSelect: () => setEffort(x) })),
       ],
@@ -2343,16 +2364,16 @@ export function Conversation({ embedded, id, draftProject, projects, listThread,
     { label: 'Photos', hint: 'From your photo library in MvL OS', icon: <Icon name="studio" size={18} />, disabled: answering, onSelect: () => setPhotoPicker(true) },
     { label: 'This device', hint: 'A file or picture from this phone', icon: <Icon name="clip" size={18} />, disabled: answering, onSelect: () => pcFiles.current?.click() },
     { separator: true },
-    { label: 'Mode', icon: <Icon name={mode === 'deep' ? 'deep' : 'bolt'} size={18} />, shortcut: mode === 'deep' ? 'Deep research' : 'Quick', disabled: answering, submenu: (['quick', 'deep'] as Mode[]).map((m) => ({ label: m === 'quick' ? 'Quick' : 'Deep research', hint: MODE_HELP[m], checked: mode === m, onSelect: () => setMode(m) })) },
+    ...(fixed ? [] : [{ label: 'Mode', icon: <Icon name={mode === 'deep' ? 'deep' : 'bolt'} size={18} />, shortcut: mode === 'deep' ? 'Deep research' : 'Quick', disabled: answering, submenu: (['quick', 'deep'] as Mode[]).map((m) => ({ label: m === 'quick' ? 'Quick' : 'Deep research', hint: MODE_HELP[m], checked: mode === m, onSelect: () => setMode(m) })) }]),
     { label: 'Tools', icon: <Icon name="tools" size={18} />, shortcut: `${usualOn(tools)} of ${USUAL_TOOLS.length}${tools.includes('bank') ? ' and bank' : ''}`, disabled: answering, submenu: toolItems() },
-    ...(account.seafile || workdir
+    ...(!fixed && (account.seafile || workdir)
       ? [{ label: 'Work folder', icon: <Icon name="folder" size={18} />, shortcut: workdir ? workdir.label : 'None', disabled: answering, submenu: [
           { label: 'Choose a folder…', hint: 'In Seafile: the agent reads, searches and edits files there', disabled: !account.seafile, onSelect: () => void chooseFolder() },
           { label: 'No work folder', checked: !workdir, onSelect: () => setWorkdir(null) },
         ] }]
       : []),
-    { label: 'Image settings', icon: <Icon name="studio" size={18} />, hint: 'Image models and generation defaults for this session', disabled: answering || openingImages, onSelect: () => void sessionImages() },
-    { label: 'Permissions', icon: <Icon name="check" size={18} />, shortcut: PERMISSION_LABEL[permission], submenu: PERMISSIONS.map((p) => ({ label: PERMISSION_LABEL[p], hint: PERMISSION_HELP[p], checked: permission === p, onSelect: () => setPermission(p) })) },
+    { label: 'Image settings', icon: <Icon name="studio" size={18} />, hint: 'Which model, size and style pictures in this chat are made with', disabled: answering || openingImages, onSelect: () => void sessionImages() },
+    ...(fixed ? [] : [{ label: 'Permissions', icon: <Icon name="check" size={18} />, shortcut: PERMISSION_LABEL[permission], submenu: PERMISSIONS.map((p) => ({ label: PERMISSION_LABEL[p], hint: PERMISSION_HELP[p], checked: permission === p, onSelect: () => setPermission(p) })) }]),
   ]
   // "+" says when something differs from a plain chat: Deep research, fewer tools, a folder, Bypass.
   const plusFlags = [mode === 'deep' && 'Deep research', usualOn(tools) < USUAL_TOOLS.length && `${usualOn(tools)} of ${USUAL_TOOLS.length} tools`, tools.includes('bank') && 'bank accounts', workdir && `folder ${workdir.label}`, permission === 'bypass' && 'Bypass'].filter(Boolean) as string[]
@@ -2475,19 +2496,18 @@ export function Conversation({ embedded, id, draftProject, projects, listThread,
         )}
         </>}<span className="nb-spacer" />
         <div className="agt-bar-chips">
-        {!embedded && !compact && (account.seafile || workdir) && (
+        {!embedded && !compact && !fixed && (account.seafile || workdir) && (
           <button className={`agt-chip ${workdir ? 'is-on' : ''}`} onClick={folderMenu} disabled={answering} title={workdir ? `Work folder: ${workdir.label}` : 'Give it a folder to work in'}>
             <Icon name="folder" size={13} /> <span className="agt-chip-label">{workdir ? workdir.label : 'No folder'}</span>
           </button>
         )}
-        {!embedded && !compact && <button type="button" className="agt-chip" disabled={answering || openingImages} onClick={() => void sessionImages()} title="Image models and generation defaults for this session">Images</button>}
         {thread?.bank && (
           <button type="button" className={`agt-chip agt-chip-bank ${thread.bank.allowed ? '' : 'is-blocked'}`} onClick={() => (thread.bank?.allowed ? void tellBank() : void mayRunWithBank())} title="The agent read your bank accounts in this thread">
             <span className="agt-chip-label">{thread.bank.allowed ? 'Bank data' : 'Bank data: model not allowed'}</span>
           </button>
         )}
         {!embedded && thread && <MailReadsChip thread={thread} onChange={setThread} onError={setError} />}
-        {!compact && (
+        {!compact && !fixed && (
           <button className={`agt-chip is-${permission}`} onClick={permissionMenu} title={PERMISSION_HELP[permission]}>
             {PERMISSION_LABEL[permission]}
           </button>
@@ -2541,6 +2561,10 @@ export function Conversation({ embedded, id, draftProject, projects, listThread,
         onContextMenu={convMenu}
         onScroll={(e) => {
           const el = e.currentTarget
+          // A scroll that comes with a new height (the keyboard opening) is not someone scrolling up.
+          const resized = el.clientHeight !== paneHeight.current
+          paneHeight.current = el.clientHeight
+          if (resized && pinned.current) return followNow()
           pinned.current = el.scrollTop >= latestTop(el) - 40
           setScrolledUp(!pinned.current)
           setQueueBelow(queuedBelow(el))
@@ -2574,7 +2598,7 @@ export function Conversation({ embedded, id, draftProject, projects, listThread,
         )}
         <HoldPictures.Provider value={!!thread?.bank}>
         <MoneyThread currencies={threadCurrencies}>
-          <Messages onOpenThread={onOpenThread} switches={switches} models={models} days={!!thread?.assistant} mailAlways={!!thread?.mailReadsAlways} threadId={thread?.id ?? null} messages={messages} pending={pendingUser} answering={answering} approvals={approvals.filter((a) => !a.child)} onOpenRun={(task, run) => onOpenRun({ task, run })} onOpenArtifact={onOpenArtifact} onDecide={decide} onAnswer={respond} onRewind={(m, edit) => void rewindTo(m, edit)} onShare={(m) => thread && void openShareDialog(thread, m)} retry={retryAt !== null && !answering && !reconnecting && !dropped && !thread?.interrupted ? { at: retryAt, onRetry: () => void retry() } : undefined} actions={messageActions} onInpaint={(input) => void again(input.source_image_id, input)} onRefine={(input) => void again(input.source_image_id, input)} onUpscale={(input) => void again(input.source_image_id, input)} onAgain={(imageId) => void again(imageId)} imagesOn={tools.includes('images')} onEditPicture={tools.includes('gpt_images') ? (name, ref) => void editPicture(name, ref) : undefined} onEditImage={(name, sourceId) => {
+          <Messages newFrom={newFrom} onOpenThread={onOpenThread} switches={switches} models={models} days={!!thread?.assistant} mailAlways={!!thread?.mailReadsAlways} threadId={thread?.id ?? null} messages={messages} pending={pendingUser} answering={answering} approvals={approvals.filter((a) => !a.child)} onOpenRun={(task, run) => onOpenRun({ task, run })} onOpenArtifact={onOpenArtifact} onDecide={decide} onAnswer={respond} onRewind={(m, edit) => void rewindTo(m, edit)} onShare={(m) => thread && void openShareDialog(thread, m)} retry={retryAt !== null && !answering && !reconnecting && !dropped && !thread?.interrupted ? { at: retryAt, onRetry: () => void retry() } : undefined} actions={messageActions} onInpaint={(input) => void again(input.source_image_id, input)} onRefine={(input) => void again(input.source_image_id, input)} onUpscale={(input) => void again(input.source_image_id, input)} onAgain={(imageId) => void again(imageId)} imagesOn={tools.includes('images')} onEditPicture={tools.includes('gpt_images') ? (name, ref) => void editPicture(name, ref) : undefined} onEditImage={(name, sourceId) => {
             if (files.filter((f) => f.source !== 'Image-to-image source').length >= 10) { setError('Remove an attachment before selecting an image source (10 attachments maximum).'); return }
             const reference = `The user selected “${name}” as the source for an image-to-image edit. source_image_id: ${sourceId}. Use this exact owned reference with generate_image, not a URL or a new text-to-image recreation. Apply only the change requested in the user's message; this is a whole-image edit, not masked inpainting.`
             setFiles((current) => [...current.filter((f) => f.source !== 'Image-to-image source'), { name: `${name} (image source)`, source: 'Image-to-image source', kind: 'text', mime: 'text/plain', size: reference.length, text: reference }])
@@ -2605,7 +2629,8 @@ export function Conversation({ embedded, id, draftProject, projects, listThread,
         {/* Not under a compaction that went well: Retry would answer the message before it again. A
             turn that ended well has Retry in its last answer's (or image's) row; this line is for
             a dropped or interrupted turn, or one that left nothing to put it under. */}
-        {!answering && !reconnecting && thread && !freshSince && messages.some((m) => m.role === 'user') && (dropped || !!thread.interrupted || (messages.at(-1)?.role !== 'compact' && retryAt === null)) && (
+        {!answering && !reconnecting && thread && !freshSince && !dropped && thread.interrupted?.unreachable && messages.some((m) => m.role === 'user') && <UnreachableCut what={thread.interrupted.unreachable} error={thread.interrupted.error} models={models} onRetry={(model) => void retry(model)} />}
+        {!answering && !reconnecting && thread && !freshSince && !(thread.interrupted?.unreachable && !dropped) && messages.some((m) => m.role === 'user') && (dropped || !!thread.interrupted || (messages.at(-1)?.role !== 'compact' && retryAt === null)) && (
           <div className={`agt-cut ${dropped || thread.interrupted ? 'is-error' : ''}`}>
             {dropped ? <span>The connection dropped</span> : thread.interrupted && <span>{interruptionText(thread.interrupted)}</span>}
             <button type="button" className={dropped || thread.interrupted ? 'btn btn-small' : 'agt-retry'} onClick={() => void retry()} title="Run your last message again; what the agent wrote for it goes">
@@ -2761,11 +2786,11 @@ export function Conversation({ embedded, id, draftProject, projects, listThread,
               </button>
             )}
             {!compact && <>
-            <button type="button" className="agt-pill" onClick={modeMenu} disabled={answering} title={MODE_HELP[mode]}>
+            {!fixed && <button type="button" className="agt-pill" onClick={modeMenu} disabled={answering} title={MODE_HELP[mode]}>
               <Icon name={mode === 'deep' ? 'deep' : 'bolt'} size={13} />
               <span className="agt-pill-label">{mode === 'deep' ? 'Deep' : 'Quick'}</span>
               <Icon name="chevron" size={12} />
-            </button>
+            </button>}
             <button type="button" className={`agt-pill ${usualOn(tools) < USUAL_TOOLS.length ? 'is-limited' : ''}`} onClick={toolMenu} disabled={answering} title={`Tools it may use: ${usualOn(tools)} of ${USUAL_TOOLS.length}${tools.includes('bank') ? ', and bank accounts' : ''}`}>
               <Icon name="tools" size={13} />
               <span className="agt-pill-label">Tools</span>
@@ -2882,7 +2907,7 @@ export function Conversation({ embedded, id, draftProject, projects, listThread,
 }
 
 /** The conversation, with each assistant step's tool calls shown as cards beside their results. */
-function Messages({ switches, models, onOpenThread, days, threadId, messages, pending, answering, approvals, onDecide, onAnswer, onRewind, onShare, mailAlways, actions, onAgain, onUpscale, onRefine, onInpaint, imagesOn, retry, onEditImage, onEditPicture, onMaskSaved, onOpenRun, onOpenArtifact, paste }: { /** Where Start fresh moved a conversation with bank data */ onOpenThread?: (id: string) => void; /** Where the answering model changes, by the message the divider goes before */ switches: Map<number, ModelSwitch>; models: ModelInfo[]; /** Lines between the days (the assistant) */ days?: boolean; /** The message being sent, shown at once until its saved copy streams back */ pending?: PendingUserMessage | null; /** Where pasted page text goes (a failed web read's card) */ paste?: PastePage; /** Opens a task's run (a task that continues this thread landed here) */ onOpenRun: (task: string, run: string) => void; /** Opens an artifact the agent made in the Artifacts tab */ onOpenArtifact?: (id: string) => void; onEditImage: (name: string, sourceId: string) => void; /** Edit on a gpt_image picture (its name and id), when GPT images is on in this thread */ onEditPicture?: (name: string, ref: string) => void; /** A mask fixed by hand in the editor, handed back to the agent through the message box */ onMaskSaved: (saved: SavedMask) => void; /** Retry the last turn, offered in the row of message `at` (its last answer or image) */ retry?: { at: number; onRetry: () => void }; actions: (m: AgentMessage, inRow?: boolean) => MenuItem[]; onAgain: (imageId: string) => void; onUpscale: (input: UpscaleImageInput) => void; onInpaint: (input: MaskedEditInput) => void; onRefine: (input: RefineImageInput) => void; imagesOn: boolean; /** Mail reads are always allowed already: their cards don't offer it again */ mailAlways?: boolean; /** For the pictures you sent, which load from the thread */ threadId: string | null; messages: AgentMessage[]; answering: boolean; approvals: PendingApproval[]; onDecide: (callId: string, allow: boolean, extra?: Parameters<typeof answerApproval>[3]) => void; onAnswer: (callId: string, answers: Record<string, unknown> | null) => void; /** Rewind to one of your messages; `edit`: then edit it (the box takes focus) */ onRewind: (m: AgentMessage, edit: boolean) => void; /** Share one answer (the dialog) */ onShare: (m: AgentMessage) => void }) {
+function Messages({ newFrom, switches, models, onOpenThread, days, threadId, messages, pending, answering, approvals, onDecide, onAnswer, onRewind, onShare, mailAlways, actions, onAgain, onUpscale, onRefine, onInpaint, imagesOn, retry, onEditImage, onEditPicture, onMaskSaved, onOpenRun, onOpenArtifact, paste }: { /** Where Start fresh moved a conversation with bank data */ onOpenThread?: (id: string) => void; /** Where the answering model changes, by the message the divider goes before */ switches: Map<number, ModelSwitch>; models: ModelInfo[]; /** Lines between the days (the assistant) */ days?: boolean; /** The message being sent, shown at once until its saved copy streams back */ pending?: PendingUserMessage | null; /** Where pasted page text goes (a failed web read's card) */ paste?: PastePage; /** Opens a task's run (a task that continues this thread landed here) */ onOpenRun: (task: string, run: string) => void; /** Opens an artifact the agent made in the Artifacts tab */ onOpenArtifact?: (id: string) => void; onEditImage: (name: string, sourceId: string) => void; /** Edit on a gpt_image picture (its name and id), when GPT images is on in this thread */ onEditPicture?: (name: string, ref: string) => void; /** A mask fixed by hand in the editor, handed back to the agent through the message box */ onMaskSaved: (saved: SavedMask) => void; /** Retry the last turn, offered in the row of message `at` (its last answer or image) */ retry?: { at: number; onRetry: () => void }; /** The first message that came since you last looked (the assistant): a "New" line above it */ newFrom?: number | null; actions: (m: AgentMessage, inRow?: boolean) => MenuItem[]; onAgain: (imageId: string) => void; onUpscale: (input: UpscaleImageInput) => void; onInpaint: (input: MaskedEditInput) => void; onRefine: (input: RefineImageInput) => void; imagesOn: boolean; /** Mail reads are always allowed already: their cards don't offer it again */ mailAlways?: boolean; /** For the pictures you sent, which load from the thread */ threadId: string | null; messages: AgentMessage[]; answering: boolean; approvals: PendingApproval[]; onDecide: (callId: string, allow: boolean, extra?: Parameters<typeof answerApproval>[3]) => void; onAnswer: (callId: string, answers: Record<string, unknown> | null) => void; /** Rewind to one of your messages; `edit`: then edit it (the box takes focus) */ onRewind: (m: AgentMessage, edit: boolean) => void; /** Share one answer (the dialog) */ onShare: (m: AgentMessage) => void }) {
   const [maskSource, setMaskSource] = useState<InpaintSource | null>(null)
   // Every message and card ends in the same action row (AgentsActions.tsx): its own buttons, then More.
   const row = (m: AgentMessage, label: string, own: MenuItem[] = [], buttons: ReactNode[] = []) => (
@@ -2909,6 +2934,7 @@ function Messages({ switches, models, onOpenThread, days, threadId, messages, pe
   for (let i = 0; i < messages.length; i++) {
     const m = messages[i]
     if (m.role !== 'tool') newDay(m.createdAt)
+    if (m.id === newFrom) out.push(<NewLine key="new-line" />)
     const change = switches.get(m.id)
     if (change) out.push(<ModelDivider key={`model-${m.id}`} change={change} models={models} />)
     if (m.role === 'user') {
@@ -2939,6 +2965,10 @@ function Messages({ switches, models, onOpenThread, days, threadId, messages, pe
       continue
     }
     // A task that continues this thread: one block per run that reported, one muted line for its quiet runs.
+    if (m.role === 'report' && m.meta?.kind === 'checkin') {
+      out.push(<CheckinMessage key={m.id} m={m} onOpenThread={onOpenThread} onOpenRun={onOpenRun} actions={row(m, 'Morning check-in', [{ label: 'Copy', onSelect: () => copy(m.content) }])} />)
+      continue
+    }
     if (m.role === 'report' && m.meta?.kind === 'taskQuiet') {
       out.push(<TaskQuietLine key={m.id} m={m} onOpenRun={onOpenRun} />)
       continue
@@ -3550,6 +3580,7 @@ function threadMarkdown(title: string, messages: AgentMessage[]): string {
       const steps = (m.toolCalls ?? []).map((c, j) => `- ${toolLabel(c, results[j]?.content)}`).join('\n')
       if (m.content.trim() || steps) out.push(`## Agent\n\n${[steps, m.content.trim()].filter(Boolean).join('\n\n')}`)
     } else if (m.role === 'compact') out.push(`---\n\n*${compactionText(m.compact)}. The summary the agent works from since:*\n\n${m.content.split('\n').map((l) => `> ${l}`).join('\n')}\n\n---`)
+    else if (m.role === 'report' && m.meta?.kind === 'checkin') out.push(`## Morning check-in\n\n${m.content}`)
     else if (m.role === 'report' && m.meta?.kind !== 'taskQuiet') out.push(`## Task report\n\n${m.content.split('\n').map((l) => `> ${l}`).join('\n')}`)
     else if (m.role === 'subagent') out.push(`## Subagent\n\n${m.content.split('\n').map((l) => `> ${l}`).join('\n')}`)
     else if (m.role === 'agent') out.push(`## Parent agent\n\n${m.content}`)

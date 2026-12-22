@@ -33,6 +33,7 @@ import { writeFile } from '../terminal/fs'
 import { SharesSettings } from './AgentsShare'
 import { AssistantIcon, AssistantSettings } from './AgentsAssistant'
 import { useAssistantPrefs } from '../data/assistant'
+import { setBackupPrefs, useBackupPrefs } from '../data/backup'
 import { assistantName } from '../data/assistantPrefs'
 import { DictationSettings } from './AgentsDictationSettings'
 import { listTerms } from '../data/dictationTerms'
@@ -88,7 +89,7 @@ const SECTIONS: { id: SectionId; label: string; blurb: string; icon: ReactNode }
   { id: 'sidebar', label: 'Sidebar', blurb: 'How the thread list looks, in the Agents window and on the Agents page. It follows your account.', icon: icon(<><rect x="3" y="4" width="18" height="16" /><path d="M9 4v16" /></>) },
   { id: 'notifications', label: 'Notifications', blurb: 'What tells you when an answer comes in, a thread needs you, or a background task reports back: on this device and as push.', icon: icon(<><path d="M6 16V11a6 6 0 0 1 12 0v5l2 2H4z" /><path d="M10 21h4" /></>) },
   { id: 'models', label: 'Models', blurb: 'Which model a new Quick or Deep thread gets, which one names threads and keeps their titles up to date, and which one checks web addresses in Auto; how hard each one thinks; and which models the pickers show.', icon: icon(<><rect x="4" y="4" width="16" height="16" /><path d="M9 9h6v6H9zM9 1v3M15 1v3M9 20v3M15 20v3M20 9h3M20 14h3M1 9h3M1 14h3" /></>) },
-  { id: 'assistant', label: 'Assistant', blurb: 'Your personal assistant: one conversation that stays, above your threads. Show it or not, name it, and pick what it runs on.', icon: <AssistantIcon size={15} /> },
+  { id: 'assistant', label: 'Assistant', blurb: 'Your personal assistant: one conversation that stays, above your threads. Show it or not, name it, pick what it runs on, and whether it checks in with you in the morning.', icon: <AssistantIcon size={15} /> },
   { id: 'threads', label: 'New threads', blurb: 'The mode and tools a new thread starts with, and how a long thread makes room in the model’s context window.', icon: icon(<path d="M4 5h16v11H9l-5 4z" />) },
   { id: 'tasks', label: 'Tasks', blurb: 'Background tasks: the model they run on unless a task names its own, where a new task’s reports go, how many runs each one keeps, and the budget of tasks started by new mail.', icon: icon(<><circle cx="12" cy="13" r="8" /><path d="M12 9v4l3 2M9 2h6" /></>) },
   { id: 'permissions', label: 'Permissions', blurb: 'What the agent may do without asking you: mail reads, and the web sites you allowed for good. Each thread picks its own mode in its toolbar (Ask first, Auto, Edits allowed, Plan, Bypass).', icon: icon(<path d="M12 3l7 3v5c0 5-3.5 8.5-7 10-3.5-1.5-7-5-7-10V6z" />) },
@@ -294,7 +295,7 @@ export function AgentsSettings({ layout = 'tabs', onSection }: { layout?: 'sideb
       </>
     ),
     providers: <ProvidersSettings />,
-    assistant: <AssistantSettings models={models} auto={auto?.quick} modelSelect={modelSelect} toggle={(on, onChange, label) => <Toggle on={on} onChange={onChange} label={label} />} />,
+    assistant: <AssistantSettings models={models} auto={auto?.quick} modelSelect={modelSelect} toggle={(on, onChange, label) => <Toggle on={on} onChange={onChange} label={label} />} onOpenThread={(thread) => open('agents', { thread })} />,
     bank: <BankSettings />,
     sidebar: (
       <>
@@ -323,6 +324,8 @@ export function AgentsSettings({ layout = 'tabs', onSection }: { layout?: 'sideb
         {modelRow({ title: 'Safety check', help: 'In Auto, looks at web addresses the agent built itself and says whether they are safe to read. It sees only the address and the addresses the thread was given, never your memories or files', about: 'the safety check', model: 'checkModel', effort: 'checkEffort', auto: auto?.check, mode: 'quick', usual: 'none' })}
       </ul>
       <p className="muted set-help">Every model of the providers you set up in Providers, by provider, with their context window. The second choice is how hard the model thinks, for models that can be told; Automatic is Low for Quick, High for Deep research, and as little as the model can for titles and the safety check. A thread keeps the model it started with, and follows the thinking effort set here unless you pick one in its composer. Automatic titles and safety checks use a quick Ollama model and need an Ollama key; without one, pick a model for them here.</p>
+
+      <BackupModel models={models} modelSelect={(value, onChange) => <ModelSelect models={models} value={value} automaticLabel="None" automaticHint="No other model is used" onChange={onChange} label="Backup model" onManage={showShownModels} />} />
 
       <ShownModels models={models} />
 
@@ -632,6 +635,40 @@ export function AgentsSettings({ layout = 'tabs', onSection }: { layout?: 'sideb
 }
 
 // --- notifications ---------------------------------------------------------------------------------
+
+/** "If a model can't be reached" (server/agentBackup.ts): one backup model, none by default. */
+function BackupModel({ models, modelSelect }: { models: ModelInfo[]; modelSelect: (value: string | null, onChange: (v: string | null) => void) => ReactNode }) {
+  const backup = useBackupPrefs()
+  const efforts = models.find((m) => m.name === backup.model)?.efforts
+  return (
+    <>
+      <h4 className="set-subhead">If a model can’t be reached</h4>
+      <ul className="set-list">
+        <li className="set-row agt-model-row">
+          <span className="set-row-text">
+            <strong>Backup model</strong>
+            <span className="muted">Background tasks and the morning check-in try again for a moment, then run on it. Titles, suggestions, the safety check and compaction use it quietly. In a chat you are asked first.</span>
+          </span>
+          <span className="agt-model-row-picks">
+            {modelSelect(backup.model, (model) => setBackupPrefs({ model, effort: null }))}
+            {!!efforts?.length && (
+              <Select<Effort | ''>
+                className="set-select"
+                value={backup.effort ? (effortFor(efforts, backup.effort, 'deep') ?? '') : ''}
+                onChange={(v) => setBackupPrefs({ effort: v || null })}
+                aria-label="Thinking effort for the backup model"
+                options={[{ value: '', label: 'Automatic effort' }, ...efforts.map((e) => ({ value: e, label: EFFORT_NAMES[e] }))]}
+              />
+            )}
+          </span>
+        </li>
+      </ul>
+      <p className="muted set-help">
+        {backup.model ? 'When it takes over, your prompts, with what is in the conversation or task, go to its provider, and that may cost money.' : 'With none, a model that can’t be reached is waited for, and in the end the work fails. With one, your prompts then go to its provider and may cost money.'} A backup that may not see your bank data is never given any. A task can name a backup of its own, or never use one.
+      </p>
+    </>
+  )
+}
 
 /**
  * Notifications for Agents and Agent tasks: the same rows as Settings → Notifications (shared, in

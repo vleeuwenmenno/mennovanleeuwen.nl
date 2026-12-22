@@ -9,7 +9,7 @@ import type { AgentMessage, Thread } from './agents'
 
 /** Said on window when a task or run changed on the server (a run started, ended, waits for you). */
 export const TASKS_EVENT = 'mvlos:agent-tasks'
-export type TasksChange = { task?: string; run?: string; deleted?: boolean }
+export type TasksChange = { task?: string; run?: string; deleted?: boolean; /** A thread something was posted into or changed in (the morning check-in) */ thread?: string }
 
 /** What the editor can offer; with `thread`, that thread's tools as a task's policy (New task while it is open, "Use thread's tools again"). */
 export type TaskOptionsInfo = { enabled: boolean; mail: { id: number; label: string }[]; defaults: { report: TaskSpec['report']; keep: number; caps: TaskSpec['caps']; options: TaskSpec['options'] }; thread?: ThreadTools }

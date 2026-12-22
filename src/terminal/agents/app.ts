@@ -103,6 +103,7 @@ import { Editor } from './editor'
 import { markdown } from './markdown'
 import { assistantLines, compactLines, modelLines, editPreview, filePreview, runningLines, thinkingLines, todoLines, toolLines, userLines } from './render'
 import { ago, box, clipLine, count, lines as toMarkup, seg, width, wrap, type Line } from './text'
+import { shortModelName } from '../../data/agentModelNames'
 
 // The agents command's session: a coding-agent CLI in the MvL OS terminal. Finished messages go to
 // the terminal's scrollback; the reply being written, tool calls under way, the prompt box, menus
@@ -112,6 +113,7 @@ const imageArtPreference = localPref<boolean>('mvlos.agents.cli.imageArt', (raw)
 
 const FRAMES = ['·', '✢', '✳', '✶', '✻', '✽', '✻', '✶', '✳', '✢']
 const VERBS = ['Thinking', 'Pondering', 'Brewing', 'Tinkering', 'Mulling', 'Working', 'Noodling', 'Percolating', 'Computing', 'Considering']
+const ASSISTANT_SET = 'The assistant always answers in Quick, on Auto and without a work folder. For anything else, start a thread: /new'
 /** The modes shift+tab cycles through; Bypass is only ever picked on purpose (/permissions, --permission-mode). */
 const MODES: Permission[] = ['default', 'auto', 'acceptEdits', 'plan']
 const ALL_MODES: Permission[] = [...MODES, 'bypass']
@@ -173,6 +175,7 @@ const SLASH: [string, string][] = [
   ['/export', 'save the thread as Markdown'],
   ['/copy', 'copy the last reply'],
   ['/retry', 'run your last message again (also ctrl+r)'],
+  ['/backup', "when the thread's model can't be reached: answer with your backup model, this time"],
   ['/branch', 'continue in a new thread from the last message, or /branch <message id>'],
   ['/rewind', 'go back to one of your messages and edit it'],
   ['/share', 'share the thread as a link (last: the last answer; 1h, 1d, 7d, 30d)'],
@@ -1501,27 +1504,29 @@ export class Session {
   /** How the last turn was cut short, when it was, with the way to run it again. */
   private showInterrupted() {
     const cut = this.thread?.interrupted
-    if (cut && !this.thread?.running) this.say(`${interruptionText(cut)} · ctrl+r or /retry runs it again`, cut.reason === 'stopped' ? 'yellow' : 'red')
+    if (cut && !this.thread?.running) this.say(`${interruptionText(cut)} · ctrl+r or /retry runs it again${cut.unreachable?.backup ? ` · /backup answers with ${shortModelName(cut.unreachable.backup)} this time` : ''}`, cut.reason === 'stopped' ? 'yellow' : 'red')
   }
 
   /** Retry: the last turn again; what the agent wrote for it goes, and your message is answered anew. */
-  private async retry() {
+  private async retry(model?: string) {
     if (!this.thread) return this.say('Nothing to retry yet')
     if (this.turn) return this.say('Wait for the agent to finish (esc stops it)', 'yellow')
     // A /compact cut short is compacted again: nothing goes.
     const compact = !!this.thread.interrupted?.compact
     const last = [...this.messages].reverse().find((m) => m.role === 'user')
     if (!last && !compact) return this.say('Nothing to retry yet')
-    this.say(compact ? 'Compacting again' : 'Retrying your last message')
+    this.say(compact ? 'Compacting again' : model ? `Answering with ${shortModelName(model)}, this time` : 'Retrying your last message')
     // The server sends the message again: it shows again, under what went before.
     this.echo = null
     const ctl = new AbortController()
     this.turn = { ctl, started: Date.now(), content: '', thinking: '', chars: 0, verb: compact ? 'Compacting the conversation' : VERBS[Math.floor(Math.random() * VERBS.length)] }
-    if (!compact && last) this.messages = this.messages.filter((m) => m.id < last.id)
+    // Another model goes on from what already ran (server/agents.ts retryTurn), so that stays.
+    const goesOn = !!model && !!last && this.messages.some((m) => m.id > last.id && m.role === 'tool')
+    if (!compact && last && !goesOn) this.messages = this.messages.filter((m) => m.id < last.id)
     this.draw()
     let dropped = false
     try {
-      await retryTurn(this.thread.id, (e) => this.onEvent(e), ctl.signal, { terminal: true })
+      await retryTurn(this.thread.id, (e) => this.onEvent(e), ctl.signal, { terminal: true, ...(model ? { model } : {}) })
     } catch (e) {
       if (ctl.signal.aborted) {
         /* stopped */
@@ -1681,6 +1686,8 @@ export class Session {
         this.permission = e.thread.permission
         this.mode = e.thread.mode
         this.workdir = e.thread.workdir
+        const offered = e.thread.interrupted?.unreachable?.backup
+        if (offered && before?.id === e.thread.id && before.interrupted?.at !== e.thread.interrupted!.at) this.say(`/backup answers with ${shortModelName(offered)} this time`, 'yellow')
         if (before && before.title !== e.thread.title && before.id === e.thread.id) this.notice = before.title === 'New thread' ? `Thread: ${e.thread.title}` : `Thread renamed: ${e.thread.title} (was ${before.title})`
         this.draw()
         break
@@ -1905,6 +1912,7 @@ export class Session {
   }
 
   private async setPermission(p: Permission) {
+    if (this.thread?.assistant) return this.say(ASSISTANT_SET)
     this.permission = p
     this.draw()
     await this.patch({ permission: p })
@@ -2057,6 +2065,7 @@ export class Session {
         return true
       }
       case '/mode': {
+        if (this.thread?.assistant) return this.say(ASSISTANT_SET), true
         const next: Mode = arg === 'deep' || arg === 'quick' ? arg : this.mode === 'quick' ? 'deep' : 'quick'
         this.mode = next
         await this.patch({ mode: next })
@@ -2065,6 +2074,7 @@ export class Session {
       }
       case '/permissions':
       case '/permission': {
+        if (this.thread?.assistant) return this.say(ASSISTANT_SET), true
         const names: Record<Permission, string> = { default: 'Ask before each change', auto: 'Auto: web addresses it builds are checked for you', acceptEdits: 'Accept edits in the work folder', plan: 'Plan first (read only)', bypass: 'Bypass: nothing asks (but calendar changes, mail and AGENTS.md)' }
         const p = (ALL_MODES as string[]).includes(arg) ? (arg as Permission) : (await this.choose('Permissions', ALL_MODES.map((m) => ({ value: m, label: names[m], checked: m === this.permission }))))?.[0]
         if (p) await this.setPermission(p as Permission)
@@ -2105,6 +2115,7 @@ export class Session {
       }
       case '/workdir':
       case '/cd': {
+        if (this.thread?.assistant) return this.say(ASSISTANT_SET), true
         if (!arg) return this.say(`Work folder: ${this.workdir?.label ?? 'none'}`), true
         if (arg === 'none' || arg === '-') {
           this.workdir = null
@@ -2391,6 +2402,12 @@ export class Session {
       case '/retry':
         await this.retry()
         return true
+      case '/backup': {
+        const backup = this.thread?.interrupted?.unreachable?.backup
+        if (!backup) this.say('Nothing to answer with a backup: it is offered when a model can’t be reached and one is set in Settings → Agents → Models', 'yellow')
+        else await this.retry(backup)
+        return true
+      }
       case '/branch': {
         if (busy()) return true
         const messageId = arg.trim() ? Number(arg.trim()) : this.messages.at(-1)?.id
@@ -2516,6 +2533,7 @@ export class Session {
         const steps = (m.toolCalls ?? []).map((c) => `- ${toolLabel(c)}`).join('\n')
         if (m.content.trim() || steps) out.push(`## Agent\n\n${[steps, m.content.trim()].filter(Boolean).join('\n\n')}`)
       } else if (m.role === 'compact') out.push(`---\n\n*${compactionText(m.compact)}. The summary the agent works from since:*\n\n${m.content.split('\n').map((l) => `> ${l}`).join('\n')}\n\n---`)
+      else if (m.role === 'report' && m.meta?.kind === 'checkin') out.push(`## Morning check-in\n\n${m.content}`)
       else if (m.role === 'report' && m.meta?.kind !== 'taskQuiet') out.push(`## Task report\n\n${m.content.split('\n').map((l) => `> ${l}`).join('\n')}`)
       else if (m.role === 'subagent') out.push(`## Subagent\n\n${m.content.split('\n').map((l) => `> ${l}`).join('\n')}`)
     }

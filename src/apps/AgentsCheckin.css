@@ -1,0 +1,315 @@
+/* The morning check-in in the assistant (AgentsCheckin.tsx), and the New line. */
+.agt-ci {
+  display: grid;
+  gap: 8px;
+  max-width: 640px;
+  min-width: 0;
+}
+
+.agt-ci-message,
+.agt-ci-card {
+  min-width: 0;
+  padding: 12px 14px;
+  background: var(--panel-2);
+  border: 1px solid var(--line);
+}
+
+.agt-ci-mark {
+  color: var(--accent);
+}
+
+.agt-ci-greeting {
+  margin: 6px 0 0;
+  color: var(--fg-bright);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+/* Our own bullets: a title that wraps would put the list's marker beside its last line. */
+.agt-ci-points {
+  display: grid;
+  gap: 10px;
+  margin: 10px 0 0;
+  padding-left: 16px;
+  list-style: none;
+}
+
+.agt-ci-points li {
+  position: relative;
+}
+
+.agt-ci-points li::before {
+  content: '•';
+  position: absolute;
+  top: 0;
+  left: -14px;
+  color: var(--muted);
+}
+
+.agt-ci-points p {
+  margin: 2px 0 0;
+  overflow-wrap: anywhere;
+}
+
+.agt-ci-title {
+  font-weight: 600;
+  text-align: left;
+}
+
+button.agt-ci-title {
+  padding: 0;
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.agt-ci-from {
+  font-size: 11.5px;
+}
+
+.agt-ci-card h4 {
+  margin: 0;
+  color: var(--fg-bright);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+.agt-ci-card dl {
+  display: grid;
+  gap: 4px;
+  margin: 8px 0 0;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  font-size: 12px;
+}
+
+.agt-ci-card dl > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 10px;
+}
+
+.agt-ci-card dt {
+  color: var(--muted);
+}
+
+.agt-ci-card dd {
+  min-width: 0;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.agt-ci-card blockquote {
+  margin: 8px 0 0;
+  padding-left: 10px;
+  border-left: 2px solid var(--accent);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.agt-ci-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.agt-ci-buttons.is-after {
+  justify-content: flex-start;
+  font-size: 12px;
+}
+
+.agt-ci-card.is-declined,
+.agt-ci-card.is-undone {
+  opacity: 0.7;
+}
+
+.agt-new-line {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--accent);
+  font-size: 12px;
+}
+
+.agt-new-line::before,
+.agt-new-line::after {
+  content: '';
+  flex: 1;
+  border-top: 1px solid color-mix(in srgb, var(--accent) 45%, transparent);
+}
+
+/* On the Agents page: rounded and in its face, like the rest of it. */
+.agp-conv .agt-scroll > .agt-ci {
+  width: 100%;
+  max-width: var(--agp-col);
+}
+
+.agp-conv .agt-ci {
+  font-family: var(--agp-sans);
+  font-size: 15px;
+  line-height: 1.55;
+}
+
+.agp-conv .agt-ci-card h4 {
+  font-size: 15px;
+}
+
+.agp-conv .agt-ci-card dl,
+.agp-conv .agt-ci-buttons.is-after {
+  font-size: 13px;
+}
+
+.agp-root .agt-ci-message,
+.agp-root .agt-ci-card {
+  border-radius: 18px;
+  padding: 16px 18px;
+}
+
+.agp-root .agt-ci-card dl {
+  border-radius: 12px;
+}
+
+.agp-root .agt-ci-buttons .btn {
+  border-radius: 10px;
+}
+
+@media (pointer: coarse) {
+  .agt-ci-buttons .btn {
+    min-height: 40px;
+  }
+
+  button.agt-ci-title {
+    min-height: 28px;
+  }
+}
+
+/* Settings → Agents → Assistant → Morning check-in (AgentsCheckinSettings.tsx). */
+.agt-ci-set .set-subhead {
+  margin-top: 18px;
+}
+
+.agt-ci-time {
+  padding: 4px 6px;
+  border: 1px solid var(--line-strong);
+  background: var(--bg-dark);
+  color: var(--fg-bright);
+  font: inherit;
+}
+
+.agt-ci-days-row {
+  flex-wrap: wrap;
+}
+
+.agt-ci-days {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.agt-ci-now {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 10px;
+  font-size: 12px;
+}
+
+.agt-ci-result {
+  margin: 0 0 12px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  font-size: 12px;
+}
+
+.agt-ci-result p {
+  margin: 0;
+}
+
+.agt-ci-result ul {
+  margin: 6px 0;
+  padding-left: 16px;
+}
+
+.agt-ci-result li {
+  overflow-wrap: anywhere;
+}
+
+.agt-ci-ends-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.agt-ci-end {
+  display: grid;
+  gap: 3px;
+  padding: 8px 10px;
+  font-size: 12.5px;
+  overflow-wrap: anywhere;
+}
+
+.agt-ci-end + .agt-ci-end {
+  border-top: 1px solid var(--line);
+}
+
+.agt-ci-end.is-done > strong,
+.agt-ci-end.is-dismissed > strong {
+  color: var(--muted);
+  text-decoration: line-through;
+}
+
+.agt-ci-end-meta {
+  font-size: 11.5px;
+}
+
+.agt-ci-link {
+  padding: 0;
+  color: var(--accent);
+  text-decoration: underline;
+}
+
+.agt-ci-end-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 3px;
+}
+
+.agt-ci-end form,
+.agt-ci-end label {
+  display: grid;
+  gap: 4px;
+}
+
+.agt-ci-end form {
+  gap: 8px;
+}
+
+.agt-ci-end input {
+  min-width: 0;
+  padding: 4px 6px;
+  border: 1px solid var(--line-strong);
+  background: var(--bg-dark);
+  color: var(--fg-bright);
+  font: inherit;
+}
+
+.agp-root .agt-ci-time,
+.agp-root .agt-ci-result,
+.agp-root .agt-ci-end input {
+  border-radius: 10px;
+}
+
+@media (pointer: coarse) {
+  .agt-ci-end-buttons .btn,
+  .agt-ci-days .btn,
+  .agt-ci-now .btn,
+  .agt-ci-time {
+    min-height: 38px;
+  }
+}

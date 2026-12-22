@@ -1,0 +1,41 @@
+/* A turn whose model can't be reached (AgentsUnreachable.tsx): what happened, and the ways on. */
+.agt-unreach {
+  display: grid;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid color-mix(in srgb, var(--red) 45%, transparent);
+  background: color-mix(in srgb, var(--red) 10%, transparent);
+  font-size: 12px;
+}
+
+.agt-unreach p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.agt-unreach strong {
+  color: var(--red);
+}
+
+.agt-unreach-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+/* On the Agents page, rounded like its other blocks. */
+.agp-root .agt-unreach {
+  border-radius: 14px;
+  padding: 12px 14px;
+  font-size: 13px;
+}
+
+.agp-root .agt-unreach-actions .btn {
+  border-radius: 10px;
+}
+
+@media (pointer: coarse) {
+  .agt-unreach-actions .btn {
+    min-height: 40px;
+  }
+}

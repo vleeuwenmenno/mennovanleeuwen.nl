@@ -8,6 +8,8 @@ import { ask, tell } from '../os/Dialogs'
 import { hasCalendar, useAccount } from '../os/account'
 import { agentModels, followThread, getThread, listThreads, useAgentModelsVersion, type AgentMessage, type ModelInfo, type Thread, type TurnEvent } from '../data/agents'
 import { useAssistantPrefs } from '../data/assistant'
+import { useBackupPrefs } from '../data/backup'
+import { fallbackLine, NEVER_BACKUP } from '../data/backupPrefs'
 import { assistantName } from '../data/assistantPrefs'
 import { ModelSelect } from './AgentsModelPicker'
 import { useHiddenNames } from '../data/agentHidden'
@@ -91,7 +93,7 @@ function taskBadge(t: Task): { label: string; tone: string } {
 }
 
 /** A run's outcome in words: about that run only, never the task's own state ("OK, nothing to report"). */
-const runOutcome = (run: TaskRunInfo) => (run.status === 'succeeded' ? (run.reported ? 'OK, reported' : 'OK, nothing to report') : RUN_STATUS_LABEL[run.status]) + (run.dry ? ' · dry run' : '')
+const runOutcome = (run: TaskRunInfo) => (run.status === 'succeeded' ? (run.reported ? 'OK, reported' : 'OK, nothing to report') : run.held ? 'Waiting for its model' : RUN_STATUS_LABEL[run.status]) + (run.dry ? ' · dry run' : '')
 
 /** A task that is over (completed or expired): its schedule is no longer current, and nothing runs. */
 const taskIsOver = (t: Pick<Task, 'status'>) => t.status === 'completed' || t.status === 'expired'
@@ -165,7 +167,7 @@ async function confirmDelete(t: Task): Promise<boolean> {
 
 function RunChip({ run }: { run: TaskRunInfo }) {
   return (
-    <span className={`agt-tk-chip ${STATUS_TONE[run.status]}`} title={run.reportReason ?? undefined}>
+    <span className={`agt-tk-chip ${STATUS_TONE[run.status]}`} title={run.held?.why ?? run.reportReason ?? undefined}>
       {runOutcome(run)}
     </span>
   )
@@ -526,7 +528,7 @@ function TaskView({ id, version, onBack, onRun, onEdit, onDeleted, onOpenThread 
                   {when(r.startedAt ?? r.queuedAt, task.timezone)}
                 </span>
                 <span className="muted">{r.endedAt && r.startedAt ? took(r.endedAt - r.startedAt) : r.status === 'running' ? 'running…' : ''}</span>
-                <span className="muted agt-tk-reason">{r.mail ? `${mailCount(r.mail)} · ` : ''}{r.model ? `on ${r.model} · ` : ''}{r.reportReason ?? r.error ?? ''}</span>
+                <span className="muted agt-tk-reason">{r.mail ? `${mailCount(r.mail)} · ` : ''}{r.model ? `on ${r.model} · ` : ''}{r.fallback ? `ran on ${r.fallback.toName} · ` : ''}{r.held ? r.held.why : (r.reportReason ?? r.error ?? '')}</span>
               </button>
             </li>
           ))}
@@ -663,6 +665,11 @@ function RunView({ id, version, onBack, onOpenThread, onTask }: { id: string; ve
         </span>
         <span className="nb-spacer" />
         <span className="agt-tk-actions">
+          {run.held && (
+            <button className="btn btn-small btn-primary" disabled={busy} onClick={() => act(runTask(task.id))} title="Try its model now, without waiting">
+              Try now
+            </button>
+          )}
           {active && (
             <button className="btn btn-small" disabled={busy} onClick={() => act(cancelRun(run.id))}>
               Cancel run
@@ -700,6 +707,8 @@ function RunView({ id, version, onBack, onOpenThread, onTask }: { id: string; ve
             </Fact>
           )}
           <Fact label="Policy">version {run.policyVersion}{run.policyVersion !== task.policyVersion ? ` (now ${task.policyVersion})` : ''}</Fact>
+          {run.fallback && <Fact label="Backup">{fallbackLine(run.fallback)}</Fact>}
+          {run.held && <Fact label="Waiting">{run.held.why}. Tried again {when(run.held.retryAt, task.timezone)}.</Fact>}
           {run.reportReason && <Fact label={run.reported ? 'Reported' : 'Quiet'}>{run.reportReason}</Fact>}
           {run.delivered.length > 0 && <Fact label="Sent to">{run.delivered.join(', ')}</Fact>}
           {run.error && <Fact label="Error">{run.error}</Fact>}
@@ -864,6 +873,7 @@ export function blankSpec(options: TaskOptionsInfo | null): TaskSpec {
     report: t && report.threadId === t.thread ? report : { ...report, thread: report.thread === 'origin' || report.thread === 'fixed' ? 'none' : report.thread, threadId: null },
     caps: { ...DEFAULT_CAPS },
     model: t?.model ?? null,
+    backup: null,
     workdir: t?.workdir ?? null,
     options: { ...DEFAULT_OPTIONS },
     expiresAt: Date.now() + DEFAULT_EXPIRY_MS,
@@ -912,6 +922,7 @@ export function TaskEditor({ initial, options, threadTools, busy, error, saveLab
   const setPolicy = (p: Partial<TaskPolicy>) => setSpec((s) => ({ ...s, policy: { ...s.policy, ...p } }))
   const [threads, setThreads] = useState<Thread[]>([])
   const modelInfos = useModelInfos()
+  const accountBackup = useBackupPrefs().model
   useEffect(() => void listThreads(false).then(setThreads, () => {}), [])
   // The assistant is a choice of its own, whatever its thread is (made at the first report if need be).
   const assistant = useAssistantPrefs()
@@ -1138,6 +1149,15 @@ export function TaskEditor({ initial, options, threadTools, busy, error, saveLab
             <span>Model</span>
             <ModelSelect models={modelInfos} value={spec.model} automaticLabel="The task model from Settings" onChange={(m) => set('model', m)} label="The model its runs use" />
           </label>
+          <div className="agt-tk-field agt-tk-wide agt-tk-backup">
+            <span>If its model can’t be reached</span>
+            <ModelSelect models={modelInfos} value={spec.backup === NEVER_BACKUP ? null : spec.backup} disabled={spec.backup === NEVER_BACKUP} automaticLabel={accountBackup ? 'Your backup' : 'Wait and try again'} automatic={accountBackup ?? undefined} onChange={(m) => set('backup', m)} label="The backup model for this task" />
+            <label className="agt-tk-check">
+              <input type="checkbox" checked={spec.backup === NEVER_BACKUP} onChange={(e) => set('backup', e.target.checked ? NEVER_BACKUP : null)} />
+              Never use another model
+            </label>
+            {spec.backup !== NEVER_BACKUP && (spec.backup || accountBackup) && <span className="muted">Its instruction and what it reads then go to that model’s provider, which may cost money.</span>}
+          </div>
           <label className="agt-tk-field">
             <span>Runs kept</span>
             <Select value={spec.options.keep ?? 0} onChange={(k) => set('options', { ...spec.options, keep: k || null })} options={[{ value: 0, label: `As in Settings (${options?.defaults.keep ?? 100})` }, ...RETENTION.map((n) => ({ value: n, label: `${n} runs` }))]} />
@@ -1368,7 +1388,7 @@ function PolicyEditor({ policy, onChange, mail, folder }: { policy: TaskPolicy; 
 }
 
 /** The editor in a dialog, for the agent's create_task and update_task cards: Allow saves what is shown. */
-export function TaskEditDialog({ spec, onDone, onCancel }: { spec: TaskSpec; onDone: (spec: TaskSpec) => void; onCancel: () => void }) {
+export function TaskEditDialog({ spec, onDone, onCancel, title = 'Change the task, then allow it', saveLabel = 'Allow with these changes' }: { spec: TaskSpec; onDone: (spec: TaskSpec) => void; onCancel: () => void; /** For a form opened for something else than an approval card (the morning check-in) */ title?: string; saveLabel?: string }) {
   const options = useTaskOptions()
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onCancel()
@@ -1377,9 +1397,9 @@ export function TaskEditDialog({ spec, onDone, onCancel }: { spec: TaskSpec; onD
   }, [onCancel])
   return (
     <div className="agt-tk-dialog-back" onClick={(e) => e.target === e.currentTarget && onCancel()}>
-      <div className="agt-tk-dialog" role="dialog" aria-modal="true" aria-label="Change the task before allowing it">
-        <h3>Change the task, then allow it</h3>
-        <TaskEditor initial={{ ...spec, workdir: spec.workdir ?? null }} options={options} saveLabel="Allow with these changes" onSave={onDone} onCancel={onCancel} />
+      <div className="agt-tk-dialog" role="dialog" aria-modal="true" aria-label={title}>
+        <h3>{title}</h3>
+        <TaskEditor initial={{ ...spec, workdir: spec.workdir ?? null }} options={options} saveLabel={saveLabel} onSave={onDone} onCancel={onCancel} />
       </div>
     </div>
   )

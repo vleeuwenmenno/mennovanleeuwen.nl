@@ -172,6 +172,11 @@ try {
   check('…and in its prompt', system(lastChat()).includes('called Nova'))
 
   let t = await thread(me)
+  // Nothing to choose here: a window or terminal that still sends these changes nothing.
+  await api('PATCH', `/api/agents/threads/${me}`, { mode: 'deep', permission: 'bypass', workdir: { repo: '11111111-2222-3333-4444-555555555555', path: '/x', label: 'x' } })
+  const held = (await thread(me)).thread
+  check('it stays on Quick and Auto, without a work folder', held.mode === 'quick' && held.permission === 'auto' && held.workdir === null)
+
   // Start fresh waits for an answer under way.
   const running = say(me, 'HOLD on')
   await until('the held turn', () => release)

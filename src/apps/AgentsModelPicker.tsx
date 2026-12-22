@@ -546,7 +546,7 @@ export function ModelPicker({ models, value, usual, onPick, onClose, status, anc
  * the composer's picker (search, makers, keyboard, a sheet on a phone) with "Automatic" pinned on
  * top. `models` are what it may offer (Ollama's only, for titles and the safety check).
  */
-export function ModelSelect({ models, value, automatic, automaticLabel = 'Automatic', onChange, label, disabled, onManage }: { models: ModelInfo[]; value: string | null; /** What Automatic is now, by name */ automatic?: string; /** The name of the no-choice row ("Automatic") */ automaticLabel?: string; onChange: (v: string | null) => void; label: string; disabled?: boolean; onManage?: () => void }) {
+export function ModelSelect({ models, value, automatic, automaticLabel = 'Automatic', automaticHint, onChange, label, disabled, onManage }: { models: ModelInfo[]; value: string | null; /** What Automatic is now, by name */ automatic?: string; /** The name of the no-choice row ("Automatic") */ automaticLabel?: string; /** What that row says under its name, when not the usual */ automaticHint?: string; onChange: (v: string | null) => void; label: string; disabled?: boolean; onManage?: () => void }) {
   const [open, setOpen] = useState(false)
   const button = useRef<HTMLButtonElement>(null)
   const named = (raw: string) => {
@@ -566,7 +566,7 @@ export function ModelSelect({ models, value, automatic, automaticLabel = 'Automa
         <ModelPicker
           models={models}
           value={value ?? ''}
-          usual={{ label: automaticLabel, hint: automatic ? `Now ${named(automatic)}` : automaticLabel === 'Automatic' ? 'The server picks' : 'As Settings has it' }}
+          usual={{ label: automaticLabel, hint: automaticHint ?? (automatic ? `Now ${named(automatic)}` : automaticLabel === 'Automatic' ? 'The server picks' : 'As Settings has it') }}
           onPick={(v) => (onChange(v), setOpen(false), button.current?.focus())}
           onClose={() => (setOpen(false), button.current?.focus())}
           anchor={button.current}

@@ -13,6 +13,7 @@ import { handleArtifactShare } from './server/artifactShares.ts'
 import { empiresUpgrade, startEmpires } from './server/empires.ts'
 import { startAgents } from './server/agents.ts'
 import { startAgentTasks } from './server/agentTasks.ts'
+import { startCheckin } from './server/agentCheckin.ts'
 import { startMinecraftWatch } from './server/minecraft.ts'
 import { startNotifications } from './server/watchers.ts'
 import { playPage } from './vite.play.ts'
@@ -42,6 +43,7 @@ const liveApi = (): Plugin => {
       startAgents()
       // Agent tasks only run in the dev server with AGENT_TASKS=on.
       startAgentTasks({ dev: true })
+      startCheckin()
       startMinecraftWatch()
       startNotifications()
     },
@@ -52,6 +54,7 @@ const liveApi = (): Plugin => {
       startEmpires()
       startAgents()
       startAgentTasks()
+      startCheckin()
       startMinecraftWatch()
       startNotifications()
     },

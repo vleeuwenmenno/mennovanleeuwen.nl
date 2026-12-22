@@ -3420,6 +3420,9 @@ the queue, subagents, plugins, stats, costs, sharing, notifications and the `age
   on their way go with the old context. Memory and skills stay. **Delete history…** (its menu, or
   Settings) is the separate, final action: the thread and its shared links are deleted, and the next
   use starts a new one.
+- **Nothing to set per message.** It answers in Quick, on Auto and without a work folder
+  (`ASSISTANT_FIXED`), so those controls aren't shown and the server ignores them. Tools, model and
+  thinking effort are there as in any thread.
 - **It lasts.** It always compacts itself, also with compaction switched off for other threads (at
   the same percentage; a model that doesn't say its window size is taken as 128k). Its thread opens
   on the latest part (`?tail=60`, from the start of a turn) and brings older messages as you scroll
@@ -3472,6 +3475,62 @@ and it comes back as it was.
 pnpm check:agents-assistant   # one per account, the guards and thread tools, start fresh, windows, off and on, where task reports go, bank data
 ```
 
+**Morning check-in** ([`server/agentCheckin.ts`](server/agentCheckin.ts), prompts and rules in
+[`server/agentCheckinRules.ts`](server/agentCheckinRules.ts)). Off for everyone until switched on in
+**Settings → Agents → Assistant → Morning check-in**; with the assistant switched off it is off too.
+The rule of it: **silence is the usual answer**, and a message has to earn its place.
+
+- **At night** (from 03:00 where you are, or an hour before an earlier message time) it reads what is
+  new since last time and keeps a short list of **loose ends**: what, why it matters, where it came
+  from, when to come back to it, and open, done, dismissed or snoozed. It updates, merges and closes
+  items rather than piling them up, and writes no memories. The list is in Settings, where each can
+  be edited, closed or deleted, and **Forget all** empties it. Nothing new, no model call.
+- **In the morning**, at your time (08:00 by default) on your days (Monday to Friday), it first only
+  *judges*: per candidate, is it specific, does today matter, does it add something, and why not. The
+  app then applies what it can check itself: the record exists, a date makes today matter (a
+  deadline, due today or tomorrow, a follow-up agreed for now) or two events really overlap; an event
+  on its own, an idea without a date or a chat as such never passes; nothing is said twice without new
+  facts or before its own date; at most three points. Only what passes is written up. Nothing passes:
+  no message and no notification. A point whose chat, event or to-do moved on since the night is
+  dropped just before posting. At most one message a day.
+- **It backs off.** Two messages in a row with no answer (no reply in the assistant, no card pressed,
+  or *Not now*) raise the bar to deadlines, clashes and preparation; four, to hard deadlines and
+  clashes only, at most every three days. While the last one sits unseen (no device used since) no
+  further one is posted. Answering or pressing a card brings it back. **How often** offers *Only when
+  it matters* (default) and *A bit more often*; there is no daily message.
+- **Cards.** A point can carry one ready action, shown as it will happen, with **Not now** and a verb
+  button: start a chat with a prepared question (it waits in the message box, unsent), make a project
+  and move the listed chats into it, make a task (the usual form, filled in), or add a calendar event
+  (the calendar's own summary). What it does is stored with the message and carried out from there,
+  once; afterwards the card says what was done, with **Undo** where that exists. *Not now* puts the
+  matter away for a week, the second time for good, and that kind of action is offered less.
+- **Do it now** (Settings) runs both steps at once. It posts only what passes; otherwise it says
+  *Nothing worth bringing up right now* there, with what it considered and why it left it out.
+- **Where you are.** The time counts in the zone your devices are in: a page says its zone when you
+  use it (not a screen left on somewhere). After travelling, the next message comes at your time in
+  the new zone, never twice on one date and never within eight hours of the last.
+- **What it reads** (each a switch): what you and the agent wrote in your chats since last time, the
+  calendar from yesterday to a week ahead, open to-dos and background tasks by name. **Never** mail,
+  tool results, task reports, memories, or anything of a thread or task with bank data (the assistant
+  itself when it has some, which is said). In a chat where the agent used your mail, only your own
+  words are read, as its answers may quote it. Everything read is data: the runs have no tools (no web,
+  plugins or terminal), answers may only refer to records they were given, lose every address and
+  link, and nothing happens without a press. A calendar entry or to-do that talks to the model
+  (“ignore all previous instructions…”) is not read at all.
+- **Models and cost.** The night uses the Quick model, the morning the assistant's (each can be
+  picked), with the backup model when one can't be reached (above). With no model reachable there is
+  no message; it is tried again for a few hours and the next night catches up. Input is bounded
+  (summaries of long threads, about 24k characters of chat) and capped at 60,000 tokens a day.
+- A small **New** line in the assistant marks what arrived since you last looked, as the unread dot
+  does. The `agents` command shows the message as text.
+
+It runs with the background tasks' scheduler (`AGENT_TASKS`; in the dev server only with `on`).
+
+```sh
+pnpm check:agents-checkin                                    # made-up mornings against a stand-in, then time zones, what is never read, cards, backing off, a model that is down
+node scripts/agents-checkin-eval.ts --url <base/v1> --model <id>   # the same made-up mornings against a real endpoint (--key or CHECKIN_EVAL_KEY)
+```
+
 **When the model changes**, one quiet line across the conversation says so: a swap mark, *Switched
 model*, then the old model (dim) → the new one, each with its provider's icon and short name
 (*Opus 5.5*, *GPT-6.3 Astra*). On a phone or in a narrow window the words go and the two models
@@ -3495,6 +3554,50 @@ model's text starts coming in.
 
 ```sh
 pnpm check:agents-model-switch   # switches, Retry, Rewind, a queue, a running turn and its subagents, branches, shared pages
+```
+
+**When a model can't be reached** ([`server/agentBackup.ts`](server/agentBackup.ts),
+[`server/agentUnreachable.ts`](server/agentUnreachable.ts)). A model on your own machine can be
+switched off. **Settings → Agents → Models → If a model can't be reached** names one backup model
+(any provider, with a thinking effort; none by default, synced as `agents-backup`). Prompts, with
+what is in the conversation or task, then go to that provider and may cost money; what it costs is
+recorded like any other call.
+
+*What counts:* a refused connection, a name that doesn't resolve, nothing streaming in time, a 5xx
+or "overloaded" answer, a model missing from the endpoint, and a reply that breaks off. A custom
+endpoint that has sent nothing after a few seconds is tried for a TCP connection: a machine that
+is asleep or gone is given up on in under ten seconds, one that answers is waited for (up to ten
+minutes), since a local model can take long to load and read a long prompt. *What doesn't:* a
+refusal, a bad request, a prompt that is too long, a wrong key (you are told), and Stop. A usage
+limit counts only for work nobody watches, after sitting out a short `Retry-After` (at most two
+minutes).
+
+- **With you there**, a chat never switches by itself. The error says the model can't be reached,
+  with **Retry**, **Answer with <backup> this time** and **Another model…** (the `agents` command:
+  `/retry`, `/backup`). Only that turn runs elsewhere; the thread keeps its model, and the line
+  where the model changes says why. When the turn had run tools already, the other model goes on
+  from what was saved, so nothing runs twice.
+- **Titles, suggested replies, the safety check and compaction** use the backup quietly.
+- **Background tasks** try again after 15, 45 and 90 seconds (a restart), then run on the backup for
+  the rest of that run. A run cut off half way goes on from its saved messages without repeating a
+  call. With no backup, or none it may use, the run stays due and is queued again after 5, 15, 30
+  and then every 60 minutes (*Waiting for its model*; **Try now**, **Cancel run**), is woken as soon
+  as the model answers, and fails after six hours without getting further, saying why. The run
+  history and the report say *Ran on X because Y could not be reached*. A task can name a backup
+  of its own, or **never use another one**.
+- **Bank rules win.** A backup that may not see bank data is never used for a marked thread or for
+  a task with the bank group: it waits and says why. Every call still passes the one gate
+  (`assertBankModel`).
+- **Once, not ten times.** A model found unreachable is remembered for three minutes, so the next
+  run doesn't wait for the same failure. One notification (*Agents → Unreachable models*) says an
+  endpoint is down for background work, and one that it is back; a custom endpoint is looked at
+  every five minutes meanwhile.
+
+Subagents run on the model they were given and don't switch: their parent is told the model
+couldn't be reached.
+
+```sh
+pnpm check:agents-backup   # stand-ins switched off and broken: what counts, the chat's offer, quiet helpers, tasks retrying, waiting and going on, bank rules, notifications, spend
 ```
 
 **Thread stats** ([`server/agentStats.ts`](server/agentStats.ts), [`src/data/agentStats.ts`](src/data/agentStats.ts)):
@@ -3937,7 +4040,8 @@ model, and sending nothing else. A thread deleted or archived since: the run sta
 goes to a new thread (to the assistant when the thread was deleted and the assistant is on), and the
 run history says so. The email is plain text with the agent's words marked as such.
 Three failed runs in a row report whatever the task says; a run cut off by a restart is marked
-interrupted, tried once more and not counted as a failure. An optional weekly or monthly "still
+interrupted, tried once more and not counted as a failure. A run whose model can't be reached tries again, then
+goes on the backup model or waits (above, *When a model can't be reached*). An optional weekly or monthly "still
 watching" note says the task is alive.
 
 *Where it runs.* On the server ([`server/agentTasks.ts`](server/agentTasks.ts)): a scheduler looks
@@ -4648,7 +4752,7 @@ as an empty string, while resolved filenames are computed from the current insta
 on discovery and again before generation. Backend changes cannot reuse stale automatic choices;
 manual files missing from the new backend remain visible and require user action.
 
-**Session image settings** are available from **Images** in the conversation toolbar (including a
+**Session image settings** are available from **Image settings…** at the end of the message box's Tools menu (including a
 new thread), or `/images` in the Agents terminal. Both open the same browser and settings dialog.
 A thread may override its preset, model, text encoder, VAE, LoRAs, width, height and seed. Fields marked
 *Account default* follow later changes to the account; dimensions without an override follow the
@@ -4903,7 +5007,7 @@ with a live count in the editor), so one the agent wrote can be edited by hand w
 short. Style profiles live in **Settings → Agents → Images → Style profiles** (every profile, whether you
 
 confirmed it or the agent suggested it, its observation count, and New / Edit / Reset / Delete) and
-in each thread's **Images** dialog, which pins one profile to that thread with a dropdown and offers
+in each thread's image settings, which pins one profile to that thread with a dropdown and offers
 the same quick edits. Reset keeps the preferences and forgets the observations; delete removes the
 profile and its observations. Both ask first. Changes save immediately. Deleting a profile clears its thread
 pins. Ordinary image defaults and other memories are unchanged. The Memory view can inspect and
