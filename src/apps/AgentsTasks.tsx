@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import './AgentsTasks.css'
 import { Icon } from './agentsSidebar/bits'
+import { HoldPictures } from '../data/markdown/MarkdownPreview'
 import { MarkdownPreview } from './Zed'
 import { Select } from '../os/Select'
 import { ask, tell } from '../os/Dialogs'
@@ -650,7 +651,8 @@ function RunView({ id, version, onBack, onOpenThread, onTask }: { id: string; ve
     )
   }
   return (
-    <>
+    // A run with bank data shows pictures from other sites only when asked, like a thread does.
+    <HoldPictures.Provider value={!!task.bank}>
       <div className="nb-toolbar agt-toolbar">
         <button className="btn btn-small" onClick={onBack} aria-label="Back">
           ‹ Back
@@ -758,7 +760,7 @@ function RunView({ id, version, onBack, onOpenThread, onTask }: { id: string; ve
         <Transcript messages={messages} live={live} />
         {error && <p className="t-red copyable">{error}</p>}
       </div>
-    </>
+    </HoldPictures.Provider>
   )
 }
 
@@ -1249,7 +1251,7 @@ const HIDDEN_GROUPS = new Set<TaskGroup>(['run'])
 function PolicyEditor({ policy, onChange, mail, folder }: { policy: TaskPolicy; onChange: (p: Partial<TaskPolicy>) => void; mail: { id: number; label: string }[]; /** Whether the task has a work folder (its file tools are only there with one) */ folder: boolean }) {
   const [open, setOpen] = useState<TaskGroup | null>(null)
   const account = useAccount()
-  const linked = (g: TaskGroup) => (g === 'mail' ? mail.length > 0 : g === 'calendar' ? hasCalendar(account) : g === 'seafile' || g === 'seafile_write' ? !!account.seafile : g === 'files' ? folder : true)
+  const linked = (g: TaskGroup) => (g === 'mail' ? mail.length > 0 : g === 'calendar' ? hasCalendar(account) : g === 'seafile' || g === 'seafile_write' ? !!account.seafile : g === 'files' ? folder : g === 'bank' ? !!account.integrations.bank : true)
   const sites = useRef(policy.sites.join('\n'))
   return (
     <>

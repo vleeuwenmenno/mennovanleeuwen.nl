@@ -8,7 +8,7 @@ import { readBody, readText, uploadFile, type Workdir } from './workdir.ts'
 import { onUserGone } from './db.ts'
 import { readTar } from '../src/data/tar.ts'
 import { MSH_REFERENCE } from '../src/data/mshReference.ts'
-import { CAVEMAN_ADHD_SKILL } from './builtinSkills.ts'
+import { CAVEMAN_ADHD_SKILL, RECONCILE_SKILL } from './builtinSkills.ts'
 
 // Skills for the agents, in the format Claude Code and Codex use: a folder with a SKILL.md (YAML
 // front matter with a name and a description, then the instructions) and any files it needs. The
@@ -67,6 +67,7 @@ function builtinFrom(text: string, fallbackName: string): Loaded {
 
 const BUILTIN: Loaded[] = [
   builtinFrom(CAVEMAN_ADHD_SKILL, 'caveman-adhd'),
+  builtinFrom(RECONCILE_SKILL, 'reconcile-payments'),
   {
     name: 'msh',
     description: "The MvL OS shell: its syntax (POSIX sh with a few bash extras) and how it differs from bash. Read it before writing scripts or longer command lines for the terminal tool.",

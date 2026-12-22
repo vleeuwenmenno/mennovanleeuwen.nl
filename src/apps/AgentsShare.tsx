@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { expiryText, listShares, SHARE_EXPIRY, SHARE_NOTE, shareThread, stopSharing, type AgentMessage, type Share, type ShareExpiry, type Thread } from '../data/agents'
-import { choose } from '../os/Dialogs'
+import { ask, choose } from '../os/Dialogs'
 import { Select } from '../os/Select'
 
 // Shared links for the Agents app (server/shares.ts): the dialog that shares a thread or one
@@ -75,10 +75,12 @@ function SharePanel({ thread, message }: { thread: Thread; message?: AgentMessag
   const load = useCallback(() => listShares(thread.id).then((list) => setShares(list.filter(mine)), (e: Error) => (setShares([]), setError(e.message))), [thread.id, mine])
   useEffect(() => void load(), [load])
   const create = async () => {
+    // Said before the link exists: from then on anyone who has it can read along.
+    if (thread.bank && !(await ask({ title: 'Share a thread with bank data?', body: 'The agent read your bank accounts in this thread, and its answers can have amounts, names and dates from them. Anyone with the link can read those. What the bank sent itself is not in the link.', confirm: 'Create the link anyway', danger: true }))) return
     setBusy(true)
     setError(null)
     try {
-      const s = await shareThread(thread.id, { kind: message ? 'response' : 'thread', messageId: message?.id, expires })
+      const s = await shareThread(thread.id, { kind: message ? 'response' : 'thread', messageId: message?.id, expires, ...(thread.bank ? { bank: true } : {}) })
       setShares((list) => [s, ...(list ?? [])])
       setMaking(false)
       copy(s.url)

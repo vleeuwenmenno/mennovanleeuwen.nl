@@ -119,6 +119,8 @@
     "check:agents-costs": "node scripts/agents-costs.ts",
     "check:agents-mcp": "node scripts/agents-mcp-auth.ts && node scripts/agents-mcp.ts",
     "check:agents-mail": "node scripts/agents-mail-check.ts",
+    "check:bank": "node scripts/bank-check.ts",
+    "check:bank-ui": "node scripts/bank-ui-e2e.ts",
     "check:money": "node scripts/money-check.ts",
     "check:seafile-stream": "node scripts/seafile-stream.ts",
     "check:ics": "node scripts/ics-check.ts",

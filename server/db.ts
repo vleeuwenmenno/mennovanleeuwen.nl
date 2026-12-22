@@ -769,6 +769,76 @@ export function database(): DatabaseSync {
     data TEXT NOT NULL,
     at INTEGER NOT NULL
   )`)
+  // Bank accounts through Enable Banking (server/bank.ts), each account's own. The application id and
+  // private key are in `integrations`; session ids, account names, balances and transactions are
+  // encrypted here too, and no full account number is kept anywhere. In the clear: which bank, dates
+  // (for retention), and whether a transaction is booked.
+  db.exec(`CREATE TABLE IF NOT EXISTS bank_connections (
+    id TEXT PRIMARY KEY,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    session TEXT NOT NULL,
+    bank TEXT NOT NULL,
+    country TEXT NOT NULL,
+    psu_headers TEXT NOT NULL DEFAULT '[]',
+    valid_until INTEGER NOT NULL,
+    status TEXT NOT NULL DEFAULT 'active',
+    created_at INTEGER NOT NULL
+  )`)
+  db.exec('CREATE INDEX IF NOT EXISTS bank_connections_user ON bank_connections (user_id)')
+  db.exec(`CREATE TABLE IF NOT EXISTS bank_accounts (
+    id TEXT PRIMARY KEY,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    connection_id TEXT NOT NULL REFERENCES bank_connections(id) ON DELETE CASCADE,
+    hash TEXT NOT NULL,
+    data TEXT NOT NULL,
+    agents INTEGER NOT NULL DEFAULT 0,
+    balances TEXT,
+    balances_at INTEGER,
+    transactions_at INTEGER,
+    covers_from TEXT,
+    problem TEXT,
+    failures INTEGER NOT NULL DEFAULT 0,
+    blocked_until INTEGER,
+    created_at INTEGER NOT NULL,
+    UNIQUE (user_id, hash)
+  )`)
+  db.exec('CREATE INDEX IF NOT EXISTS bank_accounts_connection ON bank_accounts (connection_id)')
+  db.exec(`CREATE TABLE IF NOT EXISTS bank_transactions (
+    account_id TEXT NOT NULL REFERENCES bank_accounts(id) ON DELETE CASCADE,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    key TEXT NOT NULL,
+    day TEXT NOT NULL,
+    booked INTEGER NOT NULL,
+    data TEXT NOT NULL,
+    PRIMARY KEY (account_id, key)
+  )`)
+  db.exec('CREATE INDEX IF NOT EXISTS bank_transactions_user ON bank_transactions (user_id, day)')
+  // When each account was asked at its bank, for the daily budget of fetches without the user there.
+  db.exec(`CREATE TABLE IF NOT EXISTS bank_fetches (
+    account_id TEXT NOT NULL REFERENCES bank_accounts(id) ON DELETE CASCADE,
+    kind TEXT NOT NULL,
+    present INTEGER NOT NULL,
+    at INTEGER NOT NULL
+  )`)
+  db.exec('CREATE INDEX IF NOT EXISTS bank_fetches_account ON bank_fetches (account_id, kind, at)')
+  // Consents on their way at a bank, by the hash of their state: single use, for one account and session, a few minutes.
+  db.exec(`CREATE TABLE IF NOT EXISTS bank_auths (
+    state TEXT PRIMARY KEY,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    session TEXT NOT NULL,
+    data TEXT NOT NULL,
+    expires_at INTEGER NOT NULL
+  )`)
+  // Which models may see bank data, and how long transactions are kept. Outlives a disconnect: threads that read some keep their mark.
+  db.exec(`CREATE TABLE IF NOT EXISTS bank_settings (
+    user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    models TEXT,
+    retention INTEGER
+  )`)
+  // A thread that has read bank data (server/agentBank.ts), and the models the user let run it anyway; a task whose runs did.
+  if (!cols('agent_threads').includes('bank')) db.exec('ALTER TABLE agent_threads ADD COLUMN bank INTEGER NOT NULL DEFAULT 0')
+  if (!cols('agent_threads').includes('bank_models')) db.exec('ALTER TABLE agent_threads ADD COLUMN bank_models TEXT')
+  if (!cols('agent_tasks').includes('bank')) db.exec('ALTER TABLE agent_tasks ADD COLUMN bank INTEGER NOT NULL DEFAULT 0')
   migrateIdentities(db)
   key =Buffer.from(hkdfSync('sha256', secret(), 'mvlos', 'token-encryption', 32))
   db.prepare('DELETE FROM sessions WHERE expires_at < ?').run(Date.now())

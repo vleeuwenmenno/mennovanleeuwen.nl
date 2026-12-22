@@ -10,7 +10,7 @@ import { effectiveLimits, limitFor, type LimitSubject } from './limits.ts'
 // state, Agents threads (with their attachments), generated images and memories, the Video
 // Studio's videos (files on disk, counted by their size), artifacts (their files, each distinct
 // content once), tasks, shared links, notifications, background tasks' runs and mail, and plugins
-// with their call log. The most one account may hold is its Storage limit (server/limits.ts:
+// with their call log, and what is cached of linked bank accounts. The most one account may hold is its Storage limit (server/limits.ts:
 // its own override, else its tier's default set in Settings → Users, else for regular accounts
 // USER_STORAGE_MB, else 2 GB; admins are Unlimited by default); reads and deletes keep working when
 // it is full.
@@ -71,6 +71,11 @@ const AGGREGATES = [
          + IFNULL(LENGTH(scopes), 0) + IFNULL(LENGTH(tools), 0) + IFNULL(LENGTH(server_info), 0) + IFNULL(LENGTH(last_error), 0)) FROM agent_plugins WHERE user_id = ?), 0)
        + IFNULL((SELECT SUM(LENGTH(server) + LENGTH(tool) + IFNULL(LENGTH(args), 0) + LENGTH(status) + IFNULL(LENGTH(error), 0)) FROM agent_plugin_calls WHERE user_id = ?), 0) AS n,
        (SELECT COUNT(*) FROM agent_plugin_calls WHERE user_id = ?) AS c`],
+  // Bank accounts: what is cached of them, encrypted.
+  ['bank', `SELECT IFNULL((SELECT SUM(LENGTH(data) + LENGTH(key) + LENGTH(day)) FROM bank_transactions WHERE user_id = ?), 0)
+       + IFNULL((SELECT SUM(LENGTH(data) + IFNULL(LENGTH(balances), 0) + LENGTH(hash)) FROM bank_accounts WHERE user_id = ?), 0)
+       + IFNULL((SELECT SUM(LENGTH(session) + LENGTH(bank)) FROM bank_connections WHERE user_id = ?), 0) AS n,
+       (SELECT COUNT(*) FROM bank_transactions WHERE user_id = ?) AS c`],
 ] as const
 
 type Store = (typeof AGGREGATES)[number][0]
@@ -120,6 +125,7 @@ const PARTS = [
   { id: 'notifications', store: 'notifications', label: 'Notifications', purpose: 'Notifications kept for you', unit: 'notifications' },
   { id: 'background', store: 'background', label: 'Background tasks', purpose: 'Background tasks, the record of each run and mail waiting for a run', unit: 'runs' },
   { id: 'plugins', store: 'plugins', label: 'Agents plugins', purpose: 'Plugin settings, their tool lists and the log of their calls', unit: 'calls logged' },
+  { id: 'bank', store: 'bank', label: 'Bank accounts', purpose: 'Balances and transactions kept from your linked banks, encrypted', unit: 'transactions' },
 ] as const
 
 export type StoragePart = { id: (typeof PARTS)[number]['id']; label: string; purpose: string; unit: string; bytes: number | null; count: number | null }

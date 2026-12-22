@@ -1,3 +1,5 @@
+import { TRACKS, type Beat, type Family, type Instrument, type Part, type Track } from './tracks'
+
 export type MusicScene =
   | 'menu'
   | 'lobby'
@@ -10,64 +12,15 @@ export type MusicScene =
 const semi = (n: number) => Math.pow(2, n / 12)
 
 type Scene = Exclude<MusicScene, 'none'>
-type Instrument = 'bow' | 'horn' | 'felt' | 'bass'
-const family = (s: Scene) => s === 'skirmishCombat' ? 'skirmish' : s === 'galaxyAlarm' ? 'galaxy' : s
-
-// Bass and three inner voices in MIDI, one bar per voicing. Keep common
-// tones in place over moving bass lines. The bridge opens into a new key.
-const chords = {
-  d: [38, 53, 57, 64], bFlat: [34, 53, 57, 62], c: [36, 52, 55, 62], g: [43, 53, 58, 62],
-  f: [41, 52, 57, 60], a: [33, 52, 55, 61], e: [40, 55, 59, 62], b: [35, 54, 57, 62],
-  G: [43, 55, 59, 64], C: [36, 55, 59, 64], am: [33, 55, 60, 64], B: [35, 54, 57, 63],
-  ef: [39, 55, 58, 62], dmA: [33, 53, 57, 62], sus: [33, 52, 55, 62], D: [38, 54, 57, 64],
-}
-const { d, bFlat, c, g, f, a, e, b, G, C, am, B, ef, dmA, sus, D } = chords
-const scores = {
-  menu: { bpm: 96, verse: [d,bFlat,f,c,g,d,sus,a], bridge: [ef,g,d,dmA,bFlat,c,sus,D] },
-  lobby: { bpm: 82, verse: [G,b,C,D,e,C,am,D], bridge: [am,e,G,D,C,am,b,B] },
-  skirmish: { bpm: 88, verse: [d,dmA,bFlat,g,ef,c,sus,a], bridge: [g,ef,bFlat,c,d,f,g,a] },
-  galaxy: { bpm: 70, verse: [e,C,b,am,G,D,C,B], bridge: [am,c,G,b,C,am,e,B] },
-}
-
-// [sixteenth, MIDI pitch, length in sixteenths]. Leave room after the
-// syncopated call. Its answer contracts and climbs before the cadence.
-const title: [number, number, number][][] = [
-  [[2,57,3],[5,64,2],[8,65,7]], [[3,62,4],[9,57,5]],
-  [[0,60,6],[7,64,2],[10,69,5]], [[0,67,9]],
-  [[2,58,3],[5,65,2],[8,67,4],[13,65,2]], [[0,64,4],[5,62,8]],
-  [[0,57,3],[4,64,3],[8,67,7]], [[0,64,5],[6,61,7]],
-]
-
-// The other three themes use different phrase lengths and registers.
-// The second statement changes hands. In the bridge the inner parts
-// answer instead, leaving the theme's full return for the final section.
-type Phrase = [start: number, midi: number, duration: number][][]
-const themes: Record<'lobby' | 'galaxy' | 'skirmish', Phrase> = {
-  lobby: [
-    [[1, 71, 4], [6, 69, 2], [9, 67, 6]], [[0, 66, 6], [8, 62, 4]],
-    [[2, 64, 3], [6, 67, 3], [10, 71, 5]], [[0, 69, 11]],
-    [[1, 71, 4], [6, 74, 3], [10, 76, 5]], [[0, 71, 5], [7, 67, 7]],
-    [[3, 64, 4], [8, 60, 3], [12, 64, 3]], [[0, 66, 9]],
-  ],
-  skirmish: [
-    [[4, 65, 9]], [[0, 64, 3], [4, 62, 8]],
-    [[6, 57, 4], [11, 62, 4]], [[1, 58, 8]],
-    [[4, 67, 9]], [[0, 64, 3], [4, 62, 5], [10, 60, 4]],
-    [[2, 57, 5], [8, 55, 6]], [[2, 61, 8]],
-  ],
-  galaxy: [
-    [[1, 59, 5], [7, 66, 8]], [[1, 64, 9], [11, 59, 4]],
-    [[3, 62, 5], [10, 57, 5]], [[0, 60, 10]],
-    [[1, 59, 5], [7, 67, 6]], [[0, 66, 6], [8, 62, 7]],
-    [[2, 64, 5], [8, 67, 3], [12, 71, 3]], [[1, 63, 10]],
-  ],
-}
+const family = (s: Scene): Family => s === 'skirmishCombat' ? 'skirmish' : s === 'galaxyAlarm' ? 'galaxy' : s
 
 type Piece = {
   stop: (fade: number) => void
   /** Sixteenth-note step on the audio clock. */
   step: (step: number, at: number) => void
-  bpm: number
+  /** The tempo right now: it leans into the next track's over the last bar. */
+  bpm: () => number
+  track: () => Track
 }
 
 /** Adaptive score on the music bus — one live piece at a time. */
@@ -79,6 +32,15 @@ export class MusicDirector {
   /** Location the shell asked for (menu/lobby/skirmish/galaxy), before combat/alarm flips. */
   private base: 'menu' | 'lobby' | 'skirmish' | 'galaxy' | 'none' = 'none'
   private piece: Piece | null = null
+  /** Tracks still to come, per location, shuffled; and the one picked last. */
+  private bags: Partial<Record<Family, Track[]>> = {}
+  private latest: Track | null = null
+  /** Told when another track starts (the settings show which is playing). */
+  onTrack: () => void = () => {}
+  /** Tracks the player switched off, by name. */
+  off: () => readonly string[] = () => []
+  /** Sound test: stay on the picked track instead of moving on after it. */
+  private held = false
   private combat = false
   private alarmUntil = 0
   private raf = 0
@@ -115,6 +77,12 @@ export class MusicDirector {
       horn: wave(.68, 1, .68, .47, .28, .22, .08, .04),
       felt: wave(1, .44, .12, .18, .035, .08),
       bass: wave(1, .49, .19, .12, .04),
+      choir: wave(1, .6, .9, .35, .15, .25, .1, .05),
+      synth: wave(...Array.from({ length: 14 }, (_, i) => 1 / (i + 1))),
+      pluck: wave(1, .7, .5, .35, .25, .2, .12, .1, .07),
+      keys: wave(1, .24, .05, .14, .02, 0, .05),
+      flute: wave(1, .2, .09, .03),
+      bell: wave(1, 0, 0, .42, 0, 0, 0, 0, 0, .17),
     }
     const n = Math.ceil(ctx.sampleRate * 0.41)
     this.noise = ctx.createBuffer(1, n, ctx.sampleRate)
@@ -126,6 +94,38 @@ export class MusicDirector {
     return this.scene
   }
 
+  get currentTrack() {
+    return this.piece?.track().name ?? ''
+  }
+
+  /** The next track of a location: every one once in a shuffled order, never the same twice running. */
+  private nextTrack(name: Family): Track {
+    // (With every one of a place's tracks switched off, they all play: that is what the music's own switch is for.)
+    const wanted = TRACKS[name].filter((t) => !this.off().includes(t.name))
+    const all = wanted.length ? wanted : TRACKS[name]
+    let bag = this.bags[name]?.filter((t) => all.includes(t) && !(all.length > 1 && t === this.latest))
+    this.bags[name] = bag
+    if (!bag?.length) {
+      bag = [...all]
+      for (let i = bag.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1))
+        ;[bag[i], bag[j]] = [bag[j], bag[i]]
+      }
+      // Not the one just heard, here or in the place before (some play in both).
+      if (bag.length > 1 && bag[bag.length - 1] === this.latest) bag.reverse()
+      this.bags[name] = bag
+    }
+    return (this.latest = bag.pop()!)
+  }
+
+  /** On to another track now. */
+  skip() {
+    if (this.disposed || this.scene === 'none' || TRACKS[family(this.scene)].length < 2) return
+    this.piece?.stop(.6)
+    this.piece = null
+    this.play(this.scene)
+  }
+
   /**
    * Shell locations only. Combat and GC-alarm variants are chosen automatically
    * (heat / `galaxyThreat`), never passed here.
@@ -133,6 +133,7 @@ export class MusicDirector {
   setScene(scene: 'menu' | 'lobby' | 'skirmish' | 'galaxy' | 'none') {
     if (this.disposed) return
     this.base = scene
+    this.held = false
     if (scene !== 'skirmish') this.combat = false
     if (scene === 'none') {
       this.play('none')
@@ -162,9 +163,20 @@ export class MusicDirector {
     if (this.base === 'galaxy') this.play('galaxyAlarm')
   }
 
-  /** Sound-test: play any piece directly, including combat / alarm variants. */
-  preview(scene: MusicScene) {
+  /** Sound-test: play any piece directly, including combat / alarm variants, and stay on its track.
+   * `track`: which of the location's (by name); otherwise the one playing, or the next. */
+  preview(scene: MusicScene, track?: string) {
     if (this.disposed) return
+    this.held = true
+    if (scene !== 'none' && track && track !== this.currentTrack) {
+      const name = family(scene)
+      const pick = TRACKS[name].find((t) => t.name === track)
+      if (pick) {
+        this.piece?.stop(.6)
+        this.piece = null
+        this.bags[name] = [...TRACKS[name].filter((t) => t !== pick), pick]
+      }
+    }
     if (scene === 'none') {
       this.base = 'none'
       this.combat = false
@@ -270,6 +282,7 @@ export class MusicDirector {
       return
     }
     this.piece = this.build(scene)
+    this.onTrack()
     this.startLoop()
     this.scheduleAhead()
   }
@@ -294,7 +307,6 @@ export class MusicDirector {
   private scheduleAhead() {
     if (!this.piece || this.disposed) return
     if (this.ctx.state !== 'running') return
-    const stepDur = 60 / this.piece.bpm / 4
     const now = this.ctx.currentTime
     if (this.next < now - 0.05) {
       this.next = now + 0.02
@@ -302,7 +314,7 @@ export class MusicDirector {
     const horizon = now + 0.3
     while (this.next < horizon) {
       this.piece.step(this.stepN, this.next)
-      this.next += stepDur
+      this.next += 15 / this.piece.bpm()
       this.stepN++
     }
   }
@@ -319,12 +331,12 @@ export class MusicDirector {
     osc.setPeriodicWave(this.waves[voice])
     const hz = 440 * semi(midi - 69)
     osc.frequency.value = hz
-    const pluck = voice === 'felt'
-    const attack = Math.min(len * .3, { felt: .005, horn: .068, bow: .42, bass: .046 }[voice])
+    const pluck = voice === 'felt' || voice === 'pluck' || voice === 'keys' || voice === 'bell'
+    const attack = Math.min(len * .3, { felt: .005, horn: .068, bow: .42, bass: .046, choir: .55, synth: .008, pluck: .003, keys: .006, flute: .09, bell: .002 }[voice])
     // Delayed vibrato and slow pitch wander without a live LFO per desk.
     const curve = new Float32Array(Math.ceil(len * 48) + 1)
     const rate = 4.3 + Math.random() * 1.2
-    const depth = voice === 'bow' ? 8 : voice === 'horn' ? 5 : 1
+    const depth = { bow: 8, horn: 5, felt: 1, bass: 1, choir: 11, synth: 2, pluck: 1, keys: 2, flute: 10, bell: 0 }[voice]
     let drift = 0
     for (let i = 0; i < curve.length; i++) {
       const t = i * len / (curve.length - 1)
@@ -336,7 +348,7 @@ export class MusicDirector {
     osc.detune.setValueCurveAtTime(curve, at, len)
     const filter = ctx.createBiquadFilter()
     filter.Q.value = -3
-    const bright = hz * (voice === 'bow' ? 5 : 7) * (.82 + Math.random() * .37)
+    const bright = hz * { bow: 5, horn: 7, felt: 7, bass: 7, choir: 3.6, synth: 8, pluck: 9, keys: 5, flute: 4, bell: 14 }[voice] * (.82 + Math.random() * .37)
     filter.frequency.setValueAtTime(hz * 1.6, at)
     filter.frequency.exponentialRampToValueAtTime(bright, at + attack)
     filter.frequency.exponentialRampToValueAtTime(hz * 1.25, at + len)
@@ -345,14 +357,14 @@ export class MusicDirector {
     g.setValueAtTime(0, at)
     g.linearRampToValueAtTime(level, at + attack)
     if (!pluck) g.linearRampToValueAtTime(level * .78, at + len * .78)
-    const end = at + len + (pluck ? .36 : voice === 'bow' ? .7 : .16)
+    const end = at + len + { felt: .36, bow: .7, horn: .16, bass: .16, choir: .9, synth: .12, pluck: .2, keys: .5, flute: .2, bell: 1.7 }[voice]
     g.exponentialRampToValueAtTime(.0001, end)
     osc.connect(filter).connect(amp).connect(bus)
     osc.start(at)
     osc.stop(end + .01)
     // The second player shares a filter and amplitude envelope. The main
     // string desks already have partners seated on opposite sides.
-    if (voice === 'horn' || (voice === 'bow' && level > .037)) {
+    if (voice === 'horn' || voice === 'choir' || voice === 'synth' || (voice === 'bow' && level > .037)) {
       const partner = ctx.createOscillator()
       partner.setPeriodicWave(this.waves[voice])
       partner.frequency.value = hz * semi((detune > 0 ? -.079 : .083) + Math.random() * .021)
@@ -362,7 +374,7 @@ export class MusicDirector {
       partner.start(at + .012 + Math.random() * .015)
       partner.stop(end)
     }
-    if (voice !== 'bass') {
+    if (voice !== 'bass' && voice !== 'synth' && voice !== 'bell') {
       // Bow contact, valve breath or hammer felt. A fresh section of
       // noise per note goes through its own moving body resonance.
       const breath = ctx.createBufferSource()
@@ -380,6 +392,24 @@ export class MusicDirector {
       breath.start(at, Math.random() * .09)
       breath.stop(at + .26)
     }
+  }
+
+  /** A hi-hat or a shaker: a breath of high noise. */
+  private hat(bus: AudioNode, at: number, hz: number, level: number) {
+    const ctx = this.ctx
+    const src = ctx.createBufferSource()
+    src.buffer = this.noise
+    const tone = ctx.createBiquadFilter()
+    tone.type = 'highpass'
+    tone.frequency.value = hz * (.94 + Math.random() * .12)
+    const g = ctx.createGain()
+    const len = .045 + Math.random() * .03
+    g.gain.setValueAtTime(0, at)
+    g.gain.linearRampToValueAtTime(level * (.8 + Math.random() * .4), at + .002)
+    g.gain.exponentialRampToValueAtTime(.0001, at + len)
+    src.connect(tone).connect(g).connect(bus)
+    src.start(at, Math.random() * .3)
+    src.stop(at + len)
   }
 
   /** Two membrane modes and the filtered sound of the stick or snare wires. */
@@ -418,8 +448,11 @@ export class MusicDirector {
 
   private build(scene: Scene): Piece {
     const name = family(scene)
-    const { bpm, verse, bridge } = scores[name]
-    const unit = 15 / bpm
+    let track = this.nextTrack(name)
+    // Once the 32 bars are through, the location's next track. The last bar already belongs to it:
+    // its closing chord leads into the new key, and the tempo leans over to the new one.
+    let coming = track
+    let bpm = track.bpm
     const out = this.ctx.createGain()
     out.connect(this.duck)
     const t = this.ctx.currentTime
@@ -432,7 +465,8 @@ export class MusicDirector {
       return seat
     })
     return {
-      bpm,
+      bpm: () => bpm,
+      track: () => track,
       stop: (fade) => {
         const now = this.ctx.currentTime
         const level = out.gain.value
@@ -446,14 +480,51 @@ export class MusicDirector {
         const section = Math.floor(bar / 8)
         const i = bar % 8
         const s = step % 16
-        const chord = (section === 2 ? bridge : verse)[i]
+        if (step && !bar && !s && track !== coming) {
+          track = coming
+          this.onTrack()
+        }
+        if (bar === 31 && !s) coming = this.held || TRACKS[name].length < 2 ? track : this.nextTrack(name)
+        bpm = bar === 31 ? track.bpm + ((coming.bpm - track.bpm) * s) / 16 : track.bpm
+        const unit = 15 / bpm
+        const lead = bar === 31 ? coming : track
+        const chord = (section === 2 ? track.bridge : lead.verse)[i]
         const [root, low, mid, top] = chord
         const combat = this.scene === 'skirmishCombat'
         const alarm = this.scene === 'galaxyAlarm'
-        const strength = [.86, 1, .75, 1.08][section] * (i === 7 ? .8 : 1)
+        const style = track.style
+        const level = style?.level[combat || alarm ? 1 : 0] ?? 1
+        const strength = [.86, 1, .75, 1.08][section] * (i === 7 ? .8 : 1) * level
+        if (style?.swing && s % 2) at += style.swing * unit
         const play = (seat: number, pitch: number, length: number, voice: Instrument, gain: number, cents = 0) =>
           this.note(seats[seat], at + seat * .003, pitch, length * unit, voice, gain * strength, cents)
-        if (!s) {
+        const beats = (list: Beat[]) => {
+          for (const [start, hz, gain] of list) {
+            if (s !== start) continue
+            if (hz >= 1000) this.hat(seats[s % 4 ? 3 : 1], at, hz, gain * level)
+            else this.drum(seats[hz > 140 ? 3 : 2], at, hz, gain * level)
+          }
+        }
+        // A track with a band of its own: its held chords, its theme and who answers it.
+        if (style) {
+          const { pad, lead: [first, second], leadGain, answer } = style
+          if (!s && pad && section >= (pad.from ?? 0)) {
+            for (let k = 1; k <= 3; k++) {
+              play(k - 1, chord[k], 16, pad.voice, pad.gain, -4 - k)
+              play(k + 1, chord[k], 15, pad.voice, pad.gain * .9, 3 + k)
+            }
+          }
+          if (section !== 2) {
+            for (const [start, pitch, len] of lead.theme[i]) {
+              if (s !== start) continue
+              play(section === 1 ? 3 : 1, pitch, len, section === 1 ? second : first, leadGain[section === 1 ? 1 : 0], -4)
+              if (section === 3) play(3, pitch - 12, len, second, leadGain[1] * .5, 6)
+            }
+          }
+          if (answer && section > 1 && (s === 3 || s === 10)) play(4, (s === 3 ? mid : top) + 12, 6, answer, leadGain[answer === first ? 0 : 1] * .55, 4)
+          if (!combat && !alarm && style.beat && bar > 3) beats(style.beat)
+        }
+        if (!s && !style) {
           play(2, root, 15, 'bass', .071)
           for (let k = 1; k <= 3; k++) {
             play(k - 1, chord[k], 16, 'bow', .034, -4 - k)
@@ -463,14 +534,14 @@ export class MusicDirector {
         // In the bridge the inner voice takes over the melody. Bring the
         // main theme back with a high, displaced answer in the last eight.
         if (name === 'menu' && section !== 2) {
-          for (const [start, pitch, len] of title[i]) {
+          for (const [start, pitch, len] of lead.theme[i]) {
             if (s !== start) continue
             play(1, pitch, len, 'horn', .084, -3)
             play(3, pitch - 12, len, 'horn', .058, 5)
           }
         }
-        if (name !== 'menu' && section !== 2) {
-          for (const [start, pitch, len] of themes[name][i]) {
+        if (name !== 'menu' && !style && section !== 2) {
+          for (const [start, pitch, len] of lead.theme[i]) {
             if (s !== start) continue
             const brass = combat || alarm || section === 1
             const seat = section === 1 ? 3 : 1
@@ -480,7 +551,7 @@ export class MusicDirector {
             }
           }
         }
-        if ((section === 2 || section === 3) && (s === 3 || s === 10)) {
+        if (!style && (section === 2 || section === 3) && (s === 3 || s === 10)) {
           play(4, (s === 3 ? mid : top) + 12, 6, 'bow', .04, 4)
         }
         if (name === 'lobby' || (name === 'menu' && section > 0)) {
@@ -490,26 +561,20 @@ export class MusicDirector {
             play(index % 2 ? 3 : 1, line[index], 5, 'felt', name === 'lobby' ? .105 : .051)
           }
         }
-        if (name === 'galaxy' && (s === 0 || s === 9 || (i % 2 && s === 12))) {
-          const pitch = (s === 0 ? top : s === 9 ? low : mid) + 12
-          play(s ? 0 : 4, pitch, 11, 'felt', s ? .055 : .09)
-          play(s ? 4 : 0, pitch + 19, 4, 'felt', .015, 11)
-        }
-        if (alarm && [0, 3, 6, 8, 11, 14].includes(s)) {
-          play(1, (s % 8 === 3 ? mid : low) - 12, 2, 'horn', .09)
-          if (s % 8 === 0) this.drum(seats[2], at, 92, .125)
-        }
-        if (name === 'skirmish' && !combat && (s === 6 || (i % 2 && s === 12))) {
-          play(s === 6 ? 0 : 4, s === 6 ? top : mid, 10, 'felt', .064)
-        }
-        if (combat || (name === 'menu' && section !== 2)) {
-          if (s === 0 || s === 10 || (combat && (s === 3 || s === 6))) {
-            this.drum(seats[2], at, s ? 83 : 59, s ? .125 : .205)
-            if (combat) play(1, s === 6 ? mid - 12 : root + 12, s ? 2 : 3, 'horn', .084)
+        const accompany = (parts: Part[]) => {
+          for (const p of parts) {
+            if (p.s === s && (!p.odd || i % 2) && section >= (p.from ?? 0)) play(p.seat, chord[p.v] + (p.up ?? 0), p.len, p.voice ?? 'felt', p.gain, p.cents)
           }
-          if (s === 12 || (combat && s === 4) || (i % 4 === 3 && s >= 14)) {
-            this.drum(seats[3], at, 178 + s, s >= 14 ? .045 : .077)
-          }
+        }
+        if (!combat || style) accompany(track.calm)
+        if (combat || alarm) {
+          accompany(track.intense.parts)
+          beats(track.intense.drums)
+          if (track.intense.fill && i % 4 === 3 && s >= 14) this.drum(seats[3], at, 178 + s, .045)
+        }
+        if (name === 'menu' && section !== 2) {
+          if (s === 0 || s === 10) this.drum(seats[2], at, s ? 83 : 59, s ? .125 : .205)
+          if (s === 12 || (i % 4 === 3 && s >= 14)) this.drum(seats[3], at, 178 + s, s >= 14 ? .045 : .077)
         }
       },
     }

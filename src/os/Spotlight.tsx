@@ -21,7 +21,7 @@ import { contributions, profile, projects } from '../data/profile'
 import { timeAgo, useRecents } from '../data/recents'
 import { age, fileKind, HOME, lookup, prettyPath, walk } from '../terminal/vfs'
 import { MEDIA_APP } from '../data/media'
-import { hasAgentProvider, signIn, signInWithGoogle, useAccount } from './account'
+import { appForAccount, hasAgentProvider, signIn, signInWithGoogle, useAccount } from './account'
 import { appHere, cvMode } from './cvMode'
 import { APP_META } from './apps'
 import { useCodeSearch } from './codeSearch'
@@ -50,6 +50,7 @@ import { ALWAYS_NEW, SINGLE_INSTANCE, useWM, type AppId } from './wm'
 const APP_KEYWORDS: Partial<Record<AppId, string>> = {
   artifacts: 'artifact html javascript js css web page project app canvas three.js sandbox',
   imagestudio: 'comfyui generate picture image diffusion stable diffusion flux sdxl draw',
+  bank: 'money balance balances transactions account accounts payments statement euro iban finance',
   videostudio: 'comfyui video clip movie animate image to video timeline minimax h3 ltx render',
 }
 
@@ -695,6 +696,7 @@ export function Spotlight() {
       if (app === 'agents' && account.status !== 'user') continue // runs on the user's Ollama key
       if ((app === 'imagestudio' || app === 'videostudio') && account.status !== 'user') continue // runs on the user's own ComfyUI
       if (app === 'tasks' && account.status !== 'user') continue // the user's own lists
+      if (!appForAccount(app, account)) continue // Bank, without a bank linked
       const meta = APP_META[app]
       const open = wm.windows.filter((w) => w.app === app).length
       out.push({
@@ -886,7 +888,7 @@ export function Spotlight() {
         out.push({ id: `link-${l.label}`, group: 'Links', title: l.label, subtitle: l.url.replace(/^https:\/\//, ''), keywords: 'link profile social', icon: <Glyph>↗</Glyph>, run: () => openLink(l.url) })
 
     return out
-  }, [mc.status, recents.items, wm, account.status, notes, launchers])
+  }, [mc.status, recents.items, wm, account.status, account.integrations.bank, notes, launchers])
 
   // Calculator, units and currencies. Exchange rates load the first time a currency appears.
   const [rates, setRates] = useState(cachedRates)

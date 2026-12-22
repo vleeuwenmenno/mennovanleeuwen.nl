@@ -76,6 +76,7 @@
         <li>What syncs between your devices: notes, window layouts, desktop icons, launchers, dock and settings.</li>
         <li>Agents threads, their attachments, and what the agent remembers for you.</li>
         <li>Services you link yourself, with their tokens or passwords encrypted: Gitea/Forgejo, Google Calendar, CalDAV, Seafile, OnlyOffice, updown.io, Ollama Cloud and web search providers.</li>
+        <li>If you connect a bank: the id and private key of your own application at Enable Banking, the name of the bank, and your balances and transactions for as long as you choose (90 days unless you change it). All of it is encrypted except the bank's name, dates and whether a payment is booked. Of account numbers only the last four digits are kept.</li>
         <li>Push subscriptions for the devices you turn notifications on for.</li>
       </ul>
       <p>Files you make without Seafile linked are stored in your browser only, never on this server, and are gone when you clear the site's data.</p>
@@ -89,10 +90,16 @@
         When you use a linked service, the server talks to it on your behalf: GitHub, Google, your own Gitea, CalDAV or Seafile server, and Ollama Cloud (the Agents app sends your messages there to
         get answers). Their own privacy terms apply to what they receive.
       </p>
+      <p>
+        A bank you connect is read through <a href="https://enablebanking.com/privacy/">Enable Banking</a>, a licensed company your balances and transactions pass through. While you are using it, your
+        bank is told your IP address and browser, as banks require. Access is read only, ends after about 180 days, and can be ended in Settings or at
+        <a href="https://enablebanking.com/data-sharing-consents/">enablebanking.com/data-sharing-consents</a>. No other account can see it and no admin page shows it, though whoever runs this server could technically reach what is stored. Agents only see it where you switch
+        that on, and only on models you allow: by default the ones on servers you added yourself. If you allow another one, the company that runs it receives what the agent reads.
+      </p>
 
       <h2>Deleting it</h2>
       <p>
-        Settings → Account → Delete account removes your account and everything listed above from the server at once, signs you out everywhere, revokes Google and Seafile access, and removes this app
+        Settings → Account → Delete account removes your account and everything listed above from the server at once, signs you out everywhere, revokes Google and Seafile access, ends the approvals of banks you connected, and removes this app
         from your GitHub account. Files in your own Seafile are not touched. Signing out alone clears what this browser kept for you.
       </p>
 

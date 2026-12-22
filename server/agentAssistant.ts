@@ -54,7 +54,7 @@ export function ensureAssistant(user: User): Promise<string> {
 
 async function make(user: User, prefs: AssistantPrefs): Promise<string> {
   const tools = (readState(user).agents?.value as { tools?: unknown } | undefined)?.tools
-  const made = await createThread(user, { mode: 'quick', ...(prefs.model ? { model: prefs.model } : {}), ...(prefs.effort ? { effort: prefs.effort } : {}), ...(Array.isArray(tools) ? { tools } : {}) })
+  const made = await createThread(user, { mode: 'quick', ...(prefs.model ? { model: prefs.model } : {}), ...(prefs.effort ? { effort: prefs.effort } : {}), ...(Array.isArray(tools) ? { tools: tools.filter((g) => g !== 'bank') } : {}) })
   // Made while this one was being made (another server process): that one stays.
   const have = assistantThreadId(user.id)
   if (have) return deleteThread(user, made.id), have

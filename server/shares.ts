@@ -174,6 +174,9 @@ export function stepLabel(name: string, args: Record<string, unknown>): string {
       return 'Checked what the terminal can do'
     case 'exit_plan_mode':
       return 'Presented a plan'
+    case 'bank_accounts':
+    case 'bank_transactions':
+      return 'Looked at bank accounts'
     case 'use_skill':
     case 'read_skill_file':
       return 'Read a skill'
@@ -221,12 +224,14 @@ function itemsOf(rows: MessageRow[]): Item[] {
  * message with text): that answer's turn, from the message it answers up to it. `expires` is
  * "never" (the default), "1h", "1d", "7d" or "30d".
  */
-export function createShare(req: IncomingMessage, user: User, threadId: string, body: { kind?: unknown; messageId?: unknown; expires?: unknown }): ShareInfo {
+export function createShare(req: IncomingMessage, user: User, threadId: string, body: { kind?: unknown; messageId?: unknown; expires?: unknown; bank?: unknown }): ShareInfo {
   prune()
   const db = database()
   // The Image Studio's hidden thread (quick = 2) is not a chat, so it is not shared; nor is a task run's transcript (quick = 3: Continue in thread first).
-  const thread = db.prepare('SELECT id, title, model FROM agent_threads WHERE id = ? AND user_id = ? AND quick NOT IN (2, 3)').get(threadId, user.id) as { id: string; title: string; model: string } | undefined
+  const thread = db.prepare('SELECT id, title, model, bank FROM agent_threads WHERE id = ? AND user_id = ? AND quick NOT IN (2, 3)').get(threadId, user.id) as { id: string; title: string; model: string; bank: number } | undefined
   if (!thread) throw new HttpError(404, 'No such thread')
+  // The window warns first and says so (`bank: true`); anything else that asks is told why not.
+  if (thread.bank && body.bank !== true) throw new HttpError(409, 'This thread has bank data in it. Share it from the Agents app, which shows you what that means first')
   if (body.kind !== undefined && body.kind !== 'thread' && body.kind !== 'response') throw new HttpError(400, 'kind is "thread" or "response"')
   const kind: ShareKind = body.kind === 'response' ? 'response' : 'thread'
   const expiresKey = body.expires === undefined || body.expires === null ? 'never' : String(body.expires)

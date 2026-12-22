@@ -958,6 +958,11 @@
 .agt-lightbox.is-page {
   position: fixed;
   z-index: 10000;
+  /* Clear of a phone's status bar, notch and home indicator: the bar has to be in reach. */
+  padding: var(--sat) calc(env(safe-area-inset-right, 0px) / var(--ui-scale, 1)) var(--sab) calc(env(safe-area-inset-left, 0px) / var(--ui-scale, 1));
+}
+.agt-lightbox.is-page .btn {
+  border-radius: 99px;
 }
 .agt-lightbox-bar {
   display: flex;
@@ -985,6 +990,15 @@
   color: #fff;
   font-size: 22px;
   line-height: 1;
+}
+@media (pointer: coarse) {
+  .agt-lightbox-x {
+    width: 44px;
+    height: 44px;
+  }
+  .agt-lightbox-bar .btn {
+    min-height: 44px;
+  }
 }
 .agt-lightbox-x:hover {
   background: color-mix(in srgb, #fff 16%, transparent);

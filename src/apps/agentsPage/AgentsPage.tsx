@@ -8,7 +8,7 @@ import { FolderPicker } from '../../os/FolderPicker'
 import { Notifications } from '../../os/Notifications'
 import { notify } from '../../os/notify'
 import { startNotifyStream } from '../../os/notifyStream'
-import { REFUSED } from '../../os/Shell'
+import { REFUSED } from '../../os/refused'
 import { SignInButtons } from '../../os/SignInButtons'
 import { initEdgeSwipe, setEdgeFallback } from '../../os/useEdgeSwipe'
 import { SoloWindowProvider, type AppId, type WinState } from '../../os/wm'
@@ -32,7 +32,7 @@ const CARRIED: Partial<Record<AppId, string[]>> = {
   mail: ['account', 'email', 'message'],
   calendar: ['date', 'event'],
   contacts: ['contact'],
-  settings: ['section'],
+  settings: ['section', 'sub'],
   artifacts: ['artifact'],
   zed: ['artifact', 'version'],
 }

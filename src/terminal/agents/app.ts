@@ -66,6 +66,7 @@ import {
   ALWAYS_ON_TOOLS,
   choosableTools,
   TOOL_GROUPS,
+  groupOffered,
   toolState,
   toolLabel,
   updateThread,
@@ -724,6 +725,8 @@ export class Session {
         return { title: 'Delete', preview: [[seg(sarg('path'), 'red')], [seg("It goes to the library's trash.", 'muted')]], question: `Delete ${file}?`, options: [{ label: 'Yes', run: allow() }, no] }
       default: {
         const content = sarg('content') || sarg('text')
+        // A call that only asks because of what is in the thread (bank data): why, and everything it would send along.
+        if (a.check) return { title: 'Allow this', preview: [[seg(toolLabel(call))], ...wrap([seg(a.check, 'muted')], inner), ...filePreview(JSON.stringify(call.arguments ?? {}, null, 2), inner, 30)], question: 'Allow it?', options: [{ label: 'Yes', run: allow() }, no] }
         return { title: 'Allow a change', preview: [[seg(toolLabel(call))], ...(content ? filePreview(content, inner, 12) : [])], question: 'Allow it?', options: [{ label: 'Yes', run: allow() }, no] }
       }
     }
@@ -2070,7 +2073,7 @@ export class Session {
         if (mailAccountsNow() === null) await loadMailAccounts()
         const mail = !!mailAccountsNow()?.length
         const blocked = (g: (typeof TOOL_GROUPS)[number]) => !!((g.seafile && !seafile) || (g.calendar && !calendar) || (g.mail && !mail) || (g.id === 'files' && !(this.thread ? this.thread.workdir : this.workdir)))
-        const picked = await this.choose('Tools', TOOL_GROUPS.map((g) => ({ value: g.id, label: g.name, hint: toolState(g, current.includes(g.id), blocked(g)).hint, checked: current.includes(g.id) })), true)
+        const picked = await this.choose('Tools', TOOL_GROUPS.filter((g) => !g.bank || groupOffered(g, getAccount())).map((g) => ({ value: g.id, label: g.name, hint: toolState(g, current.includes(g.id), blocked(g)).hint, checked: current.includes(g.id) })), true)
         if (!picked) return true
         // A blocked group can be switched off, not on.
         const refused = TOOL_GROUPS.filter((g) => blocked(g) && picked.includes(g.id) && !current.includes(g.id))

@@ -1,5 +1,5 @@
 import { addLauncher, getLaunchers, useLaunchers } from '../data/launchers'
-import { signedIn, useAccount } from './account'
+import { appForAccount, signedIn, useAccount } from './account'
 import { appHere } from './cvMode'
 import { synced } from './synced'
 import type { AppId } from './wm'
@@ -17,7 +17,7 @@ export type DockId = AppId | `launcher:${string}`
 export const DEFAULT_DOCK: AppId[] = (['terminal', 'files', 'zed', 'projects', 'recents', 'cv', 'games', 'notes', 'notebook', 'contact'] as AppId[]).filter(appHere)
 
 /** Apps that can sit on the dock: not Trash (always last), not windows that need a file or note. */
-const DOCKABLE = new Set<AppId>(([...DEFAULT_DOCK, 'keys', 'settings', 'calendar', 'mail', 'tasks', 'contacts', 'agents', 'artifacts', 'imagestudio', 'videostudio', 'preview', 'player', 'amp', 'photos', 'weather', 'git', 'changelog', 'newdoc', 'newsheet', 'newslides'] as AppId[]).filter(appHere))
+const DOCKABLE = new Set<AppId>(([...DEFAULT_DOCK, 'keys', 'settings', 'calendar', 'mail', 'tasks', 'contacts', 'agents', 'artifacts', 'imagestudio', 'videostudio', 'preview', 'player', 'amp', 'photos', 'weather', 'git', 'bank', 'changelog', 'newdoc', 'newsheet', 'newslides'] as AppId[]).filter(appHere))
 
 type DockState = { order: DockId[]; removed: AppId[] } | null
 
@@ -38,13 +38,14 @@ export const launcherDockId = (launcherId: string): DockId => `launcher:${launch
 
 /** The dock's items right now: your order (minus anything gone), then default apps you kept. */
 export function resolveDock(state: DockState = store.get(), launchers = getLaunchers()): DockId[] {
-  const valid = (id: DockId) => (isLauncherId(id) ? launchers.some((l) => `launcher:${l.id}` === id) : DOCKABLE.has(id))
+  const valid = (id: DockId) => (isLauncherId(id) ? launchers.some((l) => `launcher:${l.id}` === id) : DOCKABLE.has(id) && appForAccount(id))
   const order = [...new Set(state?.order ?? [])].filter(valid)
   const removed = new Set(state?.removed ?? [])
   return [...order, ...DEFAULT_DOCK.filter((a) => !order.includes(a) && !removed.has(a))]
 }
 
 export function useDock(): DockId[] {
+  useAccount() // an app that is only there for some accounts (Bank)
   const state = store.use()
   const launchers = useLaunchers()
   return resolveDock(state, launchers)
@@ -103,4 +104,4 @@ export const linkDockId = (url: string): DockId | null => {
   return l ? launcherDockId(l.id) : null
 }
 
-export const isDockableApp = (app: AppId) => DOCKABLE.has(app)
+export const isDockableApp = (app: AppId) => DOCKABLE.has(app) && appForAccount(app)

@@ -1,3 +1,4 @@
+import { bankReminders } from './bank.ts'
 import { privateFetch as fetch } from './privateRequest.ts'
 import { ACTIVITY_KIND, activityWindowMs, allows, normalizePrefs, type SourceId } from '../src/data/notifySources.ts'
 import { mergeActivity, normalizeGithubEvents, normalizeGithubReleases, type Activity } from '../src/data/normalize.ts'
@@ -202,5 +203,6 @@ export function startNotifications() {
   registerWatcher({ name: 'activity', every: 5 * 60_000, run: activity })
   registerWatcher({ name: 'calendar', every: 60_000, run: calendar })
   registerWatcher({ name: 'tasks', every: 60_000, run: () => taskReminders() })
+  registerWatcher({ name: 'bank consents', every: 3600_000, run: async () => bankReminders() })
   startWatchers()
 }

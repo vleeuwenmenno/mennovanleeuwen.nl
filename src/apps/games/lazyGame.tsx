@@ -1,5 +1,6 @@
 import { Component, lazy, Suspense, useState, type ComponentType, type LazyExoticComponent, type ReactNode } from 'react'
 import { reloadIntoLatest } from '../../os/pwa'
+import { GameLoading } from './GameLoading'
 
 /** The game's code didn't arrive: offline before it was saved for offline use, or the network failed. */
 class LoadFailed extends Error {}
@@ -22,7 +23,7 @@ export function lazyGame(name: string, load: () => Promise<ComponentType<GamePro
     const [attempt, setAttempt] = useState(0)
     return (
       <GameBoundary key={attempt} name={name} onRetry={() => setAttempt((a) => a + 1)}>
-        <Suspense fallback={<div className="game"><p className="muted">Loading…</p></div>}>
+        <Suspense fallback={<GameLoading name={name} />}>
           <Lazy {...props} />
         </Suspense>
       </GameBoundary>

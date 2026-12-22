@@ -1,6 +1,6 @@
 import type { TerminalResource } from './terminalResources'
 import { DEFAULT_BUDGET_RUNS, DEFAULT_BUDGET_TOKENS, MAIL_BUDGET_RUNS, MAIL_BUDGET_TOKENS } from './agentTaskMail'
-import { api, getAccount, subscribeAccount } from '../os/account'
+import { api, getAccount, subscribeAccount, type Account } from '../os/account'
 import { synced } from '../os/synced'
 import { useEffect, useState } from 'react'
 import { parseSkillConfig, type SkillConfig } from './agentSkillRules'
@@ -21,7 +21,7 @@ import { whisperLanguage } from './vocabulary'
 export type Mode = 'quick' | 'deep'
 /** A step in the agent's plan for a long job. */
 export type Todo = { text: string; status: 'pending' | 'active' | 'done' }
-export type Thread = { /** A queued message on its way: off the queue, not yet saved */ sending?: QueuedMessage | null; /** The account's assistant (server/agentAssistant.ts) */ assistant?: boolean; /** The model of the turn answering now: a model picked meanwhile is for the turns after it */ answeringModel?: string | null; id: string; title: string; mode: Mode; model: string; archived: boolean; createdAt: number; updatedAt: number; running: boolean; titling: boolean; contextTokens: number | null; tools: ToolGroup[]; projectId: number | null; pinned: boolean; todos: Todo[]; quick: boolean; workdir: Workdir | null; permission: Permission; queue: QueuedMessage[]; interrupted: Interruption | null; titleSource: 'auto' | 'user'; aliases: TitleAlias[]; checkingTitle: boolean; /** A short answer you could give to what the agent's last message asked (null: none, or the message is no longer the last) */ suggestedReply?: string | null; /** A suggested reply is being thought of, in the background */ suggestingReply?: boolean; /** Until when (server time) mail reads run without asking in this thread, while the user allowed them for a while */ mailReadsUntil?: number | null; /** The user allows mail reads always, in every thread (Settings → Agents → Permissions) */ mailReadsAlways?: boolean; /** Always-on skills (by name) and rule instructions (rule:<id>) switched off in this thread, with its chips */ skillsOff?: string[]; /** The thinking effort picked for this thread (null: as the mode has it) */ effort?: Effort | null; /** The subagents its agent started (server/agents.ts) */ subagents?: SubagentInfo[]; /** Runs of tasks that continue this thread, going now */ taskRuns?: ThreadTaskRun[]; /** A subagent's own thread: its parent thread and name */ child?: { parent: string; name: string } | null }
+export type Thread = { /** A queued message on its way: off the queue, not yet saved */ sending?: QueuedMessage | null; /** The account's assistant (server/agentAssistant.ts) */ assistant?: boolean; /** The model of the turn answering now: a model picked meanwhile is for the turns after it */ answeringModel?: string | null; id: string; title: string; mode: Mode; model: string; archived: boolean; createdAt: number; updatedAt: number; running: boolean; titling: boolean; contextTokens: number | null; tools: ToolGroup[]; projectId: number | null; pinned: boolean; todos: Todo[]; quick: boolean; workdir: Workdir | null; permission: Permission; queue: QueuedMessage[]; interrupted: Interruption | null; titleSource: 'auto' | 'user'; aliases: TitleAlias[]; checkingTitle: boolean; /** A short answer you could give to what the agent's last message asked (null: none, or the message is no longer the last) */ suggestedReply?: string | null; /** A suggested reply is being thought of, in the background */ suggestingReply?: boolean; /** Until when (server time) mail reads run without asking in this thread, while the user allowed them for a while */ mailReadsUntil?: number | null; /** The user allows mail reads always, in every thread (Settings → Agents → Permissions) */ mailReadsAlways?: boolean; /** Always-on skills (by name) and rule instructions (rule:<id>) switched off in this thread, with its chips */ skillsOff?: string[]; /** The thinking effort picked for this thread (null: as the mode has it) */ effort?: Effort | null; /** The subagents its agent started (server/agents.ts) */ subagents?: SubagentInfo[]; /** Runs of tasks that continue this thread, going now */ taskRuns?: ThreadTaskRun[]; /** A subagent's own thread: its parent thread and name */ child?: { parent: string; name: string } | null; /** It has bank data in it (null: none), and whether its model may see that */ bank?: { allowed: boolean } | null }
 /** A run of a task that continues a thread, going now: shown as a strip in that thread (live view, Cancel, its questions). */
 export type ThreadTaskRun = { run: string; task: string; title: string; status: 'queued' | 'running' | 'waiting'; number: number | null; asks: number }
 /**
@@ -98,17 +98,18 @@ export const compactionText = (c: Compaction | undefined) =>
 export const isCompact = (text: string) => /^\/compact(?:\s|$)/i.test(text.trim())
 
 /** What a thread may use, switched in the composer. */
-export type ToolGroup = 'web' | 'notes' | 'calendar' | 'mail' | 'code' | 'seafile' | 'seafile_write' | 'memory' | 'projects' | 'files' | 'terminal' | 'skills' | 'images' | 'gpt_images' | 'threads' | 'plugins' | 'artifacts' | 'python'
+export type ToolGroup = 'web' | 'notes' | 'calendar' | 'mail' | 'code' | 'seafile' | 'seafile_write' | 'memory' | 'projects' | 'files' | 'terminal' | 'skills' | 'images' | 'gpt_images' | 'threads' | 'plugins' | 'artifacts' | 'python' | 'bank'
 /** `seafile`, `calendar` and `mail`: only with Seafile linked, a calendar connected, or a mail account linked. */
 export const ALWAYS_ON_TOOLS: ToolGroup[] = ['web', 'skills']
 /** `python`: only listed for accounts an admin gave the Python runner (the server hides the tool from everyone else). */
-export const TOOL_GROUPS: { id: ToolGroup; name: string; detail: string; seafile?: boolean; calendar?: boolean; mail?: boolean; python?: boolean }[] = [
+export const TOOL_GROUPS: { id: ToolGroup; name: string; detail: string; seafile?: boolean; calendar?: boolean; mail?: boolean; python?: boolean; /** Only listed once a bank is linked, and never on by itself */ bank?: boolean }[] = [
   { id: 'threads', name: 'Past threads', detail: 'Look back through your earlier conversations, in every project; start and manage chat threads (starting or deleting one asks you first)' },
   { id: 'images', name: 'Images', detail: 'Generate and tune pictures, inspect output, and learn style profiles from feedback' },
   { id: 'gpt_images', name: 'GPT images', detail: 'Pictures and small icons for diagrams with OpenAI gpt-image, once set up in Settings → Agents → Images' },
   { id: 'notes', name: 'Notes', detail: 'Search and make notes; changing or deleting one asks you first' },
   { id: 'calendar', name: 'Calendar', detail: 'Look through your calendars; adding, changing or deleting an event asks you first', calendar: true },
   { id: 'mail', name: 'Mail', detail: 'Search, read, draft, send and file email in your linked accounts; drafts, sends and changes ask you first every time; searches and reads too, unless you allow them (15 minutes in a thread, or always)', mail: true },
+  { id: 'bank', name: 'Bank accounts', detail: 'Look at balances and search transactions of the accounts you switched on for agents, read only; off unless you turn it on, and only for models you allowed', bank: true },
   { id: 'code', name: 'Code hosts', detail: 'Repositories, issues and pull requests' },
   { id: 'seafile', name: 'Seafile', detail: 'Find and read files', seafile: true },
   { id: 'seafile_write', name: 'Seafile changes', detail: 'Folders, writing, renaming, moving, deleting; asks you first', seafile: true },
@@ -124,12 +125,20 @@ export const TOOL_GROUPS: { id: ToolGroup; name: string; detail: string; seafile
 export const TOOL_CATEGORIES: { name: string; groups: ToolGroup[] }[] = [
   { name: 'Context', groups: ['threads', 'memory', 'projects'] },
   { name: 'Images', groups: ['images', 'gpt_images'] },
-  { name: 'Personal', groups: ['notes', 'calendar', 'mail'] },
+  { name: 'Personal', groups: ['notes', 'calendar', 'mail', 'bank'] },
   { name: 'Files & code', groups: ['code', 'seafile', 'seafile_write', 'files', 'terminal', 'artifacts', 'python'] },
   { name: 'Plugins', groups: ['plugins'] },
 ]
 /** The groups a thread can switch: every one but the always-on ones. */
 export const ALL_TOOLS = TOOL_GROUPS.map((g) => g.id)
+/** Groups that are never on by themselves, not for new threads, not for settings saved before they existed, and not with "Turn all on" (the server has the same list, server/agents.ts OPT_IN_GROUPS). */
+export const OPT_IN_TOOLS: ToolGroup[] = ['bank']
+/** What is on for someone who never chose: everything but those. */
+export const USUAL_TOOLS = ALL_TOOLS.filter((t) => !OPT_IN_TOOLS.includes(t))
+/** How many of the usual groups are on, for "14 of 17". */
+export const usualOn = (tools: ToolGroup[]) => tools.filter((t) => USUAL_TOOLS.includes(t)).length
+/** Whether an account is offered a group at all: Python where an admin switched it on, bank accounts once one is linked. */
+export const groupOffered = (g: (typeof TOOL_GROUPS)[number], account: Pick<Account, 'user' | 'integrations'>) => (!g.python || !!account.user?.python) && (!g.bank || !!account.integrations.bank)
 /** A thread's switchable groups out of its tools (which always carry the always-on ones). */
 export const choosableTools = (tools: ToolGroup[]) => tools.filter((t) => !ALWAYS_ON_TOOLS.includes(t))
 /** Why a group does nothing yet, as the hint reads when it is on (`on`, after "On, but") and when it is off (`off`, after "Turning it on needs"). */
@@ -278,6 +287,8 @@ export const sendClientResult = (id: string, callId: string, output: string, sta
 export const claimClientCall = (id: string, callId: string) => api<{ ok: boolean }>(`/api/agents/threads/${id}/claim`, { method: 'POST', json: { callId } }).then((r) => r.ok, () => false)
 /** `todos: null` dismisses the thread's plan (for the agent too). */
 export const updateThread = (id: string, patch: Partial<Pick<Thread, 'title' | 'archived' | 'mode' | 'model' | 'tools' | 'pinned' | 'projectId' | 'quick' | 'workdir' | 'permission' | 'skillsOff' | 'effort'>> & { todos?: null }) => api<Thread>(`/api/agents/threads/${id}`, { method: 'PATCH', json: patch })
+/** Lets one model run a thread with bank data in it (or no longer): the model it runs on now, as shown. */
+export const allowThreadBank = (id: string, model: string, allow: boolean) => api<Thread>(`/api/agents/threads/${id}/bank`, { method: 'POST', json: { model, allow } })
 export const deleteThread = (id: string) => api(`/api/agents/threads/${id}`, { method: 'DELETE' })
 export const stopThread = (id: string) => api(`/api/agents/threads/${id}/stop`, { method: 'POST' })
 
@@ -433,7 +444,7 @@ export const TITLE_EVERY = [3, 4, 6, 10]
 /** How full the context may get before a thread is compacted by itself, as Settings offers it (server/agents.ts has the same). */
 export const COMPACT_AT = [60, 70, 80, 85, 90, 95]
 const effortOf = (v: unknown): Effort | null => EFFORTS.find((e) => e === v) ?? null
-const settingsStore = synced<AgentSettings>('agents', { titleModel: null, checkModel: null, quickModel: null, deepModel: null, quickEffort: null, deepEffort: null, titleEffort: null, checkEffort: null, mode: 'quick', promptFile: null, tools: ALL_TOOLS, seenTools: ALL_TOOLS, skillsFolder: null, skillsOff: [], titleRefresh: true, titleEvery: 3, autoCompact: true, compactAt: 85, replySuggestions: true, favoriteModels: [], sidebarStyle: 'classic', taskModel: null, taskReport: TASK_REPORT_DEFAULTS, taskKeep: 100, taskMailRuns: DEFAULT_BUDGET_RUNS, taskMailTokens: DEFAULT_BUDGET_TOKENS, dictationLanguage: '' }, {
+const settingsStore = synced<AgentSettings>('agents', { titleModel: null, checkModel: null, quickModel: null, deepModel: null, quickEffort: null, deepEffort: null, titleEffort: null, checkEffort: null, mode: 'quick', promptFile: null, tools: USUAL_TOOLS, seenTools: ALL_TOOLS, skillsFolder: null, skillsOff: [], titleRefresh: true, titleEvery: 3, autoCompact: true, compactAt: 85, replySuggestions: true, favoriteModels: [], sidebarStyle: 'classic', taskModel: null, taskReport: TASK_REPORT_DEFAULTS, taskKeep: 100, taskMailRuns: DEFAULT_BUDGET_RUNS, taskMailTokens: DEFAULT_BUDGET_TOKENS, dictationLanguage: '' }, {
   normalize: (v) => {
     const s = (v ?? {}) as Partial<AgentSettings>
     return {
@@ -448,7 +459,7 @@ const settingsStore = synced<AgentSettings>('agents', { titleModel: null, checkM
       mode: s.mode === 'deep' ? 'deep' : 'quick',
       promptFile: s.promptFile && typeof s.promptFile.repo === 'string' && typeof s.promptFile.path === 'string' ? s.promptFile : null,
       // Groups added since the choice was saved are on, like every group is for someone new.
-      tools: Array.isArray(s.tools) ? ALL_TOOLS.filter((t) => s.tools!.includes(t) || !(Array.isArray(s.seenTools) ? s.seenTools : LEGACY_TOOLS).includes(t)) : ALL_TOOLS,
+      tools: Array.isArray(s.tools) ? ALL_TOOLS.filter((t) => s.tools!.includes(t) || (!OPT_IN_TOOLS.includes(t) && !(Array.isArray(s.seenTools) ? s.seenTools : LEGACY_TOOLS).includes(t))) : USUAL_TOOLS,
       seenTools: ALL_TOOLS,
       skillsFolder: s.skillsFolder && typeof s.skillsFolder.repo === 'string' && typeof s.skillsFolder.path === 'string' ? { repo: s.skillsFolder.repo, path: s.skillsFolder.path, label: String(s.skillsFolder.label ?? s.skillsFolder.path) } : null,
       skillsOff: Array.isArray(s.skillsOff) ? s.skillsOff.filter((x): x is string => typeof x === 'string') : [],
@@ -676,7 +687,7 @@ export const SHARE_EXPIRY: { value: ShareExpiry; label: string }[] = [
 ]
 /** What a share leaves out, said wherever one is made. */
 export const SHARE_NOTE = 'Shares the questions and answers. Tool results, files, memories and thinking are not included; the steps it took show as short labels.'
-export const shareThread = (id: string, input: { kind: 'thread' | 'response'; messageId?: number; expires: ShareExpiry }) => api<Share>(`/api/agents/threads/${id}/share`, { method: 'POST', json: input })
+export const shareThread = (id: string, input: { kind: 'thread' | 'response'; messageId?: number; expires: ShareExpiry; /** The user was told it has bank data in it */ bank?: boolean }) => api<Share>(`/api/agents/threads/${id}/share`, { method: 'POST', json: input })
 export const listShares = (thread?: string) => api<Share[]>(`/api/agents/shares${thread ? `?thread=${thread}` : ''}`)
 export const stopSharing = (token: string) => api(`/api/agents/shares/${token}`, { method: 'DELETE' })
 /** When a share stops working, in words: "never expires", "expires in 6 days". */
@@ -779,6 +790,8 @@ export function toolLabel(call: ToolCall, result?: string): string {
   if (made) return `${made.done === 'created' ? 'Created' : made.done === 'updated' ? 'Changed' : 'Deleted'} event: ${made.title}${made.when ? `, ${made.when}` : ''}`
   switch (call.name) {
     case 'search_threads': return `Searched past threads for “${s('query')}”`
+    case 'bank_accounts': return 'Looked at bank accounts'
+    case 'bank_transactions': return s('text') ? `Searched bank transactions for “${s('text').slice(0, 80)}”` : 'Looked at bank transactions'
     case 'artifact_list': return 'Listed the artifacts'
     case 'artifact_read': return s('path') ? `Read ${s('path')} of an artifact` : 'Looked at an artifact'
     case 'artifact_create': return `Made the artifact “${s('title') || 'Untitled'}”`

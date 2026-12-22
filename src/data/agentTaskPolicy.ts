@@ -1,5 +1,6 @@
 import type { Schedule } from './agentTaskSchedule.ts'
 import type { RunMail } from './agentTaskMail.ts'
+import { BANK_FREE } from './bankRules.ts'
 
 // Agent tasks (server/agentTasks.ts): what a task is, and the permission policy a task's runs work
 // under. Shared by the browser (the Tasks tab's editor and its plain-words summary) and the server,
@@ -18,7 +19,7 @@ export type Verdict = 'allow' | 'ask' | 'block'
  * (`cost`), keeps something beyond the run (`lasting`), or belongs to the run itself (`internal`).
  */
 export type ToolClass = 'read' | 'private' | 'write' | 'egress' | 'cost' | 'lasting' | 'internal'
-export type TaskGroup = 'web' | 'notes' | 'calendar' | 'mail' | 'code' | 'seafile' | 'seafile_write' | 'memory' | 'projects' | 'threads' | 'skills' | 'gpt_images' | 'images' | 'files' | 'terminal' | 'chat' | 'tasks' | 'run'
+export type TaskGroup = 'web' | 'notes' | 'calendar' | 'mail' | 'code' | 'seafile' | 'seafile_write' | 'memory' | 'projects' | 'threads' | 'skills' | 'gpt_images' | 'images' | 'files' | 'terminal' | 'bank' | 'chat' | 'tasks' | 'run'
 export type TaskTool = {
   group: TaskGroup
   class: ToolClass
@@ -114,6 +115,8 @@ export const TASK_TOOLS: Record<string, TaskTool> = {
   read_image_learnings: { group: 'images', class: 'read', label: 'Read image learnings', default: 'block', unavailable: NO_IMAGES },
   save_image_learning: { group: 'images', class: 'lasting', label: 'Save an image learning', default: 'block', unavailable: NO_IMAGES },
   save_image_profile: { group: 'images', class: 'lasting', label: 'Save an image profile', default: 'block', unavailable: NO_IMAGES },
+  bank_accounts: { group: 'bank', class: 'private', label: 'Look at your bank accounts and balances', default: 'block', untrusted: true },
+  bank_transactions: { group: 'bank', class: 'private', label: 'Search your bank transactions', default: 'block', untrusted: true },
   read_file: { group: 'files', class: 'private', label: `Read a file in the work folder${NO_FOLDER_NOTE}`, default: 'block' },
   list_dir: { group: 'files', class: 'private', label: `List a folder in the work folder${NO_FOLDER_NOTE}`, default: 'block' },
   glob: { group: 'files', class: 'private', label: `Find files in the work folder${NO_FOLDER_NOTE}`, default: 'block' },
@@ -160,6 +163,7 @@ export const TASK_GROUPS: { id: TaskGroup; name: string }[] = [
   { id: 'skills', name: 'Skills' },
   { id: 'gpt_images', name: 'GPT images' },
   { id: 'images', name: 'Images' },
+  { id: 'bank', name: 'Bank accounts' },
   { id: 'files', name: 'Work folder' },
   { id: 'terminal', name: 'Terminal' },
   { id: 'chat', name: 'Chat only' },
@@ -286,6 +290,8 @@ export type CallScope = {
 export type DecideContext = {
   /** Private things are in the run's context already (memories, private tool results) */
   holdsPrivate: boolean
+  /** The run has read bank data: whatever could take some of it elsewhere asks */
+  bank?: boolean
   /** Whether an address came from outside the model (search results, the task's instruction, links of pages read) */
   given: (url: string) => boolean
   /** A dry run: every change asks */
@@ -344,7 +350,7 @@ export function taskDecide(policy: TaskPolicy, call: { name: string; arguments?:
     const url = argText(args, call.name === 'web_fetch' ? 'url' : 'page')
     const site = siteOf(url)
     if (site && !listedSite(policy, site)) lower(policy.otherSites, policy.otherSites === 'block' ? `${site} is not one of the task's sites` : `${site} is not one of the task's sites, so it asks`)
-    if (site && ctx.holdsPrivate && !ctx.given(url) && !policy.trustedSites.includes(site)) lower('ask', 'An address the agent built while it holds private data: it asks')
+    if (site && ctx.holdsPrivate && !ctx.given(url) && (ctx.bank || !policy.trustedSites.includes(site))) lower('ask', 'An address the agent built while it holds private data: it asks')
   }
   if (t.group === 'seafile' || t.group === 'seafile_write') {
     const write = t.group === 'seafile_write'
@@ -407,6 +413,7 @@ export function taskDecide(policy: TaskPolicy, call: { name: string; arguments?:
     }
   }
   if (t.cap) lower(t.cap, t.class === 'egress' ? 'Mail is never sent without asking' : 'Calendar changes never happen without asking')
+  if (ctx.bank && !BANK_FREE.has(call.name)) lower('ask', 'The run has bank data in it, and this could take some of it elsewhere: it asks')
   if (ctx.dryRun && (t.class === 'write' || t.class === 'egress' || t.class === 'cost' || t.class === 'lasting')) lower('ask', 'Dry run: every change asks')
   return { verdict, reason }
 }
@@ -483,6 +490,7 @@ export function policySummary(policy: TaskPolicy, available?: (g: TaskGroup) => 
   if (policy.calendars.length) lines.push(`Calendar changes: only in ${policy.calendars.join(', ')}.`)
   if (toolVerdict(policy, 'mail_send') !== 'block') lines.push(policy.mail.send === 'self' ? 'Mail it sends goes only to you.' : `Mail it sends goes only to you and ${policy.mail.recipients.join(', ') || 'nobody else'}.`)
   if (policy.mail.accounts.length) lines.push(`Mail accounts: ${policy.mail.accounts.join(', ')}.`)
+  if (toolVerdict(policy, 'bank_accounts') !== 'block' || toolVerdict(policy, 'bank_transactions') !== 'block') lines.push('Bank accounts: only those switched on for agents, read only, and only when the task runs on a model you allowed to see them.')
   lines.push(policy.memories ? 'It knows what the agent remembers about you.' : 'It does not see what the agent remembers about you.')
   const on = (n: string) => usable.includes(n) && toolVerdict(policy, n) !== 'block'
   const untrusted = usable.filter((n) => TASK_TOOLS[n].untrusted && on(n))
@@ -587,6 +595,8 @@ export type TaskSpec = {
 }
 export type Task = TaskSpec & {
   id: string
+  /** Its runs read bank data, or it was made where some was: only models that may see that can run it */
+  bank?: boolean
   status: TaskStatus
   stateNote: string
   policyVersion: number

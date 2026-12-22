@@ -386,7 +386,8 @@ export type SimEvent =
   | { k: 'alarm'; owner: Owner; x: number; y: number; what: string }
   | { k: 'level'; owner: Owner; level: number }
   | { k: 'tech'; owner: Owner; id: string }
-  | { k: 'ability'; owner: Owner; id: AbilityId; x: number; y: number }
+  /** `shield`: how much a shield boost put back. */
+  | { k: 'ability'; owner: Owner; id: AbilityId; unit: number; x: number; y: number; shield?: number }
   | { k: 'launch'; owner: Owner; x: number; y: number }
   | { k: 'shieldsDown'; owner: Owner; x: number; y: number }
   | { k: 'salvaged'; owner: Owner; value: number; x: number; y: number }
@@ -1436,11 +1437,12 @@ export function cmdAbility(w: World, owner: Owner, ids: number[], target = 0) {
     }
     u.abilityCd = ab.cooldown
     u.abilityOn = ab.duration
+    const shield = u.shield
     if (u.t.ability === 'shieldBoost') u.shield = Math.min(shieldMax(u), u.shield + shieldMax(u) * 0.5)
     if (u.t.ability === 'tractor')
       for (const e of w.units) if (!e.dead && foes(w, e.owner, owner) && isShip(e.t) && d2(e.x, e.y, u.x, u.y) < sq(ab.range!)) e.slow = ab.duration
     if (u.t.ability === 'launchSwarm') for (let k = 0; k < 2; k++) launch(w, u, true)
-    w.events.push({ k: 'ability', owner, id: u.t.ability, x: u.x, y: u.y })
+    w.events.push({ k: 'ability', owner, id: u.t.ability, unit: u.id, x: u.x, y: u.y, shield: u.shield - shield })
     used++
   }
   return used
@@ -4747,7 +4749,7 @@ function startMend(w: World, u: Unit, to: Unit) {
   u.abilityCd = ab.cooldown
   u.abilityOn = ab.duration
   u.aid = to.id
-  w.events.push({ k: 'ability', owner: u.owner, id: 'fieldRepair', x: u.x, y: u.y })
+  w.events.push({ k: 'ability', owner: u.owner, id: 'fieldRepair', unit: u.id, x: u.x, y: u.y })
 }
 
 /** The ship or station a repair craft is mending right now, if it's on a run and it still needs it. */

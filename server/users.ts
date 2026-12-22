@@ -3,6 +3,7 @@ import { privateFetch as fetch } from './privateRequest.ts'
 import { stopTurnsOf } from './agents.ts'
 import { forgetAppCodes, isAdmin, signInProviders, type User } from './auth.ts'
 import { database, decrypt, userGone } from './db.ts'
+import { disconnectBank } from './bank.ts'
 import { disconnectGoogle } from './google.ts'
 import { HttpError } from './http.ts'
 import { endAccount } from './liveSessions.ts'
@@ -62,13 +63,13 @@ async function revokeGithub(token: string) {
 
 /**
  * Deletes an account and everything it stored: tokens are revoked where the service allows
- * (GitHub, Google, Seafile), then the row goes and every table that belongs to it with it
+ * (GitHub, Google, Seafile, and the bank consents at Enable Banking), then the row goes and every table that belongs to it with it
  * (ON DELETE CASCADE), and the modules forget what they kept in memory (onUserGone).
  */
 export async function deleteUser(id: number) {
   const user = userById(id)
   signOutEverywhere(id)
-  await withPrivateTarget(user, () => Promise.all([disconnectGoogle(user).catch(() => {}), unlinkSeafile(user).catch(() => {}), revokeGithub(user.githubToken)]))
+  await withPrivateTarget(user, () => Promise.all([disconnectGoogle(user).catch(() => {}), disconnectBank(user).catch(() => {}), unlinkSeafile(user).catch(() => {}), revokeGithub(user.githubToken)]))
   requirePrivateRequest()
   database().prepare('DELETE FROM users WHERE id = ?').run(id)
   withPrivateTarget(user, () => userGone(id))

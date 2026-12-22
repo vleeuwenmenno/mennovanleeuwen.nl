@@ -15,6 +15,7 @@ import { startAgents } from './server/agents.ts'
 import { startAgentTasks } from './server/agentTasks.ts'
 import { startMinecraftWatch } from './server/minecraft.ts'
 import { startNotifications } from './server/watchers.ts'
+import { playPage } from './vite.play.ts'
 
 /** The /api routes and the artifacts' /a/ routes during `pnpm dev` and `pnpm preview`, like server/index.ts in production. */
 const liveApi = (): Plugin => {
@@ -93,13 +94,13 @@ const serviceWorker = (): Plugin => ({
         }
       }
       for (const [name, file] of Object.entries(bundle)) if (file.type === 'chunk' && file.isEntry) visit(name)
-      // And whatever index.html itself names (its script, CSS, modulepreloads and preloads).
-      const html = bundle['index.html']
-      if (html?.type === 'asset') for (const [, ref] of String(html.source).matchAll(/(?:href|src)="\/(assets\/[^"]+)"/g)) visit(ref)
+      // And whatever the pages themselves name (their script, CSS, modulepreloads and preloads).
+      for (const html of [bundle['index.html'], bundle['play.html']])
+        if (html?.type === 'asset') for (const [, ref] of String(html.source).matchAll(/(?:href|src)="\/(assets\/[^"]+)"/g)) visit(ref)
       const built = Object.keys(bundle)
         .filter((f) => f.startsWith('assets/') && !f.endsWith('.map'))
         .map((f) => `/${f}`)
-      const statics = ['/', '/favicon.svg', '/manifest.webmanifest', '/icons/app.svg', '/icons/app-192.png', '/icons/boltwarden.svg', '/agents', '/agents.webmanifest', '/icons/agents.svg', '/icons/agents-192.png', '/recents.json', '/contributions.json']
+      const statics = ['/', '/favicon.svg', '/manifest.webmanifest', '/icons/app.svg', '/icons/app-192.png', '/icons/boltwarden.svg', '/agents', '/play', '/agents.webmanifest', '/icons/agents.svg', '/icons/agents-192.png', '/recents.json', '/contributions.json']
       const precache = [...statics, ...[...boot].filter((f) => !f.endsWith('.map')).map((f) => `/${f}`)]
       const template = readFileSync(new URL('./pwa/sw.js', import.meta.url), 'utf8')
       // The worker's own code counts too, so a change to it alone still gets a fresh shell cache.
@@ -157,7 +158,8 @@ const appCommit = process.env.APP_COMMIT || git('rev-parse HEAD')
 Object.assign(process.env, { ...loadEnv('development', process.cwd(), ''), ...process.env })
 
 export default defineConfig({
-  plugins: [react(), liveApi(), serviceWorker(), precompress()],
+  plugins: [react(), playPage(), liveApi(), serviceWorker(), precompress()],
+  build: { rolldownOptions: { input: ['index.html', 'play.html'] } },
   define: {
     __APP_VERSION__: JSON.stringify(appVersion),
     __APP_COMMIT__: JSON.stringify(appCommit),
