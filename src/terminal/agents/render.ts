@@ -1,3 +1,4 @@
+import { shortModelName } from '../../data/agentModelNames'
 import { agentMasks, generatedImage } from '../../data/agentImages'
 import { calendarTime, compactionText, toolLabel, type AgentMessage, type Todo, type ToolCall } from '../../data/agents'
 import { IMAGE_REVIEW_LABEL, isImageReview, modelDetailsLabel, qualityNote } from '../../data/imageToolLabel'
@@ -16,6 +17,17 @@ const oneLine = (t: string, n = 80) => {
 
 export function userLines(text: string, w: number): Line[] {
   return wrap([seg(text)], w, [seg('> ', 'muted')], [seg('  ')])
+}
+
+/** A rule across the screen with a few words in it. */
+function ruleLine(text: string, w: number): Line {
+  const head: Line = [seg('── ', 'muted'), seg(text, 'muted'), seg(' ')]
+  return clipLine([...head, seg('─'.repeat(Math.max(0, w - width(head) - 2)), 'muted')], w)
+}
+
+/** Where the answering model changes, from the old one (when known) to the new; `pending`: nothing of the new one is in yet. */
+export function modelLines(from: string | null, to: string, w: number, pending = false): Line[] {
+  return [ruleLine(`⇄ ${pending ? 'Model switch pending' : 'Switched model'}  ${from ? `${shortModelName(from)} → ` : ''}${shortModelName(to)}`, w)]
 }
 
 export function assistantLines(content: string, w: number): Line[] {

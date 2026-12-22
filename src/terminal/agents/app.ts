@@ -5,6 +5,7 @@ import { localPref } from '../../os/localPref'
 import { accountGuard, TAB_ACCOUNT } from '../../os/accountSpace'
 import { artMode, artBytes, decodeArt, ART_BYTES } from './imageArt'
 import { threadsCommand, threadSearchLines } from './threads'
+import { lastAnswered, modelSwitches, pendingModel } from '../../data/modelSwitch'
 import { reportLines, tasksCommand } from './tasks'
 import { subagentLines, subagentsCommand, SUBAGENTS_HELP } from './subagents'
 import { mentionAt, mentionText } from '../../data/agentMentions'
@@ -98,7 +99,7 @@ import { runCommand, workdirPath } from './client'
 import { runAgentCall } from './exec'
 import { Editor } from './editor'
 import { markdown } from './markdown'
-import { assistantLines, compactLines, editPreview, filePreview, runningLines, thinkingLines, todoLines, toolLines, userLines } from './render'
+import { assistantLines, compactLines, modelLines, editPreview, filePreview, runningLines, thinkingLines, todoLines, toolLines, userLines } from './render'
 import { ago, box, clipLine, count, lines as toMarkup, seg, width, wrap, type Line } from './text'
 
 // The agents command's session: a coding-agent CLI in the MvL OS terminal. Finished messages go to
@@ -380,7 +381,10 @@ export class Session {
     const w = this.w()
     const out: Line[] = [[seg(`Resumed “${this.thread!.title}”`, 'muted')], []]
     const msgs = this.messages
+    const switches = modelSwitches(msgs)
     msgs.forEach((m, i) => {
+      const change = switches.get(m.id)
+      if (change) out.push(...modelLines(change.from?.model ?? null, change.to.model, w), [])
       if (m.role === 'user') out.push(...userLines(m.content, w), [])
       else if (m.role === 'compact') out.push(...compactLines(m, w, this.verbose), [])
       else if (m.role === 'report') out.push(...reportLines(m.content, w, m.meta), [])
@@ -428,6 +432,10 @@ export class Session {
       if (this.showTodos && this.thread?.todos.length) L.push(...todoLines(this.thread.todos, w))
       L.push([])
     }
+    // A model picked while something answers or waits: where it will take over.
+    const answering = this.turn ? (this.thread?.answeringModel ?? null) : null
+    const next = this.thread ? pendingModel({ set: this.thread.model, busy: !!answering || (!this.turn && this.queue().length > 0), answering, last: lastAnswered(this.messages) }) : null
+    if (next) L.push(...modelLines(next.current, next.next, w, true), [])
     this.queue().forEach((q, n) => {
       const files = q.attachments.length ? ` +${q.attachments.length} file${q.attachments.length === 1 ? '' : 's'}` : ''
       const state = this.editingQ?.id === q.id ? '  (editing)' : q.editing ? '  (queued, editing elsewhere)' : `  (queued${this.turn ? '' : ', waiting'} ${n + 1})`
@@ -1820,7 +1828,10 @@ export class Session {
       return
     }
     if (m.role === 'assistant') {
-      const out: Line[] = [...thinkingLines(m.thinking ?? '', this.verbose, w)]
+      // Said before the first reply of another model (what you wrote is on screen already).
+      const at = this.messages.findIndex((x) => x.id === m.id)
+      const before = at < 0 ? null : lastAnswered(this.messages.slice(0, at))
+      const out: Line[] = [...(before && m.answeredBy && before.model !== m.answeredBy.model ? [...modelLines(before.model, m.answeredBy.model, w), []] : []), ...thinkingLines(m.thinking ?? '', this.verbose, w)]
       if (m.content.trim()) out.push(...assistantLines(m.content, w))
       if (out.length) this.out([...out, []])
       if (this.turn) {

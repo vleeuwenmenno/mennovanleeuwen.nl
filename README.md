@@ -3397,6 +3397,31 @@ row, otherwise (a phone, or a narrow window with the sidebar open) the back butt
 for a long folder name or every chip on. `pnpm check:agents-context-bar` covers this in a browser
 (scratch Vite server, mocked API), the Stats tab below included.
 
+**When the model changes**, one quiet line across the conversation says so: a swap mark, *Switched
+model*, then the old model (dim) → the new one, each with its provider's icon and short name
+(*Opus 5.5*, *GPT-6.3 Astra*). On a phone or in a narrow window the words go and the two models
+stay; read aloud it says it in full, with the effort, which is in its tooltip too. The `agents`
+command draws the same line in words, and shared pages with the icons. It is worked out from what
+answered, the model and effort saved with each reply
+([`src/data/modelSwitch.ts`](src/data/modelSwitch.ts)), so it is right after a reload, Retry, Rewind
+or a compaction, shows nothing before the first answer, and switching back and forth without sending
+leaves nothing. A reply that says nothing about its model (from before stats were kept, or cut short
+by a restart) is never guessed at: a change seen across one shows only the new model. A change of
+effort alone draws no line; Stats shows the effort of each call.
+
+The model and effort can be picked while it answers. A turn keeps what it started with, its tool
+rounds and automatic compaction included; a message queued or sent afterwards uses the new pick (also
+one queued before you picked), and so does a subagent started after it without a model of its own,
+even by the turn still answering on the old one. A text reply to something it asks is part of the
+running turn; one with attachments stops that turn and starts a new one. While something answers or
+waits and the thread is set to another model, the same line at the end says *Model switch pending*.
+It stays where it is when the message it waits for goes out, and says *Switched model* once the new
+model's text starts coming in.
+
+```sh
+pnpm check:agents-model-switch   # switches, Retry, Rewind, a queue, a running turn and its subagents, branches, shared pages
+```
+
 **Thread stats** ([`server/agentStats.ts`](server/agentStats.ts), [`src/data/agentStats.ts`](src/data/agentStats.ts)):
 the context panel's **Stats** tab, also *Thread stats* in the thread's ⋯ menu (and `/stats` in the
 `agents` command), is for nerds who want to know how a thread performs. At the top, for the whole
@@ -5104,12 +5129,20 @@ stream still open gets it as a `thread` event). Pictures attached while the mode
 `check:agents-threads` covers the answer parsing, the gating, the delivery per account and the setting.
 
 A message sent in a thread appears in the conversation immediately as your bubble (attachments included), before the server stream confirms it; the saved message replaces it when the user-message event arrives, and a failed send returns it to the message box. While a turn runs, Enter in the composer queues the message (files and all) instead: queued
-messages sit over the composer in order, each with *Edit* (it goes back into the message box, files
-included; ↑ in an empty box edits the last one, Esc puts it back), *Send now* and remove. The
+messages show in the conversation where they will be: at its end, after the answer being written, as
+your own bubbles in sending order, outlined with dashes and labelled *Queued* (*Queued · 1 of 2*),
+each with *Edit* (it goes back into the message box, files included; ↑ in an empty box edits the
+last one, Esc puts it back), *Send now* and *Remove* (on hover or focus, always on touch; also on
+right-click), and *editing elsewhere* while another window has it. A *Model switch pending* line
+stands above them when the thread is set to another model. When one is sent its bubble stays where
+it is and becomes the message (the server names the one on its way, `sending`, until it is saved).
+While an answer is written the window follows the answer, not the queue under it: it keeps the
+answer's end in view with the queue in the lower part, never scrolls back up on someone reading
+further down, and offers *N queued ↓* when some are out of view. The
 server keeps the queue with the thread (column `queue`), so it survives closing the window: when a
 turn ends with an answer, the server sends the next queued message as the next turn by itself, on
 the same stream, one at a time. A turn that fails or is stopped leaves the queue waiting, with
-*Send queued*. The queue holds still while a message in it is being edited (a window that goes away
+*Send queued* above it. The queue holds still while a message in it is being edited (a window that goes away
 mid-edit lets it go on after two minutes). *Send now* stops the running turn (as Stop does: what it
 finished stays saved) and sends that message next, ahead of the rest. While the agent waits on you
 (changes to allow, a plan, a form), the composer says *Tell it what to do instead…* and *Send

@@ -8,6 +8,7 @@ import { getNote } from './notes'
 import type { ImageProgress } from './imageModels'
 import { generateImageLabel, modelDetailsLabel } from './imageToolLabel'
 import { EFFORTS, effortFor, type Effort } from './agentModelNames'
+import type { AnsweredBy } from './modelSwitch'
 import type { ThreadStats } from './agentStats'
 import type { SubagentInfo, SubagentOverview } from './agentSubagents'
 import { labelUrl } from './agentWebRecovery'
@@ -20,7 +21,7 @@ import { whisperLanguage } from './vocabulary'
 export type Mode = 'quick' | 'deep'
 /** A step in the agent's plan for a long job. */
 export type Todo = { text: string; status: 'pending' | 'active' | 'done' }
-export type Thread = { id: string; title: string; mode: Mode; model: string; archived: boolean; createdAt: number; updatedAt: number; running: boolean; titling: boolean; contextTokens: number | null; tools: ToolGroup[]; projectId: number | null; pinned: boolean; todos: Todo[]; quick: boolean; workdir: Workdir | null; permission: Permission; queue: QueuedMessage[]; interrupted: Interruption | null; titleSource: 'auto' | 'user'; aliases: TitleAlias[]; checkingTitle: boolean; /** A short answer you could give to what the agent's last message asked (null: none, or the message is no longer the last) */ suggestedReply?: string | null; /** A suggested reply is being thought of, in the background */ suggestingReply?: boolean; /** Until when (server time) mail reads run without asking in this thread, while the user allowed them for a while */ mailReadsUntil?: number | null; /** The user allows mail reads always, in every thread (Settings → Agents → Permissions) */ mailReadsAlways?: boolean; /** Always-on skills (by name) and rule instructions (rule:<id>) switched off in this thread, with its chips */ skillsOff?: string[]; /** The thinking effort picked for this thread (null: as the mode has it) */ effort?: Effort | null; /** The subagents its agent started (server/agents.ts) */ subagents?: SubagentInfo[]; /** Runs of tasks that continue this thread, going now */ taskRuns?: ThreadTaskRun[]; /** A subagent's own thread: its parent thread and name */ child?: { parent: string; name: string } | null }
+export type Thread = { /** A queued message on its way: off the queue, not yet saved */ sending?: QueuedMessage | null; /** The model of the turn answering now: a model picked meanwhile is for the turns after it */ answeringModel?: string | null; id: string; title: string; mode: Mode; model: string; archived: boolean; createdAt: number; updatedAt: number; running: boolean; titling: boolean; contextTokens: number | null; tools: ToolGroup[]; projectId: number | null; pinned: boolean; todos: Todo[]; quick: boolean; workdir: Workdir | null; permission: Permission; queue: QueuedMessage[]; interrupted: Interruption | null; titleSource: 'auto' | 'user'; aliases: TitleAlias[]; checkingTitle: boolean; /** A short answer you could give to what the agent's last message asked (null: none, or the message is no longer the last) */ suggestedReply?: string | null; /** A suggested reply is being thought of, in the background */ suggestingReply?: boolean; /** Until when (server time) mail reads run without asking in this thread, while the user allowed them for a while */ mailReadsUntil?: number | null; /** The user allows mail reads always, in every thread (Settings → Agents → Permissions) */ mailReadsAlways?: boolean; /** Always-on skills (by name) and rule instructions (rule:<id>) switched off in this thread, with its chips */ skillsOff?: string[]; /** The thinking effort picked for this thread (null: as the mode has it) */ effort?: Effort | null; /** The subagents its agent started (server/agents.ts) */ subagents?: SubagentInfo[]; /** Runs of tasks that continue this thread, going now */ taskRuns?: ThreadTaskRun[]; /** A subagent's own thread: its parent thread and name */ child?: { parent: string; name: string } | null }
 /** A run of a task that continues a thread, going now: shown as a strip in that thread (live view, Cancel, its questions). */
 export type ThreadTaskRun = { run: string; task: string; title: string; status: 'queued' | 'running' | 'waiting'; number: number | null; asks: number }
 /**
@@ -73,7 +74,7 @@ export type AttachmentInfo = Omit<Attachment, 'text' | 'data' | 'pdf'> & { pdf?:
  * Role 'compact': a compaction, its content the summary the model gets in place of everything
  * before it (the window still shows all of it, with a divider here).
  */
-export type AgentMessage = { id: number; role: 'user' | 'assistant' | 'tool' | 'compact' | 'report' | 'agent' | 'subagent'; content: string; thinking?: string; toolCalls?: ToolCall[]; toolName?: string; attachments?: AttachmentInfo[]; checked?: string; compact?: Compaction; meta?: MessageMeta; createdAt: number }
+export type AgentMessage = { /** What wrote a reply (src/data/modelSwitch.ts) */ answeredBy?: AnsweredBy; id: number; role: 'user' | 'assistant' | 'tool' | 'compact' | 'report' | 'agent' | 'subagent'; content: string; thinking?: string; toolCalls?: ToolCall[]; toolName?: string; attachments?: AttachmentInfo[]; checked?: string; compact?: Compaction; meta?: MessageMeta; createdAt: number }
 /**
  * What the app keeps about a message beyond its text (server/agents.ts): a run of a task that
  * continues this thread (one block, its transcript in the run's own thread), the one muted line its
@@ -223,7 +224,7 @@ export type TurnEvent =
   | { type: 'message'; message: AgentMessage }
   | { type: 'thread'; thread: Thread }
   /** The thread's queue changed */
-  | { type: 'queue'; queue: QueuedMessage[] }
+  | { type: 'queue'; queue: QueuedMessage[]; /** Off the queue and about to be saved as a message */ sending?: QueuedMessage }
   | { type: 'error'; error: string }
   /** A compaction began (its message follows, role 'compact'), or failed; `auto` when nobody asked for it */
   | { type: 'compact'; state: 'start' | 'failed'; auto: boolean; error?: string }

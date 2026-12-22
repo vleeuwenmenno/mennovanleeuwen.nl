@@ -7,6 +7,9 @@ import { parseMarkdown, safeImage, type Block, type Inline } from '../src/data/m
 import { highlight, knownLanguage } from '../src/data/markdown/highlight.ts'
 import { isVisualLang, visualBlockText } from '../src/data/visual/spec.ts'
 import { atLimit, limitFor } from './limits.ts'
+import { modelSwitches, type AnsweredBy } from '../src/data/modelSwitch.ts'
+import { groupOfModel, shortModelName, modelName } from '../src/data/agentModelNames.ts'
+import { LOCAL_PATHS, LOGOS } from '../src/data/providerLogos.ts'
 
 // Shared links for the Agents app: a whole thread, or one answer with the message it answers, as
 // a page anyone with the link can read (GET /s/<token>), without MvL OS and without an account.
@@ -31,12 +34,19 @@ export type ShareInfo = { token: string; url: string; kind: ShareKind; title: st
 
 type Part = { step: string } | { text: string }
 type FileInfo = { name: string; size: number; image: boolean }
-type Item = { role: 'user'; text: string; files: FileInfo[]; at: number } | { role: 'assistant'; parts: Part[]; at: number }
+type Item = { role: 'user'; text: string; files: FileInfo[]; at: number } | { role: 'assistant'; parts: Part[]; at: number } | /** The answering model changed here (src/data/modelSwitch.ts) */ { role: 'switch'; to: string; from: string | null }
 /** What a share holds, as JSON in agent_shares.snapshot. */
-type Snapshot = { v: 1; title: string; model: string; items: Item[] }
+type Snapshot = { v: 1; title: string; model: string; /** What answered what is shared, when the replies say */ models?: string[]; items: Item[] }
 
 type ShareRow = { token: string; user_id: number; thread_id: string; kind: string; message_id: number | null; title: string; snapshot: string; created_at: number; expires_at: number | null; views: number }
-type MessageRow = { id: number; role: string; content: string; tool_calls: string | null; attachments: string | null; created_at: number }
+type MessageRow = { id: number; role: string; content: string; tool_calls: string | null; attachments: string | null; created_at: number; stats?: string | null; meta?: string | null }
+
+/** What wrote a reply: its call's stats, or (in a branch) the note kept of them. */
+function answeredBy(r: MessageRow): AnsweredBy | null {
+  const from = r.role === 'assistant' ? (r.stats ?? r.meta) : null
+  const model = from ? (JSON.parse(from) as { model?: unknown }).model : null
+  return typeof model === 'string' && model ? { model } : null
+}
 
 /** How long a link may live; "never" is the default. */
 const EXPIRY: Record<string, number | null> = { never: null, '1h': 3600_000, '1d': 864e5, '7d': 7 * 864e5, '30d': 30 * 864e5 }
@@ -178,8 +188,11 @@ export function stepLabel(name: string, args: Record<string, unknown>): string {
 function itemsOf(rows: MessageRow[]): Item[] {
   const items: Item[] = []
   let budget = MAX_TEXT
+  const switches = modelSwitches(rows.map((r) => ({ id: r.id, role: r.role, content: r.content, answeredBy: answeredBy(r) })))
   for (const r of rows) {
     if (budget <= 0) break
+    const change = switches.get(r.id)
+    if (change) items.push({ role: 'switch', to: change.to.model, from: change.from?.model ?? null })
     if (r.role === 'user') {
       const files = r.attachments ? (JSON.parse(r.attachments) as { name?: string; size?: number; kind?: string; source?: string }[]) : []
       const text = r.content.slice(0, budget)
@@ -222,7 +235,7 @@ export function createShare(req: IncomingMessage, user: User, threadId: string, 
   const max = limitFor(user, 'sharedLinks')
   if (n >= max) throw atLimit('sharedLinks', max, 409, 'Too many shared links', 'Stop sharing some first (Settings → Agents → Shared links)')
 
-  let rows = db.prepare('SELECT id, role, content, tool_calls, attachments, created_at FROM agent_messages WHERE thread_id = ? ORDER BY id').all(thread.id) as MessageRow[]
+  let rows = db.prepare('SELECT id, role, content, tool_calls, attachments, stats, meta, created_at FROM agent_messages WHERE thread_id = ? ORDER BY id').all(thread.id) as MessageRow[]
   let messageId: number | null = null
   if (kind === 'response') {
     messageId = Number(body.messageId)
@@ -234,7 +247,8 @@ export function createShare(req: IncomingMessage, user: User, threadId: string, 
   }
   const items = itemsOf(rows)
   if (!items.some((i) => i.role === 'assistant')) throw new HttpError(400, 'There is no answer to share yet')
-  const snapshot: Snapshot = { v: 1, title: thread.title, model: thread.model, items }
+  const models = [...new Set(rows.flatMap((r) => answeredBy(r)?.model ?? []))]
+  const snapshot: Snapshot = { v: 1, title: thread.title, model: thread.model, ...(models.length ? { models } : {}), items }
   const token = randomBytes(18).toString('base64url')
   const now = Date.now()
   const ttl = EXPIRY[expiresKey]
@@ -383,6 +397,12 @@ ul,ol{padding-left:1.5em}li>p{margin:.25em 0}
 li.task{list-style:none;margin-left:-1.3em}li.task input{margin:0 .35em 0 0;vertical-align:-.1em}
 blockquote{padding:0 0 0 14px;border-left:3px solid var(--line);color:var(--muted)}
 hr{border:0;border-top:1px solid var(--line);margin:1.5em 0}
+.switch{display:flex;align-items:center;gap:10px;margin:4px 0 20px;color:var(--muted);font-size:.8125rem}
+.switch:before,.switch:after{content:'';flex:1;min-width:12px;border-top:1px solid var(--line)}
+.switch .line{display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:4px 8px}
+.switch .model{display:inline-flex;align-items:center;gap:5px}
+.switch .to{color:var(--fg)}
+@media (max-width:520px){.switch .what{display:none}}
 code{font:.875em/1.5 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;background:var(--code);padding:.1em .3em;border-radius:4px}
 pre{background:var(--code);padding:12px 14px;border-radius:8px;overflow-x:auto}
 pre code{background:none;padding:0;font-size:.8125rem}
@@ -432,10 +452,33 @@ ${body}
 </html>
 `
 
+/** What a model runs on, as the app marks it (src/data/providerLogos.ts): inline, so the page loads nothing. */
+function providerSvg(raw: string): string {
+  const group = groupOfModel(raw)
+  const paths = group === 'local' ? `<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${LOCAL_PATHS.map((d) => `<path d="${d}"/>`).join('')}</g>` : `<path fill="currentColor" fill-rule="evenodd" d="${LOGOS[group]}"/>`
+  return `<svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true">${paths}</svg>`
+}
+const strokeSvg = (d: string) => `<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${d}"/></svg>`
+
+/** Where the answering model changed: a swap mark, a few words, the old model, an arrow, the new one. */
+function switchHtml(from: string | null, to: string): string {
+  const full = (raw: string) => {
+    const n = modelName(raw)
+    return n.variant ? `${n.name} ${n.variant}` : n.name
+  }
+  const model = (raw: string, kind: string) => `<span class="model ${kind}">${providerSvg(raw)}${esc(shortModelName(raw))}</span>`
+  const says = `Switched model${from ? ` from ${full(from)}` : ''} to ${full(to)}`
+  return `<div class="switch" role="separator" aria-label="${esc(says)}"><span class="line">${strokeSvg('M4 8h15M15 4l4 4-4 4M20 16H5M9 12l-4 4 4 4')}<span class="what">Switched model</span>${from ? `${model(from, 'from')}${strokeSvg('M4 12h15M13 6l6 6-6 6')}` : ''}${model(to, 'to')}</span></div>`
+}
+
 function sharePage(nonce: string, row: ShareRow): string {
   const snap = JSON.parse(row.snapshot) as Snapshot
   const out: string[] = []
   for (const item of snap.items) {
+    if (item.role === 'switch') {
+      out.push(switchHtml(item.from, item.to))
+      continue
+    }
     if (item.role === 'user') {
       const files = item.files.length ? `<ul class="files">${item.files.map((f) => `<li>${f.image ? 'Picture' : 'File'}: ${esc(f.name)} (${size(f.size)})</li>`).join('')}</ul>` : ''
       out.push(`<section class="you" aria-label="Question">${item.text.trim() ? `<div class="bubble">${markdownHtml(item.text, true)}</div>` : ''}${files}</section>`)
@@ -462,7 +505,7 @@ function sharePage(nonce: string, row: ShareRow): string {
     out.push(`<section class="answer" aria-label="Answer">${html.join('')}</section>`)
   }
   const what = row.kind === 'response' ? 'An answer shared' : 'Shared'
-  const meta = [`${what} from MvL OS Agents · ${day(row.created_at)}`, `Model: ${snap.model}`, row.expires_at ? `Expires ${moment(row.expires_at)}` : ''].filter(Boolean)
+  const meta = [`${what} from MvL OS Agents · ${day(row.created_at)}`, snap.models && snap.models.length > 1 ? `Models: ${snap.models.join(', ')}` : `Model: ${snap.models?.[0] ?? snap.model}`, row.expires_at ? `Expires ${moment(row.expires_at)}` : ''].filter(Boolean)
   return page(
     nonce,
     `${snap.title} · MvL OS Agents`,

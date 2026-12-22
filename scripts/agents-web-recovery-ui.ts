@@ -166,8 +166,8 @@ for (const [width, height] of sizes) {
     await page.waitFor("!document.querySelector('.dlg')")
     assert.ok((await page.eval("document.querySelector('.agt-composer textarea').value")).includes('short page'), `${tag}: Ctrl+Enter adds it`)
     // A queued message being edited: the paste button is disabled and opens nothing.
-    await page.eval("[...document.querySelectorAll('.agt-queue button')].find((b) => b.textContent.trim() === 'Edit').click()")
-    await page.waitFor("document.querySelector('.agt-composer textarea').value === 'queued message'", 4000).catch(async () => { throw new Error('queue edit: ' + JSON.stringify(await page.eval("({ q: document.querySelector('.agt-queue')?.textContent, v: document.querySelector('.agt-composer textarea').value, e: document.querySelector('.agt-error')?.textContent, w: window.__writes })"))) })
+    await page.eval("[...document.querySelectorAll('.agt-queued button')].find((b) => b.textContent.trim() === 'Edit').click()")
+    await page.waitFor("document.querySelector('.agt-composer textarea').value === 'queued message'", 4000).catch(async () => { throw new Error('queue edit: ' + JSON.stringify(await page.eval("({ q: document.querySelector('.agt-queued')?.textContent, v: document.querySelector('.agt-composer textarea').value, e: document.querySelector('.agt-error')?.textContent, w: window.__writes })"))) })
     const blocked = await page.eval(`(() => { const b = ${pasteButton}; b.click(); return { disabled: b.disabled, title: b.title, dialog: !!document.querySelector('.dlg') } })()`)
     assert.ok(blocked.disabled && blocked.title.includes('queued message') && !blocked.dialog, `${tag}: disabled while editing a queued message ${JSON.stringify(blocked)}`)
     assert.deepEqual(await page.eval('window.__writes'), [], `${tag}: nothing was sent or answered`)
