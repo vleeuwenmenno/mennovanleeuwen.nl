@@ -3420,6 +3420,9 @@ the queue, subagents, plugins, stats, costs, sharing, notifications and the `age
   on their way go with the old context. Memory and skills stay. **Delete history…** (its menu, or
   Settings) is the separate, final action: the thread and its shared links are deleted, and the next
   use starts a new one.
+- **Nothing to set per message.** It answers in Quick, on Auto and without a work folder
+  (`ASSISTANT_FIXED`), so those controls aren't shown and the server ignores them. Tools, model and
+  thinking effort are there as in any thread.
 - **It lasts.** It always compacts itself, also with compaction switched off for other threads (at
   the same percentage; a model that doesn't say its window size is taken as 128k). Its thread opens
   on the latest part (`?tail=60`, from the start of a turn) and brings older messages as you scroll
@@ -4748,7 +4751,7 @@ as an empty string, while resolved filenames are computed from the current insta
 on discovery and again before generation. Backend changes cannot reuse stale automatic choices;
 manual files missing from the new backend remain visible and require user action.
 
-**Session image settings** are available from **Images** in the conversation toolbar (including a
+**Session image settings** are available from **Image settings…** at the end of the message box's Tools menu (including a
 new thread), or `/images` in the Agents terminal. Both open the same browser and settings dialog.
 A thread may override its preset, model, text encoder, VAE, LoRAs, width, height and seed. Fields marked
 *Account default* follow later changes to the account; dimensions without an override follow the
@@ -5003,7 +5006,7 @@ with a live count in the editor), so one the agent wrote can be edited by hand w
 short. Style profiles live in **Settings → Agents → Images → Style profiles** (every profile, whether you
 
 confirmed it or the agent suggested it, its observation count, and New / Edit / Reset / Delete) and
-in each thread's **Images** dialog, which pins one profile to that thread with a dropdown and offers
+in each thread's image settings, which pins one profile to that thread with a dropdown and offers
 the same quick edits. Reset keeps the preferences and forgets the observations; delete removes the
 profile and its observations. Both ask first. Changes save immediately. Deleting a profile clears its thread
 pins. Ordinary image defaults and other memories are unchanged. The Memory view can inspect and
