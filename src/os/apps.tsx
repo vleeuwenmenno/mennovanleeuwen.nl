@@ -36,6 +36,7 @@ import { Weather } from '../apps/Weather'
 import { Changelog } from '../apps/Changelog'
 import { About } from '../apps/About'
 import { Git } from '../apps/git/Git'
+import { BankApp } from '../apps/bank/Bank'
 import type { MenuItem } from './ContextMenu'
 import { HANDLE } from './identity'
 import type { AppId, useWM, WinState } from './wm'
@@ -130,6 +131,8 @@ export const APP_META: Record<AppId, AppMeta> = {
   about: { title: 'About', dock: 'About', blurb: 'This build, and what the browser says about the machine it is on', size: [720, 640], render: () => <About /> },
   weather: { title: 'Weather', dock: 'Weather', blurb: 'Hourly and 10-day forecast, for where you are or any city', size: [1080, 760], render: (w) => <Weather win={w} />, menu: settingsMenu('Weather', 'weather') },
   git: { title: 'Git', dock: 'Git', blurb: 'Your repositories: pull requests, issues, commits and diffs', size: [1040, 680], render: (w) => <Git win={w} /> },
+  // Listed only for an account with a bank linked (src/os/account.ts appForAccount). Its window title never says what is in it.
+  bank: { title: 'Bank', dock: 'Bank', blurb: 'Your own bank accounts, read only', size: [960, 660], render: (w) => <BankApp win={w} /> },
   // Never rendered: the window manager opens Trash as a view in Files. Kept for the dock icon and name.
   trash: { title: 'Trash', dock: 'Trash', blurb: 'Trashed desktop items, in Files', size: [940, 600], render: () => null },
 }

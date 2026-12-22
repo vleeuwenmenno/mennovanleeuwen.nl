@@ -71,10 +71,11 @@ function excerpt(userId: number, row: Candidate, terms: string[], zone: string):
   return { message_id: row.id!, from: row.role === 'compact' ? 'summary' : row.role, date: date(row.time, zone), excerpt: `${left ? '…' : ''}${body}${right && !body.endsWith('…') ? '…' : ''}`, ...(files.length ? { attachments: files } : {}) }
 }
 
-export function searchThreads(userId: number, currentThread: string, args: Record<string, unknown>, zone: string) {
-  try { return search(userId, currentThread, args, zone) } catch (e) { if (e instanceof HttpError) return { error: e.message }; throw e }
+/** `own`: the user searching for themselves (the window, the terminal), who sees threads with bank data too; an agent does not. */
+export function searchThreads(userId: number, currentThread: string, args: Record<string, unknown>, zone: string, own = false) {
+  try { return search(userId, currentThread, args, zone, own) } catch (e) { if (e instanceof HttpError) return { error: e.message }; throw e }
 }
-function search(userId: number, currentThread: string, args: Record<string, unknown>, zone: string) {
+function search(userId: number, currentThread: string, args: Record<string, unknown>, zone: string, own: boolean) {
   const terms = termsOf(args.query), limit = integer(args.limit, 5, 1, 10)
   const from = dayStart(args.from, zone), to = dayStart(args.to, zone, true)
   if (from !== null && to !== null && from >= to) throw new HttpError(400, 'The end date must not be before the start date')
@@ -82,7 +83,8 @@ function search(userId: number, currentThread: string, args: Record<string, unkn
   if (!boolean(args.include_archived, true)) where.push('t.archived = 0')
   if (args.thread !== undefined && (typeof args.thread !== 'string' || !args.thread)) throw new HttpError(400, 'Supply a thread id or "this"')
   if (args.thread === 'this') { where.push('t.id = ?'); params.push(currentThread) }
-  else { where.push('t.id != ?'); params.push(currentThread); if (args.thread !== undefined) { where.push('t.id = ?'); params.push(args.thread as string) } }
+  // A thread with bank data is only ever read in itself: another one may run on a model that must not see it.
+  else { if (!own) where.push('t.bank = 0'); where.push('t.id != ?'); params.push(currentThread); if (args.thread !== undefined) { where.push('t.id = ?'); params.push(args.thread as string) } }
   if (args.project !== undefined) {
     if (args.project === 'none') where.push('t.project_id IS NULL')
     else {
@@ -216,7 +218,7 @@ export function readThread(userId: number, args: Record<string, unknown>, zone: 
 }
 function read(userId: number, args: Record<string, unknown>, zone: string, pageChars: number) {
   if (typeof args.thread_id !== 'string') return { error: 'No such thread' }
-  const t = database().prepare(`SELECT ${THREAD_COLUMNS} FROM agent_threads t LEFT JOIN agent_projects p ON p.id = t.project_id AND p.user_id = t.user_id WHERE t.user_id = ? AND t.quick = 0 AND t.id = ?`).get(userId, args.thread_id) as ThreadRow | undefined
+  const t = database().prepare(`SELECT ${THREAD_COLUMNS} FROM agent_threads t LEFT JOIN agent_projects p ON p.id = t.project_id AND p.user_id = t.user_id WHERE t.user_id = ? AND t.quick = 0 AND t.bank = 0 AND t.id = ?`).get(userId, args.thread_id) as ThreadRow | undefined
   if (!t) return { error: 'No such thread' }
   const count = integer(args.messages, 12, 2, 30), withText = boolean(args.attachments, false)
   if (args.from !== undefined && args.from !== 'start' && args.from !== 'end') throw new HttpError(400, 'Read from start or end')

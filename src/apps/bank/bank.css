@@ -1,0 +1,584 @@
+/* Bank accounts: the settings card (BankSettings.tsx, .bk) and the Bank app (Bank.tsx, .bk-app). */
+.bk {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.bk p {
+  margin: 0;
+}
+.bk ul {
+  margin: 0;
+}
+.bk .t-orange {
+  color: var(--orange);
+}
+.bk .set-row-text > * {
+  white-space: normal;
+}
+.bk-notice {
+  padding: 8px 10px;
+  border: 1px solid var(--line-strong);
+  border-left: 3px solid var(--accent);
+  border-radius: var(--radius);
+  background: var(--panel-2, var(--bg-light));
+}
+.bk-notice.is-ok {
+  border-left-color: var(--green);
+}
+.bk-notice.is-bad {
+  border-left-color: var(--red);
+}
+
+/* What Enable Banking is, beside the way there. */
+.bk-facts {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: color-mix(in srgb, var(--accent) 6%, transparent);
+  line-height: 1.5;
+}
+.bk-facts ul,
+.bk-step ul {
+  padding-left: 18px;
+}
+.bk-facts li,
+.bk-step li {
+  margin: 4px 0;
+}
+.bk-more summary {
+  cursor: pointer;
+  color: var(--muted);
+}
+.bk-more[open] summary {
+  margin-bottom: 8px;
+}
+
+/* The steps, one at a time. */
+.bk-guide {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 12px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+}
+.bk-dots {
+  display: flex;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.bk-dots button {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border: 1px solid var(--line-strong);
+  border-radius: 50%;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+}
+.bk-dots .is-done {
+  border-color: var(--green);
+  color: var(--green);
+}
+.bk-dots .is-on {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--on-accent);
+}
+.bk-step {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  line-height: 1.5;
+}
+.bk-step h4 {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  color: var(--fg-bright);
+  font-size: 1.1em;
+}
+.bk-step h4 .muted {
+  font-size: 0.8em;
+  font-weight: 400;
+}
+.bk-copy {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 2px 8px;
+}
+.bk-copy > .muted {
+  grid-column: 1 / -1;
+}
+.bk-copy code {
+  overflow-wrap: anywhere;
+  padding: 5px 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--bg-dark);
+  color: var(--fg-bright);
+}
+
+/* The id and key. */
+.bk-form {
+  max-width: 560px;
+}
+.bk-key {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.bk-key > span:first-child {
+  flex-basis: 100%;
+}
+.bk-file {
+  overflow: hidden;
+  max-width: 100%;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.bk-pem {
+  box-sizing: border-box;
+  width: 100%;
+  padding: 8px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  background: var(--bg-dark);
+  color: var(--fg-bright);
+  font: 11px/1.4 var(--mono);
+  resize: vertical;
+  -webkit-text-security: disc;
+}
+
+/* Picking a bank. */
+.bk-connect {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.bk-connect-row,
+.bk-filters {
+  display: flex;
+  gap: 8px;
+}
+.bk-connect-row input,
+.bk-filters input {
+  flex: 1;
+  box-sizing: border-box;
+  min-width: 0;
+  padding: 6px 8px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  outline: 0;
+  background: var(--bg-dark);
+  color: var(--fg-bright);
+  font: inherit;
+}
+.bk-connect-row input:focus-visible,
+.bk-filters input:focus-visible {
+  border-color: var(--accent);
+}
+.bk-banks {
+  overflow: auto;
+  max-height: 240px;
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  list-style: none;
+}
+.bk-banks > li.muted {
+  padding: 10px;
+}
+.bk-banks button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  min-height: 34px;
+  padding: 6px 10px;
+  border: 0;
+  background: transparent;
+  color: var(--fg);
+  font: inherit;
+  text-align: left;
+}
+.bk-banks button:hover {
+  background: var(--selection);
+}
+.bk-banks .is-on {
+  background: color-mix(in srgb, var(--accent) 20%, transparent);
+  color: var(--fg-bright);
+}
+
+/* Connected banks and their accounts. */
+.bk-conn {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.bk-conn-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.bk-conn-head .set-row-text {
+  flex: 1 1 260px;
+}
+.bk .bk-account {
+  flex-wrap: wrap;
+}
+.bk-account .set-row-text {
+  flex: 1 1 220px;
+}
+.bk-account-actions,
+.bk-agents {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.bk-add-model {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+/* --- The Bank app --- */
+.bk-app {
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  height: 100%;
+  min-height: 0;
+  outline: 0;
+  background: var(--panel-solid);
+  color: var(--text);
+  font-size: 13px;
+}
+.bk-center {
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  padding: 20px;
+  text-align: center;
+}
+.bk-setup {
+  overflow: auto;
+  padding: 16px max(16px, calc((100% - 640px) / 2)) max(24px, var(--sab));
+}
+.bk-setup h2 {
+  margin: 0 0 10px;
+  color: var(--fg-bright);
+}
+.bk-bar {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--line);
+}
+.bk-spacer {
+  flex: 1;
+}
+.bk-ending {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--line);
+  background: color-mix(in srgb, var(--orange) 14%, transparent);
+  color: var(--fg-bright);
+}
+.bk-ending.is-over {
+  background: color-mix(in srgb, var(--red) 14%, transparent);
+}
+.bk-error {
+  flex: none;
+  margin: 0;
+  padding: 8px 10px;
+}
+.bk-body {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+.bk-side {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: 14px;
+  box-sizing: border-box;
+  width: 270px;
+  padding: 10px;
+  overflow: auto;
+  border-right: 1px solid var(--line);
+}
+.bk-cards {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.bk-card {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  box-sizing: border-box;
+  width: 100%;
+  height: 100%;
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: color-mix(in srgb, var(--fg) 4%, transparent);
+  color: var(--fg);
+  font: inherit;
+  text-align: left;
+}
+.bk-card:hover {
+  border-color: var(--line-strong);
+}
+.bk-card.is-on {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+}
+.bk-card-name {
+  display: flex;
+  flex-direction: column;
+}
+.bk-card strong,
+.bk-tx strong,
+.bk-month strong {
+  color: var(--fg-bright);
+}
+.bk-card .bk-amount {
+  color: var(--fg-bright);
+  font-size: 1.35em;
+}
+.bk-card-when {
+  font-size: 0.85em;
+}
+.bk-amount {
+  flex: none;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.bk-amount.is-in {
+  color: var(--green);
+}
+.bk-month {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.bk-month-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.bk-month dl {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+}
+.bk-month dl > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+}
+.bk-month dd {
+  margin: 0;
+}
+.bk-month p {
+  margin: 0;
+  font-size: 0.9em;
+}
+.bk-list {
+  flex: 1;
+  box-sizing: border-box;
+  min-width: 0;
+  padding: 0 10px max(12px, var(--sab));
+  overflow: auto;
+}
+.bk-filters {
+  position: sticky;
+  z-index: 1;
+  top: 0;
+  padding: 10px 0;
+  background: var(--panel-solid);
+}
+.bk-none {
+  padding: 24px 0;
+  text-align: center;
+}
+.bk-day h3 {
+  margin: 10px 0 2px;
+  color: var(--muted);
+  font-size: 0.9em;
+  font-weight: 600;
+}
+.bk-day ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.bk-day li {
+  border-bottom: 1px solid var(--line);
+}
+.bk-tx {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  min-height: 44px;
+  padding: 6px 4px;
+  border: 0;
+  background: transparent;
+  color: var(--fg);
+  font: inherit;
+  text-align: left;
+}
+.bk-tx:hover {
+  background: color-mix(in srgb, var(--fg) 5%, transparent);
+}
+.bk-tx-who {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.bk-tx-who > * {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.bk-tx.is-pending strong,
+.bk-tx.is-pending .bk-amount {
+  color: var(--muted);
+  font-style: italic;
+}
+.bk-tx-more {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  padding: 2px 4px 10px;
+}
+.bk-tx-more > div {
+  display: flex;
+  gap: 10px;
+}
+.bk-tx-more dt {
+  flex: none;
+  width: 90px;
+  color: var(--muted);
+}
+.bk-tx-more dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.bk-load {
+  display: block;
+  margin: 12px auto;
+}
+:is(.bk, .bk-app) .btn:disabled {
+  opacity: 0.5;
+}
+:is(.bk, .bk-app) button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+/* A phone, or a window as narrow: accounts on top, side by side, the list under them; the page scrolls as one. */
+.bk-app.is-narrow .bk-body {
+  display: block;
+  overflow: auto;
+}
+.bk-app.is-narrow .bk-side {
+  width: auto;
+  overflow: visible;
+  border-right: 0;
+  border-bottom: 1px solid var(--line);
+}
+.bk-app.is-narrow .bk-cards {
+  flex-direction: row;
+  overflow-x: auto;
+  margin: 0 -10px;
+  padding: 0 10px 2px;
+  scroll-snap-type: x proximity;
+}
+.bk-app.is-narrow .bk-cards li {
+  flex: 0 0 min(230px, 72%);
+  scroll-snap-align: center;
+}
+.bk-app.is-narrow .bk-cards li:only-child {
+  flex-basis: 100%;
+}
+.bk-app.is-narrow .bk-cards li:has(.is-all) {
+  flex-basis: 120px;
+}
+.bk-app.is-narrow .bk-list {
+  overflow: visible;
+}
+.bk-app.is-narrow .bk-fresh {
+  order: 9;
+  flex-basis: 100%;
+}
+@media (pointer: coarse) {
+  .bk-app .btn-small,
+  .bk .btn-small {
+    min-height: 40px;
+  }
+  .bk-dots button {
+    width: 40px;
+    height: 40px;
+  }
+  .bk-banks button {
+    min-height: 44px;
+  }
+}
+@media (max-width: 720px) {
+  .bk-connect-row input,
+  .bk-filters input,
+  .bk-form input,
+  .bk-pem {
+    font-size: 16px;
+  }
+}
+
+/* In Agents: the thread's mark, and pictures that wait for a click. */
+.agt-chip-bank.is-blocked {
+  border-color: var(--orange);
+  color: var(--orange);
+}
+.md-held {
+  max-width: 100%;
+  padding: 6px 10px;
+  border: 1px dashed var(--line-strong);
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  overflow-wrap: anywhere;
+  text-align: left;
+}

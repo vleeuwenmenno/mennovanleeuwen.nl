@@ -27,7 +27,7 @@ import { openLink } from '../data/links'
 import { clearVisits, forgetVisit, visits, type Visit } from '../data/siteHistory'
 import { spotlightPrefs } from '../data/spotlightPrefs'
 import { asWebAddress } from '../os/linkPreview'
-import { getAccount, signedIn } from '../os/account'
+import { appForAccount, getAccount, signedIn } from '../os/account'
 import { followGoLink, golinksSite, golinksTemplate, golinksUrl, maskGolinks, parseGolinks, setGolinks } from '../data/golinks'
 import { age, dynamic, fileKind, HOME, lookup as siteLookup, prettyPath, resolvePath, type DirNode, type Node } from './vfs'
 import { actorOf, checkActor, type Actor, lookup, makeDir, removePath, touchFile, transfer, walk, writeFile } from './fs'
@@ -87,12 +87,12 @@ const pathMeant = (word: string, cwd: string) => meansPath(word, !!lookup(resolv
 
 /** An app's own command (`photos`): opens it, unless it does not exist here (the CV site). */
 function openHere(ctx: Ctx, name: string) {
-  if (!APPS[name]) throw new CmdError(`${name}: there is no ${name} app here`)
+  if (!appNamed(name)) throw new CmdError(`${name}: there is no ${name} app here`)
   ctx.openApp(APPS[name])
 }
 
 /** Whether a word is an app's name and nothing else (what `open` would start): prepare() leaves it alone. */
-export const isAppName = (word: string, cwd: string) => !!APPS[word] && !pathMeant(word, cwd)
+export const isAppName = (word: string, cwd: string) => !!appNamed(word) && !pathMeant(word, cwd)
 
 const APPS: Record<string, AppId> = {
   terminal: 'terminal',
@@ -146,10 +146,14 @@ const APPS: Record<string, AppId> = {
   'video-studio': 'videostudio',
   settings: 'settings',
   mcserver: 'mcserver',
+  bank: 'bank',
 }
 
 // The CV apps are only launched at /cv (src/os/cvMode.ts).
 for (const [name, app] of Object.entries(APPS)) if (!appHere(app)) delete APPS[name]
+/** The app a name opens, for the account that is here (Bank is only an app once a bank is linked). */
+const appNamed = (name: string): AppId | undefined => (APPS[name] && appForAccount(APPS[name]) ? APPS[name] : undefined)
+const appNames = () => Object.keys(APPS).filter((n) => appNamed(n))
 
 const APP_NAMES: Record<AppId, string> = {
   terminal: 'terminal',
@@ -192,6 +196,7 @@ const APP_NAMES: Record<AppId, string> = {
   imagestudio: 'image-studio',
   artifacts: 'artifacts',
   videostudio: 'video-studio',
+  bank: 'bank',
 }
 
 /** What `man <name>` shows, and `<name> --help` / `<name> -h` for commands without their own. */
@@ -866,20 +871,20 @@ export const commands: Record<string, Command> = {
     usage: 'open [-n] <app|file|url>   (-n opens a new window)',
     run: async (ctx) => {
       if (ctx.args[0] === '-n') {
-        const app = APPS[ctx.args[1] ?? '']
-        if (!app) throw new CmdError(`open: -n needs an app name: ${Object.keys(APPS).join(', ')}`)
+        const app = appNamed(ctx.args[1] ?? '')
+        if (!app) throw new CmdError(`open: -n needs an app name: ${appNames().join(', ')}`)
         ctx.openNewApp(app)
         return
       }
       const target = ctx.args[0]
-      if (!target) return `usage: open <app|file|url>\napps: ${Object.keys(APPS).filter((k, i, a) => a.findIndex((x) => APPS[x] === APPS[k]) === i).join(', ')}`
+      if (!target) return `usage: open <app|file|url>\napps: ${appNames().filter((k, i, a) => a.findIndex((x) => APPS[x] === APPS[k]) === i).join(', ')}`
       if (/^https?:\/\//i.test(target)) {
         openLink(target)
         return `Opening ${link(target)}`
       }
       // An app's name wins, unless a path is clearly meant: one with a slash or a dot, or a file or
       // folder of that name right here.
-      if (APPS[target] && !pathMeant(target, ctx.cwd)) {
+      if (appNamed(target) && !pathMeant(target, ctx.cwd)) {
         ctx.openApp(APPS[target])
         return
       }
@@ -1664,7 +1669,7 @@ export function completions(line: string, cwd: string, aliases: Iterable<string>
           .filter((n) => !isFirst || n.type === 'dir' || canRun(`${dirAbs === '/' ? '' : dirAbs}/${n.name}`, n))
           .map((n) => (n.type === 'dir' ? { value: `${dirPart}${n.name}/`, label: `${n.name}/`, hint: 'folder' } : { value: dirPart + n.name, label: n.name, hint: isFirst && fileKind(n) !== 'game' ? 'executable' : fileKind(n) }))
       : []
-  if (/^\s*open\s+$/.test(before) && !dirPart) items.push(...Object.keys(APPS).filter((a) => a.startsWith(word) && !items.some((i) => i.value === a)).map((a) => ({ value: a, label: a, hint: 'app' })))
+  if (/^\s*open\s+$/.test(before) && !dirPart) items.push(...appNames().filter((a) => a.startsWith(word) && !items.some((i) => i.value === a)).map((a) => ({ value: a, label: a, hint: 'app' })))
   return { before, word, items }
 }
 

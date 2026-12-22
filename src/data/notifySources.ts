@@ -38,6 +38,7 @@ export const NOTIFY_SOURCES: NotifySource[] = [
     ],
   },
   { app: 'calendar', label: 'Calendar', icon: 'calendar', account: true, kinds: [{ id: 'reminder', label: 'Reminders', hint: 'An event is about to start' }] },
+  { app: 'bank', label: 'Bank accounts', icon: 'bank', account: true, kinds: [{ id: 'consent', label: 'Renewals', hint: 'The consent of a linked bank is about to end, or has. Never an amount or a name' }] },
   { app: 'mail', label: 'Mail', icon: 'mail', account: true, kinds: [{ id: 'new', label: 'New mail', hint: 'Unread mail arrives in an Inbox' }] },
   { app: 'tasks', label: 'Tasks', icon: 'tasks', account: true, kinds: [{ id: 'due', label: 'Reminders', hint: "A task is due, or its own reminder comes (the default is set in the Tasks app's settings)" }] },
   {

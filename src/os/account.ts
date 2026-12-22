@@ -38,7 +38,7 @@ export type Account = {
   caldav: CaldavInfo[]
   /** Third-party services with a key on the server: saved in Settings, set on the server, or none */
   /** `openai`: signed in with ChatGPT or an OpenAI API key; `claude`: a Claude (Anthropic) API key; `customOpenAI`: number of custom OpenAI-compatible endpoints */
-  integrations: { updown: 'settings' | 'server' | null; ollama: 'settings' | 'server' | null; openai?: boolean; claude?: 'settings' | 'server' | null; customOpenAI?: number }
+  integrations: { updown: 'settings' | 'server' | null; ollama: 'settings' | 'server' | null; openai?: boolean; claude?: 'settings' | 'server' | null; customOpenAI?: number; /** Whether a bank is linked (server/bank.ts): the Bank app and the agents' bank tools show only then */ bank?: boolean }
   seafile: SeafileInfo | null
 }
 
@@ -108,8 +108,8 @@ export async function api<T>(path: string, init: RequestInit & { json?: unknown;
 export async function loadAccount() {
   try {
     await waitAccountSpace()
-    const me = await api<{ authEnabled: boolean; registration?: Registration | null; signIn?: SignInProviders; user: AccountUser | null; forges: ForgeInfo[]; googleEnabled?: boolean; google?: { email: string; canWrite?: boolean } | null; caldav?: CaldavInfo[]; integrations?: { updown: 'settings' | 'server' | null; ollama?: 'settings' | 'server' | null; openai?: boolean; claude?: 'settings' | 'server' | null; customOpenAI?: number }; seafile?: SeafileInfo | null }>('/api/me')
-    const next: Account = { resolved: true, status: me.user ? 'user' : me.authEnabled ? 'anon' : 'off', user: me.user, registration: me.registration ?? null, signIn: { github: !!me.signIn?.github, google: !!me.signIn?.google }, forges: me.forges, googleEnabled: !!me.googleEnabled, google: me.google ?? null, caldav: me.caldav ?? [], integrations: { updown: me.integrations?.updown ?? null, ollama: me.integrations?.ollama ?? null, openai: !!me.integrations?.openai, claude: me.integrations?.claude ?? null, customOpenAI: Number(me.integrations?.customOpenAI ?? 0) }, seafile: me.seafile ?? null }
+    const me = await api<{ authEnabled: boolean; registration?: Registration | null; signIn?: SignInProviders; user: AccountUser | null; forges: ForgeInfo[]; googleEnabled?: boolean; google?: { email: string; canWrite?: boolean } | null; caldav?: CaldavInfo[]; integrations?: { updown: 'settings' | 'server' | null; ollama?: 'settings' | 'server' | null; openai?: boolean; claude?: 'settings' | 'server' | null; customOpenAI?: number; bank?: boolean }; seafile?: SeafileInfo | null }>('/api/me')
+    const next: Account = { resolved: true, status: me.user ? 'user' : me.authEnabled ? 'anon' : 'off', user: me.user, registration: me.registration ?? null, signIn: { github: !!me.signIn?.github, google: !!me.signIn?.google }, forges: me.forges, googleEnabled: !!me.googleEnabled, google: me.google ?? null, caldav: me.caldav ?? [], integrations: { updown: me.integrations?.updown ?? null, ollama: me.integrations?.ollama ?? null, openai: !!me.integrations?.openai, claude: me.integrations?.claude ?? null, customOpenAI: Number(me.integrations?.customOpenAI ?? 0), bank: !!me.integrations?.bank }, seafile: me.seafile ?? null }
     // This tab took its account from the browser's cookie as it loaded (src/os/accountSpace.ts).
     // The server says otherwise (the session ran out, or the cookie was from before it was kept):
     // its answer has put the cookie right, so start again as that account, keeping this one's
@@ -252,6 +252,9 @@ export async function removeClaudeKey() {
 /** Whether the signed-in account has any chat model provider set up (Ollama Cloud, ChatGPT/OpenAI, Claude, or a custom OpenAI-compatible API). */
 export const hasAgentProvider = (a: Account) => !!a.integrations.ollama || !!a.integrations.openai || !!a.integrations.claude || (a.integrations.customOpenAI ?? 0) > 0
 
+/** Whether an app is there for this account: the Bank app only once a bank is linked. */
+export const appForAccount = (app: string, a: Account = account) => app !== 'bank' || (a.status === 'user' && !!a.integrations.bank)
+
 /** Whether any calendar is connected (Google or CalDAV), for the Agenda widget and the clock. */
 export const hasCalendar = (a: Account) => a.status === 'user' && (!!a.google || a.caldav.length > 0)
 
@@ -272,9 +275,9 @@ export async function removeCaldav(id: number) {
  * connecting Calendar, linking a sign-in and changing repository access are done in a browser.
  * True when it said so instead.
  */
-function browserOnly(what: string): boolean {
+export function browserOnly(what: string): boolean {
   if (!inCloudApp()) return false
-  void import('./notify').then(({ notify }) => notify({ title: 'Use a browser for this', body: `${what} needs GitHub's or Google's own page, which doesn't open inside the app. Open this site in your browser, sign in there and do it there; it then works here too.` }))
+  void import('./notify').then(({ notify }) => notify({ title: 'Use a browser for this', body: `${what} needs a page of another site, which doesn't open inside the app. Open this site in your browser, sign in there and do it there; it then works here too.` }))
   return true
 }
 

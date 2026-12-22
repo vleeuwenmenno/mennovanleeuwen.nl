@@ -20,7 +20,8 @@ const IN_PAGE: Record<string, SectionId | null> = { agents: null, integrations: 
  */
 export function pageTarget(app: AppId, props?: WinState['props']): { section: SectionId | null } | null {
   if (app !== 'settings' || !props?.section || !(props.section in IN_PAGE)) return null
-  return { section: IN_PAGE[props.section] }
+  // A bank's settings are a section of their own there.
+  return { section: props.section === 'integrations' && props.sub === 'bank' ? 'bank' : IN_PAGE[props.section] }
 }
 
 /**

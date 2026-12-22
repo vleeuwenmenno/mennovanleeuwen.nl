@@ -682,6 +682,15 @@
   padding: 0;
 }
 
+/* Bank accounts (bank/BankSettings.tsx): rounded like the settings around it. */
+.agp-panel .bk {
+  --radius: 12px;
+}
+.agp-panel .bk-form input,
+.agp-panel .bk-connect-row input {
+  border-radius: 10px;
+}
+
 /* Artifacts on the page (Artifacts.tsx, .art-*): the same rounded fields, buttons and column as the
    panes above, instead of the window's square Omarchy look, which stays as it is in the shell. */
 .agp-panel .art-btn,

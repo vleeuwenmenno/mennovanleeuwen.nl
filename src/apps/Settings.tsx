@@ -53,6 +53,7 @@ import { ReleaseStatus } from '../os/TopbarWidgets'
 import { useWM, type AppId, type WinState } from '../os/wm'
 import { AgentsSettings } from './AgentsSettings'
 import { AgentsCustomOpenAISettings } from './AgentsCustomOpenAISettings'
+import { BankSettings } from './bank/BankSettings'
 import { StudioSettings } from './StudioSettings'
 import { ContactsAccounts, ContactsSettings } from './contacts/ContactsSettings'
 import { MailPane } from './mail/MailPane'
@@ -77,7 +78,7 @@ import { stepUiScale, UI_SCALES, uiScalePref, uiScaleSupported } from '../os/uiS
 // (Spotlight), windows, links, language, notifications, golinks, instances, integrations, then the apps:
 // agents, calendar, contacts, files, games, mail, amp, pdf, preview, terminal; then sync, users, about) and
 // props.sub a part of it (Integrations: updown, ollama, seafile, onlyoffice, mail, immich, calendars,
-// contacts). Every account is linked in Integrations; an app's pane keeps the app's own settings and
+// contacts, bank). Every account is linked in Integrations; an app's pane keeps the app's own settings and
 // points there (IntegrationNotice). The account and service panes only show for the signed-in user.
 
 const SignInFirst = ({ what }: { what: string }) => {
@@ -1041,15 +1042,16 @@ function Launchers() {
 }
 
 /** Every account the desktop links to, and the keys it keeps for services: updown.io for Status, Ollama, Seafile, OnlyOffice, mail, Immich, calendars and address books. */
-type IntegrationId = 'updown' | 'ollama' | 'customOpenAI' | 'seafile' | 'onlyoffice' | 'mail' | 'immich' | 'calendars' | 'contacts'
+type IntegrationId = 'updown' | 'ollama' | 'customOpenAI' | 'seafile' | 'onlyoffice' | 'mail' | 'immich' | 'calendars' | 'contacts' | 'bank'
 
 /** Third-party services, one row each; a row opens that service's own settings. */
 /** `sub` opens one service's settings straight away (Settings → Integrations → Seafile, from an alert). */
-function Integrations({ sub, t }: { sub?: string; t?: string }) {
+/** `bank`: how connecting a bank went, when its page just came back here. */
+function Integrations({ sub, t, bank }: { sub?: string; t?: string; bank?: string }) {
   const account = useAccount()
   const [open, setOpen] = useState<IntegrationId | null>(null)
   useEffect(() => {
-    if (sub === 'updown' || sub === 'ollama' || sub === 'customOpenAI' || sub === 'seafile' || sub === 'onlyoffice' || sub === 'contacts' || sub === 'mail' || sub === 'immich' || sub === 'calendars') setOpen(sub)
+    if (sub === 'updown' || sub === 'ollama' || sub === 'customOpenAI' || sub === 'seafile' || sub === 'onlyoffice' || sub === 'contacts' || sub === 'mail' || sub === 'immich' || sub === 'calendars' || sub === 'bank') setOpen(sub)
   }, [sub, t])
   const { libraries } = useLibraries()
   const { accounts: mailAccounts } = useMailAccounts()
@@ -1130,6 +1132,13 @@ function Integrations({ sub, t }: { sub?: string; t?: string }) {
       status: carddav.length ? `${carddav.join(', ')} · for Contacts` : 'Fastmail, iCloud, Nextcloud and other address books, for Contacts',
       on: carddav.length > 0,
     },
+    {
+      id: 'bank',
+      name: 'Bank accounts',
+      icon: <AppIcon app="bank" size={22} />,
+      status: account.integrations.bank ? 'Connected, read only · for the Bank app and Agents' : 'See your balances and payments, read only, in the Bank app and Agents',
+      on: !!account.integrations.bank,
+    },
   ]
 
   const current = rows.find((r) => r.id === open && !r.disabled)
@@ -1144,7 +1153,7 @@ function Integrations({ sub, t }: { sub?: string; t?: string }) {
           <strong>{current.name}</strong>
           {current.on && <span className="set-badge">Connected</span>}
         </div>
-        {current.id === 'mail' ? <MailSettings /> : current.id === 'updown' ? <UpdownSettings /> : current.id === 'ollama' ? <OllamaSettings /> : current.id === 'customOpenAI' ? <AgentsCustomOpenAISettings /> : current.id === 'seafile' ? <SeafileSettings /> : current.id === 'immich' ? <ImmichLink /> : current.id === 'contacts' ? <ContactsAccounts /> : current.id === 'calendars' ? <CalendarAccounts /> : <OfficeSettings />}
+        {current.id === 'mail' ? <MailSettings /> : current.id === 'updown' ? <UpdownSettings /> : current.id === 'ollama' ? <OllamaSettings /> : current.id === 'customOpenAI' ? <AgentsCustomOpenAISettings /> : current.id === 'seafile' ? <SeafileSettings /> : current.id === 'immich' ? <ImmichLink /> : current.id === 'contacts' ? <ContactsAccounts /> : current.id === 'calendars' ? <CalendarAccounts /> : current.id === 'bank' ? <BankSettings result={bank} /> : <OfficeSettings />}
       </>
     )
 
@@ -2226,7 +2235,7 @@ function LinkSettingsPane() {
 type PaneId = 'account' | 'appearance' | 'dock' | 'launchers' | 'search' | 'windows' | 'links' | 'language' | 'notifications' | 'instances' | 'calendar' | 'contacts' | 'integrations' | 'agents' | 'studio' | 'golinks' | 'terminal' | 'files' | 'games' | 'mail' | 'amp' | 'notebook' | 'pdf' | 'preview' | 'weather' | 'sync' | 'users' | 'about'
 /** `account`: only when signed in (accounts and services); visitors don't see it at all.
  * `admin`: only for admins (the server checks that on every request too). */
-type Pane = { id: PaneId; label: string; hue: string; icon: ReactNode; /** An app's pane (Settings → Apps) shows the app's own dock icon instead */ app?: AppId; keywords: string; blurb: string; account?: true; admin?: true; render: (opened: { sub?: string; t?: string }) => ReactNode }
+type Pane = { id: PaneId; label: string; hue: string; icon: ReactNode; /** An app's pane (Settings → Apps) shows the app's own dock icon instead */ app?: AppId; keywords: string; blurb: string; account?: true; admin?: true; render: (opened: { sub?: string; t?: string; bank?: string }) => ReactNode }
 /** A group of panes in the sidebar, under a small heading when it has a title (Apps). */
 type Group = { title?: string; panes: Pane[] }
 
@@ -2283,13 +2292,13 @@ const GROUPS: Group[] = [
   {
     panes: [
       { id: 'instances', label: 'Code hosts', hue: 'var(--orange)', account: true, icon: <BranchGlyph />, keywords: 'code hosts gitea forgejo github token instances repositories repos org orgs organisation organisations organization organizations team company private access grant oauth sso saml read:org', blurb: 'GitHub and its organisations, and the Gitea or Forgejo instances you linked.', render: () => <Instances /> },
-      { id: 'integrations', label: 'Integrations', hue: 'var(--green)', account: true, icon: svg(<><circle cx="7" cy="12" r="3" /><circle cx="17" cy="12" r="3" /><path d="M10 12h4" /></>), keywords: 'integrations accounts link connect updown uptime status monitoring api key widgets seafile files cloud onlyoffice office documents ollama openai compatible custom api endpoint strata local llm vllm litellm netbird agents ai models storage mail email jmap fastmail immich photos calendar calendars google caldav tasks contacts carddav address book icloud nextcloud', blurb: 'Every account and key: calendars (Google, CalDAV), contacts (CardDAV), Mail, Immich, Seafile, OnlyOffice, Ollama Cloud, OpenAI-compatible APIs and updown.io.', render: ({ sub, t }) => <Integrations sub={sub} t={t} /> },
+      { id: 'integrations', label: 'Integrations', hue: 'var(--green)', account: true, icon: svg(<><circle cx="7" cy="12" r="3" /><circle cx="17" cy="12" r="3" /><path d="M10 12h4" /></>), keywords: 'integrations accounts link connect bank banks banking money balance transactions payments iban enable banking savuvo updown uptime status monitoring api key widgets seafile files cloud onlyoffice office documents ollama openai compatible custom api endpoint strata local llm vllm litellm netbird agents ai models storage mail email jmap fastmail immich photos calendar calendars google caldav tasks contacts carddav address book icloud nextcloud', blurb: 'Every account and key: calendars (Google, CalDAV), contacts (CardDAV), Mail, Immich, Seafile, OnlyOffice, bank accounts, Ollama Cloud, OpenAI-compatible APIs and updown.io.', render: ({ sub, t, bank }) => <Integrations sub={sub} t={t} bank={bank} /> },
     ],
   },
   {
     title: 'Apps',
     panes: [
-      { id: 'agents', label: 'Agents', hue: 'var(--magenta)', account: true, icon: null, app: 'agents', keywords: 'cost costs spend spending credit balance price usage limit money plugins plugin mcp model context protocol server servers connectors tools oauth tasks background tasks scheduled schedule cron recurring one-off new mail trigger mail arrives incoming email filter inbox mail budget runs per hour tokens per day limit reminders watch report reports email report task model runs kept retention history past threads history search agents overview status ai assistant ollama openai claude anthropic opus sonnet haiku compatible custom api endpoint strata local llm vllm litellm netbird images image generation openai gpt-image chatgpt codex sign in api key icons icon library image studio comfyui diffusion models quick deep research shown hidden hide show manage models picker titles safety check thinking effort reasoning favourites favorite gpt-5 chatgpt models deepseek glm kimi mistral title thread system prompt agents.md tools memory remember remembered forget memories project memory archived archive unarchive restore deleted threads old threads skills always on always-on skills caveman adhd personalize hooks rules per project instructions suggested reply suggestion tab complete answer composer autocomplete sidebar style layout look thread list classic compact detailed focus dense density rows filter chips running unread new thread button dictation dictate microphone mic speech to text speech-to-text voice talk push to talk whisper transcribe transcription language vocabulary words names glossary misheard', blurb: 'The Agents app: its models, what a new thread starts with, how its sidebar looks, and its system prompt.', render: () => <AgentsSettings /> },
+      { id: 'agents', label: 'Agents', hue: 'var(--magenta)', account: true, icon: null, app: 'agents', keywords: 'bank banks banking transactions payments cost costs spend spending credit balance price usage limit money plugins plugin mcp model context protocol server servers connectors tools oauth tasks background tasks scheduled schedule cron recurring one-off new mail trigger mail arrives incoming email filter inbox mail budget runs per hour tokens per day limit reminders watch report reports email report task model runs kept retention history past threads history search agents overview status ai assistant ollama openai claude anthropic opus sonnet haiku compatible custom api endpoint strata local llm vllm litellm netbird images image generation openai gpt-image chatgpt codex sign in api key icons icon library image studio comfyui diffusion models quick deep research shown hidden hide show manage models picker titles safety check thinking effort reasoning favourites favorite gpt-5 chatgpt models deepseek glm kimi mistral title thread system prompt agents.md tools memory remember remembered forget memories project memory archived archive unarchive restore deleted threads old threads skills always on always-on skills caveman adhd personalize hooks rules per project instructions suggested reply suggestion tab complete answer composer autocomplete sidebar style layout look thread list classic compact detailed focus dense density rows filter chips running unread new thread button dictation dictate microphone mic speech to text speech-to-text voice talk push to talk whisper transcribe transcription language vocabulary words names glossary misheard', blurb: 'The Agents app: its models, what a new thread starts with, how its sidebar looks, and its system prompt.', render: () => <AgentsSettings /> },
       { id: 'calendar', label: 'Calendar', hue: 'var(--red)', account: true, icon: null, app: 'calendar', keywords: 'calendar agenda events view week month day year default new events which calendars show google caldav accounts hide hidden calendar duplicate duplicates fastmail show in mvl os', blurb: 'Which calendars show, how the Calendar app opens, and where new events go. The accounts are in Integrations.', render: () => <CalendarSettings /> },
       { id: 'contacts', label: 'Contacts', hue: 'var(--orange)', account: true, icon: null, app: 'contacts', keywords: 'contacts people address book default new contacts carddav accounts vcard vcf birthdays groups', blurb: 'Where new contacts go. The address book accounts (Fastmail, iCloud…) are in Integrations.', render: () => <ContactsSettings /> },
       { id: 'files', label: 'Files', hue: 'var(--blue)', icon: null, app: 'files', keywords: 'files file manager view list grid compact gallery icon size zoom sort order hidden dotfiles sidebar preview pane quick look new windows remember', blurb: 'How Files shows a folder: the view, icon size, sort order, hidden files, the sidebar and the preview pane.', render: () => <FilesPane /> },
@@ -2431,7 +2440,7 @@ export function Settings({ win }: { win: WinState }) {
           <h2>{current.label}</h2>
           {current.blurb && <p className="muted">{current.blurb}</p>}
         </header>
-        <div className="set-body">{current.render({ sub: win.props.section === current.id ? win.props.sub : undefined, t: win.props.t })}</div>
+        <div className="set-body">{current.render({ sub: win.props.section === current.id ? win.props.sub : undefined, t: win.props.t, bank: win.props.section === current.id ? win.props.bank : undefined })}</div>
       </div>
     </div>
   )

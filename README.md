@@ -1981,7 +1981,7 @@ integrations; then, under an **Apps** heading, one pane per app with settings of
 app's dock icon ([`src/apps/AppSettings.tsx`](src/apps/AppSettings.tsx)); then sync, users and about.
 Every account is linked in **Integrations**, one row each with a green dot and a line about what is
 linked: calendars (Google Calendar and CalDAV, for Calendar and Tasks), contacts (CardDAV), Mail,
-Immich, Seafile, OnlyOffice, Ollama Cloud and updown.io. The Apps panes keep only what is about the
+Immich, Seafile, OnlyOffice, bank accounts, Ollama Cloud and updown.io. The Apps panes keep only what is about the
 app, and where an app needs an account they start with a small notice and a button that opens that
 integration (*Accounts for Calendar are linked in Integrations*, or *Link a calendar account to get
 started* when there is none). The Apps panes are Agents, Calendar (which calendars show, which are hidden everywhere, the view it
@@ -5332,6 +5332,7 @@ keep up to date (and how often they are checked), what a new thread starts with,
 home, otherwise a read-only built-in one ([`src/data/agentsPrompt.ts`](src/data/agentsPrompt.ts)).
 It is one component everywhere (the Agents window, the Agents page and Settings → Apps → Agents), and opens on an *Overview*: one card per section with a line on how it is set up (ComfyUI not connected, Ollama Cloud missing a key and failed checks are marked), and a card opens its section. The sections are grouped: **Models** (Providers, Models), **Chats** (New threads, Sidebar, System prompt, Memory, Archived), **Tools** (Plugins, Images, Web search, Skills, Dictation), **Automation** (Tasks) and **Safety & sharing** (Permissions, Shared links, Notifications). With room they are a list on the left; on a phone or in a narrow window the groups are tabs that scroll sideways, a group's sections a list under them, and a section opens over that list with a way back.
 - **Providers**: Ollama Cloud, the OpenAI API key, Sign in with ChatGPT, the Claude (Anthropic) API key and each custom API are cards of one shape (name, a *Connected* / *Not set* / *Error* badge, one line, and Test, Edit, Remove or Sign in / Sign out), set right there (`POST /api/integrations/ollama/test`, `POST /api/integrations/claude/test` and `POST /api/agents/openai/key/test` check the key in use). The Claude and OpenAI cards also show what was spent and the credit left, and the ChatGPT card the plan's usage (see *Costs*). Agents with no provider yet shows these cards on its start screen. Settings → Integrations keeps its own Ollama form.
+- **Bank accounts**: connecting your bank, which accounts and models agents may use (see *Bank accounts*).
 - **Models**: the model and the thinking effort for Quick, Deep research, thread titles and the safety check, and which models the pickers show (see *Models, makers and thinking effort*).
 - **Memory**: what the agent remembers, yours or a project's, as a tree to search, add to, edit, move and forget (a project's *Project memory* opens it at that project).
 - **Archived**: archived threads, each to open, restore or delete (after asking). Archiving stays in a thread's menu and the selection bar; the window's sidebar buttons for Archived and Memory open these sections.
@@ -6018,6 +6019,115 @@ recent correspondents, and `badge` marks a chip, such as a guest's answer). `<Pe
 badge? onMenu?>` shows a person by their contact's name and photo, a hover card with *Open contact*
 or *Add to contacts*, and opens the contact on a click. `<Avatar contact? email? name? size?>` is the photo or initials, and `parseAddresses(text)`
 turns pasted text into `{ email, name? }` people.
+
+## Bank accounts
+
+Your own bank accounts, read only: balances and transactions in the **Bank** app, and, where you switch
+it on, for your agents ("Spotify got paid, so mark it paid in Savuvo"). It goes through
+[Enable Banking](https://enablebanking.com/docs/api/reference/), a licensed company the data passes
+through; it says it stores none of it. Nothing here can pay: only its account information
+endpoints are used ([`server/enableBanking.ts`](server/enableBanking.ts)), there is no payment code, and
+`check:bank` fails if there is.
+
+**Setting it up.** Any signed-in account can, each with an application of its own at Enable Banking, in its
+*restricted mode*: it can only ever read the accounts that person linked to it themselves. There is no
+key of the server's, no fallback to anyone else's, and an admin sees no more than that "Bank accounts"
+is connected. Settings → Integrations → Bank accounts (also Settings → Agents → Bank accounts, on the
+Agents page too, and the Bank app itself when opened without a bank) takes you through it, one step
+at a time:
+
+1. Make an account at [enablebanking.com](https://enablebanking.com/sign-in/).
+2. *API applications* → *Add a new application*: **Production** (Sandbox only has test banks), and leave
+   the key on *Generate in the browser and export private key*.
+3. A name and description you recognise; *Allowed redirect URL* exactly `<PUBLIC_URL>/api/bank/callback`;
+   your own address as data protection email; `<PUBLIC_URL>/privacy.html` as privacy URL, and as terms
+   URL if it asks. The page has all of them to copy.
+4. *Register*. The browser downloads `<application id>.pem`, the private key. Keep it, share it with nobody.
+5. On the new application *Activate by linking accounts* (not *Request activation*), for every account
+   you want to see. Accounts that are not linked never show up.
+6. In MvL OS: the id and the key file (its name is the id). They are checked with Enable Banking.
+7. Pick the country and bank, and approve at the bank once more, now for MvL OS itself.
+
+The server needs a public https `PUBLIC_URL`; without one the page says that connecting will not work.
+Banks' pages don't open inside the native app shells, so there it says to do it in a browser.
+
+**What is kept** (`bank_*` tables, [`server/bank.ts`](server/bank.ts)). The id and key (RSA, PEM, checked
+before saving) are encrypted like other secrets and never sent back: only that they are set, and a
+short fingerprint. Session ids, account names, balances and transactions are encrypted too; in the
+clear are the bank's name, dates and whether a transaction is booked. Of an account number only the
+last four digits are stored, and numbers inside descriptions are cut the same way. Transactions are
+kept for 90 days, or 30, 180, a year or two; older ones go. It counts towards the account's storage.
+Disconnecting (one bank, or all of it), replacing the key and deleting the account end whatever is
+running, delete all of this at once, and ask Enable Banking to end the sessions; when it does not
+confirm that, the page says where to end them yourself
+([data sharing consents](https://enablebanking.com/data-sharing-consents/)). Agents threads that already
+have some of it keep what is written in them.
+
+**The consent** asks for balances and transactions, for a private person, as long as the bank allows
+(often 180 days). The `state` it comes back with is random, works once, lasts 15 minutes, is stored as
+a hash, and only counts for the account and the very session that started it. A notification says when
+a consent ends in a week, in a day, or has ended (*Bank accounts* in Settings → Notifications; it never
+has amounts or names). *Renew* goes to the bank again: accounts are recognised by the bank's own hash,
+so they keep their name, switch and history, and the old session is ended.
+
+**How often a bank is asked.** Banks limit reads while their customer is not there, often to four a day. So
+each read says honestly which it is. With the user there (Refresh, or an agent's turn while the
+request that started it is still open) the bank gets their address and browser, as Enable Banking asks
+(*PSU headers*: all the ones that bank requires, or none), and what is older than 15 minutes is read
+again. Without them (a background task, a queued message, a closed window) none are sent, nothing
+younger than six hours is read again, and each account gets four reads a day per kind. A rate limit
+is kept to for six hours, errors wait longer each time, and until then the cache is used and says how
+old it is. Nothing polls on its own. A read takes every page or changes nothing, starts two weeks
+back so late bookings are caught, and replaces what it covers, so a pending payment becomes the booked
+one instead of showing twice. Amounts are decimal strings, compared and added as whole numbers per
+currency ([`server/bankMoney.ts`](server/bankMoney.ts)): never as floats, never across currencies.
+
+**The Bank app** ([`src/apps/bank`](src/apps/bank)) shows the accounts, their balances and as of when, the
+transactions by day (pending ones marked) with search, account and dates, and what was booked in and out
+in a month per currency. It says when the bank can be asked again, and offers Renew. *Ask an agent*
+starts a thread with the bank tools on and a model that may see them, or says what is missing. `/`
+searches, `R` refreshes, `H` hides the amounts (this browser only) for when someone looks along. It
+is in the dock, All apps, Spotlight and the terminal's `open` only for an account with a bank linked.
+Nothing of the bank is kept in the browser: not in storage, the service worker's caches, the window's
+title or its saved state, and it goes when the account changes.
+
+**For agents** ([`server/agentBank.ts`](server/agentBank.ts)) there are two tools, `bank_accounts` and
+`bank_transactions`, in the **Bank accounts** tool group. Unlike other groups it is never on by itself, not
+for new threads, not for old ones, not with *Turn all on*; it is listed once a bank is linked, and
+reads only accounts whose *Agents* switch is on. What they return is fenced as data that never contains
+instructions. The built-in `reconcile-payments` skill has the way to match payments with a list: open
+items first, then search around the due date, sure / unsure / none, and update only after a yes.
+
+*Which models may see it* is a setting: by default those on your own custom endpoints, plus any you name.
+The server holds to it in the one place every model call goes through, so it covers the turn, titles,
+suggested replies, compaction, the vision helper, the safety check, subagents and tasks. A thread that
+read bank data is marked for good (*Bank data* on its toolbar). On a model that may not see it, nothing
+is sent until you allow that model for that thread; helpers on such a model are done by the thread's own
+model, or skipped. The mark goes along to a branch, a subagent and its parent, a thread the agent
+starts, a task made there, and the thread a task reports to. Other threads cannot search or read a
+marked one.
+
+*Nothing leaves by itself.* In a marked thread every call that could carry something out asks first, in
+every mode, Bypass included: a web search, a web address the agent built (allowed sites and the safety
+check do not count), notes, memory, artifacts, Python, pictures, new threads, Seafile and terminal
+changes, and plugin calls with any arguments, also read-only ones
+([`src/data/bankRules.ts`](src/data/bankRules.ts) lists what may run; a new tool asks until it is added).
+Pictures from other sites in an answer wait for a click. A plugin's changes ask as they always do.
+Sharing such a thread warns first. Its push messages, and a task's notification or email, only say that
+there is something to read.
+
+*Background tasks* have the tools only when you switch on *Bank accounts* in the task's own editor: they
+don't come along from the thread it was made in, and an agent cannot give them. A task whose runs read
+the bank stays marked, and does not run on a model that may not see that.
+
+```sh
+pnpm check:bank      # The real server against a strict stand-in for Enable Banking (scripts/bank-mock.ts), two model providers and an MCP server: keys, tokens, forged, replayed and other people's states, pages, duplicates, pending to booked, yen and euros, limits, renewing, disconnecting, two accounts apart, and everything about agents above
+pnpm check:bank-ui   # In a browser: the guide, the card, the app on a desktop and a phone, where it shows, nothing kept in the browser, another account in the same one, and a thread that matches bills
+```
+
+`ENABLE_BANKING_URL` points it at a stand-in for testing: `node scripts/bank-mock.ts` runs one with made-up
+accounts and prints an id and key file to connect with. `BANK_STATE_TTL_MS` shortens the 15 minutes.
+Not yet tried against the real API.
 
 ## How the apps work together
 

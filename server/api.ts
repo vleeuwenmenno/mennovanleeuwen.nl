@@ -1,6 +1,6 @@
 import { bindCarddavRequest } from './carddav.ts'
 import { saveImageMask, imageMask, discardImageMask, maskSource } from './agentImageMasks.ts'
-import { searchPastThreads } from './agents.ts'
+import { searchPastThreads, setThreadBank } from './agents.ts'
 import { saveSkillConfig, skillConfig } from './agentSkills.ts'
 import { handleImageProfileApi } from './agentImageProfiles.ts'
 import { handleImageApi } from './agentImages.ts'
@@ -65,6 +65,7 @@ import { finishGoogleSignIn, startGoogleLink, startGoogleSignIn } from './google
 import { appLoginInfo, redeemAppLogin, redeemNativeGoogle, startAppLogin, startNativeGoogle } from './appLogin.ts'
 import { createShare, deleteShare, isShareToken, listShares, serveShare } from './shares.ts'
 import { handleMailApi } from './jmap.ts'
+import { bankLinked, finishConnect, handleBankApi } from './bank.ts'
 
 // Every /api route, shared by the production server (server/index.ts) and Vite's dev and
 // preview servers (vite.config.ts), plus the one page outside /api the server renders itself:
@@ -145,7 +146,7 @@ export async function handleApi(req: IncomingMessage, res: ServerResponse): Prom
         googleEnabled: googleEnabled(),
         google: user ? googleAccount(user) : null,
         caldav: user ? listCaldav(user) : [],
-        integrations: { updown: user ? updownSource(user) : null, ollama: user ? ollamaSource(user) : null, openai: user ? chatProviderReady(user, 'chatgpt') || chatProviderReady(user, 'openai') : false, claude: user ? claudeSource(user) : null, customOpenAI: user ? customOpenAICount(user) : 0 },
+        integrations: { updown: user ? updownSource(user) : null, ollama: user ? ollamaSource(user) : null, openai: user ? chatProviderReady(user, 'chatgpt') || chatProviderReady(user, 'openai') : false, claude: user ? claudeSource(user) : null, customOpenAI: user ? customOpenAICount(user) : 0, bank: user ? bankLinked(user) : false },
         seafile: user ? seafileInfo(user) : null,
       }, mergeHeaders(fix.length ? { 'Set-Cookie': fix } : {}, cachePurge(req)))
       return true
@@ -157,6 +158,8 @@ export async function handleApi(req: IncomingMessage, res: ServerResponse): Prom
       return startGoogle(req, res), true
     }
     if (read && path === '/api/google/callback') return await finishGoogle(req, res, url, currentUser(req)), true
+    // Back from a bank's own page, by way of Enable Banking (server/bank.ts): checked against its single-use state, this account and this session.
+    if (method === 'GET' && path === '/api/bank/callback') return await finishConnect(req, res, url), true
     // Back from an Agents plugin's (MCP server's) sign-in page: checked against its sealed state (server/agentPlugins.ts).
     if (read && path === '/api/agents/plugins/oauth/callback') return await finishPluginOAuth(req, res, url), true
 
@@ -414,6 +417,8 @@ export async function handleApi(req: IncomingMessage, res: ServerResponse): Prom
     if (path === '/api/seafile/unlock' && method === 'POST') return json(res, 200, await unlock(requireUser(req), await readJson(req, 8 * 1024))), true
     if (path === '/api/seafile/unlock' && read) return json(res, 200, unlocked(requireUser(req))), true
     if (path === '/api/seafile/lock' && method === 'POST') return lock(requireUser(req), (await readJson<{ repo?: string }>(req, 1024)).repo), json(res, 200, { ok: true }), true
+    // Bank accounts, read only (server/bank.ts): the application, connecting, the accounts and what is cached of them.
+    if ((path === '/api/bank' || path.startsWith('/api/bank/')) && (await handleBankApi(req, res, url, method, requireUser(req)))) return true
     if (path === '/api/updown' && read) return json(res, 200, await updownChecks(requireUser(req))), true
     // The Photos app (server/photos.ts): its Seafile index and Immich, and linking Immich.
     if ((path.startsWith('/api/photos/') || path === '/api/integrations/immich') && (await handlePhotosApi(req, res, url, method))) return true
@@ -501,7 +506,7 @@ export async function handleApi(req: IncomingMessage, res: ServerResponse): Prom
       if (action === 'message' && method === 'POST') return json(res, 200, messageSubagentAsUser(requireUser(req), tid, child, await readJson(req, 64 * 1024))), true
       if (action === 'stop' && method === 'POST') return json(res, 200, stopSubagentAsUser(requireUser(req), tid, child)), true
     }
-    const agentThread = /^\/api\/agents\/threads\/([0-9a-f-]{36})(\/messages|\/follow|\/stop|\/approve|\/answer|\/result|\/claim|\/title|\/retitle|\/context|\/stats|\/queue|\/override|\/retry|\/rewind|\/branch|\/share|\/mail-reads|\/queue\/[0-9a-f-]{36}(?:\/send|\/move)?)?$/.exec(path)
+    const agentThread = /^\/api\/agents\/threads\/([0-9a-f-]{36})(\/messages|\/follow|\/stop|\/approve|\/answer|\/result|\/claim|\/title|\/retitle|\/context|\/stats|\/queue|\/override|\/retry|\/rewind|\/branch|\/share|\/bank|\/mail-reads|\/queue\/[0-9a-f-]{36}(?:\/send|\/move)?)?$/.exec(path)
     if (agentThread) {
       const [, tid, sub] = agentThread
       if (!sub && read) return json(res, 200, getThread(requireUser(req), tid)), true
@@ -521,6 +526,8 @@ export async function handleApi(req: IncomingMessage, res: ServerResponse): Prom
       if (sub === '/stats' && read) return json(res, 200, threadStats(requireUser(req), tid)), true
       if (sub === '/answer' && method === 'POST') return answer(requireUser(req), tid, await readJson(req, 64 * 1024)), json(res, 200, { ok: true }), true
       if (sub === '/approve' && method === 'POST') return approve(requireUser(req), tid, await readJson(req, 8192)), json(res, 200, { ok: true }), true
+      // May the model it runs on see the bank data in this thread? The user's answer to that question.
+      if (sub === '/bank' && method === 'POST') return json(res, 200, setThreadBank(requireUser(req), tid, await readJson(req, 1024))), true
       // Mail reads allowed for a while (from a read's card) end now: the × on the thread's chip.
       if (sub === '/mail-reads' && method === 'DELETE') return json(res, 200, revokeMailReads(requireUser(req), tid)), true
       // Retry runs the last turn again (streamed like a message); Rewind cuts the thread back to one of your messages.

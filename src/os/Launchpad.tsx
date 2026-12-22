@@ -7,7 +7,7 @@ import { createNote } from '../data/notes'
 import { addWidget, widgetDefsHere } from '../widgets/registry'
 import { isMobile } from './useIsMobile'
 import { contributions, profile, projects } from '../data/profile'
-import { getAccount, signedIn } from './account'
+import { appForAccount, getAccount, signedIn } from './account'
 import { appHere, cvMode } from './cvMode'
 import { APP_META } from './apps'
 import { appearanceMenu } from './appearanceMenu'
@@ -50,7 +50,7 @@ const launcherDrag = (l: Launcher): DragItem =>
     ? { kind: 'file', path: l.file, name: l.file.split('/').pop()!, dir: false, launcher: { id: l.id, label: l.label, url: l.url, glyph: l.glyph, image: l.image, app: l.app } }
     : { kind: 'launcher', id: l.id, label: l.label, url: l.url, glyph: l.glyph, image: l.image, app: l.app, props: l.props }
 
-const APP_ORDER: AppId[] = ['terminal', 'files', 'zed', 'preview', 'player', 'amp', 'photos', 'newdoc', 'newsheet', 'newslides', 'projects', 'recents', 'cv', 'games', 'mcserver', 'notebook', 'calendar', 'mail', 'tasks', 'contacts', 'agents', 'artifacts', 'imagestudio', 'videostudio', 'weather', 'widgetworkshop', 'git', 'changelog', 'contact', 'notes', 'keys', 'settings', 'about', 'trash']
+const APP_ORDER: AppId[] = ['terminal', 'files', 'zed', 'preview', 'player', 'amp', 'photos', 'newdoc', 'newsheet', 'newslides', 'projects', 'recents', 'cv', 'games', 'mcserver', 'notebook', 'calendar', 'mail', 'tasks', 'contacts', 'bank', 'agents', 'artifacts', 'imagestudio', 'videostudio', 'weather', 'widgetworkshop', 'git', 'changelog', 'contact', 'notes', 'keys', 'settings', 'about', 'trash']
 
 const stroke = { fill: 'none', stroke: 'currentColor', strokeWidth: 2, strokeLinecap: 'round', strokeLinejoin: 'round' } as const
 const Icon = ({ children }: { children: ReactNode }) => (
@@ -144,7 +144,7 @@ export function Launchpad() {
         icon: ICONS.apps,
         children: () =>
           // The Calendar, Mail, Tasks, Contacts and Agents apps only mean something when signed in; the CV apps are only launched at /cv.
-          APP_ORDER.filter((a) => APP_META[a] && appHere(a) && ((a !== 'calendar' && a !== 'agents' && a !== 'tasks' && a !== 'contacts' && a !== 'mail') || signedIn()) && (!ALWAYS_NEW.has(a) || !!getAccount().seafile?.office)).map((app) => ({
+          APP_ORDER.filter((a) => APP_META[a] && appHere(a) && ((a !== 'calendar' && a !== 'agents' && a !== 'tasks' && a !== 'contacts' && a !== 'mail') || signedIn()) && appForAccount(a) && (!ALWAYS_NEW.has(a) || !!getAccount().seafile?.office)).map((app) => ({
             label: APP_META[app].dock,
             icon: <AppIcon app={app} size={16} tone />,
             run: () => wm.open(app),
