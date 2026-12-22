@@ -96,8 +96,8 @@ function savesFor(id: string): SaveStore {
         // Escape or a tap outside decides nothing, and nothing is sent until something is decided.
         while (choice === null)
           choice = await choose({
-            title: 'Newer progress from another device',
-            body: `“${titles.get(id)}” was saved somewhere else while this page was away.`,
+            title: 'Newer progress was saved elsewhere',
+            body: `“${titles.get(id)}” was saved on another device or in another tab while this one was away.`,
             buttons: [
               { id: 'keep', label: 'Keep this one' },
               { id: 'load', label: 'Load it', primary: true },

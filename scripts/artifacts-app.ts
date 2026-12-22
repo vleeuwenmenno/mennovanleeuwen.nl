@@ -220,7 +220,7 @@ try {
   await sleep(5600)
   await call(owner, `/api/artifacts/${id}/saves`, { method: 'PUT', json: { key: 'count', value: '50', writer: 'phone', seq: 1, age: 0 } })
   await page.eval('window.__away(false)')
-  await page.waitFor(`document.body.innerText.includes('Newer progress from another device')`)
+  await page.waitFor(`document.body.innerText.includes('Newer progress was saved elsewhere')`)
   check('back after being away: asks, with "Load it" the default', (await page.eval(`document.activeElement?.textContent`)) === 'Load it')
   await shot('newer')
   await page.clickText('.dlg button', 'Load it')

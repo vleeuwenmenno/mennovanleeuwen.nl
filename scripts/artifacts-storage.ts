@@ -443,6 +443,27 @@ try {
     assert.equal((await saves(art)).level, 'newest')
     assert.equal(stashMap.size, 0)
     console.log('away: a write made after coming back, never sent, does not beat newer data later')
+
+    // A tab that kept saving while hidden and is closed there: the same.
+    page.dispose()
+    page = away({ staleMs: 1500 })
+    await page.open()
+    page.hide()
+    set(page, 'level', 'saved on hiding')
+    assert.equal(stashMap.get('level')?.[0], 'saved on hiding', 'kept at once')
+    await until('sent', async () => (await saves(art)).level === 'saved on hiding')
+    await sleep(1600)
+    await phone('level', 'newer still')
+    await sleep(5)
+    set(page, 'level', 'autosave in the background')
+    page.leave()
+    page.dispose()
+    await sleep(100)
+    assert.equal((await saves(art)).level, 'newer still')
+    page = away()
+    await page.open()
+    assert.equal(get(page, 'level')[0].value, 'newer still')
+    console.log('away: a hidden tab that keeps saving does not beat newer data when it closes')
   }
 
   const cleared = store(game, { stash })

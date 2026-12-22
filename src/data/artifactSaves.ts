@@ -360,7 +360,9 @@ export function createSaveStore(o: SaveStoreOptions) {
       e.due = old?.dirty ? old.due : Math.max(Date.now() + DEBOUNCE_MS, e.sentAt + minGap)
       entries.set(key, e)
       schedule()
-      if (held !== null)
+      // Saved as the tab was hidden: a phone may end it before this is sent.
+      if (hiddenAt !== null && away() === null) o.stash?.set(key, value, e.at)
+      else if (away() !== null)
         stashTimer ??= setTimeout(() => {
           stashTimer = undefined
           stashAll()
@@ -402,7 +404,8 @@ export function createSaveStore(o: SaveStoreOptions) {
       if (disposed) return
       stashAll()
       hiddenAt ??= Date.now()
-      if (held !== null) return
+      // Made while away: only the stash has it, for the next visit to send if nothing newer is there.
+      if (away() !== null) return
       let room = KEEPALIVE_BYTES
       for (const [key, e] of entries) {
         if (!e.dirty) continue
