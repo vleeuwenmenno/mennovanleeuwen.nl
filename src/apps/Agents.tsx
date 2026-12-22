@@ -44,8 +44,6 @@ import {
   answerApproval,
   MAIL_READ_TOOLS,
   MAIL_READS_EVENT,
-  mailReadsLeft,
-  revokeMailReads,
   toAttachment,
   textAttachment,
   MAX_MESSAGE,
@@ -163,6 +161,7 @@ import { UnreachableCut } from './AgentsUnreachable'
 import { CheckinMessage, NewLine } from './AgentsCheckin'
 import { useNewSince } from './agentsSidebar/unread'
 import { MenuSheet, type SheetItem } from './AgentsSheet'
+import { AllowPluginAlways, AllowPluginFor, PermissionsChip, usePermissionEvents } from './AgentsPermissions'
 import { agentsPageUrl, pathOf, routeOf, type PageRoute } from '../os/agentsPageMode'
 import { AgentsPageLayout, PageLead, pageGreeting, pageSuggestions, type PageChrome } from './agentsPage/PageLayout'
 import { groupOfModel, modelName, providerOfModel } from '../data/agentModelNames'
@@ -1215,12 +1214,8 @@ export function Conversation({ embedded, id, draftProject, projects, listThread,
     setThread((t) => (t && t.id === listThread.id && !t.running && !listThread.running && (t.suggestedReply ?? null) !== (listThread.suggestedReply ?? null) ? { ...t, suggestedReply: listThread.suggestedReply ?? null, suggestingReply: listThread.suggestingReply } : t))
   }, [listThread?.suggestedReply, listThread?.suggestingReply, listThread?.running])
 
-  // Mail reads always allowed or not, changed in Settings or on a card: open threads show it at once.
-  useEffect(() => {
-    const on = (e: Event) => setThread((t) => (t ? { ...t, mailReadsAlways: (e as CustomEvent<string>).detail === 'always' } : t))
-    window.addEventListener(MAIL_READS_EVENT, on)
-    return () => window.removeEventListener(MAIL_READS_EVENT, on)
-  }, [])
+  // What is allowed without asking, changed in Settings or on a card: open threads show it at once.
+  usePermissionEvents(setThread)
 
   // A subagent's card (or its answer), from this thread's turn stream or its subagents' watch.
   const onChildEvent = (e: Extract<TurnEvent, { type: 'child' }>) => {
@@ -2502,11 +2497,14 @@ export function Conversation({ embedded, id, draftProject, projects, listThread,
           </button>
         )}
         {thread?.bank && (
-          <button type="button" className={`agt-chip agt-chip-bank ${thread.bank.allowed ? '' : 'is-blocked'}`} onClick={() => (thread.bank?.allowed ? void tellBank() : void mayRunWithBank())} title="The agent read your bank accounts in this thread">
+          <button type="button" className={`agt-chip agt-chip-bank ${thread.bank.allowed ? '' : 'is-blocked'}`} onClick={() => (thread.bank?.allowed ? void tellBank() : void mayRunWithBank())} aria-label={thread.bank.allowed ? 'Bank data' : 'Bank data: model not allowed'} title="The agent read your bank accounts in this thread">
+            <span className="agt-bank-icon">
+              <Icon name="bank" size={14} />
+            </span>
             <span className="agt-chip-label">{thread.bank.allowed ? 'Bank data' : 'Bank data: model not allowed'}</span>
           </button>
         )}
-        {!embedded && thread && <MailReadsChip thread={thread} onChange={setThread} onError={setError} />}
+        {!embedded && thread && <PermissionsChip thread={thread} onChange={setThread} onError={setError} />}
         {!compact && !fixed && (
           <button className={`agt-chip is-${permission}`} onClick={permissionMenu} title={PERMISSION_HELP[permission]}>
             {PERMISSION_LABEL[permission]}
@@ -3248,7 +3246,7 @@ function ToolCard({ tag, call, result, checked, pending, approval, inTerminal, s
         )}
         <ApprovalPreview call={call} />
         {(call.name === 'create_task' || call.name === 'update_task') && !!summary?.spec && <TaskCardEdit spec={summary.spec as TaskSpec} decide={approval} />}
-        <ApprovalActions call={call} decide={approval} mailAlways={mailAlways} />
+        <ApprovalActions call={call} decide={approval} mailAlways={mailAlways} plugin={summary?.plugin} />
       </div>
     )
   return (
@@ -3439,47 +3437,8 @@ function ApprovalPreview({ call }: { call: ToolCall }) {
   return null
 }
 
-/**
- * Mail reads the user allowed in this thread for a while, with the minutes left and an × to end it
- * early; gone when it runs out (the server stops honouring it then, whatever this shows). With
- * mail reads always allowed, says so instead, and opens Settings → Agents → Permissions to change it.
- */
-function MailReadsChip({ thread, onChange, onError }: { thread: Thread; onChange: (t: Thread) => void; onError: (e: string) => void }) {
-  const wm = useWM()
-  // Ticks to count the minutes down; the time itself is read as it draws.
-  const [, tick] = useState(0)
-  const until = thread.mailReadsUntil ?? 0
-  useEffect(() => {
-    if (until <= Date.now()) return
-    const timer = window.setInterval(() => tick((n) => n + 1), 10_000)
-    // And once more right when it runs out, so the chip goes on time.
-    const end = window.setTimeout(() => tick((n) => n + 1), until - Date.now() + 50)
-    return () => (window.clearInterval(timer), window.clearTimeout(end))
-  }, [until])
-  const left = mailReadsLeft(thread)
-  if (thread.mailReadsAlways)
-    return (
-      <button
-        className="agt-chip agt-chip-grant"
-        title={`Mail searches and reads run without asking in every thread. Drafts, sends and changes still ask. Click to change it in ${settingsWhere('Permissions')}.`}
-        onClick={() => openAgentsSettings(wm.open, 'permissions')}
-      >
-        <span className="agt-chip-label">Mail reads always allowed</span>
-      </button>
-    )
-  if (!left) return null
-  return (
-    <span className="agt-chip agt-chip-grant" title="Mail searches and reads run without asking in this thread until then. Drafts, sends and changes still ask.">
-      <span className="agt-chip-label">Mail reads allowed · {left} min</span>
-      <button className="agt-chip-x" aria-label="Stop allowing mail reads" title="Stop allowing mail reads now" onClick={() => revokeMailReads(thread.id).then(onChange, (e: Error) => onError(e.message))}>
-        ×
-      </button>
-    </span>
-  )
-}
-
 /** Allow, allow from now on, or decline (with what to do instead), by what is asked. `mailAlways`: mail reads are always allowed already. */
-function ApprovalActions({ call, decide, mailAlways }: { call: ToolCall; decide: (allow: boolean, extra?: Parameters<typeof answerApproval>[3]) => void; mailAlways?: boolean }) {
+function ApprovalActions({ call, decide, mailAlways, plugin: pluginTool }: { call: ToolCall; decide: (allow: boolean, extra?: Parameters<typeof answerApproval>[3]) => void; mailAlways?: boolean; /** A plugin call's tool, when it can be allowed from this card */ plugin?: CallSummary['plugin'] }) {
   const [feedback, setFeedback] = useState('')
   const plan = call.name === 'exit_plan_mode'
   return (
@@ -3509,6 +3468,7 @@ function ApprovalActions({ call, decide, mailAlways }: { call: ToolCall; decide:
                 Allow {siteOf(call.arguments.url)}
               </button>
             )}
+            {pluginTool && <AllowPluginFor tool={pluginTool} decide={decide} />}
             {MAIL_READ_TOOLS.has(call.name) && !mailAlways && (
               <button className="btn btn-small" onClick={() => decide(true, { always: 'mail_reads' })} title="Searches and reads of your mail run without asking in this thread for 15 minutes. Drafts, sends and changes still ask every time.">
                 Allow mail reads for 15 min
@@ -3529,6 +3489,7 @@ function ApprovalActions({ call, decide, mailAlways }: { call: ToolCall; decide:
             Always allow mail reads
           </button>
         )}
+        {pluginTool && <AllowPluginAlways tool={pluginTool} decide={decide} />}
       </div>
       <input
         className="agt-ask-feedback"

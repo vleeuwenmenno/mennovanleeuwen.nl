@@ -42,7 +42,7 @@ import { fileLink, libraries, listDir, mkdir, removeItems, rename, seafile, seaf
 import { readState } from './state.ts'
 import { webSearch } from './websearch.ts'
 import { deferredPrompt, LOAD_TOOLS, loadTools, parseLoaded, splitTools, unloadedCall } from './agentToolLoad.ts'
-import { isPluginToolName, PLUGIN_PROMPT, pluginDecision, pluginToolOf, pluginToolset, runPluginCall } from './agentPlugins.ts'
+import { dropThreadPluginGrants, grantPluginAlways, grantPluginFor, isPluginToolName, PLUGIN_PROMPT, pluginAsk, pluginDecision, pluginGrant, pluginToolOf, pluginToolset, revokeThreadPluginGrant, runPluginCall, threadPluginGrants, type PluginAsk, type ThreadPluginGrant } from './agentPlugins.ts'
 import { ARTIFACT_TOOLS, ARTIFACT_WRITES, artifactPrompt, artifactTools, runArtifactTool } from './agentArtifacts.ts'
 import { PYTHON_TOOLS, pythonAllowed, pythonPrompt, pythonTools, runPythonTool } from './agentPython.ts'
 import { CALENDAR_TOOLS, CALENDAR_WRITES, calendarConnected, calendarLines, calendarTools, NOT_CONNECTED, prepareCalendarCall, sentStamp, zoneOf, type CallSummary, type Prepared } from './agentCalendar.ts'
@@ -427,7 +427,7 @@ function checkAttachments(v: unknown): Attachment[] {
 // --- threads -----------------------------------------------------------------------------------
 
 export type Todo = { text: string; status: 'pending' | 'active' | 'done' }
-export type Thread = { id: string; title: string; mode: Mode; model: string; archived: boolean; createdAt: number; updatedAt: number; running: boolean; projectId: number | null; pinned: boolean; todos: Todo[]; /** A title is being thought of */ titling: boolean; /** Tokens the last reply took up in the model's context, as Ollama counted them */ contextTokens: number | null; /** Tool groups it may use */ tools: ToolGroup[]; /** Asked from Spotlight and not continued in the app yet */ quick: boolean; /** The Seafile folder its file tools work in */ workdir: Workdir | null; /** How changes are allowed: ask each time, Auto (web addresses it built are checked), edits allowed, read only while planning, or Bypass */ permission: Permission; /** Messages waiting to be sent when the running turn is done, in order */ queue: QueuedInfo[]; /** How the last turn was cut short, when it was: Retry runs it again */ interrupted: Interruption | null; /** Who set the title: the title model, or the user by hand (never changed automatically) */ titleSource: TitleSource; /** Titles it had before, newest first, for "also known as" */ aliases: TitleAlias[]; /** The title is being checked against what the thread talks about now, in the background */ checkingTitle: boolean; /** Until when (server time) the user allowed mail reads in this thread without asking, while they do (mailReadsUntil) */ mailReadsUntil: number | null; /** The user allows mail reads always, in every thread (Settings → Agents → Permissions) */ mailReadsAlways: boolean; /** Always-on skills (by name) and rule instructions (rule:<id>) switched off in this thread */ skillsOff: string[]; /** The thinking effort picked for this thread (null: as the mode has it, quick low and deep high) */ effort: Effort | null; /** A short answer the user could give to what the agent's last message asked, while that message is the last (null: none) */ suggestedReply: string | null; /** A suggested reply is being thought of, in the background */ suggestingReply: boolean; /** The subagents it started (chat threads; empty elsewhere) */ subagents: SubagentInfo[]; /** Runs of tasks that continue this thread, going now (queued, running or waiting for the user) */ taskRuns: ThreadTaskRun[]; /** A subagent's own thread: its parent thread and name */ child: { parent: string; name: string } | null; /** The account's assistant (server/agentAssistant.ts) */ assistant: boolean; /** The model of the turn answering now (null at rest): a model picked meanwhile is for the turns after it */ answeringModel: string | null; /** It answers this once instead of the thread's model, which could not be reached: that model */ answeringInsteadOf: string | null; /** A queued message on its way: off the queue, not yet saved */ sending: QueuedInfo | null; /** It has bank data in it (null: none), and whether its model may see that */ bank: { allowed: boolean } | null }
+export type Thread = { id: string; title: string; mode: Mode; model: string; archived: boolean; createdAt: number; updatedAt: number; running: boolean; projectId: number | null; pinned: boolean; todos: Todo[]; /** A title is being thought of */ titling: boolean; /** Tokens the last reply took up in the model's context, as Ollama counted them */ contextTokens: number | null; /** Tool groups it may use */ tools: ToolGroup[]; /** Asked from Spotlight and not continued in the app yet */ quick: boolean; /** The Seafile folder its file tools work in */ workdir: Workdir | null; /** How changes are allowed: ask each time, Auto (web addresses it built are checked), edits allowed, read only while planning, or Bypass */ permission: Permission; /** Messages waiting to be sent when the running turn is done, in order */ queue: QueuedInfo[]; /** How the last turn was cut short, when it was: Retry runs it again */ interrupted: Interruption | null; /** Who set the title: the title model, or the user by hand (never changed automatically) */ titleSource: TitleSource; /** Titles it had before, newest first, for "also known as" */ aliases: TitleAlias[]; /** The title is being checked against what the thread talks about now, in the background */ checkingTitle: boolean; /** Until when (server time) the user allowed mail reads in this thread without asking, while they do (mailReadsUntil) */ mailReadsUntil: number | null; /** The user allows mail reads always, in every thread (Settings → Agents → Permissions) */ mailReadsAlways: boolean; /** Plugin tools the user allowed in this thread for a while, and until when */ pluginGrants: ThreadPluginGrant[]; /** Always-on skills (by name) and rule instructions (rule:<id>) switched off in this thread */ skillsOff: string[]; /** The thinking effort picked for this thread (null: as the mode has it, quick low and deep high) */ effort: Effort | null; /** A short answer the user could give to what the agent's last message asked, while that message is the last (null: none) */ suggestedReply: string | null; /** A suggested reply is being thought of, in the background */ suggestingReply: boolean; /** The subagents it started (chat threads; empty elsewhere) */ subagents: SubagentInfo[]; /** Runs of tasks that continue this thread, going now (queued, running or waiting for the user) */ taskRuns: ThreadTaskRun[]; /** A subagent's own thread: its parent thread and name */ child: { parent: string; name: string } | null; /** The account's assistant (server/agentAssistant.ts) */ assistant: boolean; /** The model of the turn answering now (null at rest): a model picked meanwhile is for the turns after it */ answeringModel: string | null; /** It answers this once instead of the thread's model, which could not be reached: that model */ answeringInsteadOf: string | null; /** A queued message on its way: off the queue, not yet saved */ sending: QueuedInfo | null; /** It has bank data in it (null: none), and whether its model may see that */ bank: { allowed: boolean } | null }
 /** A run of a task that continues a thread ("Continue in the thread it was made in"), going now. */
 export type ThreadTaskRun = { run: string; task: string; title: string; status: 'queued' | 'running' | 'waiting'; number: number | null; asks: number }
 export type TitleSource = 'auto' | 'user'
@@ -485,7 +485,7 @@ const titling = new Set<string>()
 const checkingTitle = new Set<string>()
 
 /** A change waiting for the user: which reply asked for it (message and call index) and how to answer; `summary` says what it does where the call alone doesn't (a calendar change). */
-type Pending = { callId: string; messageId: number; index: number; kind: 'approval' | 'question' | 'client' | 'image'; /** Shown in a parent thread: the subagent whose call it is */ child?: { id: string; name: string }; width?: number; height?: number; /** An image job's latest progress */ progress?: ImageProgress; /** A gpt_image picture being drawn: its estimate and how many previews there are so far */ gpt?: GptDrawing; form?: Form; call?: ToolCall; summary?: CallSummary; /** A web read the automatic check would not clear: what it said */ check?: string; /** A terminal call for a window to run: what it may do, and whether a window has taken it */ grant?: ClientGrant; claimed?: boolean; resolve: (answer: unknown) => void }
+type Pending = { callId: string; messageId: number; index: number; kind: 'approval' | 'question' | 'client' | 'image'; /** Shown in a parent thread: the subagent whose call it is */ child?: { id: string; name: string }; width?: number; height?: number; /** An image job's latest progress */ progress?: ImageProgress; /** A gpt_image picture being drawn: its estimate and how many previews there are so far */ gpt?: GptDrawing; form?: Form; call?: ToolCall; summary?: CallSummary; /** A web read the automatic check would not clear: what it said */ check?: string; /** A plugin call that can be allowed for a while or always from this card */ plugin?: PluginAsk; /** A terminal call for a window to run: what it may do, and whether a window has taken it */ grant?: ClientGrant; claimed?: boolean; resolve: (answer: unknown) => void }
 export type PendingApproval = Omit<Pending, 'resolve'>
 /** `expected`: a typical drawing time (ms) for the estimate; `elapsed`: how long it has been drawing, when a window joins. */
 export type GptDrawing = { expected: number; startedAt: number; elapsed?: number; previews: number }
@@ -582,13 +582,19 @@ export function setMailReads(user: User, body: { mode?: unknown }): MailReadsSet
   else database().prepare('DELETE FROM agent_mail_reads WHERE user_id = ?').run(user.id)
   return getMailReads(user)
 }
+/** Ends one plugin tool allowed in a thread before its time (Stop allowing, on the thread's permissions chip). */
+export function revokePluginGrantInThread(user: User, id: string, pluginId: string, tool: string): Thread {
+  const row = ownThread(user, id)
+  revokeThreadPluginGrant(row.id, pluginId, tool)
+  return toThread(row)
+}
 /** What lets mail reads run without a card in a thread, if anything: always, or a grant until when. */
 const mailReadsOf = (t: Thread) => ({ always: t.mailReadsAlways, until: t.mailReadsUntil })
 /**
  * How the user answered a change: allowed or not, and what came with it. `mail_reads`: and mail
  * reads in this thread for a while; `mail_reads_always`: and mail reads always, everywhere.
  */
-type Verdict = { allow: boolean; always?: 'edits' | 'command' | 'domain' | 'mail_reads' | 'mail_reads_always'; feedback?: string; mode?: Permission; /** create_task and update_task: the task as the user edited it on the card (checked again before it is saved) */ edit?: Record<string, unknown> }
+type Verdict = { allow: boolean; always?: 'edits' | 'command' | 'domain' | 'mail_reads' | 'mail_reads_always' | 'plugin' | 'plugin_always'; /** A plugin call's card answered by the grant another card just gave */ covered?: 'for' | 'always'; feedback?: string; mode?: Permission; /** create_task and update_task: the task as the user edited it on the card (checked again before it is saved) */ edit?: Record<string, unknown> }
 
 // --- the queue ---------------------------------------------------------------------------------
 
@@ -864,7 +870,7 @@ export function sendQueued(user: User, id: string, qid: string): { thread: Threa
  * A thread as the API gives it. `full` false (the lists): without its subagents and task runs, which
  * cost a query each and only the open thread shows.
  */
-const toThread = (r: ThreadRow, full = true): Thread => ({ id: r.id, title: r.title, mode: r.mode === 'deep' ? 'deep' : 'quick', model: r.model, archived: !!r.archived, createdAt: r.created_at, updatedAt: r.updated_at, running: running.has(r.id), projectId: r.project_id ?? null, pinned: !!r.pinned, todos: r.todos ? (JSON.parse(r.todos) as Todo[]) : [], titling: titling.has(r.id), contextTokens: r.context_tokens ?? null, tools: ((g) => (r.quick === 3 ? g : withAlwaysOn(g)))(storedGroups(r.tools) ?? [...DEFAULT_GROUPS]), quick: !!r.quick, workdir: r.workdir ? (JSON.parse(r.workdir) as Workdir) : null, permission: permissionOf(r.permission), queue: queueInfo(r.id, r.queue ? (JSON.parse(r.queue) as Queued[]) : []), interrupted: r.interrupted && !running.has(r.id) ? (JSON.parse(r.interrupted) as Interruption) : null, titleSource: r.title_source === 'user' ? 'user' : 'auto', aliases: aliasesOf(r), checkingTitle: checkingTitle.has(r.id), mailReadsUntil: mailReadsUntil(r.id), mailReadsAlways: mailReadsAlways(r.user_id), skillsOff: skillsOffOf(r.skills_off), effort: isEffort(r.effort) ? r.effort : null, suggestedReply: suggestionOf(r.id), suggestingReply: suggesting.has(r.id), subagents: full && r.quick === 0 ? subagentsOf(r.id) : [], taskRuns: full && r.quick === 0 ? taskRunsIn(r.id) : [], child: r.quick === 4 ? childLink(r.id) : null, bank: bankOfThread(r), assistant: !!r.assistant, answeringModel: turnModels.get(r.id) ?? null, answeringInsteadOf: turnInstead.get(r.id) ?? null, sending: departing.get(r.id) ?? null })
+const toThread = (r: ThreadRow, full = true): Thread => ({ id: r.id, title: r.title, mode: r.mode === 'deep' ? 'deep' : 'quick', model: r.model, archived: !!r.archived, createdAt: r.created_at, updatedAt: r.updated_at, running: running.has(r.id), projectId: r.project_id ?? null, pinned: !!r.pinned, todos: r.todos ? (JSON.parse(r.todos) as Todo[]) : [], titling: titling.has(r.id), contextTokens: r.context_tokens ?? null, tools: ((g) => (r.quick === 3 ? g : withAlwaysOn(g)))(storedGroups(r.tools) ?? [...DEFAULT_GROUPS]), quick: !!r.quick, workdir: r.workdir ? (JSON.parse(r.workdir) as Workdir) : null, permission: permissionOf(r.permission), queue: queueInfo(r.id, r.queue ? (JSON.parse(r.queue) as Queued[]) : []), interrupted: r.interrupted && !running.has(r.id) ? (JSON.parse(r.interrupted) as Interruption) : null, titleSource: r.title_source === 'user' ? 'user' : 'auto', aliases: aliasesOf(r), checkingTitle: checkingTitle.has(r.id), mailReadsUntil: mailReadsUntil(r.id), mailReadsAlways: mailReadsAlways(r.user_id), pluginGrants: threadPluginGrants(r.id), skillsOff: skillsOffOf(r.skills_off), effort: isEffort(r.effort) ? r.effort : null, suggestedReply: suggestionOf(r.id), suggestingReply: suggesting.has(r.id), subagents: full && r.quick === 0 ? subagentsOf(r.id) : [], taskRuns: full && r.quick === 0 ? taskRunsIn(r.id) : [], child: r.quick === 4 ? childLink(r.id) : null, bank: bankOfThread(r), assistant: !!r.assistant, answeringModel: turnModels.get(r.id) ?? null, answeringInsteadOf: turnInstead.get(r.id) ?? null, sending: departing.get(r.id) ?? null })
 /** Always-on skills and rule instructions switched off in a thread (its chips), as stored or as asked for. */
 const skillsOffOf = (v: unknown): string[] => {
   let list: unknown = v
@@ -1082,7 +1088,7 @@ export function threadStats(user: User, id: string): ThreadStats {
 export type ThreadStats = { model: string; turns: { id: number; at: number; text: string; calls: { kind: 'reply' | 'compact'; stats: CallStats | null }[]; tools: { name: string; ms: number | null; waited?: number }[] }[]; subagents?: { count: number; calls: { kind: 'reply' | 'compact'; stats: CallStats | null }[] } }
 
 /** The user's answer to a change the agent asked to make. */
-export function approve(user: User, id: string, body: { callId?: string; allow?: boolean; always?: unknown; feedback?: unknown; mode?: unknown; edit?: unknown }) {
+export function approve(user: User, id: string, body: { callId?: string; allow?: boolean; always?: unknown; feedback?: unknown; mode?: unknown; edit?: unknown; /** always 'plugin': for how long */ minutes?: unknown; /** always 'plugin_always': the user said yes to the second question */ confirmed?: unknown }) {
   const row = ownThread(user, id)
   // A subagent's card is answered in its parent's thread, as it was shown there.
   const p = pendingOf(row.id).find((x) => x.callId === body.callId && x.kind === 'approval')
@@ -1094,10 +1100,32 @@ export function approve(user: User, id: string, body: { callId?: string; allow?:
   }
   const verdict: Verdict = {
     allow: body.allow === true,
-    ...(body.always === 'edits' || body.always === 'command' || body.always === 'domain' || body.always === 'mail_reads' || body.always === 'mail_reads_always' ? { always: body.always } : {}),
+    ...(body.always === 'edits' || body.always === 'command' || body.always === 'domain' || body.always === 'mail_reads' || body.always === 'mail_reads_always' || body.always === 'plugin' || body.always === 'plugin_always' ? { always: body.always } : {}),
     ...(typeof body.feedback === 'string' && body.feedback.trim() ? { feedback: body.feedback.trim().slice(0, 4000) } : {}),
     ...(PERMISSIONS.includes(body.mode as Permission) ? { mode: body.mode as Permission } : {}),
     ...(body.edit && typeof body.edit === 'object' && !Array.isArray(body.edit) && p.call && TASK_CHAT_TOOLS.has(p.call.name) ? { edit: body.edit as Record<string, unknown> } : {}),
+  }
+  // A plugin tool for a while or always: only from a plugin call's card that offered it, allowed.
+  // Asked for on any other card it is ignored, like the mail grants below. A refused request
+  // (bad minutes, no confirmation) leaves the card waiting.
+  if (verdict.always === 'plugin' || verdict.always === 'plugin_always') {
+    const ask = verdict.allow ? p.plugin : undefined
+    if (!ask) delete verdict.always
+    else {
+      if (verdict.always === 'plugin') {
+        const minutes = body.minutes
+        if (typeof minutes !== 'number' || !Number.isInteger(minutes) || minutes < 1) throw new HttpError(400, 'Give the number of minutes')
+        grantPluginFor(user.id, row.id, ask, minutes)
+      } else {
+        if (body.confirmed !== true) throw new HttpError(400, 'Always allowing a tool has to be confirmed')
+        grantPluginAlways(user.id, ask)
+      }
+      p.resolve(verdict)
+      // Other calls of the same tool in the same reply waiting on a card are covered now too.
+      const covered = verdict.always === 'plugin' ? 'for' : 'always'
+      for (const other of [...(pending.get(row.id) ?? [])]) if (other.kind === 'approval' && other.plugin?.pluginId === ask.pluginId && other.plugin.tool === ask.tool && other.plugin.fingerprint === ask.fingerprint) other.resolve({ allow: true, covered } satisfies Verdict)
+      return
+    }
   }
   // Mail reads for a while (or always): only from the card of a mail read, allowed, in this (the
   // user's own) thread. Asked for on any other card, it is ignored: that card's answer stands on its own.
@@ -1230,6 +1258,7 @@ export function deleteThread(user: User, id: string, forget = false) {
   running.get(row.id)?.abort()
   allowedCommands.delete(row.id)
   mailGrants.delete(row.id)
+  dropThreadPluginGrants(row.id)
   editing.delete(row.id)
   clearTimeout(held.get(row.id)?.timer)
   held.delete(row.id)
@@ -2714,7 +2743,7 @@ export function decide(thread: string, permission: Permission, call: ToolCall, u
   const name = call.name
   // A plugin's tool (an MCP server's): its own rule, in every mode (server/agentPlugins.ts).
   const plugin = user !== undefined ? pluginToolOf(user, name) : null
-  if (plugin) return pluginDecision(permission, plugin)
+  if (plugin) return pluginDecision(permission, plugin, !plugin.readOnly && !!pluginGrant(thread, user!, plugin))
   if (name === 'exit_plan_mode') return permission === 'plan' ? 'ask' : 'refuse'
   if (MAIL_TOOLS.has(name)) {
     if (MAIL_WRITES.has(name)) return permission === 'plan' ? 'refuse' : 'ask'
@@ -4198,6 +4227,7 @@ export function freshAssistant(user: User, id: string): { thread: Thread; moved?
   db.prepare('DELETE FROM agent_inbox WHERE thread_id = ?').run(row.id)
   suggested.delete(row.id)
   mailGrants.delete(row.id)
+  dropThreadPluginGrants(row.id)
   allowedCommands.delete(row.id)
   // The model and effort Settings names for it, when it names one. updated_at stays: nothing new to read.
   const prefs = assistantPrefs(user.id)
@@ -4217,7 +4247,7 @@ const pushLine = (s: string) =>
     ?.slice(0, 180) ?? 'The answer is in.'
 
 /** Waits for the user to allow or decline a change (declined when stopped or after 15 minutes). */
-function askOwner(thread: string, messageId: number, index: number, call: ToolCall, signal: AbortSignal, send: (e: TurnEvent) => void, summary?: CallSummary, check?: string): Promise<Verdict> {
+function askOwner(thread: string, messageId: number, index: number, call: ToolCall, signal: AbortSignal, send: (e: TurnEvent) => void, summary?: CallSummary, check?: string, plugin?: PluginAsk): Promise<Verdict> {
   return new Promise((resolve) => {
     const callId = randomUUID()
     const done = (v: Verdict) => {
@@ -4232,7 +4262,7 @@ function askOwner(thread: string, messageId: number, index: number, call: ToolCa
     const onAbort = () => done({ allow: false })
     const timer = setTimeout(() => done({ allow: false }), APPROVAL_WAIT)
     signal.addEventListener('abort', onAbort)
-    pending.set(thread, [...(pending.get(thread) ?? []), { callId, messageId, index, kind: 'approval', call, ...(summary ? { summary } : {}), ...(check ? { check } : {}), resolve: (a) => done(a && typeof a === 'object' ? (a as Verdict) : { allow: a === true }) }])
+    pending.set(thread, [...(pending.get(thread) ?? []), { callId, messageId, index, kind: 'approval', call, ...(summary ? { summary } : {}), ...(check ? { check } : {}), ...(plugin ? { plugin } : {}), resolve: (a) => done(a && typeof a === 'object' ? (a as Verdict) : { allow: a === true }) }])
     send({ type: 'approval', callId, messageId, index, call, ...(summary ? { summary } : {}), ...(check ? { check } : {}) })
   })
 }
@@ -4874,14 +4904,31 @@ async function turn(user: User, thread: string, ask: Ask, ctl: AbortController, 
             if (r.picture) callFiles[index] = [r.picture]
             return r.output
           }
-          // A plugin's tool: read-only ones run, every other call asks (Bypass too) and Plan refuses it; logged either way.
+          // A plugin's tool: read-only ones run, every other call asks (Bypass too) unless the user allowed
+          // that tool (for a while or always), and Plan refuses it; logged either way.
           const plugin = pluginToolOf(user.id, c.name)
           // With bank data in the thread (or its parent's), what would run by itself asks first when it could take some of it elsewhere.
           const holdsBank = bankMarked(row.id) || bankMarked(childRow?.parent_thread)
           if (plugin) {
             let verdict = childRow ? childDecide(childRow, current().permission, c, user.id) : decide(row.id, current().permission, c, user.id)
-            if (verdict === 'run' && holdsBank && bankGuards(c.name, { plugin: true, args: c.arguments })) verdict = 'ask'
-            const made = await runPluginCall(user, plugin, c.arguments ?? {}, verdict, (summary) => waiting(index, askOwner(row.id, assistant, index, c, ctl.signal, send, summary)), ctl.signal)
+            const bankAsks = holdsBank && bankGuards(c.name, { plugin: true, args: c.arguments })
+            const guarded = verdict === 'run' && bankAsks
+            if (guarded) verdict = 'ask'
+            // Why it ran without a card, for the call's row. A subagent's calls run on its parent's grants.
+            const granted = (by: 'for' | 'always' | null) => by && (notes[index] = by === 'for' ? 'You allowed this for a while' : 'You always allow this (Settings → Agents → Permissions)')
+            if (verdict === 'run' && !plugin.readOnly) granted(pluginGrant(grants, user.id, plugin))
+            const ask = async (summary: CallSummary) => {
+              // Offered only where it would have an effect: not on a subagent's card (answer once), a
+              // read-only tool's, or a call the bank data in the thread would still stop.
+              const offer = !childRow && !plugin.readOnly && !bankAsks ? pluginAsk(user.id, plugin) : null
+              if (offer) summary.plugin = { server: plugin.server, tool: plugin.tool, destructive: plugin.destructive }
+              const v = await waiting(index, askOwner(row.id, assistant, index, c, ctl.signal, send, summary, guarded ? BANK_ASK : undefined, offer ?? undefined))
+              if (v.covered) granted(v.covered)
+              // Allowed for a while from this card: every window shows the chip.
+              if (v.always === 'plugin') send({ type: 'thread', thread: current() })
+              return v
+            }
+            const made = await runPluginCall(user, plugin, c.arguments ?? {}, verdict, ask, ctl.signal)
             // A picture in the result (a screenshot) is kept on the tool message: shown under the call, and seen by a model that can.
             if (made.images.length) callFiles[index] = made.images.map((img, k) => ({ name: `${plugin.tool.replace(/[^A-Za-z0-9_-]+/g, '-').slice(0, 60) || 'picture'}-${k + 1}.${img.mime === 'image/jpeg' ? 'jpg' : img.mime.slice(6)}`, source: `Picture from ${plugin.server}`, kind: 'image', mime: img.mime, size: img.size, data: img.data }))
             return made.output

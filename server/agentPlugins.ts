@@ -21,7 +21,8 @@ import { atLimit, limitFor } from './limits.ts'
 // A server's tools are offered to the model as <server>__<tool> (server/agents.ts toolsFor, while
 // the thread's Plugins group is on), only for plugins that are on and connected. A tool runs
 // without asking only when the server marks it read-only (and not destructive); every other call
-// asks the user, in every permission mode, Bypass too, and Plan refuses it (pluginDecision). What
+// asks the user, in every permission mode, Bypass too, and Plan refuses it (pluginDecision),
+// unless the user allowed that one tool for a while in the thread, or always (the grants below). What
 // comes back goes to the model fenced in <mcp_result>, as data from outside. Every call is logged.
 //
 // A picture in a result (a screenshot) is kept: runPluginCall hands it back with the text, the
@@ -73,7 +74,7 @@ type Row = {
 type Secrets = { header?: { name: string; value: string }; tokens?: Tokens; client?: OAuthClient; oauth?: OAuthConfig; session?: string; env?: Record<string, string> }
 type StdioSpec = { command: string; args: string[]; cwd?: string; envKeys: string[] }
 
-export type PluginToolView = { name: string; exposed: string | null; title?: string; description: string; readOnly: boolean; destructive: boolean; /** Read-only with no required arguments: dictation can learn names from it */ learnable: boolean }
+export type PluginToolView = { name: string; exposed: string | null; title?: string; description: string; readOnly: boolean; destructive: boolean; /** Read-only with no required arguments: dictation can learn names from it */ learnable: boolean; /** The user always allows it; `changed`: the tool is not what they allowed, so it asks again */ allowed?: { since: number; changed: boolean } }
 export type PluginView = {
   id: string
   kind: string
@@ -416,13 +417,127 @@ export const pluginToolOf = (userId: number, name: string): PluginTool | null =>
 export const isPluginToolName = (name: string | undefined) => !!name && name.includes('__')
 
 /**
- * Whether a plugin call runs, asks or is refused. The one place this is decided (a per-server
- * "trust writes" setting would go here). Read-only tools run in every mode; every other call asks,
- * in every mode, Bypass too, with no "allow always"; Plan refuses it.
+ * Whether a plugin call runs, asks or is refused. The one place this is decided. Read-only tools run
+ * in every mode; every other call asks, in every mode, Bypass too, unless the user allowed this tool
+ * (`granted`, pluginGrant); Plan refuses it whatever was allowed.
  */
-export function pluginDecision(permission: string, tool: Pick<PluginTool, 'readOnly'>): 'run' | 'ask' | 'refuse' {
+export function pluginDecision(permission: string, tool: Pick<PluginTool, 'readOnly'>, granted = false): 'run' | 'ask' | 'refuse' {
   if (tool.readOnly) return 'run'
-  return permission === 'plan' ? 'refuse' : 'ask'
+  if (permission === 'plan') return 'refuse'
+  return granted ? 'run' : 'ask'
+}
+
+// --- What the user allowed ------------------------------------------------------------------------
+//
+// One tool of one plugin (by the server's own name for it) may run without its card: for a while in
+// one thread (kept in memory, like mail reads: a restart ends it), or always, in every thread
+// (table agent_plugin_grants). Both are tied to a fingerprint of what was approved, so a tool whose
+// server address or command, description, schema or annotations changed asks again. Neither reaches
+// background tasks (they are offered no plugin tools), and neither lifts Plan or the bank guard.
+
+/** The same value with every object's keys in order, so that only a real change changes the fingerprint. */
+const sorted = (v: unknown): unknown => (Array.isArray(v) ? v.map(sorted) : v && typeof v === 'object' ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, sorted((v as Record<string, unknown>)[k])])) : v)
+
+/** What a tool of a plugin is now, hashed; null when the plugin no longer has it. */
+function fingerprintOf(row: Row, tool: string): string | null {
+  const tools = toolsOf(row).filter((t) => t.name === tool)
+  if (!tools.length) return null
+  const spec = stdioOf(row)
+  const where = spec ? { command: spec.command, args: spec.args, cwd: spec.cwd ?? null } : { url: row.url }
+  return createHash('sha256')
+    .update(JSON.stringify(sorted({ where, tools: tools.map((t) => ({ description: t.description ?? null, inputSchema: t.inputSchema ?? null, annotations: t.annotations ?? null })) })))
+    .digest('hex')
+}
+
+/** What a card offers to allow, fixed when it is shown: what the user says yes to is what was there. */
+export type PluginAsk = { pluginId: string; tool: string; fingerprint: string }
+export function pluginAsk(userId: number, entry: PluginTool): PluginAsk | null {
+  const row = rowOf(userId, entry.pluginId)
+  const fingerprint = row && fingerprintOf(row, entry.tool)
+  return fingerprint ? { pluginId: entry.pluginId, tool: entry.tool, fingerprint } : null
+}
+
+type Timed = PluginAsk & { thread: string; user: number; until: number }
+const timed = new Map<string, Timed>()
+const timedKey = (thread: string, pluginId: string, tool: string) => JSON.stringify([thread, pluginId, tool])
+/** A "minute" of a timed grant. PLUGIN_GRANT_MINUTE_MS can only make it shorter (the checks use that). */
+const minuteMs = () => {
+  const ms = Number(process.env.PLUGIN_GRANT_MINUTE_MS)
+  return ms > 0 ? Math.min(ms, 60_000) : 60_000
+}
+export const MAX_GRANT_MINUTES = 60
+
+/** The timed grants that still hold, those past their time thrown away. */
+function timedNow(match: (g: Timed) => boolean): Timed[] {
+  const out: Timed[] = []
+  for (const [key, g] of timed) {
+    if (g.until <= Date.now()) timed.delete(key)
+    else if (match(g)) out.push(g)
+  }
+  return out
+}
+
+export function grantPluginFor(userId: number, thread: string, ask: PluginAsk, minutes: number) {
+  timed.set(timedKey(thread, ask.pluginId, ask.tool), { ...ask, thread, user: userId, until: Date.now() + Math.min(minutes, MAX_GRANT_MINUTES) * minuteMs() })
+}
+export function grantPluginAlways(userId: number, ask: PluginAsk) {
+  if (!rowOf(userId, ask.pluginId)) return
+  database()
+    .prepare('INSERT INTO agent_plugin_grants (user_id, plugin_id, tool, fingerprint, created_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT (user_id, plugin_id, tool) DO UPDATE SET fingerprint = excluded.fingerprint, created_at = excluded.created_at')
+    .run(userId, ask.pluginId, ask.tool, ask.fingerprint, Date.now())
+}
+
+/** What lets this tool run without its card in this thread now: a timed grant, an always one, or nothing. */
+export function pluginGrant(thread: string, userId: number, entry: Pick<PluginTool, 'pluginId' | 'tool'>): 'for' | 'always' | null {
+  const forNow = timedNow((g) => g.user === userId && g.thread === thread && g.pluginId === entry.pluginId && g.tool === entry.tool)[0]
+  const always = database().prepare('SELECT fingerprint FROM agent_plugin_grants WHERE user_id = ? AND plugin_id = ? AND tool = ?').get(userId, entry.pluginId, entry.tool) as { fingerprint: string } | undefined
+  if (!forNow && !always) return null
+  const row = rowOf(userId, entry.pluginId)
+  const now = row ? fingerprintOf(row, entry.tool) : null
+  if (!now) return null
+  return forNow?.fingerprint === now ? 'for' : always?.fingerprint === now ? 'always' : null
+}
+
+export type ThreadPluginGrant = { pluginId: string; server: string; tool: string; until: number }
+const timedView = (g: Timed): ThreadPluginGrant | null => {
+  const row = rowOf(g.user, g.pluginId)
+  return row && fingerprintOf(row, g.tool) === g.fingerprint ? { pluginId: g.pluginId, server: row.name, tool: g.tool, until: g.until } : null
+}
+/** The timed grants of one thread, for its chip. */
+export const threadPluginGrants = (thread: string): ThreadPluginGrant[] => timedNow((g) => g.thread === thread).flatMap((g) => timedView(g) ?? [])
+export const revokeThreadPluginGrant = (thread: string, pluginId: string, tool: string) => void timed.delete(timedKey(thread, pluginId, tool))
+export function dropThreadPluginGrants(thread: string) {
+  for (const [key, g] of timed) if (g.thread === thread) timed.delete(key)
+}
+
+type AlwaysRow = { plugin_id: string; tool: string; fingerprint: string; created_at: number }
+const alwaysRows = (userId: number) => database().prepare('SELECT plugin_id, tool, fingerprint, created_at FROM agent_plugin_grants WHERE user_id = ? ORDER BY created_at, plugin_id, tool').all(userId) as AlwaysRow[]
+
+export type PluginGrants = {
+  always: { pluginId: string; server: string; tool: string; since: number; changed: boolean }[]
+  timed: (ThreadPluginGrant & { threadId: string; thread: string })[]
+}
+/** Everything the account allowed (Settings → Agents → Permissions). Names only: no address, header or environment. */
+export function pluginGrants(user: User): PluginGrants {
+  return {
+    always: alwaysRows(user.id).flatMap((g) => {
+      const row = rowOf(user.id, g.plugin_id)
+      return row ? [{ pluginId: g.plugin_id, server: row.name, tool: g.tool, since: g.created_at, changed: fingerprintOf(row, g.tool) !== g.fingerprint }] : []
+    }),
+    timed: timedNow((g) => g.user === user.id).flatMap((g) => {
+      const view = timedView(g)
+      const t = database().prepare('SELECT title FROM agent_threads WHERE id = ? AND user_id = ?').get(g.thread, user.id) as { title: string } | undefined
+      return view && t ? [{ ...view, threadId: g.thread, thread: t.title }] : []
+    }),
+  }
+}
+
+/** Ends one tool's grants (always, and timed in every thread), or with no tool named, all of them. */
+export function revokePluginGrants(user: User, only: { pluginId: string; tool: string } | null): PluginGrants {
+  if (only) database().prepare('DELETE FROM agent_plugin_grants WHERE user_id = ? AND plugin_id = ? AND tool = ?').run(user.id, only.pluginId, only.tool)
+  else database().prepare('DELETE FROM agent_plugin_grants WHERE user_id = ?').run(user.id)
+  for (const [key, g] of timed) if (g.user === user.id && (!only || (g.pluginId === only.pluginId && g.tool === only.tool))) timed.delete(key)
+  return pluginGrants(user)
 }
 
 /** The line for the system prompt, only when plugin tools are offered. */
@@ -601,6 +716,7 @@ function viewOf(user: User, row: Row): PluginView {
   } catch {
     /* none */
   }
+  const allowed = new Map(alwaysRows(user.id).filter((g) => g.plugin_id === row.id).map((g) => [g.tool, { since: g.created_at, changed: fingerprintOf(row, g.tool) !== g.fingerprint }]))
   return {
     id: row.id,
     kind: row.kind,
@@ -614,7 +730,7 @@ function viewOf(user: User, row: Row): PluginView {
     headerSet: !!s.header,
     headerName: s.header?.name ?? null,
     stdio: stdioOf(row),
-    tools: toolsOf(row).map((t) => ({ name: t.name, exposed: exposed.get(t.name) ?? null, ...(t.title ? { title: t.title } : {}), description: t.description ?? '', readOnly: readOnlyOf(t), destructive: t.annotations?.destructiveHint === true, learnable: learnable(t) })),
+    tools: toolsOf(row).map((t) => ({ name: t.name, exposed: exposed.get(t.name) ?? null, ...(t.title ? { title: t.title } : {}), description: t.description ?? '', readOnly: readOnlyOf(t), destructive: t.annotations?.destructiveHint === true, learnable: learnable(t), ...(allowed.has(t.name) ? { allowed: allowed.get(t.name) } : {}) })),
     server,
     lastError: row.last_error,
     learnTool: row.learn_tool ?? null,
@@ -795,6 +911,8 @@ export async function removePlugin(user: User, id: string) {
   await drop(id)
   database().prepare('DELETE FROM agent_plugins WHERE id = ? AND user_id = ?').run(id, user.id)
   database().prepare('DELETE FROM agent_plugin_calls WHERE plugin_id = ? AND user_id = ?').run(id, user.id)
+  database().prepare('DELETE FROM agent_plugin_grants WHERE plugin_id = ? AND user_id = ?').run(id, user.id)
+  for (const [key, g] of timed) if (g.pluginId === id) timed.delete(key)
   // The names dictation learned from it go too (no tombstones: the plugin may be added again).
   removeAutoTerms(user, originOf(id))
   bumpVersion(user.id)
@@ -919,6 +1037,16 @@ export async function handlePluginsApi(req: IncomingMessage, res: ServerResponse
     if (method === 'POST') return json(res, 200, await addPlugin(user, await readJson<AddBody>(req, 64 * 1024))), true
     return false
   }
+  if (path === '/api/agents/plugin-grants') {
+    const user = requireUser(req)
+    if (read) return json(res, 200, pluginGrants(user)), true
+    if (method !== 'DELETE') return false
+    const pluginId = url.searchParams.get('plugin')
+    const tool = url.searchParams.get('tool')
+    // One named tool, or (neither given) everything: half a name never means everything.
+    if ((pluginId === null) !== (tool === null)) throw new HttpError(400, 'Name the plugin and the tool, or neither')
+    return json(res, 200, revokePluginGrants(user, pluginId === null ? null : { pluginId, tool: tool! })), true
+  }
   if (path === '/api/agents/plugins/calls' && read) return json(res, 200, { calls: pluginCalls(requireUser(req), null, Number(url.searchParams.get('limit') ?? 50)) }), true
   const m = /^\/api\/agents\/plugins\/([^/]+)(?:\/(connect|calls|signout|oauth\/start))?$/.exec(path)
   if (!m) return false
@@ -939,6 +1067,7 @@ export async function handlePluginsApi(req: IncomingMessage, res: ServerResponse
 // --- Lifetimes -----------------------------------------------------------------------------------
 
 onUserGone((userId) => {
+  for (const [key, g] of timed) if (g.user === userId) timed.delete(key)
   for (const [id, l] of live) if (l.userId === userId) drop(id)
   toolsets.delete(userId)
   versions.delete(userId)

@@ -71,7 +71,8 @@ const AGGREGATES = [
   // Agents plugins: their settings and cached tool lists, and the log of their calls.
   ['plugins', `SELECT IFNULL((SELECT SUM(LENGTH(name) + IFNULL(LENGTH(url), 0) + IFNULL(LENGTH(stdio), 0) + IFNULL(LENGTH(auth), 0) + IFNULL(LENGTH(secrets), 0)
          + IFNULL(LENGTH(scopes), 0) + IFNULL(LENGTH(tools), 0) + IFNULL(LENGTH(server_info), 0) + IFNULL(LENGTH(last_error), 0)) FROM agent_plugins WHERE user_id = ?), 0)
-       + IFNULL((SELECT SUM(LENGTH(server) + LENGTH(tool) + IFNULL(LENGTH(args), 0) + LENGTH(status) + IFNULL(LENGTH(error), 0)) FROM agent_plugin_calls WHERE user_id = ?), 0) AS n,
+       + IFNULL((SELECT SUM(LENGTH(server) + LENGTH(tool) + IFNULL(LENGTH(args), 0) + LENGTH(status) + IFNULL(LENGTH(error), 0)) FROM agent_plugin_calls WHERE user_id = ?), 0)
+       + IFNULL((SELECT SUM(LENGTH(plugin_id) + LENGTH(tool) + LENGTH(fingerprint)) FROM agent_plugin_grants WHERE user_id = ?), 0) AS n,
        (SELECT COUNT(*) FROM agent_plugin_calls WHERE user_id = ?) AS c`],
   // Bank accounts: what is cached of them, encrypted.
   ['bank', `SELECT IFNULL((SELECT SUM(LENGTH(data) + LENGTH(key) + LENGTH(day)) FROM bank_transactions WHERE user_id = ?), 0)

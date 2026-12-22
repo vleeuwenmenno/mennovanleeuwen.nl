@@ -139,7 +139,7 @@ type PickItem = { value: string; label: string; hint?: string; checked?: boolean
 type Option = { label: string; hint?: string; run: () => void }
 type Modal =
   | { kind: 'pick'; title: string; items: PickItem[]; sel: number; multi: boolean; filter: string; done: (values: string[] | null) => void }
-  | { kind: 'approval'; a: Approval; sel: number; feedback: string | null }
+  | { kind: 'approval'; a: Approval; sel: number; feedback: string | null; /** The second question before a plugin tool is allowed always */ sure?: boolean }
   | { kind: 'form'; q: Asked; at: number; answers: Record<string, unknown>; sel: number; text: string; picked: Set<string>; error: string | null; other: boolean }
   | { kind: 'help' }
 
@@ -664,7 +664,7 @@ export class Session {
   // --- approvals --------------------------------------------------------------------------------
 
   /** What a change looks like, and the answers on offer, by tool. */
-  private approvalSpec(a: Approval, w: number): { title: string; preview: Line[]; question: string; options: Option[] } {
+  private approvalSpec(a: Approval, w: number, sure = false): { title: string; preview: Line[]; question: string; options: Option[] } {
     const call = a.call ?? { name: 'change', arguments: {} }
     const sarg = (k: string) => (typeof call.arguments?.[k] === 'string' ? (call.arguments[k] as string) : '')
     const allow = (extra: Parameters<typeof answerApproval>[3] = {}) => () => void this.answer(a, true, extra)
@@ -689,7 +689,21 @@ export class Session {
       const reads = MAIL_READ_TOOLS.has(call.name)
       const forAWhile: Option[] = reads ? [{ label: 'Yes, and allow mail reads in this thread for 15 min', hint: 'sends still ask', run: allow({ always: 'mail_reads' }) }] : []
       const always: Option[] = reads ? [{ label: 'Yes, and always allow mail reads', hint: 'every thread; change in Settings → Agents → Permissions', run: allow({ always: 'mail_reads_always' }) }] : []
-      return { title: a.summary.title, preview: [...rows, ...body], question: verb, options: [{ label: 'Yes', run: allow() }, ...forAWhile, no, ...always] }
+      // Why it asks although it would otherwise run (bank data in the thread).
+      if (a.check) body.push([], ...wrap([seg(a.check, 'yellow')], inner))
+      // A plugin's tool: also allowed in this thread for 15 minutes, or always, after a second yes.
+      const tool = a.summary.plugin
+      if (tool && sure) {
+        const back: Option = { label: 'No, go back', hint: 'esc', run: () => this.modal?.kind === 'approval' && ((this.modal.sure = false), (this.modal.sel = 0), this.draw()) }
+        const warn = tool.destructive ? wrap([seg('The server says this tool can delete or overwrite things. You will not be asked before it does.', 'red')], inner) : []
+        const what = wrap([seg(`${tool.tool} from ${tool.server} will run without asking, in every thread, with whatever arguments the agent picks. Settings → Agents → Permissions revokes it.`)], inner)
+        return { title: a.summary.title, preview: [...what, ...warn], question: `Always allow ${tool.tool}?`, options: [back, { label: 'Yes, always allow it', run: allow({ always: 'plugin_always', confirmed: true }) }] }
+      }
+      if (tool) {
+        forAWhile.push({ label: `Yes, and allow ${tool.tool} in this thread for 15 min`, run: allow({ always: 'plugin', minutes: 15 }) })
+        always.push({ label: `Yes, and always allow ${tool.tool}…`, hint: 'every thread', run: () => this.modal?.kind === 'approval' && ((this.modal.sure = true), (this.modal.sel = 0), this.draw()) })
+      }
+      return { title: a.summary.title, preview: [...rows, ...body], question: tool ? 'Run this tool?' : verb, options: [{ label: 'Yes', run: allow() }, ...forAWhile, no, ...always] }
     }
     switch (call.name) {
       case 'edit_file':
@@ -736,7 +750,7 @@ export class Session {
   }
 
   private drawApproval(m: Modal & { kind: 'approval' }, w: number): Line[] {
-    const spec = this.approvalSpec(m.a, w)
+    const spec = this.approvalSpec(m.a, w, m.sure)
     const body: Line[] = [...spec.preview.slice(0, Math.max(6, this.ctx.size.rows - 14)), []]
     if (m.feedback !== null) {
       body.push([seg('What should the agent do instead? ', 'bold'), seg('(enter sends, empty just declines; esc goes back)', 'muted')])
@@ -757,6 +771,8 @@ export class Session {
     try {
       await answerApproval(this.thread!.id, a.callId, allow, extra)
       if (extra.always === 'mail_reads') this.say('Mail searches and reads run without asking in this thread for 15 minutes. Drafts, sends and changes still ask.', 'muted')
+      if (extra.always === 'plugin') this.say(`${a.summary?.plugin?.tool} runs without asking in this thread for 15 minutes.`, 'muted')
+      if (extra.always === 'plugin_always') this.say(`${a.summary?.plugin?.tool} runs without asking from now on, in every thread (Settings → Agents → Permissions revokes it).`, 'muted')
       if (extra.always === 'mail_reads_always') this.say('Mail searches and reads run without asking from now on, in every thread (Settings → Agents → Permissions changes it). Drafts, sends and changes still ask.', 'muted')
     } catch (e) {
       this.say(`Could not answer: ${(e as Error).message}`, 'red')
@@ -774,7 +790,7 @@ export class Session {
       this.draw()
       return true
     }
-    const spec = this.approvalSpec(m.a, this.w())
+    const spec = this.approvalSpec(m.a, this.w(), m.sure)
     // A subagent's card: typing declines it with what is typed (it never answers the thread's own).
     if (m.a.child && ((k.length === 1 && !/^[0-9 ]$/.test(k)) || k === 'Text' || k === 'Paste')) return (m.feedback = k.length === 1 ? k : (text ?? '').replace(/\s+/g, ' ')), this.draw(), true
     if ((k.length === 1 && !/^[0-9 ]$/.test(k)) || k === 'Text' || k === 'Paste') return this.startOverride(k.length === 1 ? k : (text ?? '')), true

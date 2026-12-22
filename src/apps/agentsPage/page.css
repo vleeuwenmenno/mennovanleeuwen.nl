@@ -536,6 +536,14 @@
 .agp.is-phone .agp-share .agt-chip-label {
   display: none;
 }
+/* With a permissions or bank chip in the row, Share is in the ⋯ menu only. */
+.agp.is-phone .agp-conv .agt-toolbar:has(.agt-perm, .agt-chip-bank) .agp-share {
+  display: none;
+}
+.agp-conv .agp-share.agt-chip {
+  flex: none;
+  max-width: none;
+}
 
 /* ---------- Signed out ---------- */
 

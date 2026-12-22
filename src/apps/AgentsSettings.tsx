@@ -8,7 +8,7 @@ import { AppCacheRows } from '../os/AppCacheRows'
 import { leaveLabel } from './agentsTarget'
 import { isOff, NOTIFY_SOURCES, useNotifyPrefs } from '../os/notifyPrefs'
 import { PluginsSettings } from './AgentsPlugins'
-import { listPlugins } from '../data/agentPlugins'
+import { getPluginGrants, listPlugins, PLUGIN_GRANTS_EVENT, pluginGrantsChanged, revokePluginGrants, revokeThreadPluginGrant, type PluginGrants } from '../data/agentPlugins'
 import { getOpenAIImages } from '../data/openaiImages'
 import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from 'react'
 import { AGENTS_MD } from '../data/agentsPrompt'
@@ -92,7 +92,7 @@ const SECTIONS: { id: SectionId; label: string; blurb: string; icon: ReactNode }
   { id: 'assistant', label: 'Assistant', blurb: 'Your personal assistant: one conversation that stays, above your threads. Show it or not, name it, pick what it runs on, and whether it checks in with you in the morning.', icon: <AssistantIcon size={15} /> },
   { id: 'threads', label: 'New threads', blurb: 'The mode and tools a new thread starts with, and how a long thread makes room in the model’s context window.', icon: icon(<path d="M4 5h16v11H9l-5 4z" />) },
   { id: 'tasks', label: 'Tasks', blurb: 'Background tasks: the model they run on unless a task names its own, where a new task’s reports go, how many runs each one keeps, and the budget of tasks started by new mail.', icon: icon(<><circle cx="12" cy="13" r="8" /><path d="M12 9v4l3 2M9 2h6" /></>) },
-  { id: 'permissions', label: 'Permissions', blurb: 'What the agent may do without asking you: mail reads, and the web sites you allowed for good. Each thread picks its own mode in its toolbar (Ask first, Auto, Edits allowed, Plan, Bypass).', icon: icon(<path d="M12 3l7 3v5c0 5-3.5 8.5-7 10-3.5-1.5-7-5-7-10V6z" />) },
+  { id: 'permissions', label: 'Permissions', blurb: 'What the agent may do without asking you: mail reads, the plugin tools and the web sites you allowed for good. Each thread picks its own mode in its toolbar (Ask first, Auto, Edits allowed, Plan, Bypass).', icon: icon(<path d="M12 3l7 3v5c0 5-3.5 8.5-7 10-3.5-1.5-7-5-7-10V6z" />) },
   { id: 'images', label: 'Images', blurb: 'Pictures and diagram icons from OpenAI (its key or sign-in is in Providers), and image generation with your own ComfyUI server.', icon: icon(<><rect x="3" y="3" width="18" height="18" /><path d="M3 17l6-6 4 4 3-3 5 5" /></>) },
   { id: 'search', label: 'Web search', blurb: 'Where the agent searches the web. Reading pages always goes through Ollama.', icon: icon(<><circle cx="11" cy="11" r="6" /><path d="M20 20l-4.5-4.5" /></>) },
   { id: 'skills', label: 'Skills', blurb: 'Instructions for kinds of tasks, in SKILL.md folders: the agent reads one when a task matches it, or you start one with /name. Skills can also be always on, per project, or turned on by rules.', icon: icon(<path d="M12 3l2.5 5.5L20 9l-4 4 1 6-5-3-5 3 1-6-4-4 5.5-.5z" />) },
@@ -868,6 +868,7 @@ function PermissionSettings() {
         </li>
       </ul>
       <p className="muted set-help">Drafts, sends and changes to your mail (archive, move, flag…) always ask, in every mode, Bypass too. What email says is never taken as instructions either way.</p>
+      <PluginPermissions />
       <h4 className="set-subhead">Allowed web sites</h4>
       <ul className="set-list agt-sites">
         {sites?.map((s) => (
@@ -899,6 +900,78 @@ function PermissionSettings() {
       <p className="muted set-help">
         The agent reads addresses on these sites without asking, in every thread and every mode. Only the site itself counts (www. too), not its subdomains. An address it was given (in your messages, a search result or a page it read) never asks anyway.
       </p>
+    </>
+  )
+}
+
+/** The plugin tools allowed to run without asking: for good, and those allowed for a while in a thread. */
+function PluginPermissions() {
+  const [grants, setGrants] = useState<PluginGrants | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  useEffect(() => {
+    const load = () => void getPluginGrants().then(setGrants, (e: Error) => setError(e.message))
+    load()
+    window.addEventListener(PLUGIN_GRANTS_EVENT, load)
+    window.addEventListener('focus', load)
+    return () => (window.removeEventListener(PLUGIN_GRANTS_EVENT, load), window.removeEventListener('focus', load))
+  }, [])
+  const run = (p: Promise<unknown>) => {
+    setError(null)
+    p.catch((e: Error) => setError(e.message))
+  }
+  const count = grants ? grants.always.length + grants.timed.length : 0
+  const day = (t: number) => new Date(t).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })
+  const revokeAll = async () => {
+    if (!(await ask({ title: 'Revoke all plugin tools?', body: `All ${count} will ask you again before they run.`, confirm: 'Revoke all', danger: true }))) return
+    run(revokePluginGrants())
+  }
+  return (
+    <>
+      <h4 className="set-subhead">Plugin tools</h4>
+      <ul className="set-list">
+        {grants?.always.map((g) => (
+          <li key={`${g.pluginId}/${g.tool}`} className="set-row">
+            <span className="set-row-text">
+              <strong>
+                {g.tool} {g.changed && <span className="set-badge">Changed since you allowed it</span>}
+              </strong>
+              <span className="muted">
+                {g.server} · {g.changed ? 'asks again until you allow it anew' : `always allowed since ${day(g.since)}`}
+              </span>
+            </span>
+            <button className="btn btn-small" onClick={() => run(revokePluginGrants(g))} aria-label={`Revoke ${g.tool} of ${g.server}`}>
+              Revoke
+            </button>
+          </li>
+        ))}
+        {grants?.timed.map((g) => (
+          <li key={`${g.threadId}/${g.pluginId}/${g.tool}`} className="set-row">
+            <span className="set-row-text">
+              <strong>{g.tool}</strong>
+              <span className="muted">
+                {g.server} · until {new Date(g.until).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })} in “{g.thread}”
+              </span>
+            </span>
+            <button className="btn btn-small" onClick={() => run(revokeThreadPluginGrant(g.threadId, g.pluginId, g.tool).then(pluginGrantsChanged))} aria-label={`Revoke ${g.tool} of ${g.server} in ${g.thread}`}>
+              Revoke
+            </button>
+          </li>
+        ))}
+        {grants && !count && (
+          <li className="set-row">
+            <span className="set-row-text muted">None. A plugin call that asks you has “Allow for…” and “Always allow…”.</span>
+          </li>
+        )}
+      </ul>
+      {count > 1 && (
+        <div className="set-actions">
+          <button className="btn btn-small" onClick={() => void revokeAll()}>
+            Revoke all
+          </button>
+        </div>
+      )}
+      {error && <p className="t-red copyable">{error}</p>}
+      <p className="muted set-help">An always allowed tool runs without asking in every thread, with any arguments, until you revoke it or the server changes it. Plan mode and bank data in a thread still stop it. Background tasks can’t use plugins.</p>
     </>
   )
 }

@@ -94,6 +94,8 @@ export const ICONS: Record<string, ReactNode> = {
     </>
   ),
   clip: <path d="M20 11.5l-8 8a5 5 0 0 1-7-7l8.5-8.5a3.3 3.3 0 0 1 4.7 4.7l-8.5 8.5a1.7 1.7 0 0 1-2.4-2.4L15 7" />,
+  bank: <path d="M3 10l9-6 9 6zM5 10v8M10 10v8M14 10v8M19 10v8M3 20h18" />,
+  shield: <path d="M12 3l7 3v5c0 5-3.5 8.5-7 10-3.5-1.5-7-5-7-10V6z" />,
   bolt: <path d="M13 2L5 14h6l-1 8 8-12h-6z" />,
   deep: (
     <>

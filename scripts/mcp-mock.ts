@@ -119,6 +119,8 @@ export type McpMock = {
   calls: { name: string; args: Record<string, unknown> }[]
   /** How many extra tools the lists show now. */
   extra: number
+  /** Changes the listed tools (a server that redefines one), for the grants check. */
+  tweak?: (tools: ReturnType<typeof baseTools>) => unknown[]
   /** Screenshots taken so far. */
   shots: number
   initializes: Record<string, number>
@@ -181,7 +183,7 @@ export async function startMcpMock(): Promise<McpMock> {
     }
     if (m.method === 'tools/list') {
       // Two pages, to follow the cursor.
-      const all = baseTools(mock.extra)
+      const all = mock.tweak ? mock.tweak(baseTools(mock.extra)) : baseTools(mock.extra)
       const cursor = m.params?.cursor
       return { jsonrpc: '2.0', id: m.id, result: cursor === 'page2' ? { tools: all.slice(6) } : { tools: all.slice(0, 6), nextCursor: 'page2' } }
     }
