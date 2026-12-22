@@ -7,7 +7,9 @@ import { getArtifact, listFiles, readFile, renderInfo } from './artifactStore.ts
 import type { User } from './auth.ts'
 import { database } from './db.ts'
 import { guardedFetch, readCapped } from './egress.ts'
+import { takeHourly } from './hourlyBudget.ts'
 import { HttpError } from './http.ts'
+import { limitFor } from './limits.ts'
 
 // artifact_view (README "Looking at artifacts"): the agent looks at one of the user's artifacts in a
 // headless browser. The browser is a sidecar (browser/, a separate container with no network) on a
@@ -25,15 +27,7 @@ type J = Record<string, unknown>
 
 export const ARTIFACT_VIEW = 'artifact_view'
 
-const envInt = (name: string, fallback: number) => {
-  const n = Number(process.env[name])
-  return Number.isInteger(n) && n > 0 ? n : fallback
-}
 export const VIEW_LIMITS = {
-  /** Views one account may start in an hour */
-  get perHour() {
-    return envInt('BROWSER_VIEWS_PER_HOUR', 60)
-  },
   /** Views waiting for the browser, over every account */
   queue: 8,
   steps: 20,
@@ -420,22 +414,9 @@ function sanitize(raws: J[], about: { id: string; title: string; version: number
 
 // --- the tool --------------------------------------------------------------------------------------
 
-/** Each account's recent view starts, for the hourly budget; in memory, so a restart forgets them. */
-const recent = new Map<number, number[]>()
 const busy = new Set<number>()
 let chain: Promise<unknown> = Promise.resolve()
 let queued = 0
-
-function takeBudget(userId: number, views: number, now = Date.now()) {
-  const hour = 60 * 60 * 1000
-  const starts = (recent.get(userId) ?? []).filter((t) => now - t < hour)
-  if (starts.length + views > VIEW_LIMITS.perHour) {
-    const wait = Math.ceil((hour - (now - (starts[0] ?? now))) / 60_000)
-    throw new HttpError(429, `You have used this hour's ${VIEW_LIMITS.perHour} artifact views: the next one is possible in about ${wait} minute${wait === 1 ? '' : 's'}`)
-  }
-  for (let i = 0; i < views; i++) starts.push(now)
-  recent.set(userId, starts)
-}
 
 /** Runs artifact_view for the user. Errors the user or model can act on come back as { error }. */
 export async function runViewTool(user: User, args: J, signal: AbortSignal = new AbortController().signal): Promise<ViewResult> {
@@ -456,7 +437,7 @@ export async function runViewTool(user: User, args: J, signal: AbortSignal = new
     const runs: Size[] = comparing ?? [one ?? { name: '', width: 1024, height: 720, touch: false }]
     if (busy.has(user.id)) throw new HttpError(429, 'A view of yours is already under way: wait for it to finish')
     if (queued >= VIEW_LIMITS.queue) throw new HttpError(503, 'The artifact browser is busy: try again in a minute')
-    takeBudget(user.id, runs.length)
+    takeHourly('artifactViews', user, limitFor(user, 'artifactViews'), runs.length, 'tell the user if you still need to look')
     busy.add(user.id)
     queued++
     try {

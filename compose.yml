@@ -69,15 +69,17 @@ services:
       # The Python runner for Agents (server/agentPython.ts; README "Python runner"). Set
       # RUNNER_SOCKET=/run/runner/runner.sock and COMPOSE_PROFILES=runner to run the `runner` service
       # below. Unset: the python_run tool doesn't exist. Even then nobody has it until an admin
-      # switches it on for their account in Settings → Users. RUNNER_RUNS_PER_HOUR (default 30) is
-      # each account's budget; RUNNER_MAX_TIMEOUT_S (default 120) the longest run an agent may ask for.
+      # switches it on for their account in Settings → Users. RUNNER_RUNS_PER_HOUR is the
+      # default for runs an hour until an admin sets one in Settings → Users → Limits (built in: 30,
+      # admins 300); RUNNER_MAX_TIMEOUT_S (default 120) the longest run an agent may ask for.
       RUNNER_SOCKET: ${RUNNER_SOCKET:-}
       RUNNER_RUNS_PER_HOUR: ${RUNNER_RUNS_PER_HOUR:-}
       RUNNER_MAX_TIMEOUT_S: ${RUNNER_MAX_TIMEOUT_S:-}
       # Looking at artifacts (server/agentArtifactView.ts; README "Looking at artifacts"). Set
       # BROWSER_SOCKET=/run/browser/browser.sock and COMPOSE_PROFILES=browser to run the `browser`
       # service below. Unset: the artifact_view tool doesn't exist. Admins have it; other accounts
-      # once switched on in Settings → Users. BROWSER_VIEWS_PER_HOUR (default 60) is each account's budget.
+      # once switched on in Settings → Users. BROWSER_VIEWS_PER_HOUR is the default for views an hour
+      # until an admin sets one in Settings → Users → Limits (built in: 60, admins 300).
       BROWSER_SOCKET: ${BROWSER_SOCKET:-}
       BROWSER_VIEWS_PER_HOUR: ${BROWSER_VIEWS_PER_HOUR:-}
     # Sign-in sessions, linked Gitea/Forgejo instances and synced notes; and the runner's socket.

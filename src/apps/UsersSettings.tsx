@@ -398,11 +398,12 @@ function LimitsSection() {
       .then((r) => (shown(r.defaults), setSaid({ ok: true, message: 'Saved. The new limits apply right away.' })), (e: Error) => setSaid({ ok: false, message: e.message }))
       .finally(() => setBusy(false))
   }
-  const note = (tier: LimitTier, id: LimitId) => (defaults?.[tier][id].source === 'env' ? ' (USER_STORAGE_MB)' : '')
+  // Says where a default comes from when it is the server's environment.
+  const note = (id: LimitId) => (TIERS.some(({ tier }) => defaults?.[tier][id].source === 'env') ? ` (${limitDef(id).env})` : '')
   return (
     <section className="set-section">
       <h4>Limits</h4>
-      <p className="muted set-help">What each account may keep: a default for regular accounts and one for admins. One account can get its own limits on its page below. At a limit, an account can still read and delete, but not add more.</p>
+      <p className="muted set-help">What each account may keep, and use in an hour: a default for regular accounts and one for admins. One account can get its own limits on its page below. At a limit, an account can still read and delete, but not add more; hourly limits free up as the hour passes.</p>
       {!drafts || !defaults ? (
         <p className="muted">{said && !said.ok ? '' : 'Loading…'}</p>
       ) : (
@@ -414,7 +415,7 @@ function LimitsSection() {
                   <strong>{l.label}</strong>
                   <span className="muted set-row-wrap">
                     {l.help}
-                    {note('user', l.id)}
+                    {note(l.id)}
                   </span>
                 </span>
                 <span className="usr-limit-fields">
@@ -446,7 +447,7 @@ function LimitsSection() {
 function limitUse(l: EffectiveLimit, storageBytes: number) {
   const of = formatLimit(l.id, l.value)
   if (l.id === 'storageMb') return `${fileSize(storageBytes)} of ${of === 'Unlimited' ? 'unlimited' : of}`
-  return l.used === null ? of : `${l.used.toLocaleString()} of ${of === 'Unlimited' ? 'unlimited' : of}`
+  return l.used === null ? of : `${l.used.toLocaleString()} of ${of === 'Unlimited' ? 'unlimited' : of}${limitDef(l.id).hourly ? ' in the past hour' : ''}`
 }
 
 /** An account's page → Limits: each limit with where it comes from; an admin can give it its own or put it back on the default. */

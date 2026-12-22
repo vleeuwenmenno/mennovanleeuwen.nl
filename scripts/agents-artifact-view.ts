@@ -216,7 +216,21 @@ try {
   await slow
   let over = await runViewTool(user, { id: game.id })
   for (let i = 0; i < 11 && !over.data.error; i++) over = await runViewTool(user, { id: game.id })
-  check('Past the hourly budget a view is refused', /this hour/.test(String(over.data.error)), over.data)
+  check('Past the hourly budget a view is refused', /this hour's 11 artifact views.*in about 60 minutes.*Don't retry/.test(String(over.data.error)), over.data)
+
+  // The limit is the account's (server/limits.ts): env, then tier, then override; no restart.
+  const { setLimitDefaults, setUserLimits, effectiveLimits } = await import('../server/limits.ts')
+  const look = async (args: J = {}) => String((await runViewTool(user, { id: game.id, ...args })).data.error ?? '')
+  const used = () => effectiveLimits(user, null).find((l) => l.id === 'artifactViews')!
+  check('The environment variable is the default', used().value === 11 && used().used === 11, used())
+  setLimitDefaults({ user: { artifactViews: 12 } })
+  check('A tier value applies at once', (await look()) === '' && /this hour's 12 /.test(await look()))
+  setUserLimits('2', { artifactViews: 14 })
+  check('An account override wins, and each size counts', /needs 3 .* 2 are left/.test(await look({ sizes: ['phone', 'tablet', 'desktop'] })) && (await look({ sizes: ['phone', 'desktop'] })) === '')
+  setUserLimits('2', { artifactViews: 2 })
+  check('A call bigger than the whole limit says so', /more than this hour's limit of 2/.test(await look({ sizes: ['phone', 'tablet', 'desktop'] })))
+  setUserLimits('2', { artifactViews: null })
+  check('Unlimited looks on', (await look({ sizes: ['phone', 'tablet', 'desktop'] })) === '' && used().value === null && used().used === 17, used())
 
   // --- 5. in a turn -----------------------------------------------------------------------------------
 

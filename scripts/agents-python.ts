@@ -8,7 +8,7 @@
 //    runner is never asked.
 // 3. Inputs (inline, an artifact's file, an attachment) reach the runner; bad paths are refused.
 // 4. The run's files become an artifact (with a generated index.html), or a new version of one.
-// 5. The hourly budget and one run at a time per account.
+// 5. The hourly limit (env default, tier, account, Unlimited, waits) and one run at a time.
 //
 //   node scripts/agents-python.ts
 //
@@ -163,7 +163,41 @@ try {
   hold = null
   await slow
   const over = await call(on, { code: 'print("five")' })
-  check('Past the hourly budget a run is refused', /this hour/.test(over.error ?? ''), over)
+  check('Past the hourly budget a run is refused', /this hour's 4 Python runs.*in about 60 minutes.*Don't retry/.test(over.error ?? '') && !/Settings/.test(over.error ?? ''), over)
+
+  // The limit is the account's (server/limits.ts): read on every call, no restart.
+  const { setLimitDefaults, setUserLimits, effectiveLimits } = await import('../server/limits.ts')
+  const run = async () => (await call(on, { code: 'NOFILES' })).error as string | undefined
+  const used = () => effectiveLimits(on, null).find((l) => l.id === 'pythonRuns')!
+  check('Settings hears how many ran in the past hour', used().used === 4 && used().value === 4, used())
+  setLimitDefaults({ user: { pythonRuns: 5 } })
+  check('A tier value applies at once', (await run()) === undefined && /this hour's 5 /.test((await run()) ?? ''))
+  setUserLimits('2', { pythonRuns: 6 })
+  check('An account override wins', (await run()) === undefined && /this hour's 6 /.test((await run()) ?? ''))
+  setUserLimits('2', { pythonRuns: null })
+  check('Unlimited runs on', (await run()) === undefined && (await run()) === undefined && used().value === null && used().used === 8, used())
+  setUserLimits('2', { pythonRuns: 1 })
+  check('One run is named in the singular', /this hour's 1 Python run:/.test((await run()) ?? ''))
+
+  // Waits, with a clock of our own: starts at minutes 0, 10, 20 and 30.
+  const { takeHourly } = await import('../server/hourlyBudget.ts')
+  const who = { id: 99, admin: true }
+  const minute = 60_000
+  const take = (limit: number, n: number, at: number) => {
+    try {
+      takeHourly('pythonRuns', who, limit, n, 'stop', at * minute)
+      return ''
+    } catch (e) {
+      return (e as Error).message
+    }
+  }
+  for (const at of [0, 10, 20, 30]) take(Infinity, 1, at)
+  check('At the limit: the wait is for the oldest start', /in about 20 minutes/.test(take(4, 1, 40)))
+  check('Lowered below what is used: the wait is until enough have expired', /in about 40 minutes/.test(take(2, 1, 40)) && /in about 50 minutes/.test(take(1, 1, 40)))
+  check('Several at once wait for room for all', /needs 3 .* 1 is left.*in about 30 minutes/.test(take(5, 3, 40)))
+  check('More than the whole limit: no wait is promised', /needs 3 .* more than this hour's limit of 2/.test(take(2, 3, 40)) && !/minute/.test(take(2, 3, 40)))
+  check('An admin is told where the limit is', /Settings → Users → Limits/.test(take(4, 1, 40)))
+  check('A refusal counts nothing, and room returns after the wait', take(4, 1, 60) === '')
 } finally {
   runner.close()
   rmSync(scratch, { recursive: true, force: true })

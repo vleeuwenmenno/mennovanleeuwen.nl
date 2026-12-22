@@ -1,5 +1,5 @@
-// Per-account limits (Settings → Users, server/limits.ts): how much each account may store and how
-// many of a few things it may keep. Each limit has a default for regular accounts, a default for
+// Per-account limits (Settings → Users, server/limits.ts): how much each account may store, how
+// many of a few things it may keep, and how often an hour it may use a few costly tools. Each limit has a default for regular accounts, a default for
 // admins, and can be overridden per account; a value is a whole number or null for Unlimited.
 //
 // The single list of what is settable, shared by the server (which enforces every limit) and the
@@ -20,6 +20,8 @@ export type LimitId =
   | 'sharedLinks'
   | 'plugins'
   | 'mailAccounts'
+  | 'pythonRuns'
+  | 'artifactViews'
 
 export type LimitDef = {
   id: LimitId
@@ -34,10 +36,14 @@ export type LimitDef = {
   min: number
   max: number
   help: string
+  /** Counts starts in the past hour (server/hourlyBudget.ts), not things kept. */
+  hourly?: true
+  /** Server environment variable that gives the default while no admin has set one. */
+  env?: string
 }
 
 export const LIMITS: readonly LimitDef[] = [
-  { id: 'storageMb', label: 'Storage', unit: 'MB', noun: 'MB', user: 2048, admin: null, min: 1, max: 10_000_000, help: 'Everything the account stores: settings, Agents threads and files, pictures, videos, artifacts, tasks, shared links and more.' },
+  { id: 'storageMb', label: 'Storage', unit: 'MB', noun: 'MB', user: 2048, admin: null, min: 1, max: 10_000_000, env: 'USER_STORAGE_MB', help: 'Everything the account stores: settings, Agents threads and files, pictures, videos, artifacts, tasks, shared links and more.' },
   { id: 'artifacts', label: 'Artifacts', unit: 'count', noun: 'artifacts', user: 200, admin: 200, min: 0, max: 100_000, help: 'Artifacts the account may have.' },
   { id: 'artifactVersions', label: 'Artifact versions kept', unit: 'count', noun: 'versions', user: 50, admin: 50, min: 1, max: 10_000, help: 'Versions kept per artifact; older ones are pruned, except pinned, current and shared ones.' },
   { id: 'memories', label: 'Agents memories', unit: 'count', noun: 'memories', user: 1000, admin: 1000, min: 0, max: 1_000_000, help: 'What Agents may remember about the account.' },
@@ -47,6 +53,8 @@ export const LIMITS: readonly LimitDef[] = [
   { id: 'sharedLinks', label: 'Shared links', unit: 'count', noun: 'shared links', user: 500, admin: 500, min: 0, max: 100_000, help: 'Shared links to Agents threads or answers.' },
   { id: 'plugins', label: 'Agents plugins', unit: 'count', noun: 'plugins', user: 50, admin: 50, min: 0, max: 10_000, help: 'Plugins (MCP servers) the account may add to Agents.' },
   { id: 'mailAccounts', label: 'Mail accounts', unit: 'count', noun: 'mail accounts', user: 5, admin: 5, min: 0, max: 1_000, help: 'JMAP mail accounts the Mail app may link.' },
+  { id: 'pythonRuns', label: 'Python runs an hour', unit: 'count', noun: 'Python runs', user: 30, admin: 300, min: 1, max: 100_000, hourly: true, env: 'RUNNER_RUNS_PER_HOUR', help: 'Python scripts Agents may run for the account in any 60 minutes.' },
+  { id: 'artifactViews', label: 'Artifact views an hour', unit: 'count', noun: 'artifact views', user: 60, admin: 300, min: 1, max: 100_000, hourly: true, env: 'BROWSER_VIEWS_PER_HOUR', help: 'Times Agents may look at the account’s artifacts in any 60 minutes; each size compared counts.' },
 ]
 
 export const LIMIT_IDS = LIMITS.map((l) => l.id)
@@ -60,7 +68,7 @@ export type LimitValues = Partial<Record<LimitId, number | null>>
 /** Where an account's limit comes from: its own override, or its tier's default. */
 export type EffectiveLimit = { id: LimitId; value: number | null; source: 'override' | 'default'; tierDefault: number | null; used: number | null }
 
-/** One limit's default for a tier: what the admin set, else (storage, regular accounts) USER_STORAGE_MB, else built in. */
+/** One limit's default for a tier: what the admin set, else its environment variable (USER_STORAGE_MB: regular accounts only), else built in. */
 export type TierDefault = { value: number | null; source: 'set' | 'env' | 'builtin' }
 export type LimitDefaults = Record<LimitTier, Record<LimitId, TierDefault>>
 

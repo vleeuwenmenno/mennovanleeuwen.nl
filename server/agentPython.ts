@@ -1,7 +1,9 @@
 import type { User } from './auth.ts'
 import { addVersion, createArtifact, getArtifact, listFiles, readFile } from './artifactStore.ts'
 import { database } from './db.ts'
+import { takeHourly } from './hourlyBudget.ts'
 import { HttpError } from './http.ts'
+import { limitFor } from './limits.ts'
 import { checkRoom } from './quota.ts'
 import { runnerRequest, type RunnerFile, type RunnerResult } from './pythonRunner.ts'
 import { checkArtifactPath } from '../src/data/artifactPaths.ts'
@@ -29,8 +31,6 @@ export const PYTHON_LIMITS = {
   /** Default and most a run may take, in seconds */
   timeoutS: 60,
   maxTimeoutS: envInt('RUNNER_MAX_TIMEOUT_S', 120),
-  /** Runs one account may start in an hour */
-  runsPerHour: envInt('RUNNER_RUNS_PER_HOUR', 30),
   /** Runs waiting for the runner, over every account */
   queue: 8,
   /** Bytes of input files per run */
@@ -106,24 +106,11 @@ export function pythonPrompt(): string {
 
 // --- limits on the site's side -------------------------------------------------------------------
 
-/** Each account's recent run starts (ms), for the hourly budget; in memory, so a restart forgets them. */
-const recent = new Map<number, number[]>()
 /** Accounts with a run under way: one at a time each. */
 const busy = new Set<number>()
 /** The runs waiting for the runner, in order: the runner takes one at a time, and so does this. */
 let chain: Promise<unknown> = Promise.resolve()
 let queued = 0
-
-function takeBudget(userId: number, now = Date.now()) {
-  const hour = 60 * 60 * 1000
-  const list = (recent.get(userId) ?? []).filter((t) => now - t < hour)
-  if (list.length >= PYTHON_LIMITS.runsPerHour) {
-    const wait = Math.ceil((hour - (now - list[0])) / 60_000)
-    throw new HttpError(429, `You have used this hour's ${PYTHON_LIMITS.runsPerHour} Python runs: the next one is possible in about ${wait} minute${wait === 1 ? '' : 's'}`)
-  }
-  list.push(now)
-  recent.set(userId, list)
-}
 
 // --- inputs ------------------------------------------------------------------------------------
 
@@ -303,7 +290,7 @@ export async function runPythonTool(user: User, thread: string, args: Record<str
     const files = await inputFiles(user, thread, args.files)
     if (busy.has(user.id)) throw new HttpError(429, 'A Python run of yours is already under way: wait for it to finish')
     if (queued >= PYTHON_LIMITS.queue) throw new HttpError(503, 'The Python runner is busy: try again in a minute')
-    takeBudget(user.id)
+    takeHourly('pythonRuns', user, limitFor(user, 'pythonRuns'), 1, 'do more in each script, or tell the user')
     busy.add(user.id)
     queued++
     let result: RunnerResult
