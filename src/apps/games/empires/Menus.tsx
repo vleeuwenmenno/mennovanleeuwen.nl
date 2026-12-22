@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { DIFFICULTY, PROFILES, PROFILE_IDS, profileOf, type Difficulty, type Profile } from './ai'
 import { BEACON_INCOME, BEACON_POP, BEACON_SENSOR, CREDIT_STEPS, DEFENSE_DEFAULT, DEFENSE_STEPS, FACTION_IDS, FACTIONS, ORBITALS, cleanDefense, type FactionId } from './data'
 import { Frame, Icon, Tips } from './Hud'
@@ -8,7 +8,7 @@ import { REJOIN_WAIT, mpName } from './net'
 import { DEFAULT_RULES, GENERATED, MAP, MAPS, MAX_BEACONS, MAX_SEED, PLAYER_COUNTS, cleanRules, defaultArea, generateMap, type Amount, type MapDef, type MapRules, type Players, type Rect } from './maps'
 import { ALLY, ENEMY, OWN, drawTerrainOverview, relColor } from './render'
 import { ACTIONS, GROUP_MODS, RESERVED, bindKey, keyName, keyOf, modName, resetKeys, setGroupMod, setSettings, useAskedPanel, useSettings, type Action, type Settings } from './settings'
-import { empiresMapSort, empiresMix, empiresMusic, empiresMuted, empiresVolume, type EmpiresMapSort as MapSort } from '../prefs'
+import { empiresMapSort, empiresMix, empiresMusic, empiresMuted, empiresTracksOff, empiresVolume, type EmpiresMapSort as MapSort } from '../prefs'
 import { performanceOverlayPref } from '../../../os/PerformanceOverlay'
 import { REINFORCE, SURCHARGE_MAX, cleanReinforce, newWorld, type Owner, type Reinforce, type World } from './sim'
 import { MAP_SCALE } from './scale'
@@ -16,7 +16,7 @@ import { useCountUp, useLeave } from './motion'
 import { Codex } from './Codex'
 import { score } from './Scoreboard'
 import type { Bus, EmpiresSound, MusicScene } from './sound'
-import { TRACKS } from './tracks'
+import { PLAYLIST, TRACKS } from './tracks'
 import { TAP_SLOP, isTouch, keyHint, useCoarse } from './Touch'
 import { SkirmishSaves } from './SkirmishSaves'
 import type { SkirmishSave } from './skirmishSaves'
@@ -590,6 +590,38 @@ const SETTINGS_TABS: { id: SettingsTab; label: string; pointer?: boolean }[] = [
   { id: 'multiplayer', label: 'Multiplayer' },
 ]
 
+/** What is playing, on to the next, and which tracks may come by. */
+function Playlist({ sound }: { sound: EmpiresSound }) {
+  const now = useSyncExternalStore(sound.onTrack, () => sound.musicTrack)
+  const off = empiresTracksOff.use().names
+  const listed = PLAYLIST.some((l) => l.tracks.some((t) => t.name === now))
+  return (
+    <>
+      <h5>Playlist</h5>
+      <div className="ew-row">
+        <span>Now playing</span>
+        <span className="ew-nowplaying">
+          <b>{now || 'Nothing'}</b>
+          <button onClick={() => sound.nextTrack()} disabled={!listed}>Next track</button>
+        </span>
+      </div>
+      <p className="ew-muted ew-small">Tracks play in a shuffled order. Switch off the ones you don't want to hear.</p>
+      {PLAYLIST.map(({ label, tracks }) => (
+        <div key={label} className="ew-playlist" role="group" aria-label={`${label} tracks`}>
+          <small className="ew-muted">{label === 'Anywhere' ? 'In skirmish and conquest' : label === 'Skirmish' ? 'Skirmish only' : 'Conquest only'}</small>
+          <div className="ew-soundgrid">
+            {tracks.map((t) => (
+              <button key={t.name} className={off.includes(t.name) ? 'is-off' : 'is-on'} aria-pressed={!off.includes(t.name)} onClick={() => sound.setTrack(t.name, off.includes(t.name))}>
+                {t.name}
+              </button>
+            ))}
+          </div>
+        </div>
+      ))}
+    </>
+  )
+}
+
 export function SettingsPanel({ sound, initial = 'sound' }: { sound: EmpiresSound; initial?: SettingsTab }) {
   const s = useSettings()
   // The sound's settings, which Settings → Apps → Games may change too.
@@ -684,6 +716,7 @@ export function SettingsPanel({ sound, initial = 'sound' }: { sound: EmpiresSoun
               <span>Day ends (conquest)</span>
               <Seg label="Sound when a day ends in Galactic conquest" value={s.daySound} options={[[true, 'On'], [false, 'Off']]} onChange={(on) => set({ daySound: on })} />
             </div>
+            <Playlist sound={sound} />
             <h5>Sound test</h5>
             {testing ? <SoundTest sound={sound} /> : <button className="ew-soundtest-open" onClick={() => (sound.unlock(), setTesting(true))}>Play every sound in the game…</button>}
           </>

@@ -7124,7 +7124,12 @@ faction's set, including light weapons, jumps and abilities.
 [`tracks.ts`](src/apps/games/empires/tracks.ts)): a menu fanfare, lobby arpeggios, and four tracks
 each for skirmish (Opening moves, The long burn, Running silent, Grand fleet) and the galactic map
 (Star charts, Homeworlds, Trade winds, Deep quiet), each with a combat or alarm layer of its own.
-A location plays its tracks in shuffled order, never the same one twice running; the last bar of one
+Six more play in both, for variety: each has a band and a groove of its own instead of the
+orchestra (`Style`): Neon drift (synthwave), Choir of the void, Clockwork (plucked strings and
+mallets), Last light (piano and flute), Drums of the rim, and Slipstream (electric piano, a little
+behind the beat). A location plays its tracks in shuffled order, never the same one twice running.
+Settings → Sound → Playlist shows what is playing, goes on to the next, and switches tracks off
+(`empiresTracksOff`, kept in this browser); the last bar of one
 takes the next one's closing chord and leans into its tempo. Each track has a theme played by staggered string and horn sections with
 bow noise, breath and delayed vibrato. The score shares the stereo hall with battle sounds.
 Each track is 32 bars with a contrasting bridge and reprise. Locations

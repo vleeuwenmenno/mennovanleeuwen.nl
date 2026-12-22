@@ -2,7 +2,7 @@ import { FACTIONS, type AbilityId, type FactionId, type Tier, type WeaponKind } 
 import { MusicDirector, type MusicScene } from './music'
 import { RETREAT_TIME, WARP_RESERVE, WARP_YARD } from './sim'
 import { WARP_STYLE, type WarpStyle } from './warpfx.ts'
-import { empiresMix, empiresMusic, empiresMuted, empiresVolume, type EmpiresBus, type EmpiresMix } from '../prefs'
+import { empiresMix, empiresMusic, empiresMuted, empiresTracksOff, empiresVolume, type EmpiresBus, type EmpiresMix } from '../prefs'
 
 export type { MusicScene }
 
@@ -1190,6 +1190,8 @@ export class EmpiresSound {
       hall.gain.value = .67
       this.buses.music!.connect(hall).connect(wet)
       this.musicDir = new MusicDirector(ctx, this.buses.music!)
+      this.musicDir.off = () => empiresTracksOff.get().names
+      this.musicDir.onTrack = () => this.trackSubs.forEach((f) => f())
       this.applyVolume()
     }
     // iOS Safari: a zero-length buffer played under the user gesture unlocks the graph for later.
@@ -1736,8 +1738,27 @@ export class EmpiresSound {
     this.musicDir?.galaxyThreat(seconds)
   }
 
+  /** The track playing, by name ('' for none). */
   get musicTrack(): string {
     return this.musicDir?.currentTrack ?? ''
+  }
+  private trackSubs = new Set<() => void>()
+  onTrack = (f: () => void) => {
+    this.trackSubs.add(f)
+    return () => void this.trackSubs.delete(f)
+  }
+
+  /** On to another track of the place we are in. */
+  nextTrack() {
+    this.unlock()
+    this.musicDir?.skip()
+  }
+
+  /** Takes a track out of the playlist, or puts it back; one that is playing makes way. */
+  setTrack(name: string, on: boolean) {
+    const names = empiresTracksOff.get().names.filter((n) => n !== name)
+    empiresTracksOff.set({ names: on ? names : [...names, name] })
+    if (!on && this.musicTrack === name) this.nextTrack()
   }
 
   get musicScene(): MusicScene {
