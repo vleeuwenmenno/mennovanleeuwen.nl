@@ -22,6 +22,21 @@ export const ARTIFACT_LIMITS = {
   noteChars: 200,
 } as const
 
+/** What an artifact's page may keep through the frame's storage messages (src/data/artifactSaves.ts,
+ * server/artifactSaves.ts), per account and artifact. Bytes are UTF-8 bytes; the total counts keys too. */
+export const ARTIFACT_SAVE_LIMITS = {
+  keyChars: 128,
+  keys: 100,
+  valueBytes: 256 * 1024,
+  totalBytes: 2 * 1024 * 1024,
+} as const
+
+/** A save's key: 1 to keyChars characters, no control characters or half surrogate pairs. */
+export const isSaveKey = (key: unknown): key is string =>
+  typeof key === 'string' && key.length > 0 && key.length <= ARTIFACT_SAVE_LIMITS.keyChars && !/[\u0000-\u001f\u007f]|\p{Surrogate}/u.test(key)
+
+export const utf8Bytes = (s: string) => new TextEncoder().encode(s).length
+
 /** The iframe's sandbox flags; the server sends the same in its CSP sandbox directive
  * (server/artifactHeaders.ts). Never allow-same-origin, allow-modals or allow-top-navigation. */
 export const ARTIFACT_SANDBOX = 'allow-scripts allow-forms allow-popups allow-pointer-lock allow-downloads'
@@ -58,7 +73,7 @@ export type ArtifactVersion = {
   pinned: boolean
 }
 
-export type ArtifactDetail = ArtifactSummary & { versionList: ArtifactVersion[] }
+export type ArtifactDetail = ArtifactSummary & { versionList: ArtifactVersion[]; /** Bytes of the data its page saved */ savedBytes?: number }
 
 export type ArtifactFile = {
   /** Canonical path, relative, '/'-separated, no leading slash (see src/data/artifactPaths.ts) */
@@ -104,6 +119,16 @@ export type ArtifactShare = {
 // GET    /api/artifacts/:id/shares                   -> { shares: ArtifactShare[] }
 // POST   /api/artifacts/:id/shares         CreateShareRequest     -> ArtifactShare   (admins only)
 // DELETE /api/artifacts/:id/shares/:token            -> { ok: true }
+// GET    /api/artifacts/:id/saves                    -> ArtifactSaves
+// PUT    /api/artifacts/:id/saves          PutSaveRequest         -> PutSaveResponse
+// DELETE /api/artifacts/:id/saves                    -> { ok: true }
+
+/** What the artifact's page saved: [key, value] pairs. */
+export type ArtifactSaves = { saves: [string, string][] }
+/** `writer` (one per page) and `seq` order one page's writes; `age` (ms since the page set it) orders
+ * different pages': a write older than what is stored is answered `stale` with the stored value. */
+export type PutSaveRequest = { key: string; value: string; writer: string; seq: number; age: number }
+export type PutSaveResponse = { ok: true; stale?: true; value?: string | null }
 
 export type ArtifactListResponse = { artifacts: ArtifactSummary[]; usage: ArtifactUsage }
 export type CreateArtifactRequest = { title: string; icon?: string | null; files: ArtifactFileInput[]; note?: string }

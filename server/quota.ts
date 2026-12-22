@@ -48,9 +48,11 @@ const AGGREGATES = [
   ['projects', 'SELECT SUM(LENGTH(data) + LENGTH(title)) AS n, COUNT(*) AS c FROM agent_video_projects WHERE user_id = ?'],
   ['keyframes', 'SELECT SUM(LENGTH(body)) AS n, COUNT(*) AS c FROM agent_video_sources WHERE user_id = ?'],
   ['videos', 'SELECT SUM(bytes + LENGTH(settings)) AS n, COUNT(*) AS c FROM agent_videos WHERE user_id = ?'],
-  // Artifacts: their files in the blob store, each distinct content once (as server/artifactStore.ts usage()).
-  ['artifacts', `SELECT SUM(size) AS n, (SELECT COUNT(*) FROM artifacts WHERE user_id = ?) AS c
-       FROM (SELECT DISTINCT f.hash, f.size FROM artifact_files f JOIN artifacts a ON a.id = f.artifact_id WHERE a.user_id = ?)`],
+  // Artifacts: their files in the blob store, each distinct content once, and what their pages saved
+  // (as server/artifactStore.ts usage()).
+  ['artifacts', `SELECT IFNULL((SELECT SUM(size) FROM (SELECT DISTINCT f.hash, f.size FROM artifact_files f JOIN artifacts a ON a.id = f.artifact_id WHERE a.user_id = ?)), 0)
+       + IFNULL((SELECT SUM(bytes) FROM artifact_saves WHERE user_id = ?), 0) AS n,
+       (SELECT COUNT(*) FROM artifacts WHERE user_id = ?) AS c`],
   // The Tasks app's lists kept on this site, and their tasks (iCalendar text).
   ['tasks', `SELECT IFNULL((SELECT SUM(LENGTH(i.ics) + LENGTH(i.uid)) FROM task_items i JOIN task_lists l ON l.id = i.list_id WHERE l.user_id = ?), 0)
        + IFNULL((SELECT SUM(LENGTH(name) + LENGTH(color)) FROM task_lists WHERE user_id = ?), 0) AS n,
@@ -122,7 +124,7 @@ const PARTS = [
   { id: 'projects', store: 'projects', label: 'Video projects', purpose: 'Video Studio projects and their timelines', unit: 'projects' },
   { id: 'keyframes', store: 'keyframes', label: 'Video keyframes', purpose: 'Pictures used as frames in Video Studio', unit: 'pictures' },
   { id: 'videos', store: 'videos', label: 'Videos', purpose: 'Video Studio clips, kept as files on the server', unit: 'videos' },
-  { id: 'artifacts', store: 'artifacts', label: 'Artifacts', purpose: 'The files of your artifacts and their versions, each distinct file once', unit: 'artifacts' },
+  { id: 'artifacts', store: 'artifacts', label: 'Artifacts', purpose: 'The files of your artifacts and their versions, each distinct file once, and the data their pages saved', unit: 'artifacts' },
   { id: 'tasks', store: 'tasks', label: 'Tasks', purpose: 'Task lists kept on this site and their tasks', unit: 'tasks' },
   { id: 'shares', store: 'shares', label: 'Shared links', purpose: 'The copy of a thread or answer each shared link shows', unit: 'links' },
   { id: 'notifications', store: 'notifications', label: 'Notifications', purpose: 'Notifications kept for you', unit: 'notifications' },

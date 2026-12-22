@@ -73,6 +73,21 @@ export function ensureArtifactTables(): void {
       created_at INTEGER NOT NULL,
       expires_at INTEGER
     );
+    CREATE TABLE IF NOT EXISTS artifact_saves (
+      user_id INTEGER NOT NULL,
+      artifact_id TEXT NOT NULL,
+      key TEXT NOT NULL,
+      value TEXT NOT NULL,
+      bytes INTEGER NOT NULL,
+      writer TEXT NOT NULL,
+      seq INTEGER NOT NULL,
+      written_at INTEGER NOT NULL,
+      PRIMARY KEY (user_id, artifact_id, key)
+    );
+    CREATE TABLE IF NOT EXISTS artifact_save_clears (
+      artifact_id TEXT PRIMARY KEY,
+      cleared_at INTEGER NOT NULL
+    );
     CREATE INDEX IF NOT EXISTS artifact_files_hash ON artifact_files (hash);
     CREATE INDEX IF NOT EXISTS artifacts_user ON artifacts (user_id);
   `)
@@ -203,12 +218,13 @@ export function getArtifact(userId: number, id: string): ArtifactDetail | null {
     bytes: Number(v.bytes),
     pinned: Number(v.pinned) !== 0,
   }))
-  return { ...summaryRow(row), versionList }
+  const { n: saved } = db.prepare('SELECT COALESCE(SUM(bytes), 0) AS n FROM artifact_saves WHERE user_id = ? AND artifact_id = ?').get(userId, id) as { n: number }
+  return { ...summaryRow(row), versionList, savedBytes: Number(saved) }
 }
 
 /**
  * Bytes: each distinct hash among all files of all versions of all this user's artifacts, counted
- * once. `used` and `limit` are the whole account's storage (server/quota.ts; limit null when
+ * once, plus what their pages saved. `used` and `limit` are the whole account's storage (server/quota.ts; limit null when
  * Unlimited), `maxArtifacts` its Artifacts limit (null when Unlimited).
  */
 export function usage(userId: number): ArtifactUsage {
@@ -226,6 +242,7 @@ export function usage(userId: number): ArtifactUsage {
     seen.add(row.hash)
     bytes += Number(row.size)
   }
+  bytes += Number((db.prepare('SELECT COALESCE(SUM(bytes), 0) AS n FROM artifact_saves WHERE user_id = ?').get(userId) as { n: number }).n)
   const { n } = db.prepare('SELECT COUNT(*) AS n FROM artifacts WHERE user_id = ?').get(userId) as { n: number }
   const storage = limitFor(userId, 'storageMb'), max = limitFor(userId, 'artifacts')
   return { bytes, used: usedBytes(userId), limit: Number.isFinite(storage) ? storage * 1024 * 1024 : null, artifacts: Number(n), maxArtifacts: Number.isFinite(max) ? max : null }
@@ -367,7 +384,7 @@ async function addVersionNow(userId: number, id: string, input: { base?: number;
   return getArtifact(userId, id)!
 }
 
-function requireArtifact(userId: number, id: string): Record<string, unknown> {
+export function requireArtifact(userId: number, id: string): Record<string, unknown> {
   const db = database()
   if (!ID_RE.test(id)) throw new HttpError(404, 'No such artifact')
   const row = db.prepare('SELECT * FROM artifacts WHERE id = ? AND user_id = ?').get(id, userId) as unknown as Record<string, unknown> | undefined
@@ -420,7 +437,7 @@ export function setPinned(userId: number, id: string, version: number, pinned: b
   return getArtifact(userId, id)!
 }
 
-/** Removes the artifact, its versions, files and shares, then collects unused blobs. */
+/** Removes the artifact, its versions, files, shares and saves, then collects unused blobs. */
 async function deleteNow(userId: number, id: string): Promise<void> {
   ensureArtifactTables()
   requireArtifact(userId, id)
@@ -430,6 +447,8 @@ async function deleteNow(userId: number, id: string): Promise<void> {
   db.exec('BEGIN IMMEDIATE')
   try {
     db.prepare('DELETE FROM artifact_shares WHERE artifact_id = ?').run(id)
+    db.prepare('DELETE FROM artifact_saves WHERE user_id = ? AND artifact_id = ?').run(userId, id)
+    db.prepare('DELETE FROM artifact_save_clears WHERE artifact_id = ?').run(id)
     db.prepare('DELETE FROM artifact_files WHERE artifact_id = ?').run(id)
     db.prepare('DELETE FROM artifact_versions WHERE artifact_id = ?').run(id)
     db.prepare('DELETE FROM artifacts WHERE id = ? AND user_id = ?').run(id, userId)
