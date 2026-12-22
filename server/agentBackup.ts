@@ -183,37 +183,40 @@ export type Unattended<T> = { value: T; model: string; fallback?: Fallback }
  * Waiting when neither can be reached (or the backup may not be used), anything else as it came.
  * `on`: the backup the work has already moved to, which it stays on.
  */
-export async function unattended<T>(o: { user: User; model: string; backup: Backup | null; /** Why the backup may not be used, when it may not */ barred?: string; on?: boolean; signal: AbortSignal; call: (model: string) => Promise<T>; waited?: (ms: number) => void }): Promise<Unattended<T>> {
+export async function unattended<T>(o: { user: User; model: string; backup: Backup | null; /** Why the backup may not be used, when it may not */ barred?: string; on?: boolean; /** Someone is waiting for this one ("Do it now"): no waiting for a restart, and no notification */ hurried?: boolean; signal: AbortSignal; call: (model: string) => Promise<T>; waited?: (ms: number) => void }): Promise<Unattended<T>> {
   const { user, model, backup, signal } = o
   const waited = o.waited ?? (() => {})
   const name = nameOf(user, model)
   const usable = backup && !o.barred ? backup : null
+  const brief = o.hurried ? [] : timing.brief()
+  const tried = !o.hurried
+  const tell = (m: string, meanwhile: string) => void (o.hurried || tellDown(user, m, meanwhile))
   if (o.on && usable) {
-    const r = await attempt(user, usable.model, o.call, isDown(user.id, usable.model, true) ? [] : timing.brief(), signal, waited)
+    const r = await attempt(user, usable.model, o.call, isDown(user.id, usable.model, true) ? [] : brief, signal, waited)
     if (r.ok) return { value: r.value, model: usable.model }
-    markDown(user.id, usable.model, r.kind, true)
+    markDown(user.id, usable.model, r.kind, tried)
     const why = `${name} and ${nameOf(user, usable.model)}, its backup, could not be reached`
-    tellDown(user, usable.model, 'Background work waits and is tried again.')
+    tell(usable.model, 'Background work waits and is tried again.')
     throw new Waiting(usable.model, why)
   }
   // Found down a moment ago, after being tried for a while: not waited for again.
   let kind: UnreachableKind = 'network'
-  if (!isDown(user.id, model, true)) {
-    const r = await attempt(user, model, o.call, timing.brief(), signal, waited)
+  if (o.hurried || !isDown(user.id, model, true)) {
+    const r = await attempt(user, model, o.call, brief, signal, waited)
     if (r.ok) return { value: r.value, model }
     kind = r.kind
-    markDown(user.id, model, kind, true)
+    markDown(user.id, model, kind, tried)
   }
-  if (usable && !isDown(user.id, usable.model, true)) {
-    const r = await attempt(user, usable.model, o.call, timing.brief().slice(0, 1), signal, waited)
+  if (usable && (o.hurried || !isDown(user.id, usable.model, true))) {
+    const r = await attempt(user, usable.model, o.call, brief.slice(0, 1), signal, waited)
     if (r.ok) {
-      tellDown(user, model, `Background work that uses it runs on ${nameOf(user, usable.model)} meanwhile.`)
+      tell(model, `Background work that uses it runs on ${nameOf(user, usable.model)} meanwhile.`)
       return { value: r.value, model: usable.model, fallback: fallbackOf(user, model, usable.model, kind) }
     }
-    markDown(user.id, usable.model, r.kind, true)
+    markDown(user.id, usable.model, r.kind, tried)
   }
   const why = `${name} could not be reached${o.barred ? `, and ${o.barred}` : usable ? `, nor could ${nameOf(user, usable.model)}, its backup` : ''}`
-  tellDown(user, model, o.barred ? `Background work that uses it waits and is tried again: ${o.barred}.` : 'Background work that uses it waits and is tried again.')
+  tell(model, o.barred ? `Background work that uses it waits and is tried again: ${o.barred}.` : 'Background work that uses it waits and is tried again.')
   throw new Waiting(model, why)
 }
 

@@ -1388,7 +1388,7 @@ function PolicyEditor({ policy, onChange, mail, folder }: { policy: TaskPolicy; 
 }
 
 /** The editor in a dialog, for the agent's create_task and update_task cards: Allow saves what is shown. */
-export function TaskEditDialog({ spec, onDone, onCancel }: { spec: TaskSpec; onDone: (spec: TaskSpec) => void; onCancel: () => void }) {
+export function TaskEditDialog({ spec, onDone, onCancel, title = 'Change the task, then allow it', saveLabel = 'Allow with these changes' }: { spec: TaskSpec; onDone: (spec: TaskSpec) => void; onCancel: () => void; /** For a form opened for something else than an approval card (the morning check-in) */ title?: string; saveLabel?: string }) {
   const options = useTaskOptions()
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onCancel()
@@ -1397,9 +1397,9 @@ export function TaskEditDialog({ spec, onDone, onCancel }: { spec: TaskSpec; onD
   }, [onCancel])
   return (
     <div className="agt-tk-dialog-back" onClick={(e) => e.target === e.currentTarget && onCancel()}>
-      <div className="agt-tk-dialog" role="dialog" aria-modal="true" aria-label="Change the task before allowing it">
-        <h3>Change the task, then allow it</h3>
-        <TaskEditor initial={{ ...spec, workdir: spec.workdir ?? null }} options={options} saveLabel="Allow with these changes" onSave={onDone} onCancel={onCancel} />
+      <div className="agt-tk-dialog" role="dialog" aria-modal="true" aria-label={title}>
+        <h3>{title}</h3>
+        <TaskEditor initial={{ ...spec, workdir: spec.workdir ?? null }} options={options} saveLabel={saveLabel} onSave={onDone} onCancel={onCancel} />
       </div>
     </div>
   )

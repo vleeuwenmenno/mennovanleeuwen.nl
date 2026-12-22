@@ -9,6 +9,7 @@ import { empiresUpgrade, startEmpires } from './empires.ts'
 import { startAgents } from './agents.ts'
 import { startStt } from './stt.ts'
 import { startAgentTasks } from './agentTasks.ts'
+import { startCheckin } from './agentCheckin.ts'
 import { startMinecraftWatch } from './minecraft.ts'
 import { startNotifications } from './watchers.ts'
 import { SECURITY, cachePurge, documentCsp } from './http.ts'
@@ -300,6 +301,7 @@ startAgents()
 startStt()
 // Background agent tasks: runs a restart cut off are tried again, then the scheduler starts (AGENT_TASKS=off leaves it off).
 startAgentTasks()
+startCheckin()
 
 createServer((req, res) => {
   serve(req, res).catch((e: unknown) => {

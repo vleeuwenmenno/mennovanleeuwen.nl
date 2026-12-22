@@ -69,6 +69,8 @@ COPY src/data/assistantPrefs.ts src/data/modelSwitch.ts ./src/data/
 COPY src/data/bankRules.ts ./src/data/
 # The backup model's settings (server/agentBackup.ts).
 COPY src/data/backupPrefs.ts ./src/data/
+# The morning check-in's settings and shapes (server/agentCheckin.ts).
+COPY src/data/checkinPrefs.ts ./src/data/
 # PDF attachment caps (server/agentPdf.ts).
 COPY src/data/pdfLimits.ts ./src/data/
 # Provider logos for shared pages (server/shares.ts).

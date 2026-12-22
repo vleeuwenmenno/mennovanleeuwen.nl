@@ -9,6 +9,7 @@ import type { ImageProgress } from './imageModels'
 import { generateImageLabel, modelDetailsLabel } from './imageToolLabel'
 import { EFFORTS, effortFor, type Effort } from './agentModelNames'
 import type { AnsweredBy } from './modelSwitch'
+import type { CheckinMeta } from './checkinPrefs'
 import type { ThreadStats } from './agentStats'
 import type { SubagentInfo, SubagentOverview } from './agentSubagents'
 import { labelUrl } from './agentWebRecovery'
@@ -82,6 +83,7 @@ export type AgentMessage = { /** What wrote a reply (src/data/modelSwitch.ts) */
  * what its parent agent wrote; role 'subagent': in a parent's, a subagent's result.
  */
 export type MessageMeta =
+  | CheckinMeta
   | { kind: 'taskRun'; task: string; run: string; title: string; number: number | null; trigger: string; status: string; reported: boolean; runThread: string | null; model: string }
   | { kind: 'taskQuiet'; task: string; run: string; title: string; count: number; since: number; last: number }
   | ({ kind: 'subagent' } & SubagentOverview)

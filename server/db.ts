@@ -531,6 +531,48 @@ export function database(): DatabaseSync {
   // Models that could not be reached lately (server/agentBackup.ts), by endpoint or, for a model
   // missing from a server that does answer, by model: so work does not each wait out the same
   // failure, and one notification says it is down and one that it is back.
+  // The morning check-in (server/agentCheckin.ts): per account where it stands (the zone the
+  // user's devices are in, what was read up to when, what was sent and whether it was answered),
+  // and the loose ends the night runs keep.
+  db.exec(`CREATE TABLE IF NOT EXISTS agent_checkin (
+    user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    zone TEXT,
+    seen_at INTEGER,
+    night_day TEXT,
+    night_at INTEGER,
+    seen_hash TEXT,
+    morning_day TEXT,
+    retry_at INTEGER,
+    posted_day TEXT,
+    posted_at INTEGER,
+    posted_message INTEGER,
+    settled INTEGER NOT NULL DEFAULT 1,
+    streak INTEGER NOT NULL DEFAULT 0,
+    declined TEXT,
+    raised TEXT,
+    last TEXT,
+    tokens_day TEXT,
+    tokens INTEGER NOT NULL DEFAULT 0
+  )`)
+  db.exec(`CREATE TABLE IF NOT EXISTS agent_loose_ends (
+    id TEXT PRIMARY KEY,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    what TEXT NOT NULL,
+    why TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    source_kind TEXT NOT NULL,
+    source_id TEXT NOT NULL,
+    source_title TEXT NOT NULL,
+    due TEXT,
+    state TEXT NOT NULL,
+    until TEXT,
+    edited INTEGER NOT NULL DEFAULT 0,
+    declined INTEGER NOT NULL DEFAULT 0,
+    mark TEXT,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+  )`)
+  db.exec('CREATE INDEX IF NOT EXISTS agent_loose_ends_user ON agent_loose_ends (user_id, state)')
   db.exec(`CREATE TABLE IF NOT EXISTS agent_outages (
     user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     key TEXT NOT NULL,

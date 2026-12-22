@@ -86,6 +86,7 @@
     "check:agents-roles": "node scripts/agents-roles.ts",
     "check:agents-tasks": "node scripts/agents-tasks-check.ts",
     "check:agents-backup": "node scripts/agents-backup.ts",
+    "check:agents-checkin": "node scripts/agents-checkin.ts",
     "check:agents-subagents": "node scripts/agents-subagents.ts",
     "check:agents-thread-tools": "node scripts/agents-thread-tools.ts",
     "check:agents-tool-categories": "node scripts/agents-tool-categories.ts",

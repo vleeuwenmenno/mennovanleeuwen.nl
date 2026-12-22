@@ -2,6 +2,7 @@ import { bindCarddavRequest } from './carddav.ts'
 import { saveImageMask, imageMask, discardImageMask, maskSource } from './agentImageMasks.ts'
 import { searchPastThreads, setThreadBank } from './agents.ts'
 import { handleAssistantApi, pageQuery } from './agentAssistant.ts'
+import { handleCheckinApi, noteZone } from './agentCheckin.ts'
 import { saveSkillConfig, skillConfig } from './agentSkills.ts'
 import { handleImageProfileApi } from './agentImageProfiles.ts'
 import { handleImageApi } from './agentImages.ts'
@@ -436,6 +437,7 @@ export async function handleApi(req: IncomingMessage, res: ServerResponse): Prom
     if (path === '/api/agents/threads/search' && method === 'POST') return json(res, 200, searchPastThreads(requireUser(req), await readJson(req, 2048))), true
     if (path === '/api/agents/threads' && read) return json(res, 200, listThreads(requireUser(req), url.searchParams.get('archived') === '1')), true
     if (path.startsWith('/api/agents/assistant') && (await handleAssistantApi(req, res, path, method, requireUser(req)))) return true
+    if (path.startsWith('/api/agents/checkin') && (await handleCheckinApi(req, res, path, method, requireUser(req)))) return true
     if (path === '/api/agents/quick' && read) return json(res, 200, listQuick(requireUser(req))), true
     if (path === '/api/agents/quick' && method === 'DELETE') return clearQuick(requireUser(req)), json(res, 200, { ok: true }), true
     if (path === '/api/agents/threads' && method === 'POST') return json(res, 200, await createThread(requireUser(req), await readJson(req, 4096))), true
@@ -618,7 +620,13 @@ export async function handleApi(req: IncomingMessage, res: ServerResponse): Prom
     if (path === '/api/notifications' && method === 'POST') return json(res, 200, noticeFromPage(requireUser(req), await readJson(req, 8 * 1024))), true
     if (path === '/api/notifications' && method === 'PATCH') return json(res, 200, changeEntries(requireUser(req), await readJson(req, 64 * 1024))), true
     if (path === '/api/notifications/stream' && read) return openStream(req, res, requireUser(req), url.searchParams.get('page')), true
-    if (path === '/api/notifications/presence' && method === 'POST') return json(res, 200, presence(requireUser(req), await readJson(req, 1024))), true
+    if (path === '/api/notifications/presence' && method === 'POST') {
+      const user = requireUser(req)
+      const body = await readJson<{ page?: unknown; visible?: unknown; timeZone?: unknown }>(req, 1024)
+      // Only said while someone is using the device (src/os/notifyStream.ts): where the user is now.
+      if (body.timeZone !== undefined) noteZone(user.id, body.timeZone)
+      return json(res, 200, presence(user, body)), true
+    }
     // Web Push (server/webpush.ts): the server's public key, this browser's subscription, a test.
     if (path === '/api/push/key' && read) return requireUser(req), json(res, 200, pushPublicKey()), true
     if (path === '/api/push/subscription' && method === 'POST') return json(res, 200, subscribe(requireUser(req), sessionKey(req)!, await readJson(req, 8 * 1024))), true

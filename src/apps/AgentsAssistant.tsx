@@ -9,6 +9,7 @@ import { ask, tell } from '../os/Dialogs'
 import { Select } from '../os/Select'
 import { THREADS_CHANGED } from './AgentsArchived'
 import { Icon } from './agentsSidebar/bits'
+import { CheckinSettings } from './AgentsCheckinSettings'
 import type { SideCtx } from './agentsSidebar/ctx'
 import { STATUS_LABEL, statusOf } from './agentsSidebar/model'
 
@@ -124,11 +125,13 @@ export async function confirmDeleteHistory(name: string): Promise<boolean> {
   return true
 }
 
-export function AssistantSettings({ models, auto, modelSelect, toggle }: {
+export function AssistantSettings({ models, auto, modelSelect, toggle, onOpenThread }: {
   models: ModelInfo[]
   auto: string | undefined
   modelSelect: (value: string | null, fallback: string | undefined, onChange: (v: string | null) => void, label: string) => React.ReactNode
   toggle: (on: boolean, onChange: (on: boolean) => void, label: string) => React.ReactNode
+  /** Opens the chat a loose end came from */
+  onOpenThread?: (id: string) => void
 }) {
   const prefs = useAssistantPrefs()
   const [name, setName] = useState<string | null>(null)
@@ -190,6 +193,7 @@ export function AssistantSettings({ models, auto, modelSelect, toggle }: {
           </button>
         </li>
       </ul>
+      <CheckinSettings assistant={assistantName(prefs)} assistantOn={prefs.on} modelSelect={modelSelect} toggle={toggle} onOpenThread={onOpenThread} />
     </>
   )
 }

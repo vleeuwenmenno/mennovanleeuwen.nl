@@ -18,12 +18,24 @@ let beat: ReturnType<typeof setInterval> | null = null
 
 const inView = () => document.visibilityState === 'visible'
 
+// The device's time zone goes along only after someone used this page (opened it, brought it back,
+// touched it): a screen left on at home must not say where you are. The morning check-in counts its
+// time in that zone (server/agentCheckin.ts).
+let used = true
+const onUse = () => void (used = true)
+const USE = ['pointerdown', 'keydown'] as const
+
 /** Whether this page is in view. keepalive, so going out of view still arrives as the page sleeps. */
 function presence() {
   if (!stream) return
-  void fetch('/api/notifications/presence', { method: 'POST', keepalive: true, credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ page: PAGE, visible: inView() }) }).catch(() => {})
+  const zone = used && inView() ? Intl.DateTimeFormat().resolvedOptions().timeZone : undefined
+  if (zone) used = false
+  void fetch('/api/notifications/presence', { method: 'POST', keepalive: true, credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ page: PAGE, visible: inView(), ...(zone ? { timeZone: zone } : {}) }) }).catch(() => {})
 }
-const onVisibility = () => presence()
+const onVisibility = () => {
+  if (inView()) used = true
+  presence()
+}
 
 function connect() {
   if (stream) return
@@ -50,6 +62,7 @@ function connect() {
   // An agent task or run changed (server/agentTasks.ts): the Tasks tab and its badge look again.
   stream.addEventListener('tasks', (e) => window.dispatchEvent(new CustomEvent(TASKS_EVENT, { detail: JSON.parse((e as MessageEvent).data) })))
   document.addEventListener('visibilitychange', onVisibility)
+  for (const type of USE) window.addEventListener(type, onUse, { capture: true, passive: true })
   beat = setInterval(() => inView() && presence(), HEARTBEAT_MS)
 }
 
@@ -59,6 +72,7 @@ function disconnect() {
   if (beat) clearInterval(beat)
   beat = null
   document.removeEventListener('visibilitychange', onVisibility)
+  for (const type of USE) window.removeEventListener(type, onUse, { capture: true })
 }
 
 let started = false

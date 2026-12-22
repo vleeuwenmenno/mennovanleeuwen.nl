@@ -64,7 +64,9 @@ const AGGREGATES = [
          + LENGTH(policy) + LENGTH(report) + LENGTH(caps) + LENGTH(options)) FROM agent_tasks WHERE user_id = ?), 0)
        + IFNULL((SELECT SUM(LENGTH(policy) + IFNULL(LENGTH(summary), 0) + IFNULL(LENGTH(verdict), 0) + IFNULL(LENGTH(error), 0) + IFNULL(LENGTH(pending), 0)
          + IFNULL(LENGTH(delivered), 0) + IFNULL(LENGTH(trigger_mail), 0)) FROM agent_task_runs WHERE user_id = ?), 0)
-       + IFNULL((SELECT SUM(LENGTH(meta) + LENGTH(email_id)) FROM agent_task_mail WHERE user_id = ?), 0) AS n,
+       + IFNULL((SELECT SUM(LENGTH(meta) + LENGTH(email_id)) FROM agent_task_mail WHERE user_id = ?), 0)
+       + IFNULL((SELECT SUM(LENGTH(what) + LENGTH(why) + LENGTH(source_title)) FROM agent_loose_ends WHERE user_id = ?), 0)
+       + IFNULL((SELECT SUM(IFNULL(LENGTH(raised), 0) + IFNULL(LENGTH(last), 0)) FROM agent_checkin WHERE user_id = ?), 0) AS n,
        (SELECT COUNT(*) FROM agent_task_runs WHERE user_id = ?) AS c`],
   // Agents plugins: their settings and cached tool lists, and the log of their calls.
   ['plugins', `SELECT IFNULL((SELECT SUM(LENGTH(name) + IFNULL(LENGTH(url), 0) + IFNULL(LENGTH(stdio), 0) + IFNULL(LENGTH(auth), 0) + IFNULL(LENGTH(secrets), 0)
@@ -123,7 +125,7 @@ const PARTS = [
   { id: 'tasks', store: 'tasks', label: 'Tasks', purpose: 'Task lists kept on this site and their tasks', unit: 'tasks' },
   { id: 'shares', store: 'shares', label: 'Shared links', purpose: 'The copy of a thread or answer each shared link shows', unit: 'links' },
   { id: 'notifications', store: 'notifications', label: 'Notifications', purpose: 'Notifications kept for you', unit: 'notifications' },
-  { id: 'background', store: 'background', label: 'Background tasks', purpose: 'Background tasks, the record of each run and mail waiting for a run', unit: 'runs' },
+  { id: 'background', store: 'background', label: 'Background tasks', purpose: 'Background tasks, the record of each run, mail waiting for a run and the morning check-in’s loose ends', unit: 'runs' },
   { id: 'plugins', store: 'plugins', label: 'Agents plugins', purpose: 'Plugin settings, their tool lists and the log of their calls', unit: 'calls logged' },
   { id: 'bank', store: 'bank', label: 'Bank accounts', purpose: 'Balances and transactions kept from your linked banks, encrypted', unit: 'transactions' },
 ] as const

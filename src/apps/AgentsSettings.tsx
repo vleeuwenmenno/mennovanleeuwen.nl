@@ -89,7 +89,7 @@ const SECTIONS: { id: SectionId; label: string; blurb: string; icon: ReactNode }
   { id: 'sidebar', label: 'Sidebar', blurb: 'How the thread list looks, in the Agents window and on the Agents page. It follows your account.', icon: icon(<><rect x="3" y="4" width="18" height="16" /><path d="M9 4v16" /></>) },
   { id: 'notifications', label: 'Notifications', blurb: 'What tells you when an answer comes in, a thread needs you, or a background task reports back: on this device and as push.', icon: icon(<><path d="M6 16V11a6 6 0 0 1 12 0v5l2 2H4z" /><path d="M10 21h4" /></>) },
   { id: 'models', label: 'Models', blurb: 'Which model a new Quick or Deep thread gets, which one names threads and keeps their titles up to date, and which one checks web addresses in Auto; how hard each one thinks; and which models the pickers show.', icon: icon(<><rect x="4" y="4" width="16" height="16" /><path d="M9 9h6v6H9zM9 1v3M15 1v3M9 20v3M15 20v3M20 9h3M20 14h3M1 9h3M1 14h3" /></>) },
-  { id: 'assistant', label: 'Assistant', blurb: 'Your personal assistant: one conversation that stays, above your threads. Show it or not, name it, and pick what it runs on.', icon: <AssistantIcon size={15} /> },
+  { id: 'assistant', label: 'Assistant', blurb: 'Your personal assistant: one conversation that stays, above your threads. Show it or not, name it, pick what it runs on, and whether it checks in with you in the morning.', icon: <AssistantIcon size={15} /> },
   { id: 'threads', label: 'New threads', blurb: 'The mode and tools a new thread starts with, and how a long thread makes room in the model’s context window.', icon: icon(<path d="M4 5h16v11H9l-5 4z" />) },
   { id: 'tasks', label: 'Tasks', blurb: 'Background tasks: the model they run on unless a task names its own, where a new task’s reports go, how many runs each one keeps, and the budget of tasks started by new mail.', icon: icon(<><circle cx="12" cy="13" r="8" /><path d="M12 9v4l3 2M9 2h6" /></>) },
   { id: 'permissions', label: 'Permissions', blurb: 'What the agent may do without asking you: mail reads, and the web sites you allowed for good. Each thread picks its own mode in its toolbar (Ask first, Auto, Edits allowed, Plan, Bypass).', icon: icon(<path d="M12 3l7 3v5c0 5-3.5 8.5-7 10-3.5-1.5-7-5-7-10V6z" />) },
@@ -295,7 +295,7 @@ export function AgentsSettings({ layout = 'tabs', onSection }: { layout?: 'sideb
       </>
     ),
     providers: <ProvidersSettings />,
-    assistant: <AssistantSettings models={models} auto={auto?.quick} modelSelect={modelSelect} toggle={(on, onChange, label) => <Toggle on={on} onChange={onChange} label={label} />} />,
+    assistant: <AssistantSettings models={models} auto={auto?.quick} modelSelect={modelSelect} toggle={(on, onChange, label) => <Toggle on={on} onChange={onChange} label={label} />} onOpenThread={(thread) => open('agents', { thread })} />,
     bank: <BankSettings />,
     sidebar: (
       <>
