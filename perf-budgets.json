@@ -333,6 +333,11 @@
       "main thread ms / frame, panning": {
         "budget": 2,
         "kind": "time"
+      },
+      "lane and border px drawn, zoomed in": {
+        "baseline": 9758,
+        "budget": 11222,
+        "kind": "count"
       }
     },
     "galaxy-late": {
@@ -378,6 +383,11 @@
       "main thread ms / frame, panning": {
         "budget": 2,
         "kind": "time"
+      },
+      "lane and border px drawn, zoomed in": {
+        "baseline": 10801,
+        "budget": 12421,
+        "kind": "count"
       }
     },
     "galaxy-orbit": {

@@ -4209,6 +4209,42 @@ body:has(.games-play.is-page-full) :is(.dock, .dock-handle) {
   padding: 12px 16px 16px;
   overflow: auto;
 }
+.game-loading {
+  justify-content: center;
+  gap: 14px;
+  color: var(--muted);
+}
+.game-loading-bar {
+  position: relative;
+  width: min(260px, 70%);
+  height: 4px;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+  overflow: hidden;
+}
+.game-loading-bar::after {
+  content: '';
+  position: absolute;
+  inset: 0 60% 0 0;
+  border-radius: inherit;
+  background: var(--accent);
+  animation: game-loading 1.2s ease-in-out infinite;
+}
+@keyframes game-loading {
+  from {
+    transform: translateX(-110%);
+  }
+  to {
+    transform: translateX(270%);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .game-loading-bar::after {
+    animation: none;
+    inset: 0;
+    opacity: 0.6;
+  }
+}
 .game-bar {
   width: 100%;
   max-width: 480px;

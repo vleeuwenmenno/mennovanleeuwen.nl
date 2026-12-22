@@ -6962,6 +6962,17 @@ game that doesn't exist lands there with a note.
 The server gives each page the game's title and description for link previews
 ([`server/index.ts`](server/index.ts)).
 
+These pages have a document of their own, [`play.html`](play.html) with
+[`src/play.tsx`](src/play.tsx), so a game's link doesn't download the desktop (about 250 KB before the
+game instead of 1 MB). The build stops if anything the page imports brings the desktop's shell in
+([`vite.play.ts`](vite.play.ts)). Its **loading screen** is in the HTML itself and shows before any script
+arrives: the game's name and colour, its title art once that is in, and a bar that follows the files
+as they arrive, by size, estimating between them. Everything the game needs is asked for at once.
+It goes when the game is on the page; if the page's own code can't be downloaded it says so, with
+**Try again**. In development the bar goes by the number of modules, out of as many as last time.
+The offline worker is only installed once the game is up, and a first visit no longer reloads when
+that worker takes over.
+
 The game window's menu (⋯ or right-click) and a right-click on a cover in the library have **Copy
 direct link** and **Open without MvL OS**.
 
@@ -7109,13 +7120,22 @@ has its own jump charge and arrival. Battle heat brings up distant stereo rumble
 reserves space for jumps and ship losses in heavy fire. Settings → Sound test plays every
 faction's set, including light weapons, jumps and abilities.
 
-**Music** ([`music.ts`](src/apps/games/empires/music.ts)): six synthesised arrangements — menu
-fanfare, lobby arpeggios, calm skirmish underscore, skirmish combat (war drums), galactic map
-and galaxy alarm. Each location has a theme played by staggered string and horn sections with
+**Music** ([`music.ts`](src/apps/games/empires/music.ts), scores in
+[`tracks.ts`](src/apps/games/empires/tracks.ts)): a menu fanfare, lobby arpeggios, and four tracks
+each for skirmish (Opening moves, The long burn, Running silent, Grand fleet) and the galactic map
+(Star charts, Homeworlds, Trade winds, Deep quiet), each with a combat or alarm layer of its own.
+Six more play in both, for variety: each has a band and a groove of its own instead of the
+orchestra (`Style`): Neon drift (synthwave), Choir of the void, Clockwork (plucked strings and
+mallets), Last light (piano and flute), Drums of the rim, and Slipstream (electric piano, a little
+behind the beat). A location plays its tracks in shuffled order, never the same one twice running.
+Settings → Sound → Playlist shows what is playing, goes on to the next, and switches tracks off
+(`empiresTracksOff`, kept in this browser); the last bar of one
+takes the next one's closing chord and leans into its tempo. Each track has a theme played by staggered string and horn sections with
 bow noise, breath and delayed vibrato. The score shares the stereo hall with battle sounds.
-Each theme develops over 32 bars with a contrasting bridge and reprise. Locations
+Each track is 32 bars with a contrasting bridge and reprise. Locations
 crossfade. Combat heat and galaxy threats bring in drums and horn parts without restarting the
-phrase. Alarms and endgame cues briefly lower the score. Sound test auditions every arrangement,
+phrase. Alarms and endgame cues briefly lower the score. Sound test auditions every arrangement
+and track (it stays on the one picked),
 including the battle rumble with combat music.
 
 **AI doctrine** (ai.ts `DOCTRINE`, on top of the admiral's profile): the Confederacy concentrates
@@ -8234,6 +8254,9 @@ restored mid-fight simply starts with no effects running.
   struck, spreading a ring further as it fades, with that stretch of the edge and a ripple out from
   the impact (`drawShields`). All of one side's struck shields at one stage of fading are a single
   path and stroke. (The flat arc and the tinted disc over the whole ship are gone.)
+- **Shield boost** (`BOOST`, `drawBoosts`): the ability restores shields at once, so what shows is the
+  charge it added. A bubble snaps shut round the hull, dims as that charge is shot away, and bursts
+  when it is spent; after 8 seconds it draws back into the ship. Only the picture: the rules are unchanged.
 
 **Selection** (`MARK` in render.ts).
 
@@ -9365,6 +9388,14 @@ rendering. Counts don't depend on the machine; time budgets are soft there as ev
   circles a blockade); put a marker's parts in one pin rather than sizing each (a system's planet
   dots); and give a size that is `max()` of screen and map units a floor on `--ik` (`data-ik-lo`), so
   it stops restyling once the map units take over.
+- **Cut long dashed lines to the view.** A dashed SVG stroke costs every dash along the whole path at
+  each step of a zoom, on screen or not, and in the browser's own paint work rather than the page's
+  scripts: the galaxy's lanes and borders, each kind one path across the map, took a zoom from 60 to
+  10 frames a second. `linePath` (`territory.ts`) gives only the parts inside the drawn region, with the
+  dashes kept in place; the galaxy scenes count the length drawn.
+- **Paint a big bitmap a step a frame.** The territories' picture is a tenth of a second of canvas work
+  on the CPU and is painted again whenever a system comes into or goes out of sight, so
+  `paintTerritory` is a generator the map takes one step of a frame, in a canvas out of sight.
 - **Keep text out of transformed SVG.** SVG text inside a zoomed SVG is laid out again at every step
   of a zoom; put labels in an HTML layer over it (the galaxy's `.ew-gover` pins).
 - **Pan by moving a layer, not by drawing again.** Changing an SVG's `viewBox` (or a transform

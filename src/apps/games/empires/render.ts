@@ -224,6 +224,14 @@ const FLAK = '#ffcf70'
 /** A shield hit: how long the cells stay lit (seconds), and their alpha as they fade (thirds of that). */
 const SHIELD = { time: 0.42, alpha: [0.8, 0.5, 0.22] }
 /**
+ * A shield boost: the ability itself is over at once, so what shows is the charge it put in. A
+ * bubble snaps shut round the ship (`rise` seconds), stays while that charge lasts, thinner as it
+ * is shot away, and goes in `fall` seconds: burst open when the charge is spent, or drawn back into
+ * the ship once it has held for `hold`.
+ */
+const BOOST = { rise: 0.45, hold: 8, fall: 0.55, arcs: 6 }
+type Boost = { u: Unit; at: number; gain: number; left: number; last: number; end: number; burst: boolean }
+/**
  * What marks the selection (and the unit under the pointer). Corner brackets round each hull, not a
  * circle of its radius. Hardpoint markers on one selected ship, on the hovered one, and on every
  * selected ship once the camera is at least `hpZoom` close (and the hull is big enough to read
@@ -645,6 +653,8 @@ export class Renderer {
   private kicked = 0
   /** Shielded units hit a moment ago, this frame, for their shields' cells (reused). */
   private shielded: Unit[] = []
+  /** Shield boosts showing, by unit (see BOOST). */
+  private boosts = new Map<number, Boost>()
   /** This frame's small bolts, by colour: each a tapered sliver as x, y, dx, dy, length, half-width (reused). */
   private slivers = new Map<string, number[]>()
   /** Warships breaking up in view (see Dying). */
@@ -923,6 +933,7 @@ export class Renderer {
     this.kills = []
     this.tracked.clear()
     this.settling.clear()
+    this.boosts.clear()
     this.fresh.clear()
     this.squads.clear()
     this.aims.clear()
@@ -1029,6 +1040,10 @@ export class Renderer {
         }
       } else if (e.k === 'built' || e.k === 'launch') {
         this.add({ kind: 'ring', x: e.x, y: e.y, life: 0.5, size: 10, grow: 60, color: '#9fe8ff' })
+      } else if (e.k === 'ability' && e.id === 'shieldBoost') {
+        const u = w.byId.get(e.unit)
+        const gain = e.shield ?? 0
+        if (u) this.boosts.set(u.id, { u, at: w.time, gain, left: gain, last: u.shield, end: 0, burst: false })
       } else if (e.k === 'ability') {
         this.add({ kind: 'ring', x: e.x, y: e.y, life: 0.9, size: 40, grow: e.id === 'tractor' ? 1300 : 300, color: e.id === 'tractor' ? '#7ff0ff' : '#fff0a0' })
       }
@@ -1044,6 +1059,17 @@ export class Renderer {
     }
     // (One that arrived off screen was never drawn braking: forgotten once it would be done.)
     if (this.settling.size) for (const [id, at] of this.settling) if (this.clock - at > SETTLE) this.settling.delete(id)
+    for (const [id, b] of this.boosts) {
+      // Whatever the shield loses comes off the boost first; what it recharges is its own.
+      b.left -= Math.max(0, b.last - b.u.shield)
+      b.last = b.u.shield
+      const age = w.time - b.at
+      if (!b.end && age >= BOOST.rise && (b.left <= 0 || b.u.shield <= 0 || age >= BOOST.hold)) {
+        b.end = w.time
+        b.burst = b.gain > 0 && age < BOOST.hold
+      }
+      if (b.u.dead || (b.end && w.time - b.end >= BOOST.fall)) this.boosts.delete(id)
+    }
     if (this.trauma > 0) this.trauma = Math.max(0, this.trauma - SHAKE.decay * dt)
     if (this.flash.a > 0 && (this.flash.t += dt) >= SHAKE.flashTime) this.flash.a = 0
     this.fx.step(dt)
@@ -1847,6 +1873,7 @@ export class Renderer {
     }
     hulls.length = 0
     this.drawShields(ctx, z)
+    if (this.boosts.size) this.drawBoosts(ctx, shown, z)
     this.drawMarks(ctx, z)
     // Selected escorts: a faint tether to the middle of the ship each rides over.
     if (tethers.length) {
@@ -2521,6 +2548,55 @@ export class Renderer {
         ctx.lineWidth = Math.max(1 / z, 1.4)
         ctx.stroke()
       }
+    }
+    ctx.globalAlpha = 1
+    ctx.globalCompositeOperation = 'source-over'
+  }
+
+  /** The bubbles of the shield boosts in view (see BOOST). */
+  private drawBoosts(ctx: CanvasRenderingContext2D, shown: Unit[], z: number) {
+    const still = reducedMotion()
+    ctx.globalCompositeOperation = 'lighter'
+    for (const u of shown) {
+      const b = this.boosts.get(u.id)
+      if (!b) continue
+      const [sw, sh] = dims(u.t)
+      const age = this.simTime - b.at
+      const rise = Math.min(1, age / BOOST.rise)
+      const fall = b.end ? Math.min(1, (this.simTime - b.end) / BOOST.fall) : 0
+      const charge = b.gain > 0 ? Math.max(0, b.left / b.gain) : 0
+      const flare = 1 - rise
+      // Snapping shut it comes in from outside; bursting it flies apart, running out it shrinks.
+      const grow = still ? 1 : 1 + 0.35 * flare * flare + (b.burst ? 0.3 : -0.15) * fall
+      // Fitted to the hull, so a line of long ships doesn't become one tangle of circles.
+      const R = Math.max(sh * 0.58, 10 / z) * grow
+      const side = Math.max(sw * 0.78, sh * 0.3, 8 / z) * grow
+      const cos = Math.cos(u.a)
+      const sin = Math.sin(u.a)
+      const a = (0.45 + 0.4 * charge + 0.15 * flare) * Math.min(1, rise * 3) * (1 - fall)
+      const glow = FACTIONS[u.t.faction].glow
+      ctx.strokeStyle = ctx.fillStyle = glow
+      ctx.beginPath()
+      ctx.ellipse(u.x, u.y, R, side, u.a, 0, TAU)
+      ctx.globalAlpha = a * (0.12 + 0.25 * flare)
+      ctx.fill()
+      // The shell, in arcs turning slowly: joined up while it holds, apart as it goes.
+      const span = (TAU / BOOST.arcs) * (b.end ? 0.86 - 0.6 * fall : 0.86)
+      const turn = still ? 0 : age * 0.5
+      ctx.beginPath()
+      for (let k = 0; k < BOOST.arcs; k++) {
+        const from = turn + (k * TAU) / BOOST.arcs
+        const px = Math.cos(from) * R
+        const py = Math.sin(from) * side
+        ctx.moveTo(u.x + px * cos - py * sin, u.y + px * sin + py * cos)
+        ctx.ellipse(u.x, u.y, R, side, u.a, from, from + span)
+      }
+      ctx.globalAlpha = a * 0.3
+      ctx.lineWidth = Math.max(5 / z, side * 0.09)
+      ctx.stroke()
+      ctx.globalAlpha = a
+      ctx.lineWidth = Math.max(1.6 / z, side * 0.02)
+      ctx.stroke()
     }
     ctx.globalAlpha = 1
     ctx.globalCompositeOperation = 'source-over'

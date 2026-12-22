@@ -208,7 +208,7 @@ const checkForRelease = () => self.registration.update().catch(() => {})
 
 /**
  * A page of the app (/, /agents/…, /play/…, /cv). Only the page this worker installed with is ever
- * served from the cache ('/' or '/agents'): its scripts are this release's, which this worker has
+ * served from the cache ('/', '/agents' or '/play'): its scripts are this release's, which this worker has
  * or can still fetch. A page from the network is never stored over it, since the server may already
  * run a newer release whose scripts aren't cached; that release reaches the cache through its own
  * worker (checkForRelease), as a whole.
@@ -278,9 +278,9 @@ self.addEventListener('fetch', (event) => {
   if (url.origin === self.location.origin) {
     if (url.pathname.startsWith('/api/') || url.pathname.startsWith('/s/') || url.pathname.startsWith('/a/') || url.pathname === '/healthz') return
     // The app's pages have no file extension (the server answers those with the page). The Agents
-    // page (and the installed Agents app's start) uses its own, which links its own manifest;
-    // everything else the desktop's.
-    if (request.mode === 'navigate' && !/\.[^/]*$/.test(url.pathname)) return event.respondWith(page(event, /^\/agents(\/|$)/.test(url.pathname) ? '/agents' : '/'))
+    // page (and the installed Agents app's start) uses its own, which links its own manifest, and
+    // the games' pages theirs (play.html); everything else the desktop's.
+    if (request.mode === 'navigate' && !/\.[^/]*$/.test(url.pathname)) return event.respondWith(page(event, /^\/agents(\/|$)/.test(url.pathname) ? '/agents' : /^\/play(\/|$)/.test(url.pathname) ? '/play' : '/'))
     if (request.mode === 'navigate') return event.respondWith(networkFirst(request, RUNTIME))
     if (url.pathname.startsWith('/assets/')) return event.respondWith(cacheFirst(request))
     if (url.pathname.endsWith('.json')) return event.respondWith(networkFirst(request, RUNTIME))

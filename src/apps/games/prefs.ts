@@ -46,6 +46,8 @@ export const empiresMapSort = jsonPref<EmpiresMapSort>('mvlos.empires.mapsort', 
 
 export const empiresMuted = flagPref('mvlos.empires.muted', false)
 export const empiresMusic = flagPref('mvlos.empires.music', true)
+/** Music tracks taken out of the playlist, by name (empires/tracks.ts). */
+export const empiresTracksOff = jsonPref<{ names: string[] }>('mvlos.empires.tracksoff', { names: [] }, (v) => ({ names: Array.isArray(v.names) ? v.names.filter((n) => typeof n === 'string') : [] }))
 export const empiresVolume = levelPref('mvlos.empires.volume', 0.7)
 export const empiresMix = jsonPref<EmpiresMix>('mvlos.empires.mix', { sfx: 1, voice: 0.9, ui: 0.9, amb: 0.7, music: 0.7 })
 
