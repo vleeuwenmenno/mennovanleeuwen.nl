@@ -9365,6 +9365,14 @@ rendering. Counts don't depend on the machine; time budgets are soft there as ev
   circles a blockade); put a marker's parts in one pin rather than sizing each (a system's planet
   dots); and give a size that is `max()` of screen and map units a floor on `--ik` (`data-ik-lo`), so
   it stops restyling once the map units take over.
+- **Cut long dashed lines to the view.** A dashed SVG stroke costs every dash along the whole path at
+  each step of a zoom, on screen or not, and in the browser's own paint work rather than the page's
+  scripts: the galaxy's lanes and borders, each kind one path across the map, took a zoom from 60 to
+  10 frames a second. `linePath` (`territory.ts`) gives only the parts inside the drawn region, with the
+  dashes kept in place; the galaxy scenes count the length drawn.
+- **Paint a big bitmap a step a frame.** The territories' picture is a tenth of a second of canvas work
+  on the CPU and is painted again whenever a system comes into or goes out of sight, so
+  `paintTerritory` is a generator the map takes one step of a frame, in a canvas out of sight.
 - **Keep text out of transformed SVG.** SVG text inside a zoomed SVG is laid out again at every step
   of a zoom; put labels in an HTML layer over it (the galaxy's `.ew-gover` pins).
 - **Pan by moving a layer, not by drawing again.** Changing an SVG's `viewBox` (or a transform
