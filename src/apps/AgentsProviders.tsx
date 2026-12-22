@@ -7,6 +7,9 @@ import { SecretInput } from '../os/SecretInput'
 import { AgentsCustomOpenAISettings } from './AgentsCustomOpenAISettings'
 import type { ModelGroup } from '../data/agentModelNames'
 import { ProviderIcon } from './ProviderIcon'
+import { getSpend } from '../data/agentSpend'
+import type { PlanUsage, Spend } from '../data/agentStats'
+import { lowCredit, PlanUsageBars, ProviderSpending } from './AgentsSpend'
 
 // Settings → Agents → Providers: where the agents' models come from. Ollama Cloud, an OpenAI API
 // key, Sign in with ChatGPT, a Claude API key and each custom OpenAI-compatible API are a card each, of one shape:
@@ -19,9 +22,9 @@ export type ProviderState = 'connected' | 'unset' | 'error' | 'busy'
 const BADGE: Record<ProviderState, string> = { connected: 'Connected', unset: 'Not set', error: 'Error', busy: 'Checking…' }
 
 /** One provider: name and badge, a line under it, its buttons, and what opens under it (a form, steps). */
-export function ProviderCard({ name, icon, state, detail, actions, children }: { name: string; icon: ModelGroup; state: ProviderState; detail: ReactNode; actions?: ReactNode; children?: ReactNode }) {
+export function ProviderCard({ name, icon, state, detail, actions, children, low }: { name: string; icon: ModelGroup; state: ProviderState; detail: ReactNode; actions?: ReactNode; children?: ReactNode; /** Its credit is running out */ low?: boolean }) {
   return (
-    <li className={`agt-prov is-${state}`}>
+    <li className={`agt-prov is-${state} ${low ? 'is-low' : ''}`}>
       <div className="agt-prov-head">
         <span className="agt-prov-text">
           <strong>
@@ -39,13 +42,19 @@ export function ProviderCard({ name, icon, state, detail, actions, children }: {
 /** A Test result kept on the card until the next change: its badge says Error, and why. */
 type Tested = { ok: boolean; error?: string } | null
 
+/** What the paid providers cost this account; null until read (and where the server cannot say). */
+type Spending = { spend: Spend | null; onSpend: (s: Spend) => void }
+
 export function ProvidersSettings() {
+  const [spend, setSpend] = useState<Spend | null>(null)
+  useEffect(() => void getSpend().then(setSpend, () => {}), [])
+  const spending = { spend, onSpend: setSpend }
   return (
     <>
       <ul className="agt-provs">
         <OllamaCard />
-        <OpenAIKeyCard />
-        <ClaudeCard />
+        <OpenAIKeyCard {...spending} />
+        <ClaudeCard {...spending} />
       </ul>
       <AgentsCustomOpenAISettings heading cards />
       <p className="muted set-help">Keys are checked when saved, stored encrypted on this server and never sent back to the browser or the agent. Pictures from OpenAI are set in Images.</p>
@@ -73,13 +82,16 @@ function OllamaCard() {
   )
 }
 
-function ClaudeCard() {
+function ClaudeCard({ spend, onSpend }: Spending) {
+  const source = useAccount().integrations.claude ?? null
   return (
     <KeyCard
       name="Claude (Anthropic) API key"
       icon="claude"
       keyName="Claude API key"
-      source={useAccount().integrations.claude ?? null}
+      source={source}
+      extra={<ProviderSpending provider="anthropic" spend={spend} onSpend={onSpend} source={source} />}
+      low={lowCredit(spend, 'anthropic')}
       env="ANTHROPIC_API_KEY"
       connected="Key set · billed to that Anthropic account"
       unset="Claude models, billed to your Anthropic account"
@@ -93,7 +105,7 @@ function ClaudeCard() {
 }
 
 /** A provider that is only an API key: its card, with the form to set one. `first`: Add key stands out while there is none. */
-function KeyCard({ name, icon, keyName, source, env, connected, unset, page, set, test, forget, warning, first }: { name: string; icon: ModelGroup; keyName: string; source: 'settings' | 'server' | null; env: string; connected: string; unset: string; page: { url: string; label: string }; set: (key: string) => Promise<void>; test: () => Promise<{ ok: boolean; error?: string }>; forget: () => Promise<void>; warning: { title: string; body: string }; first?: boolean }) {
+function KeyCard({ name, icon, keyName, source, env, connected, unset, page, set, test, forget, warning, first, extra, low }: { name: string; icon: ModelGroup; keyName: string; source: 'settings' | 'server' | null; env: string; connected: string; unset: string; page: { url: string; label: string }; set: (key: string) => Promise<void>; test: () => Promise<{ ok: boolean; error?: string }>; forget: () => Promise<void>; warning: { title: string; body: string }; first?: boolean; extra?: ReactNode; low?: boolean }) {
   const [editing, setEditing] = useState(false)
   const [key, setKey] = useState('')
   const [busy, setBusy] = useState<'save' | 'test' | 'remove' | null>(null)
@@ -136,6 +148,7 @@ function KeyCard({ name, icon, keyName, source, env, connected, unset, page, set
       icon={icon}
       state={state}
       detail={detail}
+      low={low}
       actions={
         <>
           {source && (
@@ -182,6 +195,7 @@ function KeyCard({ name, icon, keyName, source, env, connected, unset, page, set
           {error}
         </p>
       )}
+      {extra}
     </ProviderCard>
   )
 }
@@ -190,7 +204,7 @@ const RISK =
   'This uses an unofficial sign-in: the one the Codex command-line tool uses. OpenAI does not permit it for hosted apps like this one, and OpenAI could restrict or ban your ChatGPT account for it. An OpenAI API key is the safe option.'
 
 /** The OpenAI API key and Sign in with ChatGPT, read together (one view from the server). */
-function OpenAIKeyCard() {
+function OpenAIKeyCard({ spend, onSpend }: Spending) {
   const [view, setView] = useState<OpenAIImagesView | null>(null)
   const [loadError, setLoadError] = useState('')
   useEffect(() => void getOpenAIImages().then(setView, (e: Error) => setLoadError(e.message)), [])
@@ -202,8 +216,9 @@ function OpenAIKeyCard() {
     )
   return (
     <>
-      <OpenAIKey view={view} onView={setView} />
-      <ChatGPTSignIn view={view} onView={setView} />
+      <OpenAIKey view={view} onView={setView} spend={spend} onSpend={onSpend} />
+      {/* The plan's usage belongs to the sign-in: read again when that changes. */}
+      <ChatGPTSignIn view={view} onView={(v) => (setView(v), void getSpend().then(onSpend, () => {}))} usage={view.chatgpt ? (spend?.chatgpt ?? null) : null} />
     </>
   )
 }
@@ -211,7 +226,7 @@ function OpenAIKeyCard() {
 /** After a key or sign-in changes: the model list and the start screen follow. */
 const refreshAfter = () => (forgetAgentModels(), void loadAccount())
 
-function OpenAIKey({ view, onView }: { view: OpenAIImagesView; onView: (v: OpenAIImagesView) => void }) {
+function OpenAIKey({ view, onView, spend, onSpend }: { view: OpenAIImagesView; onView: (v: OpenAIImagesView) => void } & Spending) {
   const [editing, setEditing] = useState(false)
   const [key, setKey] = useState('')
   const [busy, setBusy] = useState<'save' | 'test' | 'remove' | null>(null)
@@ -255,6 +270,7 @@ function OpenAIKey({ view, onView }: { view: OpenAIImagesView; onView: (v: OpenA
       icon="openai"
       state={state}
       detail={detail}
+      low={lowCredit(spend, 'openai')}
       actions={
         <>
           {source && (
@@ -294,12 +310,13 @@ function OpenAIKey({ view, onView }: { view: OpenAIImagesView; onView: (v: OpenA
           {error}
         </p>
       )}
+      <ProviderSpending provider="openai" spend={spend} onSpend={onSpend} source={source} />
     </ProviderCard>
   )
 }
 
 /** Sign in with ChatGPT (unofficial, after a plain warning): the sign-in opens in a tab, and the address it ends on is pasted here. */
-export function ChatGPTSignIn({ view, onView }: { view: OpenAIImagesView; onView: (v: OpenAIImagesView) => void }) {
+export function ChatGPTSignIn({ view, onView, usage = null }: { view: OpenAIImagesView; onView: (v: OpenAIImagesView) => void; usage?: PlanUsage | null }) {
   const [signIn, setSignIn] = useState<{ url: string } | null>(null)
   const [pasted, setPasted] = useState('')
   const [busy, setBusy] = useState(false)
@@ -388,6 +405,7 @@ export function ChatGPTSignIn({ view, onView }: { view: OpenAIImagesView; onView
           {error}
         </p>
       )}
+      <PlanUsageBars usage={usage} />
     </ProviderCard>
   )
 }

@@ -5,6 +5,8 @@ import { database, decrypt, encrypt, onUserGone } from './db.ts'
 import { HttpError, json, readJson } from './http.ts'
 import { privateFetch as fetch, privateRequestAuthority, withProviderLifetime } from './privateRequest.ts'
 import { claudeStats, meter, type CallStats, type ClaudeUsage } from './agentStats.ts'
+import { refreshPrices } from './agentPrices.ts'
+import { charge } from './agentSpend.ts'
 import type { Effort, ProviderModel } from './agentChatGPT.ts'
 import { effortFor } from '../src/data/agentModelNames.ts'
 
@@ -391,7 +393,7 @@ type StreamEvent = {
 const CUT_OFF = "(The reply was cut off here: it reached the model's output limit.)"
 
 /** Reads a message stream: text and thinking go out as they come, calls and usage at the end. */
-async function readStream(res: Response, model: string, onDelta: (d: { content?: string; thinking?: string }) => void, timer: ReturnType<typeof meter>): Promise<Reply & { layout: Layout | null }> {
+async function readStream(res: Response, model: string, onDelta: (d: { content?: string; thinking?: string }) => void, timer: ReturnType<typeof meter>, seen: { usage: ClaudeUsage | null }): Promise<Reply & { layout: Layout | null }> {
   const blocks = new Map<number, { block: Block; json: string; done: boolean }>()
   let content = ''
   let thinking = ''
@@ -404,7 +406,7 @@ async function readStream(res: Response, model: string, onDelta: (d: { content?:
     const at = e.index ?? 0
     switch (e.type) {
       case 'message_start':
-        usage = { ...e.message?.usage }
+        usage = seen.usage = { ...e.message?.usage }
         break
       case 'content_block_start':
         if (!e.content_block) break
@@ -443,7 +445,7 @@ async function readStream(res: Response, model: string, onDelta: (d: { content?:
         if (e.delta?.stop_reason) stop = e.delta.stop_reason
         if (e.delta?.stop_details) details = e.delta.stop_details
         // Counts are totals so far; one left out (or null) keeps what message_start said.
-        usage = { ...usage, ...Object.fromEntries(Object.entries(e.usage ?? {}).filter(([, v]) => v !== null && v !== undefined)) }
+        usage = seen.usage = { ...usage, ...Object.fromEntries(Object.entries(e.usage ?? {}).filter(([, v]) => v !== null && v !== undefined)) }
         break
       case 'error':
         throw failure(0, e.error?.type ?? '', e.error?.message ?? 'the reply failed')
@@ -600,6 +602,7 @@ export async function claudeChat(user: User, req: ClaudeRequest, signal: AbortSi
           },
         )
       }
+      void refreshPrices()
       const timer = meter()
       let { res, replay } = await send(layouts)
       if (!res.ok) {
@@ -609,11 +612,16 @@ export async function claudeChat(user: User, req: ClaudeRequest, signal: AbortSi
         ;({ res } = await send(null))
         if (!res.ok) throw failureOf(res.status, await res.text().catch(() => '')).error
       }
-      const { layout, ...reply } = await readStream(res, req.model, onDelta, timer).catch((e: Error) => {
+      // Paid for once it streams: a reply that is stopped, refused or breaks off is billed for what
+      // Anthropic said it used by then.
+      const seen: { usage: ClaudeUsage | null } = { usage: null }
+      const { layout, ...reply } = await readStream(res, req.model, onDelta, timer, seen).catch((e: Error) => {
+        if (seen.usage) charge(user, claudeStats(req.model, seen.usage, timer.end()))
         if (signal.aborted || e instanceof HttpError) throw e
         assertVersion(user, version) // ended because the key changed: says so
         throw new HttpError(502, `${WHO}'s reply broke off: try again`)
       })
+      charge(user, reply.stats!)
       assertVersion(user, version)
       // Only a reply with calls is gone on from in the same turn.
       if (scope && layout && reply.calls.length) keepThinking(scope + nextHash(hash, reply), layout)

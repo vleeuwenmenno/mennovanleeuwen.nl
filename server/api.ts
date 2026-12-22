@@ -22,6 +22,7 @@ import { storageReport } from './quota.ts'
 import { assertSeafileLink, bindSeafileRequest, withSeafileLink } from './seafile.ts'
 import { handleOpenAIApi } from './agentOpenAI.ts'
 import { claudeSource, handleClaudeApi } from './agentClaude.ts'
+import { handleSpendApi } from './agentSpend.ts'
 import { customOpenAICount, handleCustomOpenAIApi } from './agentCustomOpenAI.ts'
 import { finishPluginOAuth, handlePluginsApi, serveClientMetadata } from './agentPlugins.ts'
 import { handleTranscribeApi } from './agentTranscribe.ts'
@@ -422,6 +423,8 @@ export async function handleApi(req: IncomingMessage, res: ServerResponse): Prom
     if (path === '/api/integrations/ollama/test' && method === 'POST') return json(res, 200, await testOllamaKey(requireUser(req))), true
     if (path === '/api/integrations/ollama' && method === 'DELETE') return removeOllamaKey(requireUser(req)), json(res, 200, { ok: true }), true
     if (path.startsWith('/api/integrations/claude') && (await handleClaudeApi(req, res, path, method, requireUser(req)))) return true
+    // What the paid models cost this account, and the balance it entered (server/agentSpend.ts).
+    if (path.startsWith('/api/agents/spend') && (await handleSpendApi(req, res, path, method, requireUser(req)))) return true
     if (path === '/api/agents/defaults' && read) return json(res, 200, await automaticModels(requireUser(req))), true
     if (path === '/api/agents/models' && read) return json(res, 200, await allModels(requireUser(req))), true
     if (path === '/api/agents/threads/search' && method === 'POST') return json(res, 200, searchPastThreads(requireUser(req), await readJson(req, 2048))), true

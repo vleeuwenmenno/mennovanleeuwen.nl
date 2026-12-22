@@ -23,6 +23,7 @@ import { customOpenAIChat, customOpenAIModels, customOpenAIReady } from './agent
 import { claudeChat, claudeModels, usualClaude } from './agentClaude.ts'
 import { effortFor } from '../src/data/agentModelNames.ts'
 import { meter, ollamaStats, type CallStats, type ToolStats } from './agentStats.ts'
+import { withEstimate } from './agentSpend.ts'
 import type { ServerResponse } from 'node:http'
 import { accounts, bindResponse, serverKey, type User } from './auth.ts'
 import { database, decrypt, encrypt, onUserGone } from './db.ts'
@@ -1006,13 +1007,18 @@ export function threadStats(user: User, id: string): ThreadStats {
     const manual = r.role === 'compact' && !parse<Compaction>(r.compact)?.auto
     if (r.role === 'user' || manual || !turns.length) turns.push({ id: r.id, at: r.created_at, text: r.role === 'user' ? r.content.replace(/\s+/g, ' ').trim().slice(0, 80) : manual ? '/compact' : '', calls: [], tools: [] })
     const t = turns[turns.length - 1]
-    if (r.role === 'assistant' || r.role === 'compact') t.calls.push({ kind: r.role === 'compact' ? 'compact' : 'reply', stats: parse<CallStats>(r.stats) })
+    if (r.role === 'assistant' || r.role === 'compact') t.calls.push({ kind: r.role === 'compact' ? 'compact' : 'reply', stats: withEstimate(parse<CallStats>(r.stats)) })
     else if (r.role === 'tool') t.tools.push({ name: r.tool_name ?? '', ...(parse<ToolStats>(r.stats) ?? { ms: null }) })
   }
-  return { model: row.model, turns: turns.filter((t) => t.calls.length || t.tools.length || t.text) }
+  // Its subagents' calls, apart: they ran in threads of their own.
+  const children = database().prepare('SELECT id FROM agent_subagents WHERE parent_thread = ? AND user_id = ?').all(row.id, user.id) as { id: string }[]
+  const calls: ThreadStats['turns'][number]['calls'] = children.flatMap((c) =>
+    (database().prepare("SELECT role, stats FROM agent_messages WHERE thread_id = ? AND role IN ('assistant', 'compact') ORDER BY id").all(c.id) as { role: string; stats: string | null }[]).map((r) => ({ kind: r.role === 'compact' ? 'compact' : 'reply', stats: withEstimate(parse<CallStats>(r.stats)) })),
+  )
+  return { model: row.model, turns: turns.filter((t) => t.calls.length || t.tools.length || t.text), ...(children.length ? { subagents: { count: children.length, calls } } : {}) }
 }
 
-export type ThreadStats = { model: string; turns: { id: number; at: number; text: string; calls: { kind: 'reply' | 'compact'; stats: CallStats | null }[]; tools: { name: string; ms: number | null; waited?: number }[] }[] }
+export type ThreadStats = { model: string; turns: { id: number; at: number; text: string; calls: { kind: 'reply' | 'compact'; stats: CallStats | null }[]; tools: { name: string; ms: number | null; waited?: number }[] }[]; subagents?: { count: number; calls: { kind: 'reply' | 'compact'; stats: CallStats | null }[] } }
 
 /** The user's answer to a change the agent asked to make. */
 export function approve(user: User, id: string, body: { callId?: string; allow?: boolean; always?: unknown; feedback?: unknown; mode?: unknown; edit?: unknown }) {

@@ -69,7 +69,7 @@ export class Server {
     }
     this.log = ''
     const child = spawn(process.execPath, ['server/index.ts'], {
-      env: { ...process.env, PORT: String(this.port), DATA_DIR: this.data, MC_WATCH: 'off', NODE_ENV: 'test', ...this.env },
+      env: { ...process.env, PORT: String(this.port), DATA_DIR: this.data, MC_WATCH: 'off', MODELS_DEV_URL: 'off', NODE_ENV: 'test', ...this.env },
       stdio: ['ignore', 'pipe', 'pipe'],
     })
     this.child = child

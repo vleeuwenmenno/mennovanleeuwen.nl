@@ -736,6 +736,35 @@ export function database(): DatabaseSync {
     created_at INTEGER NOT NULL,
     PRIMARY KEY (user_id, term)
   )`)
+  // What each account spent on paid models (server/agentSpend.ts), per provider, model and UTC day,
+  // in millionths of a dollar. Kept apart from the threads, so deleting one forgets no spend.
+  db.exec(`CREATE TABLE IF NOT EXISTS agent_spend (
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    provider TEXT NOT NULL,
+    model TEXT NOT NULL,
+    day TEXT NOT NULL,
+    micro INTEGER NOT NULL DEFAULT 0,
+    calls INTEGER NOT NULL DEFAULT 0,
+    unpriced INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (user_id, provider, day, model)
+  )`)
+  // The prepaid balance the account says a provider has: what it was, and what had been spent here by then.
+  db.exec(`CREATE TABLE IF NOT EXISTS agent_credit (
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    provider TEXT NOT NULL,
+    balance INTEGER NOT NULL,
+    spent INTEGER NOT NULL,
+    unpriced INTEGER NOT NULL,
+    low INTEGER,
+    at INTEGER NOT NULL,
+    PRIMARY KEY (user_id, provider)
+  )`)
+  // The ChatGPT plan's usage windows, as its backend last gave them with a reply.
+  db.exec(`CREATE TABLE IF NOT EXISTS agent_plan_usage (
+    user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    data TEXT NOT NULL,
+    at INTEGER NOT NULL
+  )`)
   migrateIdentities(db)
   key =Buffer.from(hkdfSync('sha256', secret(), 'mvlos', 'token-encryption', 32))
   db.prepare('DELETE FROM sessions WHERE expires_at < ?').run(Date.now())

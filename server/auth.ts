@@ -424,7 +424,7 @@ export function completeSignIn(req: IncomingMessage, res: ServerResponse, flow: 
   const name = escapeHtml(APP_REDIRECTS[app].name)
   const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Open the ${name} app</title>
 <style>body{font:16px/1.5 system-ui,sans-serif;max-width:28rem;margin:3rem auto;padding:0 1.25rem}a.b{display:block;text-align:center;padding:.8rem 1rem;border:2px solid currentColor;border-radius:.4rem;text-decoration:none;font-weight:600;margin:1.5rem 0}</style></head>
-<body><h1>Open the ${name} app</h1><p>You signed in as <strong>@${escapeHtml(login)}</strong> on <strong>${escapeHtml(server)}</strong>. Continue to sign in the ${name} app on this phone.</p>
+<body><h1>Open the ${name} app</h1><p>You signed in as <strong>@${escapeHtml(login)}</strong> on <strong>${escapeHtml(server)}</strong>. Continue to sign in the ${name} app on this device.</p>
 <a class="b" href="${escapeHtml(to)}">Open the app</a><p>Didn't start this from the ${name} app? Close this page: nothing is signed in until the app opens. The link works once, for two minutes.</p></body></html>`
   res.writeHead(200, {
     ...SECURITY,

@@ -86,7 +86,7 @@ import {
   siteOf,
   MAIL_READ_TOOLS,
 } from '../../data/agents'
-import { callLine, duration, percent, summarize, summaryLines, threadSummary } from '../../data/agentStats'
+import { callLine, costShort, duration, percent, summarize, summaryLines, threadSummary } from '../../data/agentStats'
 import { seafileAt } from '../../data/agentPlaces'
 import { imageProgressLabel, type ImageProgress } from '../../data/imageModels'
 import { getAccount, hasCalendar } from '../../os/account'
@@ -159,7 +159,7 @@ const SLASH: [string, string][] = [
   ['/delete', 'delete the thread'],
   ['/todos', "the agent's plan (clear: drop it)"],
   ['/context', 'what takes up the context window'],
-  ['/stats', 'stats for nerds: model and tool time, speed, cache hits, tokens (all: every call)'],
+  ['/stats', 'stats for nerds: model and tool time, speed, cache hits, tokens, cost (all: every call)'],
   ['/compact', 'summarise the thread so far to free up context (add what to keep)'],
   ['/summary', 'what the last compaction kept: the summary the agent works from'],
   ['/memory', 'what the agent remembers (add, rm)'],
@@ -2232,7 +2232,7 @@ export class Session {
         const sum = threadSummary(st)
         if (!sum.calls && !sum.toolCalls) return this.say('No model calls yet'), true
         const out: Line[] = [[seg('Stats ', 'bold'), seg(st.model, 'muted')]]
-        for (const [k, v] of summaryLines(sum)) out.push(...wrap([seg(`  ${k.padEnd(11)}`, 'muted'), seg(v)], w, [seg(' '.repeat(13))]))
+        for (const [k, v] of summaryLines(sum, st.subagents)) out.push(...wrap([seg(`  ${k.padEnd(11)}`, 'muted'), seg(v)], w, [seg(' '.repeat(13))]))
         // Per turn; "/stats all" adds each model call and tool call under its turn.
         const every = arg === 'all'
         const turns = every ? st.turns : st.turns.slice(-10)
@@ -2240,7 +2240,7 @@ export class Session {
         turns.forEach((t) => {
           const s = summarize(t.calls, t.tools)
           const n = st.turns.indexOf(t) + 1
-          const head = `${duration(s.llmMs)} · ${s.calls} ${s.calls === 1 ? 'call' : 'calls'}${s.toolCalls ? ` · ${s.toolCalls} tools ${duration(s.toolMs)}` : ''}${s.cacheHit !== null ? ` · ${percent(s.cacheHit)} cached` : ''}`
+          const head = `${duration(s.llmMs)} · ${s.calls} ${s.calls === 1 ? 'call' : 'calls'}${s.toolCalls ? ` · ${s.toolCalls} tools ${duration(s.toolMs)}` : ''}${s.cacheHit !== null ? ` · ${percent(s.cacheHit)} cached` : ''}${costShort(t.calls) ? ` · ${costShort(t.calls)}` : ''}`
           out.push([seg(`  ${String(n).padStart(3)}. `, 'muted'), ...clipLine([seg(t.text || 'Compaction')], Math.max(10, w - head.length - 10)), seg(`  ${head}`, 'muted')])
           if (every) {
             for (const c of t.calls) out.push(...wrap([seg('       '), seg(callLine(c), 'muted')], w, [seg('         ')]))

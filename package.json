@@ -114,6 +114,7 @@
     "check:agents-chatgpt-models": "node scripts/agents-model-names.ts && node scripts/agents-chatgpt-models.ts",
     "check:agents-custom-openai": "node scripts/agents-custom-openai.ts",
     "check:agents-claude": "node scripts/agents-claude.ts",
+    "check:agents-costs": "node scripts/agents-costs.ts",
     "check:agents-mcp": "node scripts/agents-mcp-auth.ts && node scripts/agents-mcp.ts",
     "check:agents-mail": "node scripts/agents-mail-check.ts",
     "check:money": "node scripts/money-check.ts",
