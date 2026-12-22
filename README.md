@@ -7037,13 +7037,17 @@ has its own jump charge and arrival. Battle heat brings up distant stereo rumble
 reserves space for jumps and ship losses in heavy fire. Settings → Sound test plays every
 faction's set, including light weapons, jumps and abilities.
 
-**Music** ([`music.ts`](src/apps/games/empires/music.ts)): six synthesised arrangements — menu
-fanfare, lobby arpeggios, calm skirmish underscore, skirmish combat (war drums), galactic map
-and galaxy alarm. Each location has a theme played by staggered string and horn sections with
+**Music** ([`music.ts`](src/apps/games/empires/music.ts), scores in
+[`tracks.ts`](src/apps/games/empires/tracks.ts)): a menu fanfare, lobby arpeggios, and four tracks
+each for skirmish (Opening moves, The long burn, Running silent, Grand fleet) and the galactic map
+(Star charts, Homeworlds, Trade winds, Deep quiet), each with a combat or alarm layer of its own.
+A location plays its tracks in shuffled order, never the same one twice running; the last bar of one
+takes the next one's closing chord and leans into its tempo. Each track has a theme played by staggered string and horn sections with
 bow noise, breath and delayed vibrato. The score shares the stereo hall with battle sounds.
-Each theme develops over 32 bars with a contrasting bridge and reprise. Locations
+Each track is 32 bars with a contrasting bridge and reprise. Locations
 crossfade. Combat heat and galaxy threats bring in drums and horn parts without restarting the
-phrase. Alarms and endgame cues briefly lower the score. Sound test auditions every arrangement,
+phrase. Alarms and endgame cues briefly lower the score. Sound test auditions every arrangement
+and track (it stays on the one picked),
 including the battle rumble with combat music.
 
 **AI doctrine** (ai.ts `DOCTRINE`, on top of the admiral's profile): the Confederacy concentrates
@@ -8162,6 +8166,9 @@ restored mid-fight simply starts with no effects running.
   struck, spreading a ring further as it fades, with that stretch of the edge and a ripple out from
   the impact (`drawShields`). All of one side's struck shields at one stage of fading are a single
   path and stroke. (The flat arc and the tinted disc over the whole ship are gone.)
+- **Shield boost** (`BOOST`, `drawBoosts`): the ability restores shields at once, so what shows is the
+  charge it added. A bubble snaps shut round the hull, dims as that charge is shot away, and bursts
+  when it is spent; after 8 seconds it draws back into the ship. Only the picture: the rules are unchanged.
 
 **Selection** (`MARK` in render.ts).
 

@@ -16,6 +16,7 @@ import { useCountUp, useLeave } from './motion'
 import { Codex } from './Codex'
 import { score } from './Scoreboard'
 import type { Bus, EmpiresSound, MusicScene } from './sound'
+import { TRACKS } from './tracks'
 import { TAP_SLOP, isTouch, keyHint, useCoarse } from './Touch'
 import { SkirmishSaves } from './SkirmishSaves'
 import type { SkirmishSave } from './skirmishSaves'
@@ -410,6 +411,7 @@ export function LayoutSection({ store = battleLayout, campaign = false }: { stor
 function SoundTest({ sound }: { sound: EmpiresSound }) {
   const at = { pan: 0, gain: 1 }
   const [musicScene, setMusicScene] = useState(sound.musicScene)
+  const [track, setTrack] = useState(sound.musicTrack)
   // Leave the shell's scene as we found it when the test closes.
   useEffect(() => {
     const prev = sound.musicScene
@@ -516,16 +518,22 @@ function SoundTest({ sound }: { sound: EmpiresSound }) {
       ['Defeat', () => sound.defeat()],
     ]],
   ]
-  const pickMusic = (scene: MusicScene) => {
+  const pickMusic = (scene: MusicScene, name?: string) => {
     sound.unlock()
-    sound.previewMusic(scene)
+    sound.previewMusic(scene, name)
     setMusicScene(scene)
+    setTrack(sound.musicTrack)
   }
+  // Picking another track of the location that is playing keeps its fight or alarm going.
+  const locations: [string, 'skirmish' | 'galaxy', MusicScene][] = [
+    ['Skirmish tracks', 'skirmish', musicScene === 'skirmishCombat' ? 'skirmishCombat' : 'skirmish'],
+    ['Galaxy map tracks', 'galaxy', musicScene === 'galaxyAlarm' ? 'galaxyAlarm' : 'galaxy'],
+  ]
   return (
     <div className="ew-soundtest">
       <section>
         <h5>Music</h5>
-        <p className="ew-muted ew-small">Each location has its own theme. Combat and alarm layers join the current phrase.</p>
+        <p className="ew-muted ew-small">Each location has its own theme. Combat and alarm layers join the current phrase. Skirmish and the galaxy map play their tracks in turn.</p>
         <div className="ew-soundgrid">
           {([
             ['Menu', 'menu'],
@@ -542,6 +550,18 @@ function SoundTest({ sound }: { sound: EmpiresSound }) {
           ))}
         </div>
       </section>
+      {locations.map(([label, place, scene]) => (
+        <section key={place}>
+          <h5>{label}</h5>
+          <div className="ew-soundgrid">
+            {TRACKS[place].map((t) => (
+              <button key={t.name} className={musicScene === scene && track === t.name ? 'is-on' : ''} onClick={() => pickMusic(scene, t.name)}>
+                {t.name}
+              </button>
+            ))}
+          </div>
+        </section>
+      ))}
       {groups.map(([g, items]) => (
         <section key={g}>
           <h5>{g}</h5>

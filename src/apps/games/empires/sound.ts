@@ -12,8 +12,8 @@ export type { MusicScene }
 // ambience buses alongside the score. Battle sounds are panned and, further away,
 // quieter and muffled; everything gets a touch of a long, soft reverb.
 //
-// Music (music.ts): six separate pieces (menu, lobby, skirmish, skirmish combat, galaxy, galaxy
-// alarm). Combat heat and GC threats change the orchestration in time with the score.
+// Music (music.ts, its scores in tracks.ts): menu, lobby, and several tracks each for skirmish and
+// the galaxy map, played in turn. Combat heat and GC threats change the orchestration in time with the score.
 //
 // Each faction has a set of its own (see SET): the Republic's clone crews answer over a squelchy
 // radio with clipped syllables, and its guns have a dispersive wire crack; the
@@ -919,7 +919,7 @@ const abilitySound = (id: AbilityId, set: SoundSet = 'republic'): Recipe => (sr,
   }
   if (id === 'flakBarrage') {
     const charge = servo(sr, r, .35)
-    return layers(sr, [{ data: charge }, ...Array.from({ length: 8 }, (_, k) => ({ data: gun(set, 'flak', false)(sr, r), at: .32 + k * .07 + r() * .017, gain: .53 + r() * .25 }))])
+    return layers(sr, [{ data: charge }, ...Array.from({ length: 8 }, (_, k) => ({ data: gun(set, 'flak', false)(sr, r), at: .32 + k * .07 + r() * .017, gain: .29 + r() * .14 }))])
   }
   if ((id === 'repairSwarm' || id === 'fieldRepair') && set === 'forge') {
     // Welding torches crackling and ratchets turning: repair machinery, no bleeps.
@@ -981,7 +981,8 @@ const UI_LEVEL = 0.5
 // volley limit. The mount sets the scale before excitation.
 const mounts = {
   laser: { hz: 285, decay: .045, gain: .43, max: 3 },
-  flak: { hz: 182, decay: .038, gain: .39, max: 3 },
+  // (Flak fires all through a fight: it sits well under the guns it is mounted beside.)
+  flak: { hz: 182, decay: .038, gain: .2, max: 3 },
   turbo: { hz: 91, decay: .175, gain: .61, max: 2 },
   missile: { hz: 151, decay: .091, gain: .49, max: 2 },
   ion: { hz: 128, decay: .132, gain: .51, max: 2 },
@@ -1716,8 +1717,8 @@ export class EmpiresSound {
     this.musicDir.kick()
   }
 
-  /** Sound-test: audition any piece, including combat / alarm variants. */
-  previewMusic(scene: MusicScene) {
+  /** Sound-test: audition any piece, including combat / alarm variants; `track` by name. */
+  previewMusic(scene: MusicScene, track?: string) {
     this.unlock()
     if (!this.musicDir) return
     this.audition = scene
@@ -1725,7 +1726,7 @@ export class EmpiresSound {
       this.ensureRumble()
       this.rumble?.gain.setTargetAtTime(scene === 'skirmishCombat' ? .42 : 0, this.ctx!.currentTime, .35)
     } else this.stopRumble()
-    this.musicDir.preview(scene)
+    this.musicDir.preview(scene, track)
     this.musicDir.kick()
   }
 
@@ -1733,6 +1734,10 @@ export class EmpiresSound {
   galaxyThreat(seconds = 16) {
     this.unlock()
     this.musicDir?.galaxyThreat(seconds)
+  }
+
+  get musicTrack(): string {
+    return this.musicDir?.currentTrack ?? ''
   }
 
   get musicScene(): MusicScene {
