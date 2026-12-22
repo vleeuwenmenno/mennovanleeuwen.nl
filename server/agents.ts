@@ -24,7 +24,7 @@ import { claudeChat, claudeModels, usualClaude } from './agentClaude.ts'
 import { effortFor } from '../src/data/agentModelNames.ts'
 import { meter, ollamaStats, type CallStats, type ToolStats } from './agentStats.ts'
 import { withEstimate } from './agentSpend.ts'
-import { assistantLines, assistantPrefs, assistantShown, assistantThreadId, pageOf, syncAssistantTitle } from './agentAssistant.ts'
+import { assistantLines, assistantPrefs, assistantShown, assistantThreadId, BANK_NOTICE, isAssistant, keptFromAssistant, pageOf, setAsideBank, syncAssistantTitle } from './agentAssistant.ts'
 import type { AnsweredBy } from '../src/data/modelSwitch.ts'
 import type { ServerResponse } from 'node:http'
 import { accounts, bindResponse, serverKey, type User } from './auth.ts'
@@ -457,7 +457,7 @@ export type MessageMeta =
   /** What wrote a reply in a branch, which keeps no stats of the calls it copied */
   | ({ kind: 'by' } & AnsweredBy)
 /** A seed of a task run's thread: the context of the thread it continues, as data (a compaction row with this). */
-export type Compaction = { /** Start fresh (the assistant): a boundary with no summary */ fresh?: boolean; /** A task run's seed: the thread it continues, by id */ seed?: string; auto: boolean; reason?: 'threshold' | 'overflow'; instructions?: string; messages: number; before: number; after: number; model: string; request?: string; files?: string[]; todos?: Todo[] }
+export type Compaction = { /** Start fresh (the assistant): a boundary with no summary */ fresh?: boolean; /** Start fresh moved what came before, which had bank data, to this thread */ moved?: string; /** A task run's seed: the thread it continues, by id */ seed?: string; auto: boolean; reason?: 'threshold' | 'overflow'; instructions?: string; messages: number; before: number; after: number; model: string; request?: string; files?: string[]; todos?: Todo[] }
 
 type ThreadRow = { id: string; user_id: number; title: string; mode: string; model: string; archived: number; created_at: number; updated_at: number; context_tokens: number | null; tools: string | null; project_id: number | null; pinned: number; todos: string | null; quick: number; workdir: string | null; permission: string | null; queue: string | null; turn_at: number | null; interrupted: string | null; title_source: string | null; title_history: string | null; title_mark: number | null; skills_off?: string | null; effort?: string | null; assistant?: number; bank?: number; bank_models?: string | null }
 type MessageRow = { id: number; role: string; content: string; thinking: string | null; tool_calls: string | null; tool_name: string | null; attachments: string | null; checked: string | null; compact: string | null; meta?: string | null; created_at: number }
@@ -1781,7 +1781,8 @@ function suggestReply(user: User, thread: string, send: (e: TurnEvent) => void) 
   if (!helperReady(user, 'titleModel')) return
   const row = database().prepare('SELECT * FROM agent_threads WHERE id = ?').get(thread) as ThreadRow | undefined
   if (!row || suggesting.has(thread)) return
-  const msgs = messagesOf(thread)
+  const fresh = lastFresh(thread)
+  const msgs = messagesOf(thread).filter((m) => m.id > fresh)
   const last = msgs.at(-1)
   if (!wantsReplySuggestion({ enabled: agentSettings(user).replySuggestions, quick: !!row.quick, permission: row.permission ?? '', approvals: (pending.get(thread) ?? []).length, queued: queueOf(thread).length, last })) return
   const after = last!.id
@@ -4143,17 +4144,20 @@ async function compactTurn(user: User, thread: string, instructions: string | un
  * The plan, loaded tools, what was allowed for this conversation and results still on their way go
  * with the old context; memory, skills and the queue's room are as before.
  */
-export function freshAssistant(user: User, id: string): { thread: Thread } {
+export function freshAssistant(user: User, id: string): { thread: Thread; moved?: string; kept?: number } {
   const row = ownThread(user, id)
   if (!row.assistant) throw new HttpError(404, 'No such thread')
   if (running.has(row.id)) throw new HttpError(409, 'It is still answering: stop it or wait first')
   if (queueOf(row.id).length) throw new HttpError(409, 'Messages are still queued: send or remove them first')
   if ([...childRuns.values()].some((c) => c.parent === row.id)) throw new HttpError(409, 'Its subagents are still working: wait for them or stop them first')
   const { boundary, rest } = sinceCompaction(row.id)
+  const seen = { messages: rest.length, before: requestTokens(chatHistory(row.id)) }
+  // With bank data in it, a clean context moves the conversation out, or says why it stays marked.
+  const bank = setAsideBank(user, row.id)
   // Fresh already: no second divider.
-  if (!boundary && !rest.length) return { thread: toThread(row) }
+  if (!bank.moved && !boundary && !rest.length) return { thread: toThread(row), ...bank }
   const db = database()
-  addMessage(row.id, { role: 'compact', content: '', compact: { fresh: true, auto: false, messages: rest.length, before: requestTokens(chatHistory(row.id)), after: 0, model: row.model } })
+  addMessage(row.id, { role: 'compact', content: '', compact: { fresh: true, auto: false, ...seen, after: 0, model: row.model, ...(bank.moved ? { moved: bank.moved } : {}) } })
   clearTimeout(continuations.get(row.id)?.timer)
   continuations.delete(row.id)
   db.prepare('DELETE FROM agent_inbox WHERE thread_id = ?').run(row.id)
@@ -4163,7 +4167,7 @@ export function freshAssistant(user: User, id: string): { thread: Thread } {
   // The model and effort Settings names for it, when it names one. updated_at stays: nothing new to read.
   const prefs = assistantPrefs(user.id)
   db.prepare('UPDATE agent_threads SET todos = NULL, loaded_tools = NULL, context_tokens = NULL, interrupted = NULL, model = COALESCE(?, model), effort = COALESCE(?, effort), updated_at = ? WHERE id = ?').run(prefs.model, prefs.effort, row.updated_at, row.id)
-  return { thread: toThread(ownThread(user, row.id)) }
+  return { thread: toThread(ownThread(user, row.id)), ...bank }
 }
 
 /** One line of an answer for a push message, without Markdown's marks. */
@@ -5816,10 +5820,12 @@ export function postTaskReport(user: User, target: string | null, o: { title: st
   if (target) {
     const row = db.prepare('SELECT id FROM agent_threads WHERE id = ? AND user_id = ? AND quick = 0').get(target, user.id) as { id: string } | undefined
     if (!row) throw new HttpError(404, 'The thread reports go to is gone')
+    if (isAssistant(row.id) && !assistantShown(user.id)) throw new HttpError(404, 'The assistant is switched off')
     if (running.has(row.id)) return null
     checkRoom(user, o.text.length)
-    if (o.bank) markBank(row.id)
-    addMessage(row.id, { role: 'report', content: o.text })
+    const held = keptFromAssistant(row.id, o.bank)
+    if (o.bank && !held) markBank(row.id)
+    addMessage(row.id, { role: 'report', content: held ? `**${o.title}**\n\n${BANK_NOTICE}` : o.text })
     return row.id
   }
   checkRoom(user, o.text.length)
@@ -6473,7 +6479,7 @@ function taskRunsIn(thread: string): ThreadTaskRun[] {
 }
 
 /** Whether a chat thread is there to continue (one of the user's, not archived). */
-export const continuableThread = (user: User, id: string | null) => !!id && !!database().prepare('SELECT 1 FROM agent_threads WHERE id = ? AND user_id = ? AND quick = 0 AND archived = 0').get(id, user.id)
+export const continuableThread = (user: User, id: string | null) => !!id && !!database().prepare('SELECT 1 FROM agent_threads WHERE id = ? AND user_id = ? AND quick = 0 AND archived = 0 AND (assistant = 0 OR ?)').get(id, user.id, assistantShown(user.id))
 
 /**
  * Seeds a task run's thread with the thread it continues: its last compaction's summary and the
@@ -6530,8 +6536,13 @@ export function postTaskRun(user: User, origin: string, o: { quiet: boolean; tex
     return addMessage(origin, { role: 'report', content: quietText(meta), meta }).id
   }
   checkRoom(user, o.text.length)
-  if (o.bank) markBank(origin)
-  carryBank(o.meta.runThread, origin)
+  const bank = o.bank || bankMarked(o.meta.runThread)
+  // The assistant is not marked by a report: it gets a note, and the run keeps the words.
+  if (keptFromAssistant(origin, bank))
+    return addMessage(origin, { role: 'report', content: `Task “${o.meta.title}”, run #${o.meta.number ?? '?'}\n\n${BANK_NOTICE}`, meta: { kind: 'taskRun', ...o.meta, runThread: null, reported: true } }).id
+  if (bank) markBank(origin)
+  // Which models may run a marked thread is the user's to say for the assistant, not a run's to hand on.
+  if (!isAssistant(origin)) carryBank(o.meta.runThread, origin)
   return addMessage(origin, { role: 'report', content: o.text, meta: { kind: 'taskRun', ...o.meta, reported: true } }).id
 }
 const quietText = (m: Extract<MessageMeta, { kind: 'taskQuiet' }>) => `${m.title}: checked${m.count > 1 ? ` ${m.count}×` : ''} — nothing new`

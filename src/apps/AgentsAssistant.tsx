@@ -1,6 +1,6 @@
 import './AgentsAssistant.css'
 import { useState } from 'react'
-import { ASSISTANT_DELETED, ASSISTANT_FRESH, deleteAssistantHistory, setAssistantPrefs, startFresh, useAssistantPrefs } from '../data/assistant'
+import { ASSISTANT_DELETED, ASSISTANT_FRESH, deleteAssistantHistory, freshQuestion, setAssistantPrefs, startFresh, stillMarked, useAssistantPrefs } from '../data/assistant'
 import { ASSISTANT_NAME, ASSISTANT_NAME_MAX, assistantName } from '../data/assistantPrefs'
 import { effortFor, EFFORT_NAMES, type Effort } from '../data/agentModelNames'
 import type { ModelInfo } from '../data/agents'
@@ -95,14 +95,17 @@ export function DaySeparator({ at }: { at: number }) {
 
 // --- start fresh and delete history --------------------------------------------------------------
 
-export async function askStartFresh(name: string): Promise<void> {
-  if (!(await ask({ title: 'Start fresh?', body: `${name} forgets this conversation and starts with a clean context. The messages stay here to read, above a divider. Memory, skills and tools stay as they are.`, confirm: 'Start fresh' }))) return
+export async function askStartFresh(name: string, marked = false): Promise<void> {
+  if (!(await ask({ title: 'Start fresh?', body: freshQuestion(name, marked), confirm: 'Start fresh' }))) return
+  let done: Awaited<ReturnType<typeof startFresh>>
   try {
-    await startFresh()
+    done = await startFresh()
   } catch (e) {
     return void tell({ title: 'Not started fresh', body: (e as Error).message })
   }
   window.dispatchEvent(new Event(ASSISTANT_FRESH))
+  if (done.moved) window.dispatchEvent(new Event(THREADS_CHANGED))
+  if (done.kept) void tell({ title: 'Started fresh, with bank data', body: stillMarked(name, done.kept) })
 }
 
 // --- settings ------------------------------------------------------------------------------------

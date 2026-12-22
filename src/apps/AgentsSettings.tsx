@@ -477,7 +477,7 @@ export function AgentsSettings({ layout = 'tabs', onSection }: { layout?: 'sideb
         <li className="set-row">
           <span className="set-row-text">
             <strong>In a thread</strong>
-            <span className="muted">Made in a thread: each run continues it (with its context, landing there as one block), or only its reports go there; or a new thread each run, or none</span>
+            <span className="muted">Made in a thread: each run continues it (with its context, landing there as one block), or only its reports go there; or a new thread each run, or none. Made elsewhere, its reports go to your assistant while that is on, unless you pick another place here</span>
           </span>
           <Select className="set-select" value={settings.taskReport.thread} onChange={(thread) => setAgentSettings({ taskReport: { ...settings.taskReport, thread } })} aria-label="Thread for reports of a new task" options={[{ value: 'origin', label: 'Continue in the thread it was made in' }, { value: 'posted', label: 'Reports in the thread it was made in' }, ...(assistant.on || settings.taskReport.thread === 'assistant' ? [{ value: 'assistant' as const, label: `In ${assistantName(assistant)}` }] : []), { value: 'new', label: 'A new thread each run' }, { value: 'none', label: 'No thread' }]} />
         </li>

@@ -90,7 +90,7 @@ export type MessageMeta =
  * or by itself, when the context passed the threshold or the model said it was too long; how many
  * messages it stands in for, and roughly how many tokens they took against the summary's.
  */
-export type Compaction = { /** Start fresh (the assistant): a boundary with no summary */ fresh?: boolean; /** A task run's seed: the thread it continues */ seed?: string; auto: boolean; reason?: 'threshold' | 'overflow'; instructions?: string; messages: number; before: number; after: number; model: string; request?: string; files?: string[]; todos?: Todo[] }
+export type Compaction = { /** Start fresh (the assistant): a boundary with no summary */ fresh?: boolean; /** Start fresh moved what came before, which had bank data, to this thread */ moved?: string; /** A task run's seed: the thread it continues */ seed?: string; auto: boolean; reason?: 'threshold' | 'overflow'; instructions?: string; messages: number; before: number; after: number; model: string; request?: string; files?: string[]; todos?: Todo[] }
 /** "Compacted by itself: the context was nearly full" and the like, for the divider. */
 export const compactionText = (c: Compaction | undefined) =>
   c?.fresh ? 'Started fresh' : !c?.auto ? 'Conversation compacted' : c.reason === 'overflow' ? 'Conversation compacted by itself: the model said it was too long' : 'Conversation compacted by itself: the context was nearly full'

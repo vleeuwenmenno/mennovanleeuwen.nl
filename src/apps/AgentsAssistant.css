@@ -136,3 +136,20 @@
     animation: none;
   }
 }
+
+/* Start fresh moved a conversation with bank data out: the way to it, in the divider. */
+.agt-fresh-moved {
+  background: none;
+  border: 0;
+  padding: 0;
+  font: inherit;
+  color: var(--accent);
+  cursor: pointer;
+  text-decoration: underline;
+}
+
+@media (pointer: coarse) {
+  .agt-fresh-moved {
+    min-height: 40px;
+  }
+}

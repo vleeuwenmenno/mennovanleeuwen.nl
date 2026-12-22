@@ -3429,9 +3429,35 @@ the queue, subagents, plugins, stats, costs, sharing, notifications and the `age
   that reports back), so the cached prefix holds.
 
 **Asking it from elsewhere:** Spotlight has *Ask the assistant* next to *Ask Agents*. Its address on
-the Agents page is **`/agents/assistant`**. A background task can post its reports there (*In
-Assistant* in the task's Reports, `report_to: assistant` for the agent, or as the default for new
-tasks in Settings → Agents → Tasks); it is never the default unless you pick it.
+the Agents page is **`/agents/assistant`**.
+
+**Task reports.** A background task that names no other place reports to the assistant (made then, if
+it wasn't yet). What decides, in order: the place picked on the task (*Reports to* in its form,
+*Assistant* among them; `report_to: assistant` for the agent; the card says it before you accept);
+else your saved default in Settings → Agents → Tasks (*No thread*, *A new thread each run*,
+*Assistant*, or the thread it was made in); else, for a task made in a thread, that thread as before;
+else the assistant. A task made before keeps what it has. A thread it reports to or continues that is
+**deleted** since hands its reports to the assistant instead of losing them (an archived one still
+gets a new thread). The report lands as a task block with *Open run*, marks the assistant as new, and
+notifies by the task's own settings only. It never breaks into an answer: it waits until the
+assistant is at rest. It is data to the model, not instructions, and arrives after Start fresh like
+any other. With the assistant switched off, tasks behave as if there were none: one that points at it
+posts to the thread it was made in, if that is there, else only notifies and keeps its run history,
+and reports to the assistant again once it is on.
+
+**Bank data.** The assistant is meant to go on for ever, and a thread that reads bank data is marked
+for good (see *Bank accounts*), so three things differ:
+
+- *Bank accounts* is off in it, as everywhere. Switching it on there first says what that means.
+- A task report with bank data never marks it by itself: while it is unmarked, a note arrives saying
+  the run has something, and the run keeps the words. (Once your own questions have marked it,
+  reports arrive whole.)
+- **Start fresh** on a marked assistant moves the whole conversation to Archived, as a thread of its
+  own that stays marked (with its pictures, shared links and subagents), switches *Bank accounts* off,
+  and leaves the assistant unmarked with a link to it in the divider. A marked thread is not searched
+  or read by agents, so nothing of it reaches the assistant again. Memories it saved since it read your
+  accounts would: while there are any, Start fresh clears the context but the assistant stays marked,
+  and says so. Delete those in Settings → Agents → Memory and start fresh again.
 
 **Settings → Agents → Assistant** (synced as `agents-assistant`, a key of its own so a tab on an
 older version can't drop it): show it or not (on by default), its name, the model and thinking
@@ -3441,7 +3467,7 @@ leaves every list, search and entry point, including the agent's thread tools; n
 and it comes back as it was.
 
 ```sh
-pnpm check:agents-assistant   # one per account, the guards and thread tools, start fresh, windows, off and on, task reports
+pnpm check:agents-assistant   # one per account, the guards and thread tools, start fresh, windows, off and on, where task reports go, bank data
 ```
 
 **When the model changes**, one quiet line across the conversation says so: a swap mark, *Switched
@@ -3888,6 +3914,9 @@ it is at rest, or the thread it continues, below), a notification (source *Agent
 → Notifications, opening the run), and email from your own linked mail account to yourself, always
 or only when the notification was not read within 15 minutes.
 
+A task not made in a thread reports to **the assistant** unless a place is picked (above, *The
+assistant*, for the full order and what happens when a thread is gone).
+
 *Continue in the thread it was made in* (the default for a task made in a thread; Settings → Apps →
 Agents → Tasks can make it "Reports in the thread it was made in" instead). Each run still runs in a
 hidden thread of its own under the task's policy and model (never as the chat thread, which a task
@@ -3903,7 +3932,8 @@ model reads it as a task report: data). A thread busy when the run ended gets it
 (tried each minute for a day). Quiet runs land as one muted line, kept up to date in place
 ("checked 14× — nothing new · since …") while it is the thread's last message, never sent to the
 model, and sending nothing else. A thread deleted or archived since: the run starts fresh, its report
-goes to a new thread, and the run history says so. The email is plain text with the agent's words marked as such.
+goes to a new thread (to the assistant when the thread was deleted and the assistant is on), and the
+run history says so. The email is plain text with the agent's words marked as such.
 Three failed runs in a row report whatever the task says; a run cut off by a restart is marked
 interrupted, tried once more and not counted as a failure. An optional weekly or monthly "still
 watching" note says the task is alive.
@@ -6184,8 +6214,9 @@ suggested replies, compaction, the vision helper, the safety check, subagents an
 read bank data is marked for good (*Bank data* on its toolbar). On a model that may not see it, nothing
 is sent until you allow that model for that thread; helpers on such a model are done by the thread's own
 model, or skipped. The mark goes along to a branch, a subagent and its parent, a thread the agent
-starts, a task made there, and the thread a task reports to. Other threads cannot search or read a
-marked one.
+starts, a task made there, and the thread a task reports to (not the assistant, which gets a note
+instead and is never marked by a report; Start fresh there can leave the mark behind: see *The
+assistant*). Other threads cannot search or read a marked one.
 
 *Nothing leaves by itself.* In a marked thread every call that could carry something out asks first, in
 every mode, Bypass included: a web search, a web address the agent built (allowed sites and the safety

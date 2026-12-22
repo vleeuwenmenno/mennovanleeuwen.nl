@@ -838,6 +838,8 @@ export function database(): DatabaseSync {
   // A thread that has read bank data (server/agentBank.ts), and the models the user let run it anyway; a task whose runs did.
   if (!cols('agent_threads').includes('bank')) db.exec('ALTER TABLE agent_threads ADD COLUMN bank INTEGER NOT NULL DEFAULT 0')
   if (!cols('agent_threads').includes('bank_models')) db.exec('ALTER TABLE agent_threads ADD COLUMN bank_models TEXT')
+  // When it was first marked: what was remembered since came from a conversation with bank data.
+  if (!cols('agent_threads').includes('bank_at')) db.exec('ALTER TABLE agent_threads ADD COLUMN bank_at INTEGER')
   if (!cols('agent_tasks').includes('bank')) db.exec('ALTER TABLE agent_tasks ADD COLUMN bank INTEGER NOT NULL DEFAULT 0')
   migrateIdentities(db)
   key =Buffer.from(hkdfSync('sha256', secret(), 'mvlos', 'token-encryption', 32))

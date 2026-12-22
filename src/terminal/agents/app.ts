@@ -6,7 +6,7 @@ import { accountGuard, TAB_ACCOUNT } from '../../os/accountSpace'
 import { artMode, artBytes, decodeArt, ART_BYTES } from './imageArt'
 import { threadsCommand, threadSearchLines } from './threads'
 import { lastAnswered, modelSwitches, pendingModel } from '../../data/modelSwitch'
-import { openAssistantThread, startFresh } from '../../data/assistant'
+import { bankWarning, freshQuestion, openAssistantThread, startFresh, stillMarked } from '../../data/assistant'
 import { reportLines, tasksCommand } from './tasks'
 import { subagentLines, subagentsCommand, SUBAGENTS_HELP } from './subagents'
 import { mentionAt, mentionText } from '../../data/agentMentions'
@@ -1948,9 +1948,13 @@ export class Session {
         try {
           const mine = await openAssistantThread()
           if (arg === 'fresh') {
-            const sure = await this.choose(`Start ${mine.title} fresh? It forgets this conversation; the messages stay to read.`, [{ value: 'no', label: 'No' }, { value: 'yes', label: 'Yes, start fresh' }])
+            if (mine.bank) this.say(freshQuestion(mine.title, true))
+            const sure = await this.choose(`Start ${mine.title} fresh?${mine.bank ? '' : ' It forgets this conversation; the messages stay to read.'}`, [{ value: 'no', label: 'No' }, { value: 'yes', label: 'Yes, start fresh' }])
             if (sure?.[0] !== 'yes') return true
-            await startFresh()
+            const { kept } = await startFresh()
+            await this.open(mine.id)
+            if (kept) this.say(stillMarked(mine.title, kept), 'muted')
+            return true
           }
           await this.open(mine.id)
         } catch (e) {
@@ -2078,6 +2082,11 @@ export class Session {
         // A blocked group can be switched off, not on.
         const refused = TOOL_GROUPS.filter((g) => blocked(g) && picked.includes(g.id) && !current.includes(g.id))
         this.tools = picked.filter((id) => !refused.some((g) => g.id === id)) as ToolGroup[]
+        // In the assistant, reading the bank has a lasting consequence: said first.
+        if (this.thread?.assistant && !this.thread.bank && this.tools.includes('bank') && !current.includes('bank')) {
+          this.say(bankWarning(this.thread.title))
+          if ((await this.choose('Switch on Bank accounts here?', [{ value: 'no', label: 'No' }, { value: 'yes', label: 'Yes, switch on' }]))?.[0] !== 'yes') this.tools = this.tools.filter((t) => t !== 'bank')
+        }
         await this.patch({ tools: this.tools })
         this.say(`Tools: ${this.tools.join(', ') || 'none'}`)
         for (const g of refused) this.say(`${g.name} stays off. ${toolState(g, false, true).hint.replace(/^Off\. /, '')}`)

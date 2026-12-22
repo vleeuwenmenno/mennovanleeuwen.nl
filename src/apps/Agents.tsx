@@ -172,7 +172,7 @@ import { shareArrived } from './agentsPage/share'
 import { ModelDivider, PendingModelDivider } from './AgentsModelDivider'
 import { QueuedMessages } from './AgentsQueued'
 import { latestTop, queuedBelow } from './agentsFollow'
-import { ASSISTANT_FRESH, ASSISTANT_PAGE, mergeWindow, useAssistantPrefs } from '../data/assistant'
+import { ASSISTANT_FRESH, ASSISTANT_PAGE, mergeWindow, useAssistantPrefs, bankWarning } from '../data/assistant'
 import { assistantName } from '../data/assistantPrefs'
 import { lastAnswered, modelSwitches, pendingModel, type AnsweredBy, type ModelSwitch } from '../data/modelSwitch'
 
@@ -767,7 +767,7 @@ function AgentsApp({ win, page }: { win: WinState; page: boolean }) {
     const t = assistant.thread
     return [
       { label: 'Open', onSelect: assistant.go },
-      { label: 'Start fresh…', hint: 'A clean context; the messages stay to read', disabled: !t || t.running, onSelect: () => void askStartFresh(assistant.name) },
+      { label: 'Start fresh…', hint: 'A clean context; the messages stay to read', disabled: !t || t.running, onSelect: () => void askStartFresh(assistant.name, !!t?.bank) },
       ...(t ? [{ label: 'Copy as Markdown', onSelect: () => void getThread(t.id).then((r) => copy(threadMarkdown(r.thread.title, r.messages)), () => {}) }, { label: 'Share thread…', onSelect: () => void openShareDialog(t) }] : []),
       { separator: true },
       { label: 'Assistant settings…', onSelect: () => openSection(() => showAgentsSection('assistant')) },
@@ -2035,7 +2035,7 @@ export function Conversation({ embedded, id, draftProject, projects, listThread,
   const copyThread = (t: Thread) => (older?.more ? void getThread(t.id).then((r) => copy(threadMarkdown(t.title, r.messages)), () => {}) : copy(threadMarkdown(t.title, messages)))
   // What the assistant offers in place of rename, pin, move, archive and delete.
   const assistantItems = (t: Thread): MenuItem[] => [
-    { label: 'Start fresh…', hint: 'A clean context; the messages stay to read', disabled: answering || !hasConversation, onSelect: () => void askStartFresh(assistantName(assistantPrefs)) },
+    { label: 'Start fresh…', hint: 'A clean context; the messages stay to read', disabled: answering || !hasConversation, onSelect: () => void askStartFresh(assistantName(assistantPrefs), !!t.bank) },
     { label: 'Share thread…', disabled: !hasAnswer, onSelect: () => void openShareDialog(t) },
     { label: 'Compact conversation…', hint: 'Summarise it so far, to free up the context window', disabled: !hasConversation, onSelect: () => void compactDialog() },
   ]
@@ -2228,7 +2228,9 @@ export function Conversation({ embedded, id, draftProject, projects, listThread,
   }
 
   // Tools: one group at a time, for this thread (and new threads start with the last choice).
-  const toggleTool = (g: ToolGroup) => {
+  const toggleTool = async (g: ToolGroup) => {
+    // In the assistant, which goes on for ever, reading the bank has a lasting consequence: say it first.
+    if (g === 'bank' && !tools.includes(g) && thread?.assistant && !thread.bank && !(await confirmDialog({ title: `Switch on Bank accounts for ${thread.title}?`, body: bankWarning(thread.title), confirm: 'Switch on' }))) return
     const next = tools.includes(g) ? tools.filter((t) => t !== g) : ALL_TOOLS.filter((t) => t === g || tools.includes(t))
     setAgentSettings({ tools: next })
     if (thread) updateThread(thread.id, { tools: next }).then((t) => setThread(t), (e: Error) => setError(e.message))
@@ -2247,7 +2249,7 @@ export function Conversation({ embedded, id, draftProject, projects, listThread,
             const blocked = (g.seafile && !account.seafile) || (g.calendar && !hasCalendar(account)) || (g.mail && !mailAccounts?.length) || (g.id === 'files' && !workdir)
             const { hint, muted } = toolState(g, on, !!blocked)
             // Greyed but clickable while it is on, so it can be switched off; off and blocked it cannot be switched on.
-            return { label: g.name, checked: on, muted: muted && on, disabled: muted && !on, hint, onSelect: () => toggleTool(g.id) }
+            return { label: g.name, checked: on, muted: muted && on, disabled: muted && !on, hint, onSelect: () => void toggleTool(g.id) }
           }),
         }
       }),
@@ -2572,7 +2574,7 @@ export function Conversation({ embedded, id, draftProject, projects, listThread,
         )}
         <HoldPictures.Provider value={!!thread?.bank}>
         <MoneyThread currencies={threadCurrencies}>
-          <Messages switches={switches} models={models} days={!!thread?.assistant} mailAlways={!!thread?.mailReadsAlways} threadId={thread?.id ?? null} messages={messages} pending={pendingUser} answering={answering} approvals={approvals.filter((a) => !a.child)} onOpenRun={(task, run) => onOpenRun({ task, run })} onOpenArtifact={onOpenArtifact} onDecide={decide} onAnswer={respond} onRewind={(m, edit) => void rewindTo(m, edit)} onShare={(m) => thread && void openShareDialog(thread, m)} retry={retryAt !== null && !answering && !reconnecting && !dropped && !thread?.interrupted ? { at: retryAt, onRetry: () => void retry() } : undefined} actions={messageActions} onInpaint={(input) => void again(input.source_image_id, input)} onRefine={(input) => void again(input.source_image_id, input)} onUpscale={(input) => void again(input.source_image_id, input)} onAgain={(imageId) => void again(imageId)} imagesOn={tools.includes('images')} onEditPicture={tools.includes('gpt_images') ? (name, ref) => void editPicture(name, ref) : undefined} onEditImage={(name, sourceId) => {
+          <Messages onOpenThread={onOpenThread} switches={switches} models={models} days={!!thread?.assistant} mailAlways={!!thread?.mailReadsAlways} threadId={thread?.id ?? null} messages={messages} pending={pendingUser} answering={answering} approvals={approvals.filter((a) => !a.child)} onOpenRun={(task, run) => onOpenRun({ task, run })} onOpenArtifact={onOpenArtifact} onDecide={decide} onAnswer={respond} onRewind={(m, edit) => void rewindTo(m, edit)} onShare={(m) => thread && void openShareDialog(thread, m)} retry={retryAt !== null && !answering && !reconnecting && !dropped && !thread?.interrupted ? { at: retryAt, onRetry: () => void retry() } : undefined} actions={messageActions} onInpaint={(input) => void again(input.source_image_id, input)} onRefine={(input) => void again(input.source_image_id, input)} onUpscale={(input) => void again(input.source_image_id, input)} onAgain={(imageId) => void again(imageId)} imagesOn={tools.includes('images')} onEditPicture={tools.includes('gpt_images') ? (name, ref) => void editPicture(name, ref) : undefined} onEditImage={(name, sourceId) => {
             if (files.filter((f) => f.source !== 'Image-to-image source').length >= 10) { setError('Remove an attachment before selecting an image source (10 attachments maximum).'); return }
             const reference = `The user selected “${name}” as the source for an image-to-image edit. source_image_id: ${sourceId}. Use this exact owned reference with generate_image, not a URL or a new text-to-image recreation. Apply only the change requested in the user's message; this is a whole-image edit, not masked inpainting.`
             setFiles((current) => [...current.filter((f) => f.source !== 'Image-to-image source'), { name: `${name} (image source)`, source: 'Image-to-image source', kind: 'text', mime: 'text/plain', size: reference.length, text: reference }])
@@ -2880,7 +2882,7 @@ export function Conversation({ embedded, id, draftProject, projects, listThread,
 }
 
 /** The conversation, with each assistant step's tool calls shown as cards beside their results. */
-function Messages({ switches, models, days, threadId, messages, pending, answering, approvals, onDecide, onAnswer, onRewind, onShare, mailAlways, actions, onAgain, onUpscale, onRefine, onInpaint, imagesOn, retry, onEditImage, onEditPicture, onMaskSaved, onOpenRun, onOpenArtifact, paste }: { /** Where the answering model changes, by the message the divider goes before */ switches: Map<number, ModelSwitch>; models: ModelInfo[]; /** Lines between the days (the assistant) */ days?: boolean; /** The message being sent, shown at once until its saved copy streams back */ pending?: PendingUserMessage | null; /** Where pasted page text goes (a failed web read's card) */ paste?: PastePage; /** Opens a task's run (a task that continues this thread landed here) */ onOpenRun: (task: string, run: string) => void; /** Opens an artifact the agent made in the Artifacts tab */ onOpenArtifact?: (id: string) => void; onEditImage: (name: string, sourceId: string) => void; /** Edit on a gpt_image picture (its name and id), when GPT images is on in this thread */ onEditPicture?: (name: string, ref: string) => void; /** A mask fixed by hand in the editor, handed back to the agent through the message box */ onMaskSaved: (saved: SavedMask) => void; /** Retry the last turn, offered in the row of message `at` (its last answer or image) */ retry?: { at: number; onRetry: () => void }; actions: (m: AgentMessage, inRow?: boolean) => MenuItem[]; onAgain: (imageId: string) => void; onUpscale: (input: UpscaleImageInput) => void; onInpaint: (input: MaskedEditInput) => void; onRefine: (input: RefineImageInput) => void; imagesOn: boolean; /** Mail reads are always allowed already: their cards don't offer it again */ mailAlways?: boolean; /** For the pictures you sent, which load from the thread */ threadId: string | null; messages: AgentMessage[]; answering: boolean; approvals: PendingApproval[]; onDecide: (callId: string, allow: boolean, extra?: Parameters<typeof answerApproval>[3]) => void; onAnswer: (callId: string, answers: Record<string, unknown> | null) => void; /** Rewind to one of your messages; `edit`: then edit it (the box takes focus) */ onRewind: (m: AgentMessage, edit: boolean) => void; /** Share one answer (the dialog) */ onShare: (m: AgentMessage) => void }) {
+function Messages({ switches, models, onOpenThread, days, threadId, messages, pending, answering, approvals, onDecide, onAnswer, onRewind, onShare, mailAlways, actions, onAgain, onUpscale, onRefine, onInpaint, imagesOn, retry, onEditImage, onEditPicture, onMaskSaved, onOpenRun, onOpenArtifact, paste }: { /** Where Start fresh moved a conversation with bank data */ onOpenThread?: (id: string) => void; /** Where the answering model changes, by the message the divider goes before */ switches: Map<number, ModelSwitch>; models: ModelInfo[]; /** Lines between the days (the assistant) */ days?: boolean; /** The message being sent, shown at once until its saved copy streams back */ pending?: PendingUserMessage | null; /** Where pasted page text goes (a failed web read's card) */ paste?: PastePage; /** Opens a task's run (a task that continues this thread landed here) */ onOpenRun: (task: string, run: string) => void; /** Opens an artifact the agent made in the Artifacts tab */ onOpenArtifact?: (id: string) => void; onEditImage: (name: string, sourceId: string) => void; /** Edit on a gpt_image picture (its name and id), when GPT images is on in this thread */ onEditPicture?: (name: string, ref: string) => void; /** A mask fixed by hand in the editor, handed back to the agent through the message box */ onMaskSaved: (saved: SavedMask) => void; /** Retry the last turn, offered in the row of message `at` (its last answer or image) */ retry?: { at: number; onRetry: () => void }; actions: (m: AgentMessage, inRow?: boolean) => MenuItem[]; onAgain: (imageId: string) => void; onUpscale: (input: UpscaleImageInput) => void; onInpaint: (input: MaskedEditInput) => void; onRefine: (input: RefineImageInput) => void; imagesOn: boolean; /** Mail reads are always allowed already: their cards don't offer it again */ mailAlways?: boolean; /** For the pictures you sent, which load from the thread */ threadId: string | null; messages: AgentMessage[]; answering: boolean; approvals: PendingApproval[]; onDecide: (callId: string, allow: boolean, extra?: Parameters<typeof answerApproval>[3]) => void; onAnswer: (callId: string, answers: Record<string, unknown> | null) => void; /** Rewind to one of your messages; `edit`: then edit it (the box takes focus) */ onRewind: (m: AgentMessage, edit: boolean) => void; /** Share one answer (the dialog) */ onShare: (m: AgentMessage) => void }) {
   const [maskSource, setMaskSource] = useState<InpaintSource | null>(null)
   // Every message and card ends in the same action row (AgentsActions.tsx): its own buttons, then More.
   const row = (m: AgentMessage, label: string, own: MenuItem[] = [], buttons: ReactNode[] = []) => (
@@ -2933,7 +2935,7 @@ function Messages({ switches, models, days, threadId, messages, pending, answeri
     }
     if (m.role === 'tool') continue // drawn with the call that asked for it
     if (m.role === 'compact') {
-      out.push(m.compact?.fresh ? <CompactDivider key={m.id} m={m} /> : <div key={m.id} className="agt-act-host" data-msg={m.id}><CompactDivider m={m} />{row(m, 'Summary', [{ label: 'Copy summary', onSelect: () => copy(m.content) }])}</div>)
+      out.push(m.compact?.fresh ? <CompactDivider key={m.id} m={m} onOpenThread={onOpenThread} /> : <div key={m.id} className="agt-act-host" data-msg={m.id}><CompactDivider m={m} />{row(m, 'Summary', [{ label: 'Copy summary', onSelect: () => copy(m.content) }])}</div>)
       continue
     }
     // A task that continues this thread: one block per run that reported, one muted line for its quiet runs.
@@ -3046,13 +3048,23 @@ function VideoStudioLink({ result }: { result: string }) {
  * Where the thread was compacted: a divider across the conversation saying how, which opens to the
  * summary the agent works from since. The messages above it stay as they were.
  */
-function CompactDivider({ m }: { m: AgentMessage }) {
+function CompactDivider({ m, onOpenThread }: { m: AgentMessage; onOpenThread?: (id: string) => void }) {
   const c = m.compact
   // Start fresh: no summary to open, only where the context begins again.
   if (c?.fresh)
     return (
-      <div className="agt-compact agt-fresh" data-msg={m.id} role="separator" aria-label="Started fresh: what is above stays to read, and is no longer in mind" title="What is above stays here to read; it is no longer in mind">
-        <span className="agt-compact-label">Started fresh</span>
+      <div className="agt-compact agt-fresh" data-msg={m.id} role={c.moved ? 'note' : 'separator'} aria-label={c.moved ? undefined : 'Started fresh: what is above stays to read, and is no longer in mind'} title={c.moved ? 'The conversation before this had bank data in it' : 'What is above stays here to read; it is no longer in mind'}>
+        <span className="agt-compact-label">
+          Started fresh
+          {c.moved && (
+            <>
+              {' · '}
+              <button type="button" className="agt-fresh-moved" onClick={() => onOpenThread?.(c.moved!)}>
+                Earlier conversation is in Archived
+              </button>
+            </>
+          )}
+        </span>
       </div>
     )
   return (

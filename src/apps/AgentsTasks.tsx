@@ -331,8 +331,8 @@ function RunOnModel({ task, disabled, onRun }: { task: Task; disabled: boolean; 
 }
 
 /** Where a task's reports go, in words. */
-const reportsTo = (r: TaskSpec['report']) =>
-  [r.thread === 'assistant' ? 'your assistant' : r.thread === 'new' ? 'a new thread each run' : r.thread === 'origin' ? 'the thread it was made in: each run continues it' : r.thread === 'fixed' ? 'a thread' : '', r.notify ? 'a notification' : '', r.email === 'always' ? 'email to you' : r.email === 'unseen' ? 'email when the notification is not read in time' : ''].filter(Boolean)
+const reportsTo = (r: TaskSpec['report'], assistant: { on: boolean; name: string }) =>
+  [r.thread === 'assistant' ? `${assistantName(assistant)}${assistant.on ? '' : ' (switched off)'}` : r.thread === 'new' ? 'a new thread each run' : r.thread === 'origin' ? 'the thread it was made in: each run continues it' : r.thread === 'fixed' ? 'a thread' : '', r.notify ? 'a notification' : '', r.email === 'always' ? 'email to you' : r.email === 'unseen' ? 'email when the notification is not read in time' : ''].filter(Boolean)
 
 function TaskRow({ task: t, onOpen, onChanged, onDelete, enabled }: { task: Task; onOpen: () => void; onChanged: () => void; onDelete: () => void; enabled: boolean }) {
   const act = (p: Promise<unknown>) => void p.then(onChanged, (e: Error) => void tell({ title: 'That did not work', body: e.message }))
@@ -392,6 +392,7 @@ function TaskRow({ task: t, onOpen, onChanged, onDelete, enabled }: { task: Task
 const REPORT_WHEN = { always: 'Every run', failure: 'Only when something fails or needs you', condition: 'When the condition is met' } as const
 
 function TaskView({ id, version, onBack, onRun, onEdit, onDeleted, onOpenThread }: { id: string; version: number; onBack: () => void; onRun: (id: string) => void; onEdit: (t: Task) => void; onDeleted: () => void; onOpenThread: (id: string) => void }) {
+  const assistant = useAssistantPrefs()
   const [task, setTask] = useState<Task | null>(null)
   const [runs, setRuns] = useState<TaskRunInfo[]>([])
   const [more, setMore] = useState(false)
@@ -421,7 +422,7 @@ function TaskView({ id, version, onBack, onRun, onEdit, onDeleted, onOpenThread 
     if (!(await confirmDelete(task))) return
     deleteTask(task.id).then(onDeleted, (e: Error) => setError(e.message))
   }
-  const to = reportsTo(task.report)
+  const to = reportsTo(task.report, assistant)
   return (
     <>
       <div className="nb-toolbar agt-toolbar">
@@ -1048,7 +1049,7 @@ export function TaskEditor({ initial, options, threadTools, busy, error, saveLab
             <Select value={spec.report.when} onChange={(w) => set('report', { ...spec.report, when: w })} options={[{ value: 'condition', label: REPORT_WHEN.condition }, { value: 'always', label: REPORT_WHEN.always }, { value: 'failure', label: REPORT_WHEN.failure }]} />
           </label>
           <label className="agt-tk-field">
-            <span>In a thread</span>
+            <span>Reports to</span>
             <Select
               value={spec.report.thread === 'fixed' ? `t:${spec.report.threadId ?? ''}` : spec.report.thread}
               onChange={(v) => set('report', v.startsWith('t:') ? { ...spec.report, thread: 'fixed', threadId: v.slice(2) || null } : v === 'origin' ? { ...spec.report, thread: 'origin', threadId: origin } : { ...spec.report, thread: v as 'none' | 'new' | 'assistant', threadId: null })}
@@ -1056,7 +1057,7 @@ export function TaskEditor({ initial, options, threadTools, busy, error, saveLab
                 ...(origin ? [{ value: 'origin', label: 'Continue in the thread it was made in' }] : []),
                 { value: 'none', label: 'No thread' },
                 { value: 'new', label: 'A new thread each run' },
-                ...(assistant.on || spec.report.thread === 'assistant' ? [{ value: 'assistant', label: `In ${assistantName(assistant)}` }] : []),
+                ...(assistant.on || spec.report.thread === 'assistant' ? [{ value: 'assistant', label: assistantName(assistant) }] : []),
                 ...threads.filter((t) => !t.assistant || t.id === spec.report.threadId).slice(0, 50).map((t) => ({ value: `t:${t.id}`, label: `Reports in: ${t.title}` })),
                 ...(spec.report.thread === 'fixed' && spec.report.threadId && !threads.some((t) => t.id === spec.report.threadId) ? [{ value: `t:${spec.report.threadId}`, label: 'Reports in the thread it was made in' }] : []),
               ]}
