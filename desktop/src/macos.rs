@@ -1,4 +1,4 @@
-//! macOS: written against Apple's API and type-checked for it, never built or run yet.
+//! macOS: built by .github/workflows/desktop.yml; only tried by hand so far.
 //!
 //! wry's navigation hook is told neither the frame nor whether the person clicked, so a delegate of
 //! our own stands in front of wry's: it decides first, and passes everything else on.

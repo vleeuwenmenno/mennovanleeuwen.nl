@@ -168,7 +168,12 @@ fn finish_login(app: &AppHandle, redirect: &str) {
         let Some(w) = window(&app).filter(|_| origin(&app) == pending.origin) else { return };
         let host = url::Url::parse(&pending.origin).ok().and_then(|u| u.host_str().map(str::to_string)).unwrap_or_default();
         let set = |c: login::SessionCookie| {
-            let mut b = Cookie::build((c.name, c.value)).domain(host.clone()).path("/").secure(true).http_only(c.http_only).same_site(tauri::webview::cookie::SameSite::Lax);
+            let mut b = Cookie::build((c.name, c.value)).domain(host.clone()).path("/").secure(true).same_site(tauri::webview::cookie::SameSite::Lax);
+            // Only ever said when true: on macOS wry writes HttpOnly=FALSE, and Apple takes the name being
+            // there as a yes. The page has to read mvlos_uid, or it refuses to use the sign-in.
+            if c.http_only {
+                b = b.http_only(true);
+            }
             if let Some(s) = c.max_age {
                 b = b.max_age(tauri::webview::cookie::time::Duration::seconds(s));
             }
@@ -214,6 +219,29 @@ fn handle_args(app: &AppHandle, args: &[String], running: bool) {
     }
 }
 
+/// Signs out of a server (best effort) and deletes everything the app kept for it. Not on the main thread.
+fn forget(app: &AppHandle, server: &str) -> Result<(), String> {
+    let cookie = cookie_header(app, server);
+    if cookie.contains("mvlos_sid=") && !login::sign_out(server, &cookie) {
+        eprintln!("{server} did not confirm the sign-out");
+    }
+    let Some(w) = window(app) else { return Err("The window is gone.".into()) };
+    w.clear_all_browsing_data().map_err(|e| format!("What the app kept for {server} could not be deleted: {e}"))
+}
+
+/// The tray's "Sign out and clear", as in the phone apps: also the way out when the page itself is stuck.
+fn sign_out_and_clear(app: &AppHandle) {
+    let app = app.clone();
+    std::thread::spawn(move || {
+        *app.state::<State>().pending.lock().unwrap() = None;
+        match forget(&app, &origin(&app)) {
+            // Started again, so nothing of the old page is left running.
+            Ok(()) => app.request_restart(),
+            Err(e) => message(&app, "Not signed out", &e),
+        }
+    });
+}
+
 /// Another server: the app signs out of the old one (best effort) and forgets everything it kept for it.
 fn change_server(app: &AppHandle, server: String) {
     let old = origin(app);
@@ -222,13 +250,8 @@ fn change_server(app: &AppHandle, server: String) {
     }
     let app = app.clone();
     std::thread::spawn(move || {
-        let cookie = cookie_header(&app, &old);
-        if cookie.contains("mvlos_sid=") && !login::sign_out(&old, &cookie) {
-            eprintln!("{old} did not confirm the sign-out");
-        }
-        let Some(w) = window(&app) else { return };
-        if let Err(e) = w.clear_all_browsing_data() {
-            return message(&app, "Server not changed", &format!("What the app kept for {old} could not be deleted: {e}"));
+        if let Err(e) = forget(&app, &old) {
+            return message(&app, "Server not changed", &e);
         }
         let state = app.state::<State>();
         let config = {
@@ -341,7 +364,7 @@ fn open_window(app: &AppHandle) -> tauri::Result<()> {
 
 fn build_tray(app: &AppHandle) -> tauri::Result<()> {
     let item = |id: &str, text: &str| MenuItem::with_id(app, id, text, true, None::<&str>);
-    let menu = Menu::with_items(app, &[&item("open", "Open")?, &item("reload", "Reload")?, &item("quit", "Quit")?])?;
+    let menu = Menu::with_items(app, &[&item("open", "Open")?, &item("reload", "Reload")?, &item("clear", "Sign out and clear")?, &item("quit", "Quit")?])?;
     TrayIconBuilder::with_id("main")
         .icon(tauri::include_image!("icons/32x32.png"))
         .tooltip("MvL Agents")
@@ -353,6 +376,7 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
                 go_home(app);
                 show(app);
             }
+            "clear" => sign_out_and_clear(app),
             "quit" => app.exit(0),
             _ => {}
         })
