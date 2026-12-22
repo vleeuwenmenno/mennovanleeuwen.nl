@@ -68,7 +68,7 @@ function Facts() {
       <ul>
         <li>Read only. Nothing here can pay, and it never sees your bank password: you sign in at the bank itself.</li>
         <li>Each approval ends by itself, for most banks after about 180 days. You can end it sooner here, or at <Out href={CONSENTS}>enablebanking.com/data-sharing-consents</Out>.</li>
-        <li>You use an application of your own there, for your own accounts only. Nobody else on this server, its admin included, can use it or see your accounts.</li>
+        <li>You use an application of your own there, for your own accounts only. No other account here can use it or see yours, and no admin page shows them. Whoever runs this server could still get at what it stores, so only do this on one you trust.</li>
         <li>What was read is kept on this server, encrypted, for as long as you choose. Account numbers are kept as their last four digits.</li>
       </ul>
       <p className="muted">
