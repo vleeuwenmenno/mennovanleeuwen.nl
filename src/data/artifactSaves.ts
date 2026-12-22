@@ -276,6 +276,12 @@ export function createSaveStore(o: SaveStoreOptions) {
     },
     /** Send what is waiting, now (a frame closed, the tab hidden). */
     flush: () => drain(),
+    /** The tab is hidden: a phone may end it without a word, so what is unsent is kept, then sent. */
+    hide() {
+      if (disposed) return
+      for (const [key, e] of entries) if (e.dirty) o.stash?.set(key, e.value, e.at)
+      void drain()
+    },
     /** The page is going away: keep what is unsent, and send what fits in keepalive requests. */
     leave() {
       if (disposed) return

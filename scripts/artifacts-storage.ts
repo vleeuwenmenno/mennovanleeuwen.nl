@@ -269,6 +269,18 @@ try {
   assert.equal(stashMap.size, 0)
   console.log('offline: unsent saves arrive at the next open, but never over a newer one')
 
+  // Hidden, then ended by the phone without a word: kept at once, and dropped again once it is sent.
+  const hidden = store(game, { stash })
+  await hidden.open()
+  set(hidden, 'mine', 'just before hiding')
+  hidden.hide()
+  assert.equal(stashMap.size, 1)
+  await hidden.flush()
+  assert.equal(stashMap.size, 0)
+  assert.equal((await saves(game)).mine, 'just before hiding')
+  hidden.dispose()
+  console.log('hidden: what is unsent is kept in the browser until the server has it')
+
   // Account switch: a disposed store sends nothing; another account's store sees none of it.
   const mineStore = store(game, { minGapMs: 100 })
   await mineStore.open()

@@ -62,7 +62,7 @@ function start() {
     /* other tabs see it when they next open the artifact */
   }
   document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'hidden') stores.forEach((s) => void s.flush())
+    if (document.visibilityState === 'hidden') stores.forEach((s) => s.hide())
   })
   window.addEventListener('pagehide', () => stores.forEach((s) => s.leave()))
   window.addEventListener('mvlos:account-changed', () => {
