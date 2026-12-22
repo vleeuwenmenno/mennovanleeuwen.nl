@@ -636,11 +636,6 @@ export function AgentsSettings({ layout = 'tabs', onSection }: { layout?: 'sideb
 
 // --- notifications ---------------------------------------------------------------------------------
 
-/**
- * Notifications for Agents and Agent tasks: the same rows as Settings → Notifications (shared, in
- * NotifySettingsRows.tsx), so the Agents page can change them. In MvL OS the rest (pop-ups, do not
- * disturb, how long the bell keeps them) is a click away in Settings.
- */
 /** "If a model can't be reached" (server/agentBackup.ts): one backup model, none by default. */
 function BackupModel({ models, modelSelect }: { models: ModelInfo[]; modelSelect: (value: string | null, onChange: (v: string | null) => void) => ReactNode }) {
   const backup = useBackupPrefs()
@@ -675,6 +670,11 @@ function BackupModel({ models, modelSelect }: { models: ModelInfo[]; modelSelect
   )
 }
 
+/**
+ * Notifications for Agents and Agent tasks: the same rows as Settings → Notifications (shared, in
+ * NotifySettingsRows.tsx), so the Agents page can change them. In MvL OS the rest (pop-ups, do not
+ * disturb, how long the bell keeps them) is a click away in Settings.
+ */
 function AgentsNotifications() {
   const wm = useWM()
   return (

@@ -3512,7 +3512,8 @@ The rule of it: **silence is the usual answer**, and a message has to earn its p
 - **What it reads** (each a switch): what you and the agent wrote in your chats since last time, the
   calendar from yesterday to a week ahead, open to-dos and background tasks by name. **Never** mail,
   tool results, task reports, memories, or anything of a thread or task with bank data (the assistant
-  itself when it has some, which is said). Everything read is data: the runs have no tools (no web,
+  itself when it has some, which is said). In a chat where the agent used your mail, only your own
+  words are read, as its answers may quote it. Everything read is data: the runs have no tools (no web,
   plugins or terminal), answers may only refer to records they were given, lose every address and
   link, and nothing happens without a press. A calendar entry or to-do that talks to the model
   (“ignore all previous instructions…”) is not read at all.
