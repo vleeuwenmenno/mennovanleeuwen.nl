@@ -112,6 +112,7 @@ const imageArtPreference = localPref<boolean>('mvlos.agents.cli.imageArt', (raw)
 
 const FRAMES = ['·', '✢', '✳', '✶', '✻', '✽', '✻', '✶', '✳', '✢']
 const VERBS = ['Thinking', 'Pondering', 'Brewing', 'Tinkering', 'Mulling', 'Working', 'Noodling', 'Percolating', 'Computing', 'Considering']
+const ASSISTANT_SET = 'The assistant always answers in Quick, on Auto and without a work folder. For anything else, start a thread: /new'
 /** The modes shift+tab cycles through; Bypass is only ever picked on purpose (/permissions, --permission-mode). */
 const MODES: Permission[] = ['default', 'auto', 'acceptEdits', 'plan']
 const ALL_MODES: Permission[] = [...MODES, 'bypass']
@@ -1905,6 +1906,7 @@ export class Session {
   }
 
   private async setPermission(p: Permission) {
+    if (this.thread?.assistant) return this.say(ASSISTANT_SET)
     this.permission = p
     this.draw()
     await this.patch({ permission: p })
@@ -2057,6 +2059,7 @@ export class Session {
         return true
       }
       case '/mode': {
+        if (this.thread?.assistant) return this.say(ASSISTANT_SET), true
         const next: Mode = arg === 'deep' || arg === 'quick' ? arg : this.mode === 'quick' ? 'deep' : 'quick'
         this.mode = next
         await this.patch({ mode: next })
@@ -2065,6 +2068,7 @@ export class Session {
       }
       case '/permissions':
       case '/permission': {
+        if (this.thread?.assistant) return this.say(ASSISTANT_SET), true
         const names: Record<Permission, string> = { default: 'Ask before each change', auto: 'Auto: web addresses it builds are checked for you', acceptEdits: 'Accept edits in the work folder', plan: 'Plan first (read only)', bypass: 'Bypass: nothing asks (but calendar changes, mail and AGENTS.md)' }
         const p = (ALL_MODES as string[]).includes(arg) ? (arg as Permission) : (await this.choose('Permissions', ALL_MODES.map((m) => ({ value: m, label: names[m], checked: m === this.permission }))))?.[0]
         if (p) await this.setPermission(p as Permission)
@@ -2105,6 +2109,7 @@ export class Session {
       }
       case '/workdir':
       case '/cd': {
+        if (this.thread?.assistant) return this.say(ASSISTANT_SET), true
         if (!arg) return this.say(`Work folder: ${this.workdir?.label ?? 'none'}`), true
         if (arg === 'none' || arg === '-') {
           this.workdir = null

@@ -1531,6 +1531,8 @@ export function Conversation({ embedded, id, draftProject, projects, listThread,
       { label: 'Choose a folder…', hint: 'In Seafile: the agent reads, searches and edits files there', disabled: !account.seafile, onSelect: () => void chooseFolder() },
       { label: 'No work folder', checked: !workdir, onSelect: () => setWorkdir(null) },
     ])
+  // The assistant has no mode, work folder or permissions to choose: Quick, on Auto (server/agentAssistant.ts ASSISTANT_FIXED).
+  const fixed = !!thread?.assistant
   const permissionMenu = (e: React.MouseEvent) =>
     openMenuAt(e.currentTarget, PERMISSIONS.map((p) => ({ label: PERMISSION_LABEL[p], hint: PERMISSION_HELP[p], checked: permission === p, onSelect: () => setPermission(p) })))
   useEffect(() => {
@@ -2134,9 +2136,11 @@ export function Conversation({ embedded, id, draftProject, projects, listThread,
         { label: 'Attach from Photos…', onSelect: () => setPhotoPicker(true) },
         { label: 'Attach from this computer…', onSelect: () => pcFiles.current?.click() },
         { separator: true },
-        { label: 'Quick', checked: mode === 'quick', disabled: answering, onSelect: () => setMode('quick') },
-        { label: 'Deep research', checked: mode === 'deep', disabled: answering, onSelect: () => setMode('deep') },
-        { separator: true },
+        ...(fixed ? [] : [
+          { label: 'Quick', checked: mode === 'quick', disabled: answering, onSelect: () => setMode('quick') },
+          { label: 'Deep research', checked: mode === 'deep', disabled: answering, onSelect: () => setMode('deep') },
+          { separator: true as const },
+        ]),
         ...(answering ? [{ label: 'Stop', onSelect: stop }] : []),
         { label: editingQ ? 'Save queued message' : waiting ? 'Send instead' : answering ? 'Queue' : 'Send', shortcut: 'Enter', disabled: (!text.trim() && !files.length) || reading > 0, onSelect: () => void send() },
       ]),
@@ -2309,7 +2313,7 @@ export function Conversation({ embedded, id, draftProject, projects, listThread,
     openMenuAt(
       e.currentTarget,
       [
-        { label: `As the mode (${EFFORT_NAMES[modeEffort ?? 'low']})`, hint: modeEffortHint, checked: !effortPicked, onSelect: () => setEffort(null) },
+        { label: `${fixed ? 'Automatic' : 'As the mode'} (${EFFORT_NAMES[modeEffort ?? 'low']})`, hint: modeEffortHint, checked: !effortPicked, onSelect: () => setEffort(null) },
         { separator: true },
         ...efforts.map((x) => ({ label: EFFORT_NAMES[x], checked: !!effortPicked && x === effort, onSelect: () => setEffort(x) })),
       ],
@@ -2343,16 +2347,16 @@ export function Conversation({ embedded, id, draftProject, projects, listThread,
     { label: 'Photos', hint: 'From your photo library in MvL OS', icon: <Icon name="studio" size={18} />, disabled: answering, onSelect: () => setPhotoPicker(true) },
     { label: 'This device', hint: 'A file or picture from this phone', icon: <Icon name="clip" size={18} />, disabled: answering, onSelect: () => pcFiles.current?.click() },
     { separator: true },
-    { label: 'Mode', icon: <Icon name={mode === 'deep' ? 'deep' : 'bolt'} size={18} />, shortcut: mode === 'deep' ? 'Deep research' : 'Quick', disabled: answering, submenu: (['quick', 'deep'] as Mode[]).map((m) => ({ label: m === 'quick' ? 'Quick' : 'Deep research', hint: MODE_HELP[m], checked: mode === m, onSelect: () => setMode(m) })) },
+    ...(fixed ? [] : [{ label: 'Mode', icon: <Icon name={mode === 'deep' ? 'deep' : 'bolt'} size={18} />, shortcut: mode === 'deep' ? 'Deep research' : 'Quick', disabled: answering, submenu: (['quick', 'deep'] as Mode[]).map((m) => ({ label: m === 'quick' ? 'Quick' : 'Deep research', hint: MODE_HELP[m], checked: mode === m, onSelect: () => setMode(m) })) }]),
     { label: 'Tools', icon: <Icon name="tools" size={18} />, shortcut: `${usualOn(tools)} of ${USUAL_TOOLS.length}${tools.includes('bank') ? ' and bank' : ''}`, disabled: answering, submenu: toolItems() },
-    ...(account.seafile || workdir
+    ...(!fixed && (account.seafile || workdir)
       ? [{ label: 'Work folder', icon: <Icon name="folder" size={18} />, shortcut: workdir ? workdir.label : 'None', disabled: answering, submenu: [
           { label: 'Choose a folder…', hint: 'In Seafile: the agent reads, searches and edits files there', disabled: !account.seafile, onSelect: () => void chooseFolder() },
           { label: 'No work folder', checked: !workdir, onSelect: () => setWorkdir(null) },
         ] }]
       : []),
     { label: 'Image settings', icon: <Icon name="studio" size={18} />, hint: 'Image models and generation defaults for this session', disabled: answering || openingImages, onSelect: () => void sessionImages() },
-    { label: 'Permissions', icon: <Icon name="check" size={18} />, shortcut: PERMISSION_LABEL[permission], submenu: PERMISSIONS.map((p) => ({ label: PERMISSION_LABEL[p], hint: PERMISSION_HELP[p], checked: permission === p, onSelect: () => setPermission(p) })) },
+    ...(fixed ? [] : [{ label: 'Permissions', icon: <Icon name="check" size={18} />, shortcut: PERMISSION_LABEL[permission], submenu: PERMISSIONS.map((p) => ({ label: PERMISSION_LABEL[p], hint: PERMISSION_HELP[p], checked: permission === p, onSelect: () => setPermission(p) })) }]),
   ]
   // "+" says when something differs from a plain chat: Deep research, fewer tools, a folder, Bypass.
   const plusFlags = [mode === 'deep' && 'Deep research', usualOn(tools) < USUAL_TOOLS.length && `${usualOn(tools)} of ${USUAL_TOOLS.length} tools`, tools.includes('bank') && 'bank accounts', workdir && `folder ${workdir.label}`, permission === 'bypass' && 'Bypass'].filter(Boolean) as string[]
@@ -2475,7 +2479,7 @@ export function Conversation({ embedded, id, draftProject, projects, listThread,
         )}
         </>}<span className="nb-spacer" />
         <div className="agt-bar-chips">
-        {!embedded && !compact && (account.seafile || workdir) && (
+        {!embedded && !compact && !fixed && (account.seafile || workdir) && (
           <button className={`agt-chip ${workdir ? 'is-on' : ''}`} onClick={folderMenu} disabled={answering} title={workdir ? `Work folder: ${workdir.label}` : 'Give it a folder to work in'}>
             <Icon name="folder" size={13} /> <span className="agt-chip-label">{workdir ? workdir.label : 'No folder'}</span>
           </button>
@@ -2487,7 +2491,7 @@ export function Conversation({ embedded, id, draftProject, projects, listThread,
           </button>
         )}
         {!embedded && thread && <MailReadsChip thread={thread} onChange={setThread} onError={setError} />}
-        {!compact && (
+        {!compact && !fixed && (
           <button className={`agt-chip is-${permission}`} onClick={permissionMenu} title={PERMISSION_HELP[permission]}>
             {PERMISSION_LABEL[permission]}
           </button>
@@ -2761,11 +2765,11 @@ export function Conversation({ embedded, id, draftProject, projects, listThread,
               </button>
             )}
             {!compact && <>
-            <button type="button" className="agt-pill" onClick={modeMenu} disabled={answering} title={MODE_HELP[mode]}>
+            {!fixed && <button type="button" className="agt-pill" onClick={modeMenu} disabled={answering} title={MODE_HELP[mode]}>
               <Icon name={mode === 'deep' ? 'deep' : 'bolt'} size={13} />
               <span className="agt-pill-label">{mode === 'deep' ? 'Deep' : 'Quick'}</span>
               <Icon name="chevron" size={12} />
-            </button>
+            </button>}
             <button type="button" className={`agt-pill ${usualOn(tools) < USUAL_TOOLS.length ? 'is-limited' : ''}`} onClick={toolMenu} disabled={answering} title={`Tools it may use: ${usualOn(tools)} of ${USUAL_TOOLS.length}${tools.includes('bank') ? ', and bank accounts' : ''}`}>
               <Icon name="tools" size={13} />
               <span className="agt-pill-label">Tools</span>

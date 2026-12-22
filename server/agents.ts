@@ -24,7 +24,7 @@ import { claudeChat, claudeModels, usualClaude } from './agentClaude.ts'
 import { effortFor } from '../src/data/agentModelNames.ts'
 import { meter, ollamaStats, type CallStats, type ToolStats } from './agentStats.ts'
 import { withEstimate } from './agentSpend.ts'
-import { assistantLines, assistantPrefs, assistantShown, assistantThreadId, BANK_NOTICE, isAssistant, keptFromAssistant, pageOf, setAsideBank, syncAssistantTitle } from './agentAssistant.ts'
+import { ASSISTANT_FIXED, assistantLines, assistantPrefs, assistantShown, assistantThreadId, BANK_NOTICE, isAssistant, keptFromAssistant, pageOf, setAsideBank, syncAssistantTitle } from './agentAssistant.ts'
 import type { AnsweredBy } from '../src/data/modelSwitch.ts'
 import type { ServerResponse } from 'node:http'
 import { accounts, bindResponse, serverKey, type User } from './auth.ts'
@@ -1163,6 +1163,7 @@ export function answer(user: User, id: string, body: { callId?: string; answers?
 export async function updateThread(user: User, id: string, body: { title?: string; archived?: boolean; mode?: string; model?: string; tools?: unknown; pinned?: boolean; projectId?: unknown; quick?: boolean; todos?: null; workdir?: unknown; permission?: unknown; skillsOff?: unknown; effort?: unknown }): Promise<Thread> {
   const row = ownThread(user, id)
   if (row.assistant && (body.title !== undefined || body.archived !== undefined || body.pinned !== undefined || body.projectId !== undefined)) throw new HttpError(409, 'The assistant keeps its name and its place: it is not renamed, archived, pinned or moved like a thread (its name is in Settings → Agents → Assistant)')
+  if (row.assistant) body = { ...body, ...ASSISTANT_FIXED }
   // The thinking effort: one of the levels, or null to follow the mode again.
   if (body.effort !== undefined) database().prepare('UPDATE agent_threads SET effort = ? WHERE id = ?').run(effortOf(body.effort), row.id)
   // Dismissed in the window: the plan is gone, for the agent too.
@@ -2757,7 +2758,7 @@ export function decideTerminal(thread: string, permission: Permission, line: str
   return { decision: names.length && ok && names.every((n) => ok.has(n)) ? 'run' : 'ask', access: 'approved' }
 }
 
-const setPermission = (thread: string, p: Permission) => database().prepare('UPDATE agent_threads SET permission = ? WHERE id = ?').run(p, thread)
+const setPermission = (thread: string, p: Permission) => database().prepare('UPDATE agent_threads SET permission = ? WHERE id = ? AND assistant = 0').run(p, thread)
 
 /**
  * The pictures gpt_image may draw from, by the ids the model sees: attachment:<message>:<n> (a

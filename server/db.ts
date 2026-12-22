@@ -297,6 +297,8 @@ export function database(): DatabaseSync {
   // most one per account; nothing is made until it is first used.
   if (!cols('agent_threads').includes('assistant')) db.exec('ALTER TABLE agent_threads ADD COLUMN assistant INTEGER NOT NULL DEFAULT 0')
   db.exec('CREATE UNIQUE INDEX IF NOT EXISTS agent_threads_assistant ON agent_threads (user_id) WHERE assistant = 1')
+  // Its mode, permissions and folder are fixed (ASSISTANT_FIXED); 2.36.0 still let them be picked.
+  db.exec("UPDATE agent_threads SET mode = 'quick', permission = 'auto', workdir = NULL WHERE assistant = 1")
   // Shared links to a thread or one answer (server/shares.ts): a snapshot taken when shared, read
   // by anyone with the token until it expires or is revoked. They go with their thread and account.
   db.exec(`CREATE TABLE IF NOT EXISTS agent_shares (
