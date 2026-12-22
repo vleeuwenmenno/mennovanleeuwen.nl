@@ -5690,7 +5690,7 @@ still open the web page in a new tab.
 
 Artifacts are small web projects (HTML, CSS, JavaScript and assets) that you or an agent make, kept per version and shown in the **Artifacts** app. Think of a small game, a chart, a simulation or a three.js scene.
 
-- **Making one.** In Agents, the *Artifacts* tool group (on by default) gives the agent `artifact_list`, `artifact_read`, `artifact_create` and `artifact_update`. Every change is a new version, so nothing an agent does overwrites what was there. Plan mode refuses the writes; in every other mode they run without a card, since they only ever add a version within your own quota. In the app, **New** starts from a one-page template and **Import .zip** reads a zip with a root `index.html` (one wrapping folder is fine). A [Python run](#python-runner) (`python_run`) keeps the files its script wrote as an artifact too, or as a new version of an earlier one.
+- **Making one.** In Agents, the *Artifacts* tool group (on by default) gives the agent `artifact_list`, `artifact_read`, `artifact_create` and `artifact_update`, and, where the server has its browser set up, `artifact_view` ([Looking at artifacts](#looking-at-artifacts)). Every change is a new version, so nothing an agent does overwrites what was there. Plan mode refuses the writes; in every other mode they run without a card, since they only ever add a version within your own quota. In the app, **New** starts from a one-page template and **Import .zip** reads a zip with a root `index.html` (one wrapping folder is fine). A [Python run](#python-runner) (`python_run`) keeps the files its script wrote as an artifact too, or as a new version of an earlier one.
 - **Viewing and editing.** The viewer shows a version in a sandboxed frame, with a version picker. **Edit** (in its ≡ menu) opens a minimal editor (file list, text editing, uploads, delete) that saves a new version, with an optional note. In Agents, a finished artifact step shows a card under it with its title, version, **Open** and a menu button (≡): *Preview here* (the artifact in the card, which used to be its own button) and then the same actions as the viewer's menu below, from one builder ([`src/apps/artifactMenu.tsx`](src/apps/artifactMenu.tsx)); and the sidebar's **Artifacts** button opens the gallery as a pane of the app (`/agents/artifacts`), with **← Agents** back to the thread.
 - **The viewer's bar** is one row, on phones too: Back, the version (`v2 ▾`, the system picker,
   each version with its note), the title, and a menu button (≡) with Reload, Open in new tab,
@@ -5740,6 +5740,102 @@ A render token is `<id>.<version>.<mac>`, an HMAC with the server's secret over 
 **A separate host (optional).** Setting `ARTIFACTS_ORIGIN` (for example `https://artifacts.mennovanleeuwen.nl`) moves artifact files to a host of their own: only `/a/r/…` is served there (everything else, `/api` and share pages included, is a plain 404), the main host stops serving `/a/r/…`, and frames and share links point at the artifacts origin. It needs `PUBLIC_URL` set to the main site (the only page allowed to frame artifacts; the server refuses to start without it), and its own DNS name and Caddy site pointing at the same container. Any Host other than `PUBLIC_URL`'s gets the artifacts host's treatment, WebSocket upgrades included, so the app never answers under another name; `/healthz` answers everywhere for Docker's health check. It is optional defence in depth on top of the sandbox header; with it unset, everything behaves as above.
 
 **Storage.** File bytes are content-addressed blobs in `DATA_DIR/artifacts/blobs` (`server/artifactBlobs.ts`). The versions, file lists and shares live in SQLite (`server/artifactStore.ts`), and blobs nothing refers to any more are removed. Checks: `pnpm check:artifacts-paths`, `-headers`, `-tokens`, `-blobs`, `-store`, `-render`, `-api`, `-shares`, `-agent`, `-export` and `-mount` (the `~/Artifacts` mount against a stand-in API: names, reads, pinned versions, every kind of write as one new version, Xed's batched save and its save-then-run, Files' changes and their refusals, umount and mount, a refused version, agents kept out).
+
+### Looking at artifacts
+
+An agent that made a game or a chart can look at it: `artifact_view`
+([`server/agentArtifactView.ts`](server/agentArtifactView.ts)) loads one of your artifacts (your
+own, shared or not; never another account's) in a headless browser, does a few steps and reports
+back. `artifact_view({ id, version?, size?, width?, height?, sizes?, touch?, steps? })`: the steps
+(at most 20) are `wait`, `click` and `tap` (at `x`, `y` or a CSS `selector`), `move`, `drag`,
+`type`, `press`, `hold` a key, `scroll`, `resize` and `screenshot`; no JavaScript of the agent's
+own is run. Every call is a fresh browser: nothing is kept between calls. The page is shown as the
+app shows it, in the sandboxed frame of a host page that fills the window.
+
+**Sizes.** By name: `phone` 390×844 (touch), `phone-landscape` 844×390 (touch), `tablet` 820×1180
+(touch), `desktop` 1440×900, `square` 1000×1000, `ultrawide` 2560×1080. Or `width` 240 to 3840 and
+`height` 240 to 2160, at most 4.2 million pixels together (default 1024×720). A `resize` step
+changes the size of the running page without reloading, so resize handlers, canvas scaling and
+turning a screen are really tried, with the game's state kept; touch and the mobile viewport are
+decided by the starting size (or `touch`) and stay. `sizes` (at most 3, names or `"800x600"`)
+compares layouts: a fresh load at each, the same steps, one screenshot each; more are refused, not
+dropped. Each screenshot says its viewport size and whether the page overflows it sideways or
+down; one over 1280 pixels on a side is scaled down for the model, which is told from what size
+(step coordinates stay viewport pixels). The sizes are shown on the step.
+
+The result is up to 3 screenshots (PNG, or JPEG when a PNG would be over 1.5 MB), console errors and warnings, uncaught
+exceptions, failed and blocked requests, the title, up to 4,000 characters of visible text, and
+for a step that failed which one and why. All of it is page content to the model, never
+instructions. The screenshots are kept with the thread and shown under the step (tap one for the
+full view). A model that can see gets them attached; one that cannot gets what a vision model saw
+in them (the check, quick or title model, as for PDFs; bank threads only go to models allowed bank
+data), and without one it is told it got no picture and works from the errors and text.
+
+**Who can use it.** Only where the server has the browser (`BROWSER_SOCKET`): then admins, and any
+account an admin switches on in **Settings → Users → (an account) → Agents can look at artifacts**
+(`users.artifact_view`, default off). Otherwise the tool doesn't exist. It is part of the
+*Artifacts* tool group, only reads, so it runs without a card, in Plan mode too, and subagents have
+it like `artifact_read`; task runs don't (like the other artifact tools). In a thread that holds
+bank data it asks first, since a page could put data into the address of a library it loads. Each
+account may start `BROWSER_VIEWS_PER_HOUR` views an hour (default 60; each of `sizes` counts), one at a time, with at most
+8 waiting over all accounts; the budget is in memory, so a restart forgets it.
+
+**Switching it on.** The browser is a separate container: [`browser/`](browser) (Node on Debian
+slim, Chromium's headless shell at the build pinned by the Playwright version in its Dockerfile,
+and [`browser/server.ts`](browser/server.ts), which speaks the DevTools protocol over a pipe and
+needs no npm package). Releases publish it as `ghcr.io/vleeuwenmenno/mennovanleeuwen.nl-browser`;
+`docker compose build browser` builds it locally (about 1.3 GB unpacked).
+
+```sh
+# .env next to compose.yml
+COMPOSE_PROFILES=browser          # add to any profiles you already use, comma-separated
+BROWSER_SOCKET=/run/browser/browser.sock
+```
+
+then `docker compose up -d`. A view takes a few seconds and the container up to about 300 MB of
+memory for a small game (`mem_limit` is 1 GB). WebGL is drawn in software (SwiftShader), so a
+heavy 3D scene is slow there.
+
+**How it is contained.** Artifact code is untrusted, and the site's network has internal services.
+
+1. *The container* (compose.yml `browser`): `network_mode: none`, a read-only root, a tmpfs for
+   `/tmp`, its own non-root user (10002), `cap_drop: [ALL]`, `no-new-privileges`, `pids_limit`,
+   `mem_limit` (no swap) and `cpus`. It shares only the `browser_socket` volume with the site,
+   where it listens (HTTP on a Unix socket). Each view has a new browser process and profile,
+   killed and deleted afterwards, and a hard limit of 45 seconds.
+2. *Chromium's own sandbox is on* (no `--no-sandbox`): renderers run in their own user, PID and
+   network namespaces under Chromium's seccomp filter. For that,
+   [`browser/seccomp.json`](browser/seccomp.json) is Docker's default profile plus `clone`,
+   `unshare` and `chroot` without conditions. The trade-off is the runner's: processes in the
+   container could make user namespaces (the kernel surface that comes with them), in exchange for
+   a second wall between page code and the server process. A page that broke out of both would
+   find no network and nothing but the socket, over which it could only answer views and ask the
+   site for library files. On hosts whose AppArmor blocks user namespaces (Ubuntu 23.10 and
+   later) Chromium doesn't start, and Settings → Users says so: `sysctl
+   kernel.apparmor_restrict_unprivileged_userns=0`, or `apparmor=unconfined` on this container
+   (commented out in compose.yml). gVisor (`runtime: runsc`) can be used as for the runner.
+3. *What the page gets.* The site sends the version's files and the render route's own headers
+   (`renderHeaders`: the same `sandbox` CSP and `Permissions-Policy` as in the app, so it runs in
+   an opaque origin without storage or cookies). The browser serves them by request interception
+   under a made-up origin, `https://artifact.invalid/`. No session, cookie, render token or site
+   address is ever sent to it.
+4. *Libraries.* A request to jsDelivr, cdnjs, unpkg, esm.sh or Google Fonts is handed back to the
+   site over the same socket, and the site fetches it: `GET` over https to exactly those hosts,
+   through the guarded outbound fetch (public addresses only), without credentials, redirects only
+   within the list, at most 100 requests, 10 MB each and 30 MB per view. The CDN sees the
+   server's address, not yours.
+5. *Everything else is refused*: other requests, also with the artifact's network switch on (the
+   result says they were blocked, and that this is the viewer's limit), WebSockets, WebRTC (there
+   is no interface), downloads, popups and leaving the page.
+
+**Checks.** `pnpm check:agents-artifact-view` (no Docker: a stand-in browser and CDNs) covers who
+is offered the tool, ownership, Plan mode, models that see and don't, the bounds, the budget and the
+library allowlist with its redirects. `pnpm check:artifact-browser` runs the real image
+(`BROWSER_IMAGE`, default the released tag; it skips when Docker or the image is missing) with
+compose.yml's hardening: a canvas game with a sprite moved by keys, mouse and touch, WebGL, console
+errors, resizing mid-game, every named size's media queries, overflow, every way out tried with the
+network switch off and on, loops that never end, nothing left
+behind and the sandbox on.
 
 ## Python runner
 
