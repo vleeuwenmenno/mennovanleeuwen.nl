@@ -1450,21 +1450,24 @@ export function Conversation({ embedded, id, draftProject, projects, listThread,
   // scrolls back up on someone reading further down.
   const [scrolledUp, setScrolledUp] = useState(false)
   const [queueBelow, setQueueBelow] = useState(false)
+  const paneHeight = useRef(0)
   const followNow = useCallback(() => {
     const el = scroller.current
     if (!el) return
+    paneHeight.current = el.clientHeight
     if (pinned.current) el.scrollTop = Math.max(el.scrollTop, latestTop(el))
     setQueueBelow(queuedBelow(el))
   }, [])
   useEffect(followNow, [messages, live, pendingUser, thread?.queue, thread?.sending, followNow])
   // The files of messages queued here, for their pictures until they are sent.
   const queuedFiles = useRef(new Map<string, Attachment[]>())
-  // Growth that is not a new message (an image frame, a tool card, progress text) follows too.
+  // Growth that is not a new message (an image frame, a tool card, progress text) follows too, and
+  // so does the pane itself getting shorter: a phone's keyboard opening, a message box growing.
   useEffect(() => {
     const el = scroller.current
     if (!el) return
     const sizes = new ResizeObserver(followNow)
-    const watch = () => { sizes.disconnect(); for (const child of Array.from(el.children)) sizes.observe(child) }
+    const watch = () => { sizes.disconnect(); sizes.observe(el); for (const child of Array.from(el.children)) sizes.observe(child) }
     const children = new MutationObserver(() => { watch(); followNow() })
     watch()
     children.observe(el, { childList: true })
@@ -2556,6 +2559,10 @@ export function Conversation({ embedded, id, draftProject, projects, listThread,
         onContextMenu={convMenu}
         onScroll={(e) => {
           const el = e.currentTarget
+          // A scroll that comes with a new height (the keyboard opening) is not someone scrolling up.
+          const resized = el.clientHeight !== paneHeight.current
+          paneHeight.current = el.clientHeight
+          if (resized && pinned.current) return followNow()
           pinned.current = el.scrollTop >= latestTop(el) - 40
           setScrolledUp(!pinned.current)
           setQueueBelow(queuedBelow(el))
