@@ -37,6 +37,8 @@ import type { CheckinMeta } from '../src/data/checkinPrefs.ts'
 import { brokeOff, isUnreachable, networkError, retryAfterMs, unreachableStatus, unreachableText } from './agentUnreachable.ts'
 import { search as codeSearch } from './search.ts'
 import { guardedFetch } from './egress.ts'
+import { ollamaUsage } from './agentOllamaUsage.ts'
+import type { OllamaPlan } from '../src/data/agentStats.ts'
 import { checkRoom } from './quota.ts'
 import type { PreviewSource } from './imagePreview.ts'
 import { fileLink, libraries, listDir, mkdir, removeItems, rename, seafile, seafileInfo, transfer, type Library } from './seafile.ts'
@@ -126,6 +128,18 @@ export async function testOllamaKey(user: User): Promise<{ ok: boolean; error?: 
   await res.body?.cancel()
   if (res.status === 401 || res.status === 403) return { ok: false, error: 'Ollama refused the key' }
   return res.ok ? { ok: true } : { ok: false, error: `Ollama answered ${res.status}` }
+}
+
+/**
+ * GET /api/agents/spend/ollama: the plan's usage for the key in use. An account's own key is that
+ * account's; the server's key only ever answers for admins (serverKey), so only they see its balance.
+ */
+export async function ollamaPlan(user: User): Promise<OllamaPlan> {
+  const key = storedKey(user)
+  if (!key) return { usage: null }
+  const plan = await ollamaUsage(OLLAMA, ollamaSource(user) === 'settings' ? `account ${user.id}` : 'server', key)
+  // Changed or removed while Ollama was answering: those numbers are the old key's.
+  return storedKey(user) === key ? plan : { usage: null }
 }
 
 export function removeOllamaKey(user: User) {

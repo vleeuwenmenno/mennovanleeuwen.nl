@@ -1745,7 +1745,7 @@
 .agt-prov-add {
   margin: -4px 0 12px;
 }
-/* A paid provider's spend and credit estimate, and the ChatGPT plan's usage, under its card. */
+/* A paid provider's spend and credit estimate, and a plan's usage (ChatGPT, Ollama Cloud), under its card. */
 .agt-spend {
   margin-top: 10px;
   padding-top: 8px;
@@ -1793,6 +1793,9 @@
   gap: 10px;
   align-items: center;
 }
+.agt-plan li.is-text > :last-child {
+  grid-column: 2 / -1;
+}
 .agt-plan-bar {
   height: 6px;
   background: color-mix(in srgb, var(--fg) 14%, transparent);
@@ -1810,7 +1813,7 @@
   .agt-plan li {
     grid-template-columns: auto minmax(0, 1fr);
   }
-  .agt-plan li > :last-child {
+  .agt-plan li:not(.is-text) > :last-child {
     grid-column: 1 / -1;
   }
 }
