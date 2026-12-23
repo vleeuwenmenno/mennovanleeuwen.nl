@@ -14,11 +14,13 @@ past RUNNER_QUEUE waiting they are turned away). The folder is deleted afterward
 """
 
 import base64
+import errno
 import json
 import os
 import shutil
 import signal
 import socketserver
+import stat
 import subprocess
 import sys
 import threading
@@ -104,34 +106,94 @@ def read_capped(path, cap):
     return text, len(data) > cap
 
 
-def collect(out_dir):
-    """The files the run left in out/: regular files only (never a link), within the caps."""
+# The most folders deep under out/ that files are kept from. The walk holds one open folder per level.
+MAX_DEPTH = 100
+OPEN_DIR = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+# O_NONBLOCK: opening a FIFO would otherwise wait for a writer that never comes.
+OPEN_FILE = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
+
+
+def collect(work_dir):
+    """The files the run left in work/out/: regular files only (never a link), within the caps.
+
+    This runs outside the jail on folders the jailed code could write to, so out/ and anything in it
+    may have been swapped for a link to the container's own files. Every folder and file is therefore
+    opened by its bare name relative to its parent's descriptor, with O_NOFOLLOW: no path is resolved
+    that could lead out of the job's folder.
+    """
     files, skipped, total = [], [], 0
     max_bytes = LIMITS["output_mb"] * 1024 * 1024
-    for root, dirs, names in os.walk(out_dir, followlinks=False):
-        dirs.sort()
-        for name in sorted(names):
-            full = os.path.join(root, name)
-            rel = os.path.relpath(full, out_dir).replace(os.sep, "/")
-            st = os.lstat(full)
-            if not os.path.isfile(full) or os.path.islink(full):
+
+    def take(dir_fd, name, rel):
+        nonlocal total
+        if len(files) >= LIMITS["output_files"]:
+            skipped.append(f"{rel}: more than {LIMITS['output_files']} files")
+            return
+        fd = os.open(name, OPEN_FILE, dir_fd=dir_fd)
+        try:
+            st = os.fstat(fd)
+            if not stat.S_ISREG(st.st_mode):
                 skipped.append(f"{rel}: not a regular file")
+                return
+            data = b""
+            fits = total + st.st_size <= max_bytes
+            if fits:
+                with os.fdopen(fd, "rb", closefd=False) as f:
+                    data = f.read(max_bytes - total + 1)
+                fits = total + len(data) <= max_bytes
+        finally:
+            os.close(fd)
+        if not fits:
+            skipped.append(f"{rel}: over the {LIMITS['output_mb']} MB of output")
+            return
+        total += len(data)
+        files.append({"path": rel, "size": len(data), "data": base64.b64encode(data).decode()})
+
+    def walk(dir_fd, prefix, depth):
+        """The folder's own files first, then its subfolders, each in name order."""
+        dirs = []
+        for name in sorted(os.listdir(dir_fd)):
+            rel = prefix + name
+            try:
+                mode = os.lstat(name, dir_fd=dir_fd).st_mode
+                if stat.S_ISDIR(mode):
+                    dirs.append(name)
+                elif stat.S_ISREG(mode):
+                    take(dir_fd, name, rel)
+                else:
+                    skipped.append(f"{rel}: not a regular file")
+            except OSError:
+                skipped.append(f"{rel}: could not be read")
+        for name in dirs:
+            rel = prefix + name
+            if depth >= MAX_DEPTH:
+                skipped.append(f"{rel}: more than {MAX_DEPTH} folders deep")
                 continue
-            if len(files) >= LIMITS["output_files"]:
-                skipped.append(f"{rel}: more than {LIMITS['output_files']} files")
-                continue
-            if total + st.st_size > max_bytes:
-                skipped.append(f"{rel}: over the {LIMITS['output_mb']} MB of output")
-                continue
-            # O_NOFOLLOW: the run can't swap the file for a link between the check and the read.
-            fd = os.open(full, os.O_RDONLY | os.O_NOFOLLOW)
-            with os.fdopen(fd, "rb") as f:
-                data = f.read(max_bytes - total + 1)
-            if total + len(data) > max_bytes:
-                skipped.append(f"{rel}: over the {LIMITS['output_mb']} MB of output")
-                continue
-            total += len(data)
-            files.append({"path": rel, "size": len(data), "data": base64.b64encode(data).decode()})
+            try:
+                sub_fd = os.open(name, OPEN_DIR, dir_fd=dir_fd)
+                try:
+                    walk(sub_fd, rel + "/", depth + 1)
+                finally:
+                    os.close(sub_fd)
+            except OSError:
+                skipped.append(f"{rel}: could not be read")
+
+    try:
+        work_fd = os.open(work_dir, OPEN_DIR)
+        try:
+            out_fd = os.open("out", OPEN_DIR, dir_fd=work_fd)
+        finally:
+            os.close(work_fd)
+        try:
+            walk(out_fd, "", 0)
+        finally:
+            os.close(out_fd)
+    except FileNotFoundError:
+        pass  # The script removed out/: nothing to return.
+    except OSError as e:
+        # With O_NOFOLLOW, a link is ENOTDIR (or ELOOP) like any other thing that isn't a folder.
+        replaced = e.errno in (errno.ENOTDIR, errno.ELOOP)
+        skipped.append("out: not a folder" if replaced else "out: could not be read")
     return files, skipped
 
 
@@ -250,7 +312,7 @@ def run_job(req):
         if jail_failed:
             sys.stderr.write("runner: nsjail failed: " + log.strip()[-2000:] + "\n")
             stderr = "[sandbox] the sandbox could not start: " + log.strip()[-1000:]
-        outputs, skipped = collect(os.path.join(job, "work", "out"))
+        outputs, skipped = collect(os.path.join(job, "work"))
         return {
             "exit_code": None if sig is not None or jail_failed else status,
             "signal": sig,

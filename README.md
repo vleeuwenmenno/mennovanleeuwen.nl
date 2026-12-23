@@ -5970,8 +5970,11 @@ base64 out).
    mounts, `unshare`, `setns`, new namespaces through `clone` (and `clone3`, so glibc uses `clone`),
    BPF, perf, keyrings, `userfaultfd`, io_uring, modules and the like, on top of layer 2.
 5. *Output*: only regular files from `out/` (never a link), at most 50 files and 25 MB together
-   (`RUNNER_OUTPUT_FILES`, `RUNNER_OUTPUT_MB`); the run's folder is deleted afterwards, whatever
-   happened, and at the runner's start. Nothing persists between runs.
+   (`RUNNER_OUTPUT_FILES`, `RUNNER_OUTPUT_MB`) and 100 folders deep. The server reads them outside
+   the sandbox, so it opens each folder and file relative to its parent and never through a link: a
+   script that replaces `out/` itself with a link gets no files back. Links, special files and
+   unreadable entries are named as skipped, and the other files are kept. The run's folder is
+   deleted afterwards, whatever happened, and at the runner's start. Nothing persists between runs.
 
 cgroup v2 limits per run are not used: inside a hardened container the cgroup tree is read-only,
 and delegating it would need more privilege; the container's own cgroup (layer 1) plays that part,
@@ -5997,8 +6000,9 @@ image is missing, or uses `RUNNER_SOCKET` to test a runner already running) and 
 a Word file, a workbook and a chart come back; that there is no network or DNS; that nothing
 outside the run's folders is writable, the socket and `/proc` aren't there and nothing persists;
 that new namespaces are refused; that a fork bomb, a memory hog, an infinite loop and a sleeper are
-each stopped within their limits; that output and stdout are capped; and that the runner still
-answers afterwards.
+each stopped within their limits; that output and stdout are capped; that links, special files,
+unreadable entries and very deep folders in `out/`, or a link in its place, return nothing from
+outside it; and that the runner still answers afterwards.
 
 ## Image Studio
 
