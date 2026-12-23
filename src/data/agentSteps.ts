@@ -178,3 +178,11 @@ export function waitedText(ms: number): string {
   const min = Math.floor(s / 60)
   return min ? `${min} min ${s % 60} s` : `${s} s`
 }
+
+/** What an artifact_read of one file is called. A part of a large file says which lines it holds
+ * (server/agentArtifacts.ts puts them before the text); until it is in, where it starts. */
+export function artifactReadLabel(path: string, offset: unknown, result?: string): string {
+  const part = /^\{"path":"(?:[^"\\]|\\.)*","size":\d+,"version":\d+,"firstLine":(\d+),"lastLine":(\d+)/.exec(result ?? '')
+  const lines = part ? (part[1] === part[2] ? `, line ${part[1]}` : `, lines ${part[1]}–${part[2]}`) : typeof offset === 'number' ? `, from line ${offset}` : ''
+  return `Read ${path} of an artifact${lines}`
+}

@@ -7,7 +7,8 @@
 // 2. A call is checked again on the server: an account without the switch gets an error and the
 //    runner is never asked.
 // 3. Inputs (inline, an artifact's file, an attachment) reach the runner; bad paths are refused.
-// 4. The run's files become an artifact (with a generated index.html), or a new version of one.
+// 4. The run's files become an artifact (with a generated index.html), or a new version of one, but
+//    never a broken version: not from a failed run, with files missing, or over a page of its own.
 // 5. The hourly limit (env default, tier, account, Unlimited, waits) and one run at a time.
 // 6. What the step is called (its description, title, or the script's own first words), how a run
 //    ended in plain words, and the waiting line's texts (src/data/agentSteps.ts).
@@ -47,7 +48,9 @@ const runner = httpServer(async (req: IncomingMessage, res: ServerResponse) => {
   const body = JSON.parse(Buffer.concat(chunks).toString() || '{}') as J
   seen.push(body)
   if (hold) await hold
-  const files = String(body.code).includes('NOFILES')
+  // A script that starts with REPLY says itself how it ends and what it leaves (a number: a file of that size).
+  const own = String(body.code).startsWith('REPLY ') ? (JSON.parse(String(body.code).slice(6)) as J) : null
+  const files = own ? Object.entries((own.out ?? {}) as Record<string, string | number>).map(([path, w]) => [path, typeof w === 'number' ? 'x'.repeat(w) : w] as const).map(([path, text]) => ({ path, size: text.length, data: Buffer.from(text).toString('base64') })) : String(body.code).includes('NOFILES')
     ? []
     : [
         { path: 'report.pdf', size: 8, data: Buffer.from('%PDF-1.4').toString('base64') },
@@ -55,21 +58,22 @@ const runner = httpServer(async (req: IncomingMessage, res: ServerResponse) => {
         { path: '../evil.txt', size: 1, data: Buffer.from('x').toString('base64') },
       ]
   res.writeHead(200, { 'Content-Type': 'application/json' })
-  res.end(JSON.stringify({ exit_code: 0, signal: null, timed_out: false, duration_ms: 12, stdout: 'done\n', stderr: '', files, skipped: [] }))
+  res.end(JSON.stringify({ exit_code: 0, signal: null, timed_out: false, duration_ms: 12, stdout: 'done\n', stderr: '', skipped: [], ...own, files }))
 })
 await new Promise<void>((r) => runner.listen(socket, r))
 
 try {
   const { database, encrypt } = await import('../server/db.ts')
   const now = Date.now()
-  for (const [id, login] of [[1, 'py-off'], [2, 'py-on']] as const) database().prepare('INSERT INTO users (id, github_id, login, github_token, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)').run(id, id, login, encrypt('none'), now, now)
+  for (const [id, login] of [[1, 'py-off'], [2, 'py-on'], [3, 'py-guard']] as const) database().prepare('INSERT INTO users (id, github_id, login, github_token, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)').run(id, id, login, encrypt('none'), now, now)
   const base = { avatar: null, githubToken: 'none', githubScopes: [], admin: false, name: null }
   const off = { ...base, id: 1, githubId: 1, login: 'py-off' } as User
   const on = { ...base, id: 2, githubId: 2, login: 'py-on' } as User
 
   const { TOOL_GROUPS, decide, offeredToolNames } = await import('../server/agents.ts')
-  const { pythonEnabled, pythonAllowed, runPythonTool, outputIndex } = await import('../server/agentPython.ts')
+  const { pythonEnabled, pythonAllowed, runPythonTool, outputIndex, isOutputIndex } = await import('../server/agentPython.ts')
   const { setPythonRunner, adminUser } = await import('../server/admin.ts')
+  const { setLimitDefaults, setUserLimits, effectiveLimits } = await import('../server/limits.ts')
   const { getArtifact, listFiles, readFile, createArtifact } = await import('../server/artifactStore.ts')
 
   // --- 1. offered or not --------------------------------------------------------------------------
@@ -187,8 +191,61 @@ try {
   check('The page escapes what the script named', !outputIndex('<b>', [{ path: 'a<script>.txt', bytes: Buffer.from('<script>') }]).includes('<script>'))
   check('The page uses no fixed colours', !/#[0-9a-f]{3,6}\b|rgb\(/i.test(page))
 
-  const second = await call(on, { code: 'print(2)', artifact_id: made.id })
+  const reply = (r: J) => `REPLY ${JSON.stringify(r)}`
+  const second = await call(on, { code: reply({ out: { 'report.pdf': '%PDF-1.4' } }), artifact_id: made.id })
   check('artifact_id makes a new version of the same artifact', second.artifact?.id === made.id && second.artifact.version === made.currentVersion + 1, second)
+
+  // A working artifact is not replaced by a broken version. An account of its own, without a limit,
+  // so the runs counted below stay as they are.
+  const guard = { ...base, id: 3, githubId: 3, login: 'py-guard' } as User
+  setPythonRunner('3', { on: true })
+  setUserLimits('3', { pythonRuns: null })
+  const list = (await call(guard, { code: 'print(1)' })).artifact.id as string
+  const game = await createArtifact(3, { title: 'Game', files: [{ path: 'index.html', text: '<h1>Game</h1>' }, { path: 'js/a.js', text: '1' }], author: 'user' })
+  const whole = { 'index.html': '<h1>New</h1>', 'js/a.js': '2' }
+  const at = (id: string) => getArtifact(3, id)!.currentVersion
+  const keeps = async (name: string, r: J, why: RegExp, failure: string, id = game.id) => {
+    const was = at(id)
+    const got = await call(guard, { code: reply({ stdout: 'so far\n', ...r }), artifact_id: id })
+    const shown = steps.pythonAnswer(got)
+    check(`${name}: no new version, and the result says why`, at(id) === was && !got.artifact && got.files.length === 0 && got.error?.startsWith(`No new version was saved, the artifact is still at version ${was}: `) && why.test(got.error) && got.stdout === 'so far\n' && got.exit_code === (r.exit_code === undefined ? 0 : r.exit_code), got)
+    check(`…and its step says “${failure}”`, !!shown && steps.pythonFailure(shown) === failure && !/file/.test(steps.pythonDetail(shown)), shown)
+  }
+  await keeps('A failed script', { exit_code: 1, stderr: 'AssertionError', out: whole }, /the script failed/, 'failed')
+  await keeps('A failed script that wrote nothing', { exit_code: 1 }, /the script failed/, 'failed')
+  await keeps('A killed one', { exit_code: null, signal: 9, out: whole }, /the script failed/, 'stopped: too much memory')
+  await keeps('One out of time', { exit_code: null, signal: 9, timed_out: true, out: whole }, /out of time/, 'out of time')
+  await keeps('A sandbox that failed', { exit_code: 255, sandbox_error: true, out: whole }, /the sandbox failed/, 'the sandbox failed')
+  await keeps('A file the runner skipped', { out: whole, skipped: ['b.bin: over the 25 MB of output'] }, /would miss files/, 'files not saved')
+  await keeps('A path the store refuses', { out: { ...whole, '../evil.txt': 'x' } }, /would miss files/, 'files not saved')
+  await keeps('A file over the store’s limit', { out: { ...whole, 'big.bin': 10 * 1024 * 1024 + 1 } }, /would miss files/, 'files not saved')
+  await keeps('No index.html over a page of its own', { out: { 'js/a.js': '2' } }, /wrote no \.\/out\/index\.html/, 'files not saved')
+  await keeps('A failed script on an earlier output', { exit_code: 1, out: { 'a.txt': 'x' } }, /the script failed/, 'failed', list)
+  const good = await call(guard, { code: reply({ out: whole }), artifact_id: game.id })
+  check('A run that writes its index.html saves a version', good.artifact?.version === 2 && at(game.id) === 2 && !good.error, good)
+  const quiet = await call(guard, { code: reply({}), artifact_id: game.id })
+  check('A good run that writes nothing: a note, no error, as before', at(game.id) === 2 && !quiet.error && /No files/.test(quiet.note ?? ''), quiet)
+  const refreshed = await call(guard, { code: reply({ out: { 'report.pdf': 'new' } }), artifact_id: list })
+  check('An earlier output is refreshed without an index.html, as before', refreshed.artifact?.version === 2 && !refreshed.error && isOutputIndex((await readFile(3, list, 2, 'index.html'))!.toString()), refreshed)
+  const own = await call(guard, { code: reply({ out: { 'index.html': '<h1>Mine</h1>' } }), artifact_id: list })
+  check('An earlier output may get a page of its own', own.artifact?.version === 3, own)
+  await keeps('…which is then kept too', { out: { 'a.txt': 'x' } }, /wrote no/, 'files not saved', list)
+  const partial = await call(guard, { code: reply({ exit_code: 1, out: { 'a.txt': 'x' }, skipped: ['b: could not be read'] }) })
+  check('Without artifact_id a failed run’s files are still kept', partial.artifact?.version === 1 && partial.files.length === 1 && !partial.error && partial.exit_code === 1, partial)
+
+  // Which pages count as generated: the ones released versions made (word for word), whatever they
+  // list, and not one somebody changed.
+  const odd = outputIndex('A & "B" <c>\'$1', [{ path: 'x "y" & <z>.txt', bytes: Buffer.from('<b>&amp;</b>\r\n</pre>\n') }, { path: 'dir/p.png', bytes: Buffer.alloc(3000) }, { path: 'big.csv', bytes: Buffer.alloc(30_000, 'a') }, { path: 'd.docx', bytes: Buffer.alloc(2_000_000) }])
+  const RELEASED = `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Python output</title><style>
+:root{color-scheme:light dark;font:15px/1.5 system-ui,sans-serif}body{margin:0 auto;padding:16px;max-width:900px;background:Canvas;color:CanvasText}
+ul{list-style:none;padding:0}li{margin:0 0 20px}span{color:GrayText;font-size:13px;margin-left:6px}
+img{display:block;max-width:100%;margin-top:8px;border:1px solid GrayText}pre{overflow:auto;max-height:320px;padding:8px;border:1px solid GrayText;font-size:12px}
+</style></head><body><h1>Python output</h1><p><span>Made by a Python script in Agents. Each file can be downloaded from the Artifacts app.</span></p><ul>
+<li><a href="a.txt" download>a.txt</a> <span>2 B</span><pre>hi</pre></li>
+</ul></body></html>`
+  check('Generated pages are known, old ones too', isOutputIndex(page) && isOutputIndex(odd) && isOutputIndex(RELEASED))
+  check('A changed one, or a page that quotes it, is not', ![odd.replace('</ul>', '</ul><script>1</script>'), odd.replace('<h1>', '<h1>My '), `<p>${RELEASED}`, RELEASED.replace('</pre>', '</pre><button>x</button>'), '<h1>Game</h1>', ''].some(isOutputIndex))
+
   const none = await call(on, { code: 'NOFILES' })
   check('No files: no artifact, and a note', !none.artifact && /No files/.test(none.note ?? ''), none)
 
@@ -208,7 +265,6 @@ try {
   check('Past the hourly budget a run is refused', /this hour's 4 Python runs.*in about 60 minutes.*Don't retry/.test(over.error ?? '') && !/Settings/.test(over.error ?? ''), over)
 
   // The limit is the account's (server/limits.ts): read on every call, no restart.
-  const { setLimitDefaults, setUserLimits, effectiveLimits } = await import('../server/limits.ts')
   const run = async () => (await call(on, { code: 'NOFILES' })).error as string | undefined
   const used = () => effectiveLimits(on, null).find((l) => l.id === 'pythonRuns')!
   check('Settings hears how many ran in the past hour', used().used === 4 && used().value === 4, used())

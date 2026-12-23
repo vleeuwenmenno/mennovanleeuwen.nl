@@ -153,6 +153,94 @@ try {
   assert.equal((await call('artifact_read', { id: game.id })).kind, 'game')
   console.log('games: kind and icon set, metadata-only update makes no version, bad values refused')
 
+  // Large text files: read in parts that together are the file, byte for byte.
+  const { artifactReadLabel } = await import('../src/data/agentSteps.ts')
+  const PART = 50_000
+  const store = async (content: string | Buffer): Promise<string> => {
+    const body = typeof content === 'string' ? { content } : { content: content.toString('base64'), encoding: 'base64' }
+    const made = await call('artifact_create', { title: 'Big', files: [{ path: 'index.html', content: '<p>x</p>' }, { path: 'f.txt', ...body }] })
+    assert.ok(made.id, JSON.stringify(made))
+    return made.id
+  }
+  /** Follows `next` as given, from `first`, and answers the parts. */
+  const parts = async (of: string, first: J): Promise<J[]> => {
+    const out: J[] = []
+    for (let args: J | undefined = first; args; args = out[out.length - 1].next) {
+      const part = await call('artifact_read', { id: of, path: 'f.txt', ...args })
+      assert.ok(typeof part.text === 'string', JSON.stringify(part).slice(0, 300))
+      assert.ok(Buffer.byteLength(part.text) <= PART, `a part of ${Buffer.byteLength(part.text)} bytes`)
+      assert.ok(part.text.isWellFormed() && (part.text || part.size === 0), 'whole characters, and never an empty part')
+      out.push(part)
+      assert.ok(out.length < 200, 'reading on ends')
+    }
+    return out
+  }
+  const lines = (n: number, end: string) => Array.from({ length: n }, (_, i) => `const line${i} = 'é€🎮' // ${'x'.repeat(i % 90)}`).join(end)
+  const cases: [string, string | Buffer, J][] = [
+    ['LF, over 200,000 bytes', lines(5000, '\n') + '\n', {}],
+    ['CRLF without a last line ending', lines(5000, '\r\n'), {}],
+    ['blank lines at the end', 'a\n\n\n', { offset: 1 }],
+    ['a BOM', Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from(lines(5000, '\n'))]), {}],
+    ['one small line', 'a', { offset: 1 }],
+    ['seven lines at a time', lines(60, '\n'), { limit: 7 }],
+    ['an empty file', '', { offset: 1 }],
+    ['one long line of 3-byte characters', '€'.repeat(100_000), {}],
+    ['one long line of 4-byte characters, off by one', 'a' + '🎮'.repeat(60_000), {}],
+    ['a long line among short ones', `<img>\n<img src="data:${'A'.repeat(230_000)}">\r\n${lines(200, '\n')}\n`, {}],
+    ['a line of exactly one part, then one a byte longer', `${'a'.repeat(PART - 1)}\n${'b'.repeat(PART)}\n${'c'.repeat(PART * 3)}\n`, {}],
+  ]
+  for (const [what, content, first] of cases) {
+    const bytes = Buffer.from(content as string)
+    const of = await store(content)
+    const read = await parts(of, first)
+    assert.ok(Buffer.concat(read.map((p) => Buffer.from(p.text))).equals(bytes), `${what}: the parts are not the file`)
+    const total = bytes.toString().split('\n').length - (bytes.toString().endsWith('\n') || !bytes.length ? 1 : 0)
+    for (const [i, p] of read.entries()) {
+      assert.deepEqual([p.size, p.totalLines, p.version], [bytes.length, total, 1], what)
+      assert.equal(p.firstLine, i ? read[i - 1].next.offset : Math.min(1, total), what)
+      assert.equal('binary' in p, false)
+    }
+    assert.equal(read[read.length - 1].lastLine, total, what)
+  }
+  console.log(`large files: ${cases.length} kinds come back byte for byte from their parts`)
+
+  // A large file without a range: the first part, the facts and how to go on; what the step says.
+  const bigText = lines(5000, '\n')
+  const big = await store(bigText)
+  const head = await call('artifact_read', { id: big, path: 'f.txt' })
+  assert.deepEqual(Object.keys(head), ['path', 'size', 'version', 'firstLine', 'lastLine', 'totalLines', 'next', 'text'])
+  assert.deepEqual(head.next, { version: 1, offset: head.lastLine + 1 })
+  const some = await call('artifact_read', { id: big, path: 'f.txt', offset: 101, limit: 3 })
+  assert.equal(some.text, bigText.split('\n').slice(100, 103).join('\n') + '\n')
+  assert.deepEqual([some.firstLine, some.lastLine, some.next], [101, 103, { version: 1, offset: 104 }])
+  const label = (args: J, result?: J) => artifactReadLabel(args.path, args.offset, result && JSON.stringify(result))
+  assert.equal(label({ id: big, path: 'f.txt', offset: 101 }, some), 'Read f.txt of an artifact, lines 101–103')
+  assert.equal(label({ id: big, path: 'f.txt' }, head), `Read f.txt of an artifact, lines 1–${head.lastLine}`)
+  assert.equal(label({ id: big, path: 'f.txt', offset: 101 }), 'Read f.txt of an artifact, from line 101')
+  assert.equal(label({ id, path: 'index.html' }, page), 'Read index.html of an artifact')
+  // `next` names the version: a change in between does not mix two.
+  await call('artifact_update', { id: big, files: [{ path: 'f.txt', content: 'new' }] })
+  assert.equal((await call('artifact_read', { id: big, path: 'f.txt', ...head.next })).firstLine, head.lastLine + 1)
+
+  // Up to 200,000 bytes nothing changed; one more comes in parts.
+  const whole = await store('x\n'.repeat(100_000))
+  assert.deepEqual(await call('artifact_read', { id: whole, path: 'f.txt' }), { path: 'f.txt', size: 200_000, text: 'x\n'.repeat(100_000) })
+  assert.equal((await call('artifact_read', { id: await store('x\n'.repeat(100_000) + 'x'), path: 'f.txt' })).totalLines, 100_001)
+  // Bytes that are not UTF-8 stay binary, large or small, with a range or without.
+  for (const n of [10, 300_000]) {
+    const binary = await store(Buffer.alloc(n, 0xff))
+    for (const range of [{}, { offset: 1 }]) assert.deepEqual(await call('artifact_read', { id: binary, path: 'f.txt', ...range }), { path: 'f.txt', size: n, binary: true })
+  }
+  const emoji = await store('🎮🎮\nb')
+  for (const [args, want] of [
+    [{ offset: 0 }, /offset must be 1 or more/], [{ offset: -3 }, /offset must be 1 or more/], [{ offset: '5' }, /offset must be an integer/], [{ offset: 1.5 }, /offset must be an integer/],
+    [{ limit: 0 }, /limit must be 1 or more/], [{ limit: '10' }, /limit must be an integer/], [{ skip: -1 }, /skip must be 0 or more/],
+    [{ offset: 3 }, /offset 3 is past the end: the file has 2 lines/], [{ skip: 5 }, /skip 5 is past the end of line 1, which has 5 characters/], [{ skip: 1 }, /middle of a character/],
+    [{ path: undefined, offset: 1 }, /need a path/], [{ path: undefined, limit: 5 }, /need a path/],
+  ] as [J, RegExp][]) assert.match((await call('artifact_read', { id: emoji, path: 'f.txt', ...args })).error ?? '', want, JSON.stringify(args))
+  assert.ok((await call('artifact_read', { id: emoji, path: 'f.txt', offset: 1 }, user2)).error)
+  console.log('large files: first part without a range, labels, versions, binaries and bad ranges')
+
   // Bad args give errors, not throws.
   const badFiles = await call('artifact_create', { title: 'Bad', files: 'nope' })
   assert.ok(typeof badFiles.error === 'string' && badFiles.error.includes('files'))

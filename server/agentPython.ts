@@ -92,7 +92,7 @@ export function pythonTools(): ToolDef[] {
             },
             timeout_s: { type: 'integer', minimum: 1, maximum: PYTHON_LIMITS.maxTimeoutS, description: `Seconds before the run is killed (default ${PYTHON_LIMITS.timeoutS})` },
             title: str("The output artifact's title (default: Python output); make it say what the files are"),
-            artifact_id: str('Optional: an artifact an earlier python_run made, to save this run\'s files as its new version instead of making a new artifact'),
+            artifact_id: str('Optional: an artifact to save this run\'s files to as its new version, instead of making a new artifact. Files not written to ./out/ are not in that version'),
           },
           required: ['code'],
         },
@@ -103,7 +103,7 @@ export function pythonTools(): ToolDef[] {
 
 /** A paragraph for the system prompt while python_run is offered. */
 export function pythonPrompt(): string {
-  return 'When the user asks for a file (a PDF, Word or Excel document, a slide deck, a chart picture, a converted or cleaned-up data file), write a Python script and run it with python_run, saving the result into ./out/. The sandbox has no network, so put every bit of data the script needs into the script or its input files. Check stdout and stderr: fix the script and run it again when it fails. Then tell the user what you made; the files are shown under the step, ready to open and download.'
+  return 'When the user asks for a file (a PDF, Word or Excel document, a slide deck, a chart picture, a converted or cleaned-up data file), write a Python script and run it with python_run, saving the result into ./out/. The sandbox has no network, so put every bit of data the script needs into the script or its input files. Check stdout and stderr: fix the script and run it again when it fails. Then tell the user what you made; the files are shown under the step, ready to open and download. To split or change a large artifact file without resending it, pass its files as `files`, set `artifact_id` and write every file the artifact needs into ./out/ (copy unchanged ones).'
 }
 
 // --- limits on the site's side -------------------------------------------------------------------
@@ -218,11 +218,37 @@ ${items}
 </ul></body></html>`
 }
 
+/**
+ * Whether an index.html is a page outputIndex made, also one from an earlier release: its whole
+ * structure must match, so a page someone built on it counts as their own. Everything a script or
+ * the model named is escaped in it, so no text there holds a `<`. When outputIndex changes, this
+ * must still know the pages made before.
+ */
+export function isOutputIndex(page: string): boolean {
+  return /^<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>([^<]*)<\/title><style>[^<]*<\/style><\/head><body><h1>\1<\/h1><p><span>Made by a Python script in Agents\. Each file can be downloaded from the Artifacts app\.<\/span><\/p><ul>\n(?:<li><a href="[^"<]*" download>[^<]*<\/a> <span>[^<]*<\/span>(?:<img src="[^"<]*" alt="[^"<]*">|<pre>[^<]*<\/pre>)?<\/li>\n)+<\/ul><\/body><\/html>$/.test(page)
+}
+
+/** Why a run's files must not become the new version of an existing artifact, which would put a
+ * broken one in place of what works; '' when they may. `paths`: the files that would be kept. */
+async function unsafeVersion(user: User, id: string, version: number, result: RunnerResult, skipped: string[], paths: string[]): Promise<string> {
+  if (result.timed_out) return 'the run was out of time before the script was done. Make the script faster or raise timeout_s, and run it again.'
+  if (result.sandbox_error) return 'the sandbox failed. Run it again, or tell the user.'
+  if (result.signal || result.exit_code !== 0) return 'the script failed. Fix it and run it again.'
+  if (skipped.length) return `the version would miss files that could not be kept (${skipped.length}, see skipped). Write fewer or smaller files, with ordinary relative paths, and run it again.`
+  if (paths.length && !paths.includes('index.html')) {
+    const page = await readFile(user.id, id, version, 'index.html')
+    if (page && !isOutputIndex(page.toString('utf8'))) return "the script wrote no ./out/index.html, and a list of files would replace the artifact's own page. Write every file the artifact needs into ./out/ (copy unchanged ones), and run it again."
+  }
+  return ''
+}
+
 type Saved = { artifact?: { id: string; version: number; title: string }; saved: { path: string; size: number }[]; skipped: string[]; error?: string }
 
-/** Keeps the run's out/ files as an artifact (a new one, or a new version of `artifactId`). */
-async function saveOutputs(user: User, files: RunnerFile[], title: string, artifactId: string | undefined): Promise<Saved> {
-  const skipped: string[] = []
+/** Keeps the run's out/ files as an artifact: a new one, or a new version of `artifactId` when the
+ * run went well and its files are complete. */
+async function saveOutputs(user: User, result: RunnerResult, title: string, artifactId: string | undefined): Promise<Saved> {
+  const files: RunnerFile[] = result.files ?? []
+  const skipped = [...(result.skipped ?? [])]
   const kept: { path: string; bytes: Buffer }[] = []
   for (const f of files) {
     const checked = checkArtifactPath(f.path)
@@ -236,6 +262,11 @@ async function saveOutputs(user: User, files: RunnerFile[], title: string, artif
       continue
     }
     kept.push({ path: checked.path, bytes })
+  }
+  if (artifactId) {
+    const version = getArtifact(user.id, artifactId)?.currentVersion
+    const why = version === undefined ? '' : await unsafeVersion(user, artifactId, version, result, skipped, kept.map((f) => f.path))
+    if (why) return { saved: [], skipped, error: `No new version was saved, the artifact is still at version ${version}: ${why}` }
   }
   if (!kept.length) return { saved: [], skipped }
   const page = kept.some((f) => f.path === 'index.html') ? [] : [{ path: 'index.html', bytes: Buffer.from(outputIndex(title, kept)) }]
@@ -307,8 +338,8 @@ export async function runPythonTool(user: User, thread: string, args: Record<str
       busy.delete(user.id)
       queued--
     }
-    const saved = await saveOutputs(user, result.files ?? [], title, artifactId)
-    const skipped = [...(result.skipped ?? []), ...saved.skipped]
+    const saved = await saveOutputs(user, result, title, artifactId)
+    const skipped = saved.skipped
     return JSON.stringify({
       exit_code: result.exit_code,
       ...(result.signal !== null && result.signal !== undefined ? { signal: result.signal } : {}),
