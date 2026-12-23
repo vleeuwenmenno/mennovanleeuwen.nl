@@ -12,10 +12,58 @@ const PING_EVERY = 15_000
 const DEAD_AFTER = 40_000
 /** A client that can't keep up (this much unsent) is dropped rather than buffered forever. */
 const MAX_BUFFERED = 1 << 20
+/** With this much unsent, pings go unanswered: each queued pong costs far more than its few bytes. */
+const MAX_PONG_BACKLOG = 4096
+/** Most frames one message may be cut into; browsers and proxies use a handful. */
+const MAX_FRAGMENTS = 1024
 
 export type WsOptions = {
   /** Largest message accepted, in bytes; bigger ones close the connection. */
   maxMessage: number
+}
+
+/**
+ * An unfinished message, put together in one buffer. Holding each fragment instead would cost memory
+ * per frame, also for empty ones (and a small Buffer can keep a whole pooled slab alive), so a
+ * message's size alone wouldn't limit it. The buffer grows by doubling, never past `max`.
+ */
+export class Fragments {
+  /** Frames so far; 0 when no message is under way. */
+  count = 0
+  private buf: Buffer = Buffer.alloc(0)
+  private size = 0
+  private max: number
+
+  constructor(max: number) {
+    this.max = max
+  }
+
+  /** Copies the next frame in, or says why the message is refused. */
+  add(part: Buffer): 'too big' | 'too many fragments' | null {
+    const size = this.size + part.length
+    if (size > this.max) return 'too big'
+    if (++this.count > MAX_FRAGMENTS) return 'too many fragments'
+    if (size > this.buf.length) {
+      const grown = Buffer.allocUnsafeSlow(Math.min(this.max, Math.max(size, this.buf.length * 2, 1024)))
+      this.buf.copy(grown, 0, 0, this.size)
+      this.buf = grown
+    }
+    part.copy(this.buf, this.size)
+    this.size = size
+    return null
+  }
+
+  /** The message as text; starts over for the next one. */
+  take(): string {
+    const text = this.buf.toString('utf8', 0, this.size)
+    this.reset()
+    return text
+  }
+
+  reset() {
+    this.buf = Buffer.alloc(0)
+    this.size = this.count = 0
+  }
 }
 
 export class WsConnection {
@@ -23,8 +71,7 @@ export class WsConnection {
   onClose: () => void = () => {}
   open = true
   private buf: Buffer = Buffer.alloc(0)
-  private frags: Buffer[] = []
-  private fragSize = 0
+  private frags: Fragments
   private lastSeen = Date.now()
   private timer: NodeJS.Timeout
   private socket: Duplex
@@ -33,12 +80,17 @@ export class WsConnection {
   constructor(socket: Duplex, head: Buffer, opts: WsOptions) {
     this.socket = socket
     this.max = opts.maxMessage
+    this.frags = new Fragments(opts.maxMessage)
     // Small frames go out at once instead of waiting to be batched (Nagle).
     ;(socket as Socket).setNoDelay?.(true)
     socket.on('data', (d: Buffer) => this.read(d))
     socket.on('error', () => this.gone())
     socket.on('close', () => this.gone())
-    socket.on('end', () => this.gone())
+    // An HTTP server's sockets stay half open after the peer's FIN, for good unless closed here.
+    socket.on('end', () => {
+      this.gone()
+      socket.destroy()
+    })
     this.timer = setInterval(() => {
       if (Date.now() - this.lastSeen > DEAD_AFTER) this.socket.destroy()
       else this.frame(0x9, Buffer.alloc(0))
@@ -72,6 +124,8 @@ export class WsConnection {
     if (!this.open) return
     this.open = false
     clearInterval(this.timer)
+    this.buf = Buffer.alloc(0)
+    this.frags.reset()
     this.onClose()
   }
 
@@ -93,6 +147,8 @@ export class WsConnection {
   }
 
   private read(data: Buffer) {
+    // Closed, but the peer may go on sending until the socket is gone.
+    if (!this.open) return
     this.lastSeen = Date.now()
     this.buf = this.buf.length ? Buffer.concat([this.buf, data]) : data
     while (this.open) {
@@ -129,21 +185,22 @@ export class WsConnection {
         return
       }
       if (op === 0x9) {
-        this.frame(0xa, payload)
+        if (this.socket.writableLength <= MAX_PONG_BACKLOG) this.frame(0xa, payload)
         continue
       }
       if (op === 0xa) continue
       if (op === 0x2) return this.close(1003, 'text only')
       if (op !== 0x1 && op !== 0x0) return this.close(1002, 'bad opcode')
-      if (op === 0x0 && !this.frags.length) return this.close(1002, 'stray continuation')
-      this.frags.push(payload)
-      this.fragSize += len
-      if (this.fragSize > this.max) return this.close(1009, 'too big')
-      if (!fin) continue
-      const text = (this.frags.length === 1 ? this.frags[0] : Buffer.concat(this.frags)).toString('utf8')
-      this.frags = []
-      this.fragSize = 0
-      this.onMessage(text)
+      if (op === 0x0 && !this.frags.count) return this.close(1002, 'stray continuation')
+      // One message at a time (RFC 6455 5.4).
+      if (op === 0x1 && this.frags.count) return this.close(1002, 'message not finished')
+      if (op === 0x1 && fin) {
+        this.onMessage(payload.toString('utf8'))
+        continue
+      }
+      const refused = this.frags.add(payload)
+      if (refused) return this.close(refused === 'too big' ? 1009 : 1008, refused)
+      if (fin) this.onMessage(this.frags.take())
     }
   }
 }
