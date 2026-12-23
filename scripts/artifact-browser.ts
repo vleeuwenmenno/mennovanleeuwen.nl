@@ -225,6 +225,20 @@ try {
   const missing = await view(game, { steps: [{ action: 'click', selector: '#nothing' }] })
   check('A step that fails says which and why, with a screenshot', missing.failed_steps?.[0].step === 1 && /nothing matches/.test(missing.failed_steps[0].error) && missing.shots.length === 1, missing.failed_steps)
 
+  // --- several files ---------------------------------------------------------------------------------
+
+  // The layout artifact_create asks for: ES modules importing each other over relative paths.
+  const text = (path: string, body: string) => ({ path, base64: Buffer.from(body).toString('base64') })
+  const split = await view(await make('Split', '<!doctype html><title>Split</title><link rel="stylesheet" href="css/base.css"><p id="p">not run</p><script type="module" src="js/main.js"></script>', [
+    text('css/base.css', '@import "./colours.css"; body{margin:0}'),
+    text('css/colours.css', 'body{background:#00ff00}'),
+    text('js/main.js', "import { step } from './loop.js'\nimport { hero } from './entities/hero.js'\nstep(hero)\np.textContent = `${hero.name} at ${hero.x}`"),
+    text('js/loop.js', "import { SPEED } from './config.js'\nexport const step = (e) => { e.x += SPEED }"),
+    text('js/config.js', 'export const SPEED = 7'),
+    text('js/entities/hero.js', "import { SPEED } from '../config.js'\nexport const hero = { name: 'hero', x: SPEED * 5 }"),
+  ]), { width: 320, height: 240 })
+  check('A page split into css/ and js/ modules runs, with its styles', split.page?.text.includes('hero at 42') && pixel(split.shots[0], 200, 200) === '0,255,0' && !split.page.console.length && !split.page.failed_requests.length, { ...split, shots: split.shots.length })
+
   // --- saved data ------------------------------------------------------------------------------------
 
   const saves = await make('Saves', SAVES)

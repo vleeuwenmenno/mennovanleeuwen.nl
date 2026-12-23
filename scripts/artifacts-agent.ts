@@ -46,7 +46,13 @@ try {
   assert.ok('note' in byName.get('artifact_create')!.parameters.properties)
   assert.ok('remove' in byName.get('artifact_update')!.parameters.properties)
   assert.ok('base' in byName.get('artifact_update')!.parameters.properties)
-  console.log('artifactTools: 4 definitions, required fields ok')
+  // How to lay out files: said where an artifact is made, not repeated where it is changed. No
+  // definition names artifact_view, which is not always offered.
+  const [making, changing] = ['artifact_create', 'artifact_update'].map((n) => byName.get(n)!.description)
+  assert.ok(making.includes('type="module"') && making.includes('js/') && making.includes('css/'))
+  assert.ok(changing.includes('split') && !changing.includes('type="module"'))
+  assert.ok(!JSON.stringify(defs).includes('artifact_view') && !artifactPrompt().includes('artifact_view'))
+  console.log('artifactTools: 4 definitions, required fields and file layout ok')
 
   // Create, list, read.
   const created = await call('artifact_create', {

@@ -53,13 +53,13 @@ export function artifactTools(): ToolDef[] {
     ),
     tool(
       'artifact_create',
-      "Create a new artifact: a self-contained web page with a root index.html plus any CSS, JS and asset files, shown in a sandboxed frame in the Artifacts app. The frame has no access to the user's account, cookies or this site's API. It may load libraries from cdn.jsdelivr.net, cdnjs.cloudflare.com, unpkg.com or esm.sh (for example three.js through an import map) and Google Fonts; any other network access is off unless the user turns it on for that artifact. alert/confirm/prompt do not work in the sandbox, so put messages in the page. Prefer one index.html with inline CSS and JS for small things. Returns the id and version. " + SAVES_NOTE,
+      "Create a new artifact: a self-contained web page with a root index.html plus any CSS, JS and asset files, shown in a sandboxed frame in the Artifacts app. The frame has no access to the user's account, cookies or this site's API. It may load libraries from cdn.jsdelivr.net, cdnjs.cloudflare.com, unpkg.com or esm.sh (for example three.js through an import map) and Google Fonts; any other network access is off unless the user turns it on for that artifact. alert/confirm/prompt do not work in the sandbox, so put messages in the page. " + STRUCTURE_NOTE + " Returns the id and version. " + SAVES_NOTE,
       { title: str('A short title'), files: FILES, note, kind, icon },
       ['title', 'files'],
     ),
     tool(
       'artifact_update',
-      "Change an artifact by id. Only its title, kind or icon (no files): changes those, with no new version. Otherwise: makes a new version with `files` written over `base` (default: the current version) and `remove` taken out; earlier versions stay. Use artifact_read first and send only the files that changed. Every version needs a root index.html; the frame is sandboxed with no access to the user's account, cookies or this site's API, libraries may load only from cdn.jsdelivr.net, cdnjs.cloudflare.com, unpkg.com or esm.sh and Google Fonts (other network access is off unless the user turns it on), and alert/confirm/prompt do not work there. localStorage does not work there either: keep data with the storage messages artifact_create describes.",
+      "Change an artifact by id. Only its title, kind or icon (no files): changes those, with no new version. Otherwise: makes a new version with `files` written over `base` (default: the current version) and `remove` taken out; earlier versions stay. Use artifact_read first and send only the files that changed. Every version needs a root index.html; the frame is sandboxed with no access to the user's account, cookies or this site's API, libraries may load only from cdn.jsdelivr.net, cdnjs.cloudflare.com, unpkg.com or esm.sh and Google Fonts (other network access is off unless the user turns it on), and alert/confirm/prompt do not work there. localStorage does not work there either: keep data with the storage messages artifact_create describes. " + RESTRUCTURE_NOTE,
       {
         id,
         title: str('A new title (optional)'),
@@ -75,6 +75,12 @@ export function artifactTools(): ToolDef[] {
   ]
 }
 
+/** How to lay out a new artifact's files, by default: said once, in artifact_create. */
+const STRUCTURE_NOTE = "Files, unless the user wants it otherwise: something small is one index.html with inline CSS and JS. Anything bigger or likely to grow (a game, an app with several screens) starts as a small index.html with styles in css/ and code in js/, split by responsibility (for a game: loop, input, rendering, entities, levels, audio, saves), so later changes only read and send the files concerned. There is no build step: use plain browser ES modules, <script type=\"module\" src=\"js/main.js\"> and relative imports with the .js extension."
+
+/** What to do with an artifact that grew into one large file: said once, in artifact_update. */
+const RESTRUCTURE_NOTE = "Keep to the artifact's file layout. When it is one large file and the change is substantial, do not split it unasked: make the change and offer to split it into files as artifact_create describes. When the user wants the split, do only that, in small steps that are each a version that works: same behaviour, same keys for saved data, and no inline handlers like onclick=\"start()\" that call functions now inside a module. Check that it still runs if you have a tool for it."
+
 /** How a page keeps data (src/data/artifactSaves.ts): localStorage is not there in the sandbox. */
 const SAVES_NOTE = "To keep progress, settings or scores: localStorage, sessionStorage, IndexedDB and cookies do not work in the sandbox. Use parent.postMessage({mvl:'storage',op:'set',key,value},'*') (value is a string; no reply) and parent.postMessage({mvl:'storage',op:'get',key},'*'), answered with a message event {mvl:'storage',key,value}, value null when nothing is stored (accept it only from event.source === parent, with data.mvl === 'storage', the same key and a `value` field). On a public share page or in its own tab nothing answers: give up after about 600 ms and carry on with defaults, and do not overwrite a save before the get has answered. It is kept per user and artifact across versions: keys up to 128 characters, 256 KB per value, 100 keys, 2 MB per artifact; a save that does not fit is answered with {mvl:'storage-error',key,error}."
 
@@ -82,7 +88,7 @@ const SAVES_NOTE = "To keep progress, settings or scores: localStorage, sessionS
  * `viewer`: artifact_view is offered; `canSetUp`: it isn't, and the user is an admin who could set it up. */
 export function artifactPrompt(viewer = false, canSetUp = false): string {
   const look = viewer ? ' After making or changing something visual, look at it once with artifact_view (errors first, then the screenshots; with a layout or a canvas at least on phone and desktop, sizes), fix what is broken and do not loop.' : ` You cannot run artifacts yourself here: never ask the user for a public share link to do so, but finish, say what you could not check and let the user try it.${canSetUp ? ' As an admin the user can set this up: Settings → Users → their account says how.' : ''}`
-  return 'Artifacts are small self-contained web projects (HTML, CSS, JS and assets) that run in a sandboxed frame in the user\'s Artifacts app. Use them when the user asks for something interactive or visual to run: a small game, a chart, a simulation, a 3D scene or a tool. Make one with artifact_create (prefer one index.html with inline CSS and JS; external libraries only from the allowed CDNs), and when changing it read it first and send only changed files. Tell the user the title of the artifact you made. To keep data (no localStorage there), use the storage messages artifact_create describes.' + look
+  return 'Artifacts are small self-contained web projects (HTML, CSS, JS and assets) that run in a sandboxed frame in the user\'s Artifacts app. Use them when the user asks for something interactive or visual to run: a small game, a chart, a simulation, a 3D scene or a tool. Make one with artifact_create (one file for small things, several for bigger ones; external libraries only from the allowed CDNs), and when changing it read it first and send only changed files. Tell the user the title of the artifact you made. To keep data (no localStorage there), use the storage messages artifact_create describes.' + look
 }
 
 /** Runs one artifact tool for the user and returns its result as a JSON string for the model.
