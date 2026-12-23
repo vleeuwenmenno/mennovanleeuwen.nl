@@ -6,6 +6,7 @@ import type { Duplex } from 'node:stream'
 import type { ImageProgress } from '../src/data/imageModels.ts'
 import type { User } from './auth.ts'
 import { guardedLookup, pinnedOptions } from './egress.ts'
+import { Fragments } from './ws.ts'
 
 // Live progress of one ComfyUI image job, for its owner's thread only. ComfyUI tells the client
 // that queued a prompt (by its client_id) what that prompt does over a WebSocket at /ws?clientId=…:
@@ -119,6 +120,7 @@ export function throttleProgress(emit: (p: ImageProgress) => void, ms = 250, now
 
 const MAX_MESSAGE = 1024 * 1024 // Text messages are small; latent previews (binary) can be larger.
 const MAX_FRAME = 8 * 1024 * 1024
+const MAX_UNSENT = 64 * 1024 // Only pongs are sent: a ComfyUI that stops reading them is let go.
 
 /**
  * A WebSocket to ComfyUI's /ws for `clientId`, reading text messages as JSON into `onMessage`.
@@ -152,7 +154,7 @@ export async function openComfySocket(user: User, base: string, token: string, c
       signal.addEventListener('abort', close, { once: true })
       socket.on('error', close)
       socket.on('close', close)
-      const reader = frameReader(onMessage, (payload) => socket.write(clientFrame(10, payload)), close)
+      const reader = frameReader(onMessage, (payload) => { if (socket.writableLength > MAX_UNSENT) close(); else socket.write(clientFrame(10, payload)) }, close)
       if (head.length) reader(head)
       socket.on('data', reader)
       settle({ close })
@@ -164,8 +166,7 @@ export async function openComfySocket(user: User, base: string, token: string, c
 /** Parses server frames (unmasked) from a byte stream: text messages to `onText` as JSON, pings answered. */
 export function frameReader(onMessage: (message: unknown) => void, pong: (payload: Buffer) => void, close: () => void) {
   let buffer: Buffer = Buffer.alloc(0)
-  let parts: Buffer[] = []
-  let partsSize = 0
+  const parts = new Fragments(MAX_MESSAGE)
   let fragmentedText: boolean | null = null
   return (chunk: Buffer) => {
     buffer = buffer.length ? Buffer.concat([buffer, chunk]) : chunk
@@ -190,16 +191,12 @@ export function frameReader(onMessage: (message: unknown) => void, pong: (payloa
       if (opcode === 8) return close()
       if (opcode === 9) { pong(Buffer.from(payload)); continue }
       if (opcode === 10) continue
-      if (opcode === 1 || opcode === 2) { fragmentedText = opcode === 1; parts = []; partsSize = 0 }
+      if (opcode === 1 || opcode === 2) { fragmentedText = opcode === 1; parts.reset() }
       else if (opcode !== 0 || fragmentedText === null) continue
-      if (fragmentedText) {
-        partsSize += payload.length
-        if (partsSize > MAX_MESSAGE) return close()
-        parts.push(Buffer.from(payload))
-      }
+      if (fragmentedText && parts.add(payload)) return close()
       if (!fin) continue
-      const text = fragmentedText ? Buffer.concat(parts).toString() : null
-      fragmentedText = null; parts = []; partsSize = 0
+      const text = fragmentedText ? parts.take() : null
+      fragmentedText = null
       if (text === null) continue // Binary: a latent preview, not shown here.
       let message: unknown
       try { message = JSON.parse(text) } catch { continue }

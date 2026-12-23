@@ -166,6 +166,21 @@ console.log('PASS automatic family/variant matching, nested exact paths, metadat
   const big = Buffer.alloc(10); big[0] = 0x81; big[1] = 127; big.writeBigUInt64BE(BigInt(64 * 1024 * 1024), 2)
   read(big)
   assert.equal(closed, 1)
+
+  // An unfinished message is limited in frames as well as bytes: empty continuations add no bytes.
+  let gaveUp = false
+  const got: unknown[] = []
+  const flooded = frameReader((m) => got.push(m), () => {}, () => { gaveUp = true })
+  flooded(text('{', 1, false))
+  const empties = Buffer.alloc(64 * 1024) // 32768 empty, unfinished continuation frames
+  for (let i = 0; i < 4 && !gaveUp; i++) flooded(empties)
+  assert.ok(gaveUp, 'a flood of empty continuation frames closes the socket')
+  assert.deepEqual(got, [])
+  // A binary preview keeps nothing, so its pieces are only skipped, and the next message arrives.
+  let shut = false
+  const previews = frameReader((m) => got.push(m), () => {}, () => { shut = true })
+  previews(Buffer.concat([text('p', 2, false), ...Array.from({ length: 2000 }, () => text('p', 0, false)), text('p', 0), text('{"type":', 1, false), text('"é"}', 0)]))
+  assert.deepEqual([got, shut], [[{ type: 'é' }], false])
 }
 console.log('PASS ComfyUI progress messages for this prompt only, step validation, queue position, labels, 4-per-second throttle, WebSocket frames')
 
