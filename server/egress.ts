@@ -1,5 +1,5 @@
 import type { LookupAddress } from 'node:dns'
-import { Resolver } from 'node:dns/promises'
+import { lookup, Resolver } from 'node:dns/promises'
 import { Agent as HttpAgent, request as httpRequest, type IncomingMessage } from 'node:http'
 import { Agent as HttpsAgent, request as httpsRequest } from 'node:https'
 import { isIP } from 'node:net'
@@ -16,6 +16,10 @@ import { HttpError } from './http.ts'
 //
 // The request goes to exactly the addresses that were checked (fetchPinned), so a host whose DNS
 // answer changes between the check and the request (DNS rebinding) cannot slip through to them.
+//
+// An admin's freedom is for addresses the admin typed, not for ones a server answers with. Where a
+// server's answers name further addresses (OAuth metadata, redirects of a model endpoint), the
+// caller passes `trust` to guardedFetch, and a public server only ever leads to public addresses.
 
 const MAX_HOPS = 5
 
@@ -238,22 +242,90 @@ export function rethrowEgress(e: unknown) {
 }
 
 /**
+ * Where the answers of a server an admin configured may lead. `inside` only when every address it
+ * has is private: then its answers may name LAN addresses too. A public server, one with both kinds
+ * of address and one that doesn't resolve lead to public addresses only.
+ */
+export type Reach = {
+  host: string
+  inside: boolean
+  /** What its answers may connect to on that same host: the addresses it was judged by (only the public ones, unless `inside`). */
+  addresses: LookupAddress[]
+}
+/** Public addresses only: what everybody but an admin always has. */
+export const PUBLIC_REACH: Reach = { host: '', inside: false, addresses: [] }
+
+/**
+ * A host's addresses as the system resolves them, which is how an admin's other requests find a
+ * server: the hosts file (Docker's extra_hosts) and mDNS included, which resolveHost doesn't read.
+ * Empty when there are none.
+ */
+async function systemAddresses(url: URL, signal?: AbortSignal | null): Promise<LookupAddress[]> {
+  const host = url.hostname.replace(/^\[|\]$/g, '')
+  if (isIP(host)) return [{ address: host, family: isIP(host) }]
+  signal?.throwIfAborted()
+  // getaddrinfo can't be cancelled: stop waiting for it instead.
+  let stop = () => {}
+  const aborted = new Promise<never>((_, reject) => {
+    stop = () => reject(signal!.reason)
+    signal?.addEventListener('abort', stop, { once: true })
+  })
+  try {
+    return await Promise.race([lookup(host, { all: true }).catch(() => []), aborted])
+  } finally {
+    signal?.removeEventListener('abort', stop)
+  }
+}
+
+function judge(url: URL, found: LookupAddress[]): Reach {
+  const inside = found.length > 0 && found.every((a) => isPrivate(a.address))
+  return { host: url.hostname, inside, addresses: inside ? found : found.filter((a) => !isPrivate(a.address)) }
+}
+
+/**
+ * The reach of a server `user` configured, by its addresses now. When there is an answer from that
+ * server at hand, use reachOf(answer) instead: its DNS may say something else by now.
+ */
+export async function serverReach(user: User | null, configured: string | URL, signal?: AbortSignal): Promise<Reach> {
+  if (!user?.admin) return PUBLIC_REACH
+  requirePrivateRequest(user)
+  const url = new URL(configured)
+  return judge(url, await systemAddresses(url, privateSignal(signal)))
+}
+
+const reaches = new WeakMap<Response, Reach>()
+/** The reach of the server behind an answer of guardedFetch with `trust`, judged by the addresses that request connected to. */
+export const reachOf = (res: Response): Reach => reaches.get(res) ?? PUBLIC_REACH
+
+/**
  * fetch() for an address a user chose: checked before the request and again at every redirect
  * (followed here, at most five, unless the caller asks for `redirect: 'manual'`). Like fetch,
  * a redirect to another origin drops the Authorization header, and a 303 (or a 301/302 after a
  * POST) continues as a GET without the body.
+ *
+ * `trust` matters for admins only. 'configured': `input` is the address the admin set, so it may be
+ * anywhere, but its redirects stay within its Reach (it is looked up once, and that one answer
+ * both decides and is what the request connects to). A Reach: `input` comes from that server's
+ * answers. Left out: an admin's request goes anywhere, redirects too.
  */
-export async function guardedFetch(user: User | null, input: string | URL, init: RequestInit = {}): Promise<Response> {
+export async function guardedFetch(user: User | null, input: string | URL, init: RequestInit = {}, trust?: 'configured' | Reach): Promise<Response> {
   const follow = init.redirect !== 'manual'
   let url = new URL(input)
   let opts: RequestInit = { ...init, signal: privateSignal(init.signal), redirect: 'manual' }
+  let reach = !user?.admin ? PUBLIC_REACH : trust === 'configured' ? undefined : trust
   for (let hop = 0; ; hop++) {
     requirePrivateRequest(user ?? undefined)
-    let res: Response
-    if (user?.admin) {
-      if (url.protocol !== 'https:' && url.protocol !== 'http:') throw new EgressError(400, 'Only web addresses')
-      res = await fetch(url, opts)
-    } else res = await fetchPinned(url, opts, await publicAddresses(url, opts.signal ?? undefined))
+    if (url.protocol !== 'https:' && url.protocol !== 'http:') throw new EgressError(400, 'Only web addresses')
+    // The addresses to connect to; null: an admin's request, anywhere.
+    let to: LookupAddress[] | null = null
+    if (!reach && trust === 'configured') {
+      to = await systemAddresses(url, opts.signal)
+      if (!to.length) throw new EgressError(404, `${url.host} does not exist`)
+      reach = judge(url, to)
+    } else if (reach?.addresses.length && url.hostname === reach.host) to = reach.addresses
+    else if (reach && !reach.inside) to = await publicAddresses(url, opts.signal ?? undefined)
+    const res = to ? await fetchPinned(url, opts, to) : await fetch(url, opts)
+    if (reach) reaches.set(res, reach)
     try { requirePrivateRequest(user ?? undefined) }
     catch (error) { await res.body?.cancel().catch(() => {}); throw error }
     const location = res.headers.get('location')

@@ -1,13 +1,15 @@
 import { createHash, randomBytes } from 'node:crypto'
 import type { User } from './auth.ts'
-import { EgressError, guardedFetch, readCapped } from './egress.ts'
+import { EgressError, guardedFetch, PUBLIC_REACH, readCapped, serverReach, type Reach } from './egress.ts'
 
 // OAuth for MCP servers (the MCP authorization spec, OAuth 2.1): finding the authorization server
 // from a 401 (RFC 9728 protected resource metadata, then RFC 8414 / OpenID discovery), a client
 // identity (a Client ID Metadata Document this server hosts, or Dynamic Client Registration,
 // RFC 7591), PKCE with S256 only, the resource indicator (RFC 8707) on authorize and token
 // requests, and the token and refresh requests. Nothing here stores anything: server/agentPlugins.ts
-// keeps the results, encrypted, per account and plugin. Every request goes through the egress guard.
+// keeps the results, encrypted, per account and plugin. Every request goes through the egress guard,
+// and since every address here comes from the MCP server's answers, an admin's requests reach
+// private addresses only when the MCP server itself is on one (Reach in server/egress.ts).
 
 const MAX_METADATA = 256 * 1024
 const TIMEOUT = 15_000
@@ -24,6 +26,8 @@ export type OAuthConfig = {
   resource: string
   /** What is asked for: the challenge's scope, plus the resource's (or else the server's) supported scopes. */
   scopes: string[]
+  /** Found through a public server: its endpoints must be public, whatever that server's name resolves to later. Missing in ones stored before this. */
+  publicOnly?: true
 }
 /** The client this server is to the authorization server. */
 export type OAuthClient = { id: string; secret?: string; method: 'none' | 'client_secret_post' | 'client_secret_basic'; issuer: string; redirectUri: string; kind: 'cimd' | 'dcr' }
@@ -59,9 +63,9 @@ export function parseChallenge(header: string | null): Record<string, string> {
 
 // --- Discovery -----------------------------------------------------------------------------------
 
-async function getJson(user: User | null, url: string): Promise<Record<string, unknown> | null> {
+async function getJson(user: User | null, url: string, reach: Reach): Promise<Record<string, unknown> | null> {
   try {
-    const res = await guardedFetch(user, url, { headers: { Accept: 'application/json' }, signal: AbortSignal.timeout(TIMEOUT) })
+    const res = await guardedFetch(user, url, { headers: { Accept: 'application/json' }, signal: AbortSignal.timeout(TIMEOUT) }, reach)
     if (!res.ok) {
       await res.body?.cancel().catch(() => {})
       return null
@@ -90,12 +94,13 @@ export function authServerMetadataUrls(issuer: string): string[] {
 }
 
 const strings = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string' && !!x && x.length < 200 && !/\s/.test(x)) : [])
-const webUrl = (v: unknown, admin: boolean): string | null => {
+/** An address from a server's answer; `insecure` allows plain http (an admin's server on a private address). */
+const webUrl = (v: unknown, insecure: boolean): string | null => {
   if (typeof v !== 'string') return null
   try {
     const u = new URL(v)
     if (u.username || u.password) return null
-    if (u.protocol === 'https:' || (u.protocol === 'http:' && (admin || /^(localhost|127\.0\.0\.1|\[::1\])$/.test(u.hostname)))) return u.href
+    if (u.protocol === 'https:' || (u.protocol === 'http:' && (insecure || /^(localhost|127\.0\.0\.1|\[::1\])$/.test(u.hostname)))) return u.href
   } catch {
     /* not an address */
   }
@@ -105,17 +110,19 @@ const webUrl = (v: unknown, admin: boolean): string | null => {
 /**
  * The authorization server behind an MCP server that answered 401 (its WWW-Authenticate header
  * in `www`), or null when it has none. The challenge's resource_metadata first, else the
- * well-known addresses; then the authorization server's own metadata.
+ * well-known addresses; then the authorization server's own metadata. `answered` is the reach of
+ * the server that sent `www` (McpAuthRequired has it); without it the server is looked up now.
  */
-export async function discover(user: User | null, serverUrl: string, www: string | null): Promise<OAuthConfig | null> {
+export async function discover(user: User | null, serverUrl: string, www: string | null, answered?: Reach): Promise<OAuthConfig | null> {
   const challenge = parseChallenge(www)
-  const admin = !!user?.admin
+  const reach = answered ?? (await serverReach(user, serverUrl, AbortSignal.timeout(TIMEOUT)))
+  const insecure = reach.inside
   const server = new URL(serverUrl)
   server.hash = ''
   let prm: Record<string, unknown> | null = null
-  const hinted = webUrl(challenge.resource_metadata, admin)
-  if (hinted) prm = await getJson(user, hinted)
-  if (!prm) for (const url of resourceMetadataUrls(server.href)) if ((prm = await getJson(user, url))) break
+  const hinted = webUrl(challenge.resource_metadata, insecure)
+  if (hinted) prm = await getJson(user, hinted, reach)
+  if (!prm) for (const url of resourceMetadataUrls(server.href)) if ((prm = await getJson(user, url, reach))) break
   // The resource as the metadata names it, when it is this server's own (RFC 9728 §3.3); else the server's address.
   let resource = server.href
   if (prm && typeof prm.resource === 'string') {
@@ -127,13 +134,13 @@ export async function discover(user: User | null, serverUrl: string, www: string
     }
   }
   // Without resource metadata, servers from before it (MCP 2025-03-26) are their own authorization server.
-  const issuers = prm ? strings(prm.authorization_servers).map((s) => webUrl(s, admin)).filter((s): s is string => !!s) : [server.origin]
+  const issuers = prm ? strings(prm.authorization_servers).map((s) => webUrl(s, insecure)).filter((s): s is string => !!s) : [server.origin]
   for (const issuer of issuers.slice(0, 3)) {
     let as: Record<string, unknown> | null = null
-    for (const url of authServerMetadataUrls(issuer)) if ((as = await getJson(user, url))) break
+    for (const url of authServerMetadataUrls(issuer)) if ((as = await getJson(user, url, reach))) break
     if (!as) continue
-    const authorizationEndpoint = webUrl(as.authorization_endpoint, admin)
-    const tokenEndpoint = webUrl(as.token_endpoint, admin)
+    const authorizationEndpoint = webUrl(as.authorization_endpoint, insecure)
+    const tokenEndpoint = webUrl(as.token_endpoint, insecure)
     if (!authorizationEndpoint || !tokenEndpoint) continue
     // PKCE with S256 is required; a server that lists its methods without it can't be used.
     const methods = strings(as.code_challenge_methods_supported)
@@ -144,14 +151,18 @@ export async function discover(user: User | null, serverUrl: string, www: string
       issuer: typeof as.issuer === 'string' ? as.issuer : issuer,
       authorizationEndpoint,
       tokenEndpoint,
-      ...(webUrl(as.registration_endpoint, admin) ? { registrationEndpoint: webUrl(as.registration_endpoint, admin)! } : {}),
+      ...(webUrl(as.registration_endpoint, insecure) ? { registrationEndpoint: webUrl(as.registration_endpoint, insecure)! } : {}),
       cimd: as.client_id_metadata_document_supported === true,
       resource,
       scopes,
+      ...(reach.inside ? {} : { publicOnly: true as const }),
     }
   }
   return null
 }
+
+/** Where a config's endpoints may be: the MCP server's reach (its `resource` is on that server), judged again for each use. */
+const configReach = async (user: User | null, config: OAuthConfig, signal: AbortSignal) => (config.publicOnly ? PUBLIC_REACH : serverReach(user, config.resource, signal))
 
 // --- The client ----------------------------------------------------------------------------------
 
@@ -196,13 +207,14 @@ export async function clientFor(user: User | null, config: OAuthConfig, origin: 
   if (canUseCimd(config, origin)) return { id: clientMetadataUrl(origin), method: 'none', issuer: config.issuer, redirectUri, kind: 'cimd' }
   if (known && known.kind === 'dcr' && known.issuer === config.issuer && known.redirectUri === redirectUri) return known
   if (!config.registrationEndpoint) throw new OAuthError('no_client', 'This server’s sign-in neither accepts a client metadata document from this site nor lets clients register, so it can’t be connected from here')
+  const signal = AbortSignal.timeout(TIMEOUT)
   const res = await guardedFetch(user, config.registrationEndpoint, {
     method: 'POST',
     redirect: 'manual',
     headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
     body: JSON.stringify({ client_name: 'MvL OS', client_uri: origin, redirect_uris: [redirectUri], grant_types: ['authorization_code', 'refresh_token'], response_types: ['code'], token_endpoint_auth_method: 'none', ...(config.scopes.length ? { scope: config.scopes.join(' ') } : {}) }),
-    signal: AbortSignal.timeout(TIMEOUT),
-  })
+    signal,
+  }, await configReach(user, config, signal))
   const body = await readCapped(res, MAX_METADATA).then((b) => JSON.parse(b.toString('utf8')) as Record<string, unknown>).catch(() => ({}) as Record<string, unknown>)
   if (!res.ok || typeof body.client_id !== 'string' || !body.client_id) throw new OAuthError('registration_failed', `The server refused to register this client${typeof body.error_description === 'string' ? `: ${body.error_description.slice(0, 200)}` : typeof body.error === 'string' ? ` (${body.error.slice(0, 80)})` : ` (HTTP ${res.status})`}`)
   const method = body.token_endpoint_auth_method === 'client_secret_basic' ? 'client_secret_basic' : typeof body.client_secret === 'string' && body.client_secret ? 'client_secret_post' : 'none'
@@ -239,8 +251,9 @@ async function tokenRequest(user: User | null, config: OAuthConfig, client: OAut
   }
   let res: Response
   try {
+    const signal = AbortSignal.timeout(TIMEOUT)
     // No redirects: a token endpoint that redirects is not followed with the code or refresh token.
-    res = await guardedFetch(user, config.tokenEndpoint, { method: 'POST', redirect: 'manual', headers, body: form, signal: AbortSignal.timeout(TIMEOUT) })
+    res = await guardedFetch(user, config.tokenEndpoint, { method: 'POST', redirect: 'manual', headers, body: form, signal }, await configReach(user, config, signal))
   } catch (e) {
     if (e instanceof EgressError) throw e
     throw new OAuthError('unreachable', 'The sign-in server did not answer')

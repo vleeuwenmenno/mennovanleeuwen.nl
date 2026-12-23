@@ -2405,7 +2405,10 @@ else saves their own in Settings → Integrations (the OpenAI and Claude keys in
 
 Users choose the addresses of their Gitea, CalDAV, Seafile, OnlyOffice and search servers, so the
 server only reaches public addresses for them, also after redirects
-([`server/egress.ts`](server/egress.ts)); admins may use internal ones. Each request connects to
+([`server/egress.ts`](server/egress.ts)); admins may use internal ones. For MCP servers and custom
+OpenAI-compatible endpoints that holds for the address the admin entered, not for what a public
+server answers with: its redirects and the sign-in addresses it names must be public. A name with
+both public and private addresses counts as public there, and so does one that doesn't resolve. Each request connects to
 exactly the addresses that were checked, so a host whose DNS answer changes in between (DNS
 rebinding) cannot reach the server's network either; TLS still checks certificates by name. No
 firewall rule is needed for this. Don't add a subnet rule on a network the site shares with other
@@ -2686,7 +2689,8 @@ a dark theme. The initials stay underneath until the logo has loaded, so the row
 and they stay for good if it fails. `pnpm check:mail-icons` checks the SVG check, the domain rules,
 the allowance, the queue, the time limit and the cache's tidying; add `--network` for a live
 lookup. `pnpm check:egress` checks which addresses count as private, IPv6 forms that carry an
-IPv4 address included (mapped as `::ffff:7f00:1` or `::ffff:127.0.0.1`, compatible, NAT64, 6to4).
+IPv4 address included (mapped as `::ffff:7f00:1` or `::ffff:127.0.0.1`, compatible, NAT64, 6to4),
+and that a public server an admin configured can't redirect into the LAN (made-up DNS, no network).
 
 Several conversations can be selected at once, as in Files and Photos, and as in Fastmail's list:
 
@@ -4211,7 +4215,9 @@ effort (or the mode's: quick low, deep high) as `reasoning_effort`, clamped to t
 level. Setting Thinks to No switches the efforts off; models without listed efforts get no
 `reasoning_effort`, and the HTTP 400 retries leave it out for servers that refuse it. Every
 outbound request goes through `guardedFetch`, so admins can connect to LAN, loopback or NetBird
-addresses while non-admin accounts are limited to public addresses. Models appear under
+addresses while non-admin accounts are limited to public addresses. An admin's endpoint on a public
+address can redirect to public addresses only, not into the LAN; one on a private address can
+redirect anywhere. Models appear under
 `custom/<endpointId>/<modelId>` with the endpoint's name as provider label and are searchable by
 endpoint name; an offline endpoint never blocks other endpoints or providers.
 Turns stream via `POST /chat/completions` (supporting text deltas, `reasoning_content`/`reasoning`
@@ -4220,7 +4226,7 @@ stats, Stop abort, automatic retry without `stream_options` on HTTP 400, and non
 responses).
 
 ```sh
-pnpm check:agents-custom-openai     # Removing Ollama key hides Ollama models; CRUD, /v1 auto-detection, custom model metadata and thinking efforts (`reasoning_effort`), admin vs non-admin egress guard, offline endpoint resilience, and full Chat Completions streaming (text, reasoning, parallel tools, vision, stats, Stop, stream_options fallback, non-streaming JSON)
+pnpm check:agents-custom-openai     # Removing Ollama key hides Ollama models; CRUD, /v1 auto-detection, custom model metadata and thinking efforts (`reasoning_effort`), admin vs non-admin egress guard, no redirects from a public endpoint into the LAN, offline endpoint resilience, and full Chat Completions streaming (text, reasoning, parallel tools, vision, stats, Stop, stream_options fallback, non-streaming JSON)
 ```
 
 **Plugins: MCP servers** ([`server/agentPlugins.ts`](server/agentPlugins.ts),
@@ -4241,6 +4247,9 @@ the plugin).
   use `http` and private or LAN addresses. Every request (MCP, OAuth discovery, registration,
   tokens) goes through `guardedFetch`, every redirect hop guarded again; requests to the server
   follow redirects only within its own origin, so a header or token is never sent anywhere else.
+  An admin's server on a public address stays public: the sign-in addresses it names (metadata,
+  authorization server, registration, tokens) must be `https` and public too, also for sign-ins
+  stored earlier. Only a server that is itself on a private address may name private or `http` ones.
 - *Transports*: Streamable HTTP (POST with `Accept: application/json, text/event-stream`, a JSON or
   SSE answer, `Mcp-Session-Id` kept and sent, a 404 for it starts a new session,
   `MCP-Protocol-Version` after the handshake, a `DELETE` of the session when the plugin is removed
@@ -4336,7 +4345,7 @@ the plugin).
 
 ```sh
 pnpm check:agents-plugin-allow  # allowing a plugin tool for a while or always: scope, confirmation, fingerprint, revoke, bank data, subagents, background tasks
-pnpm check:agents-mcp     # OAuth (discovery, path insertion, PKCE, CIMD vs DCR, scopes, encryption at rest, refresh ahead of expiry and after a 401, failed refresh, one refresh at a time), then end to end: Streamable HTTP (JSON, SSE, sessions), list_changed, HTTP+SSE fallback, header and OAuth servers, stdio and its flag, names, results (pictures in them: kept, shown, seen by a vision model, words for one that can't see, private to the owner), approvals in every mode, the call log, names learned for dictation (tool choice, once a day, tombstones, removal), isolation between accounts, and the unchanged tool list without plugins
+pnpm check:agents-mcp     # OAuth (discovery, path insertion, PKCE, CIMD vs DCR, scopes, encryption at rest, refresh ahead of expiry and after a 401, failed refresh, one refresh at a time, nothing sent to the LAN for a public server), then end to end: Streamable HTTP (JSON, SSE, sessions), list_changed, HTTP+SSE fallback, header and OAuth servers, stdio and its flag, names, results (pictures in them: kept, shown, seen by a vision model, words for one that can't see, private to the owner), approvals in every mode, the call log, names learned for dictation (tool choice, once a day, tombstones, removal), isolation between accounts, and the unchanged tool list without plugins
 ```
 
 **ChatGPT and OpenAI models** ([`server/agentChatGPT.ts`](server/agentChatGPT.ts)). With *Sign in
