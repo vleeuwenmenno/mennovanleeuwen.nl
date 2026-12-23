@@ -67,10 +67,12 @@ export function pythonTools(): ToolDef[] {
       function: {
         name: 'python_run',
         description:
-          `Run a Python 3.12 script in a locked-down sandbox to make files or crunch data: PDFs (reportlab, fpdf2, pypdf), Word (python-docx), PowerPoint (python-pptx), Excel (openpyxl, pandas), charts (matplotlib, Agg backend), data work (pandas, numpy) and pictures (pillow). There is no network (no pip install, no downloads, no API calls), nothing from an earlier run is kept, and each run starts in an empty folder. Write every file the user should get into ./out/ (for example out/report.pdf): those are saved as an artifact the user can open and download; anything else is thrown away. Input files from \`files\` appear in the working folder under their path. Limits: ${PYTHON_LIMITS.timeoutS} s by default (timeout_s up to ${PYTHON_LIMITS.maxTimeoutS}), about 512 MB of memory, 32 processes, 50 MB per file, 25 MB and 50 files of output; stdout and stderr are cut to ${PYTHON_LIMITS.stdioChars} characters. Fonts: DejaVu Sans, Serif and Mono. Print a short summary rather than whole files.`,
+          `Run a Python 3.12 script in a locked-down sandbox to make files or crunch data: PDFs (reportlab, fpdf2, pypdf), Word (python-docx), PowerPoint (python-pptx), Excel (openpyxl, pandas), charts (matplotlib, Agg backend), data work (pandas, numpy) and pictures (pillow). There is no network (no pip install, no downloads, no API calls), nothing from an earlier run is kept, and each run starts in an empty folder. Always say what the run does in \`description\`: the user sees it as this step's name while they wait. Write every file the user should get into ./out/ (for example out/report.pdf): those are saved as an artifact the user can open and download; anything else is thrown away. Input files from \`files\` appear in the working folder under their path. Limits: ${PYTHON_LIMITS.timeoutS} s by default (timeout_s up to ${PYTHON_LIMITS.maxTimeoutS}), about 512 MB of memory, 32 processes, 50 MB per file, 25 MB and 50 files of output; stdout and stderr are cut to ${PYTHON_LIMITS.stdioChars} characters. Fonts: DejaVu Sans, Serif and Mono. Print a short summary rather than whole files.`,
         parameters: {
           type: 'object',
           properties: {
+            // First, so it is written before the script and the user can read it meanwhile.
+            description: str('What this run does, for the user: a few plain words in their language, starting with a verb, like "Find where belts are placed". Not how, and no code; when you run it again, say what is different this time'),
             code: str('The whole Python script'),
             files: {
               type: 'array',

@@ -1,48 +1,17 @@
 // A python_run step in an Agents thread (src/apps/Agents.tsx ToolCard; server/agentPython.ts): the
-// script, collapsed; what it printed; how it ended; and the files it made, as chips that download
+// script, collapsed; what it printed; exactly how it ended; and the files it made, as chips that download
 // them (the artifact card under the step opens the whole set in the Artifacts view).
 
 import { useState } from 'react'
 import { readFile } from '../data/artifactsClient'
 import { fileSize } from '../data/agents'
+import { pythonDetail, pythonFailure, type PythonAnswer } from '../data/agentSteps'
 import './AgentsPythonResult.css'
-
-/** What python_run returns (server/agentPython.ts runPythonTool). */
-export type PythonAnswer = {
-  exit_code: number | null
-  signal?: number
-  timed_out: boolean
-  sandbox_error?: boolean
-  duration_ms: number
-  stdout: string
-  stderr: string
-  output_cut?: boolean
-  files: { path: string; size: number }[]
-  artifact?: { id: string; version: number; title: string }
-  skipped?: string[]
-  note?: string
-  error?: string
-}
-
-/** A python_run result, or null for anything else (an { error } alone, or an older shape). */
-export function pythonAnswer(parsed: unknown): PythonAnswer | null {
-  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null
-  const r = parsed as Partial<PythonAnswer>
-  return typeof r.stdout === 'string' && typeof r.stderr === 'string' && Array.isArray(r.files) ? (r as PythonAnswer) : null
-}
-
-const seconds = (ms: number) => (ms < 1000 ? `${ms} ms` : `${(ms / 1000).toFixed(1)} s`)
-
-/** "exit 0 · 0.8 s · 3 files", for the step's summary line. */
-export function pythonStatus(r: PythonAnswer): string {
-  const end = r.timed_out ? 'out of time' : r.sandbox_error ? 'sandbox failed' : r.signal ? `killed (signal ${r.signal})` : `exit ${r.exit_code}`
-  return [end, seconds(r.duration_ms), r.files.length ? `${r.files.length} ${r.files.length === 1 ? 'file' : 'files'}` : ''].filter(Boolean).join(' · ')
-}
 
 /** The step's body: the script (collapsed), stdout, stderr and notes. */
 export function PythonResult({ code, r, pending }: { code: string; r: PythonAnswer | null; pending: boolean }) {
   const lines = code.split('\n').length
-  const failed = !!r && (r.exit_code !== 0 || r.timed_out)
+  const failed = !!r && !!pythonFailure(r)
   return (
     <div className="agt-py">
       <details className="agt-py-code">
@@ -58,7 +27,7 @@ export function PythonResult({ code, r, pending }: { code: string; r: PythonAnsw
           {r.stdout && <pre className="agt-tool-body">{r.stdout.slice(0, 8000)}</pre>}
           {r.stderr && <pre className={`agt-tool-body ${failed ? 't-red' : 'agt-py-stderr'}`}>{r.stderr.slice(0, 6000)}</pre>}
           <p className="muted agt-ask-why">
-            {pythonStatus(r)}
+            {pythonDetail(r)}
             {r.output_cut && ' · output cut'}
             {r.note && ` · ${r.note}`}
           </p>

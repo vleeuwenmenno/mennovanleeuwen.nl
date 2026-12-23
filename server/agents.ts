@@ -21,6 +21,7 @@ import { expectedMs, icon as gptIcon, image as gptImage, listIcons, MAX_REFERENC
 import { chatProviderReady, isEffort, openaiModels, providerOf, responsesChat, type ChatProvider, type Effort } from './agentChatGPT.ts'
 import { customOpenAIChat, customOpenAIModels, customOpenAIReady } from './agentCustomOpenAI.ts'
 import { claudeChat, claudeModels, usualClaude } from './agentClaude.ts'
+import type { CallWriting, ReplyDelta } from './agentCallWriting.ts'
 import { effortFor } from '../src/data/agentModelNames.ts'
 import { meter, ollamaStats, type CallStats, type ToolStats } from './agentStats.ts'
 import { withEstimate } from './agentSpend.ts'
@@ -512,7 +513,21 @@ const pending = new Map<string, Pending[]>() // by thread
 /** Windows following a turn they did not start (opened again, another tab), by thread. */
 const followers = new Map<string, Set<{ send: (e: TurnEvent) => void; close: () => void }>>()
 /** The reply a running turn is writing now, which is only saved once the model finishes it. */
-const partial = new Map<string, { content: string; thinking: string }>()
+const partial = new Map<string, { content: string; thinking: string; writing?: CallWriting | null }>()
+/** Keeps that reply up to date, for windows that start following halfway through it. */
+function keepPartial(thread: string, e: TurnEvent) {
+  const p = partial.get(thread)
+  if (p && e.type === 'delta') {
+    p.content += e.content ?? ''
+    p.thinking += e.thinking ?? ''
+    if (e.writing !== undefined) p.writing = e.writing
+    else if (e.content || e.thinking) p.writing = null
+  } else if (p && e.type === 'message' && e.message.role === 'assistant') {
+    p.content = ''
+    p.thinking = ''
+    p.writing = null
+  }
+}
 const APPROVAL_WAIT = 15 * 60_000
 /** The open request a user's own message came with, by thread: what lets a bank be told its customer is there (server/enableBanking.ts psuHeaders). */
 const presence = new Map<string, () => PsuHeaders | null>()
@@ -3944,7 +3959,7 @@ function endOnUser<M extends { role: string }>(messages: M[]): (M | ChatMessage)
 }
 
 /** One call to Ollama's chat API, streamed: deltas go out as they come, the whole reply is answered. */
-async function chat(key: string, body: { model: string; messages: ChatMessage[] } & Record<string, unknown>, signal: AbortSignal, onDelta: (d: { content?: string; thinking?: string }) => void) {
+async function chat(key: string, body: { model: string; messages: ChatMessage[] } & Record<string, unknown>, signal: AbortSignal, onDelta: (d: ReplyDelta) => void) {
   const timer = meter()
   const res = await ollama(key, '/api/chat', { ...body, messages: endOnUser(body.messages), stream: true }, signal)
   let content = ''
@@ -4027,18 +4042,28 @@ function ollamaThink(model: string, effort: Effort | null, mode: Mode): boolean 
  * asked for; without one, `think: false` asks for the lowest and anything else for the model's default.
  * `thread`: whose words these are, for the bank data gate (server/agentBank.ts).
  */
-async function talk(user: User, key: string, thread: string | null, body: { model: string; messages: ChatMessage[]; tools?: unknown[]; toolChoice?: 'auto' | 'none'; think?: boolean | string; effort?: Effort | null; session?: string } & Record<string, unknown>, signal: AbortSignal, onDelta: (d: { content?: string; thinking?: string }) => void): Promise<{ content: string; thinking: string; calls: ToolCall[]; used: number | null; stats?: CallStats }> {
+async function talk(user: User, key: string, thread: string | null, body: { model: string; messages: ChatMessage[]; tools?: unknown[]; toolChoice?: 'auto' | 'none'; think?: boolean | string; effort?: Effort | null; session?: string } & Record<string, unknown>, signal: AbortSignal, onDelta: (d: ReplyDelta) => void): Promise<{ content: string; thinking: string; calls: ToolCall[]; used: number | null; stats?: CallStats }> {
   // Nothing of a thread with bank data goes to a model that may not see it, whoever asks and why.
   assertBankModel(thread, body.model)
   const { effort, session, toolChoice, ...rest } = body
   const provider = providerOf(body.model)
+  // A call that was being written when the reply failed or was stopped is no longer: said here, for
+  // the retry or whatever comes next. One that got through ends with its saved message.
+  let writing = false
+  const tell = (d: ReplyDelta) => {
+    if (d.writing) writing = true
+    onDelta(d)
+  }
   const reply = await (async () => {
-    if (provider === 'ollama') return chat(key, rest, signal, onDelta)
+    if (provider === 'ollama') return chat(key, rest, signal, tell)
     const level = effort ?? (body.think === false ? 'none' : isEffort(body.think) ? body.think : null)
-    if (provider === 'custom') return customOpenAIChat(user, { model: body.model, messages: endOnUser(body.messages) as ChatMessage[], tools: body.tools as Parameters<typeof customOpenAIChat>[1]['tools'], toolChoice, effort: level, session }, signal, onDelta)
-    if (provider === 'anthropic') return claudeChat(user, { model: body.model, messages: endOnUser(body.messages) as ChatMessage[], tools: body.tools as Parameters<typeof claudeChat>[1]['tools'], toolChoice, effort: level, session }, signal, onDelta)
-    return responsesChat(user, { model: body.model, messages: endOnUser(body.messages) as ChatMessage[], tools: body.tools as Parameters<typeof responsesChat>[1]['tools'], toolChoice, effort: level, session }, signal, onDelta)
-  })()
+    if (provider === 'custom') return customOpenAIChat(user, { model: body.model, messages: endOnUser(body.messages) as ChatMessage[], tools: body.tools as Parameters<typeof customOpenAIChat>[1]['tools'], toolChoice, effort: level, session }, signal, tell)
+    if (provider === 'anthropic') return claudeChat(user, { model: body.model, messages: endOnUser(body.messages) as ChatMessage[], tools: body.tools as Parameters<typeof claudeChat>[1]['tools'], toolChoice, effort: level, session }, signal, tell)
+    return responsesChat(user, { model: body.model, messages: endOnUser(body.messages) as ChatMessage[], tools: body.tools as Parameters<typeof responsesChat>[1]['tools'], toolChoice, effort: level, session }, signal, tell)
+  })().catch((e) => {
+    if (writing) onDelta({ writing: null })
+    throw e
+  })
   markUp(user, body.model)
   return reply
 }
@@ -4392,7 +4417,8 @@ export type TurnEvent =
   | { type: 'approved'; callId: string; allow: boolean }
   | { type: 'question'; callId: string; messageId: number; index: number; form: Form }
   | { type: 'answered'; callId: string }
-  | { type: 'delta'; content?: string; thinking?: string }
+  /** A piece of the reply; `writing`: the tool call the model is writing now (never its arguments), null when it stopped */
+  | ({ type: 'delta' } & ReplyDelta)
   | { type: 'message'; message: AgentMessage }
   | { type: 'thread'; thread: Thread }
   /** The thread's queue changed (a message added, edited, removed, or taken to send) */
@@ -4406,7 +4432,7 @@ export type TurnEvent =
   /** In a parent thread: its subagents changed (started, finished, stopped) */
   | { type: 'subagents'; subagents: SubagentInfo[] }
   /** First on a follow stream: the thread as it is, with the reply being written so far (null when not running) */
-  | { type: 'snapshot'; thread: Thread; messages: AgentMessage[]; pending: PendingApproval[]; live: { content: string; thinking: string } | null; more?: boolean; by?: AnsweredBy | null }
+  | { type: 'snapshot'; thread: Thread; messages: AgentMessage[]; pending: PendingApproval[]; live: { content: string; thinking: string; writing?: CallWriting | null } | null; /** The server's clock, to tell how long a step has been going */ now: number; more?: boolean; by?: AnsweredBy | null }
 
 /** How a turn ended: with an answer, with an error, or stopped. */
 type Outcome = 'answered' | 'failed' | 'stopped'
@@ -4479,10 +4505,7 @@ async function chain(user: User, thread: string, first: Ask, res: ServerResponse
   const away = (source: 'agents.answer' | 'agents.ask', message: { title: string; body: string; tag: string }) => void notify(user, { source, ...message, action: { app: 'agents', props: { thread } } }, { watched: watched() })
   const titleNow = () => (bankMarked(thread) ? 'a thread with bank data' : (database().prepare('SELECT title FROM agent_threads WHERE id = ?').get(thread) as { title: string } | undefined)?.title ?? 'Agents')
   const send = (e: TurnEvent) => {
-    // Kept for windows that start following halfway through a reply.
-    const p = partial.get(thread)
-    if (p && e.type === 'delta') (p.content += e.content ?? ''), (p.thinking += e.thinking ?? '')
-    else if (p && e.type === 'message' && e.message.role === 'assistant') (p.content = ''), (p.thinking = '')
+    keepPartial(thread, e)
     if (res && !res.writableEnded && !res.destroyed) res.write(`${JSON.stringify(e)}\n`)
     for (const f of followers.get(thread) ?? []) f.send(e)
     if (e.type === 'approval') away('agents.ask', { title: `Agents needs you: ${titleNow()}`, body: 'It wants to make a change, or read an address it was not given. Open it to allow or decline.', tag: `agents-ask-${thread}` })
@@ -4806,7 +4829,7 @@ async function turn(user: User, thread: string, ask: Ask, ctl: AbortController, 
           console.warn('agents: compacting failed:', (e as Error).message)
         }
       }
-      const callModel = () => talk(user, key, row.id, { model: turnModel, messages, ...(offer.length ? { tools: offer } : {}), ...(toolChoice ? { toolChoice } : {}), ...(think === undefined ? {} : { think }), effort, session: row.id }, ctl.signal, (d) => send({ type: 'delta', ...(wrapUp ? { thinking: d.thinking } : d) }))
+      const callModel = () => talk(user, key, row.id, { model: turnModel, messages, ...(offer.length ? { tools: offer } : {}), ...(toolChoice ? { toolChoice } : {}), ...(think === undefined ? {} : { think }), effort, session: row.id }, ctl.signal, (d) => send({ type: 'delta', ...(wrapUp ? { thinking: d.thinking, writing: d.writing } : d) }))
       let reply: Awaited<ReturnType<typeof talk>>
       try {
         reply = await callModel()
@@ -5264,7 +5287,7 @@ export function followThread(res: ServerResponse, user: User, id: string, client
   const send = (e: TurnEvent) => void (!res.writableEnded && !res.destroyed && res.write(`${JSON.stringify(e)}\n`))
   const { thread, messages, pending: waiting, more, by } = getThread(user, row.id, page)
   const live = partial.get(row.id)
-  send({ type: 'snapshot', thread, messages, pending: waiting, live: live ? { ...live } : null, ...(page ? { more, by } : {}) })
+  send({ type: 'snapshot', thread, messages, pending: waiting, live: live ? { ...live } : null, now: Date.now(), ...(page ? { more, by } : {}) })
   if (!running.has(row.id)) return void res.end()
   const follower = { send, close: () => res.end() }
   const set = followers.get(row.id) ?? new Set()
@@ -5834,9 +5857,7 @@ export async function runTaskTurn(o: TaskTurn): Promise<TaskTurnResult> {
   partial.set(o.thread, { content: '', thinking: '' })
   database().prepare('UPDATE agent_threads SET turn_at = ?, interrupted = NULL, updated_at = ? WHERE id = ?').run(Date.now(), Date.now(), o.thread)
   const send = (e: TurnEvent) => {
-    const p = partial.get(o.thread)
-    if (p && e.type === 'delta') (p.content += e.content ?? ''), (p.thinking += e.thinking ?? '')
-    else if (p && e.type === 'message' && e.message.role === 'assistant') (p.content = ''), (p.thinking = '')
+    keepPartial(o.thread, e)
     for (const f of followers.get(o.thread) ?? []) f.send(e)
   }
   const started = Date.now()
@@ -6415,9 +6436,7 @@ async function childChain(user: User, child: string, parent: string, first: Ask)
   const label = { id: child, name }
   const parentTitle = () => (bankMarked(parent) ? 'a thread with bank data' : (db.prepare('SELECT title FROM agent_threads WHERE id = ?').get(parent) as { title: string } | undefined)?.title ?? 'Agents')
   const send = (e: TurnEvent) => {
-    const p = partial.get(child)
-    if (p && e.type === 'delta') (p.content += e.content ?? ''), (p.thinking += e.thinking ?? '')
-    else if (p && e.type === 'message' && e.message.role === 'assistant') (p.content = ''), (p.thinking = '')
+    keepPartial(child, e)
     for (const f of followers.get(child) ?? []) f.send(e)
     if (e.type === 'approval' || e.type === 'approved') tellParent(parent, { type: 'child', child: label, event: e })
     if (e.type === 'approval') {

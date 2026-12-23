@@ -8,6 +8,7 @@ import { privateFetch as fetch, privateRequestAuthority, withProviderLifetime } 
 import { claudeStats, meter, type CallStats, type ClaudeUsage } from './agentStats.ts'
 import { refreshPrices } from './agentPrices.ts'
 import { charge } from './agentSpend.ts'
+import { callWriting, type ReplyDelta } from './agentCallWriting.ts'
 import type { Effort, ProviderModel } from './agentChatGPT.ts'
 import { effortFor } from '../src/data/agentModelNames.ts'
 
@@ -397,7 +398,7 @@ type StreamEvent = {
 const CUT_OFF = "(The reply was cut off here: it reached the model's output limit.)"
 
 /** Reads a message stream: text and thinking go out as they come, calls and usage at the end. */
-async function readStream(res: Response, model: string, onDelta: (d: { content?: string; thinking?: string }) => void, timer: ReturnType<typeof meter>, seen: { usage: ClaudeUsage | null }): Promise<Reply & { layout: Layout | null }> {
+async function readStream(res: Response, model: string, onDelta: (d: ReplyDelta) => void, timer: ReturnType<typeof meter>, seen: { usage: ClaudeUsage | null }): Promise<Reply & { layout: Layout | null }> {
   const blocks = new Map<number, { block: Block; json: string; done: boolean }>()
   let content = ''
   let thinking = ''
@@ -406,6 +407,7 @@ async function readStream(res: Response, model: string, onDelta: (d: { content?:
   let stop: string | null = null
   let details: NonNullable<StreamEvent['delta']>['stop_details'] = null
   const say = (text: string) => ((content += text), onDelta({ content: text }))
+  const writing = callWriting(onDelta)
   const take = (e: StreamEvent) => {
     const at = e.index ?? 0
     switch (e.type) {
@@ -415,7 +417,7 @@ async function readStream(res: Response, model: string, onDelta: (d: { content?:
       case 'content_block_start':
         if (!e.content_block) break
         blocks.set(at, { block: { ...e.content_block }, json: '', done: false })
-        if (e.content_block.type === 'tool_use') timer.first()
+        if (e.content_block.type === 'tool_use') timer.first(), writing(at, String(e.content_block.name ?? ''))
         break
       case 'content_block_delta': {
         const b = blocks.get(at)
@@ -437,6 +439,7 @@ async function readStream(res: Response, model: string, onDelta: (d: { content?:
         else if (d.type === 'input_json_delta') {
           timer.first()
           b.json += d.partial_json ?? ''
+          if (b.block.type === 'tool_use') writing(at, String(b.block.name ?? ''), d.partial_json)
         }
         break
       }
@@ -577,7 +580,7 @@ function requestBody(req: ClaudeRequest, m: ClaudeModel, talk: ReturnType<typeof
 }
 
 /** One streamed call to a Claude model, answered like Ollama's chat. */
-export async function claudeChat(user: User, req: ClaudeRequest, signal: AbortSignal, onDelta: (d: { content?: string; thinking?: string }) => void): Promise<Reply> {
+export async function claudeChat(user: User, req: ClaudeRequest, signal: AbortSignal, onDelta: (d: ReplyDelta) => void): Promise<Reply> {
   const version = versionOf(user.id)
   return withProviderLifetime(
     () => assertVersion(user, version),

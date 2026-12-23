@@ -83,6 +83,8 @@ function responses(req: IncomingMessage, res: ServerResponse, raw: string) {
       sse([
         { type: 'response.created', response: { id: 'r' } },
         { type: 'response.reasoning_summary_text.delta', summary_index: 0, delta: 'Two searches at once.' },
+        { type: 'response.output_item.added', output_index: 1, item: { type: 'function_call', call_id: 'call_srv_A', name: 'search_threads', arguments: '' } },
+        { type: 'response.function_call_arguments.delta', output_index: 1, delta: '{"query":"apples"}' },
         { type: 'response.output_item.done', item: { type: 'function_call', call_id: 'call_srv_A', name: 'search_threads', arguments: '{"query":"apples"}' } },
         { type: 'response.output_item.done', item: { type: 'function_call', call_id: 'call_srv_B', name: 'search_threads', arguments: '{"query":"pears"}' } },
         completed(900),
@@ -196,7 +198,7 @@ const api = async <T = Record<string, any>>(method: string, path: string, body?:
 }
 type Model = { name: string; label?: string; provider?: string; efforts?: string[]; contextLength: number | null; vision: boolean }
 type Saved = { id: number; role: string; content: string; thinking?: string; toolName?: string; toolCalls?: { name: string; arguments: Record<string, unknown> }[] }
-type Ev = { type: string; error?: string; content?: string; thinking?: string }
+type Ev = { type: string; error?: string; content?: string; thinking?: string; writing?: { tool: string } | null }
 const thread = async (model: string, mode = 'quick', tools: string[] = ['threads']) => (await api<{ id: string }>('POST', '/api/agents/threads', { model, mode, tools })).id
 async function turn(id: string, scenario: string, attachments: unknown[] = []) {
   const res = await call('POST', `/api/agents/threads/${id}/messages`, { text: `SCENARIO ${scenario}`, attachments })
@@ -244,6 +246,7 @@ try {
   const calls = r2.messages.filter((m) => m.role === 'assistant' && m.toolCalls?.length).at(-1)
   const results = r2.messages.filter((m) => m.role === 'tool' && m.toolName === 'search_threads')
   check(`both calls ran${r2.error ? ` (${r2.error})` : ''}`, !r2.error && calls?.toolCalls?.length === 2 && results.length === 2 && calls.toolCalls[1].arguments.query === 'pears')
+  check('a call being written is told, without its arguments', r2.events.some((e) => e.type === 'delta' && e.writing?.tool === 'search_threads') && !r2.events.some((e) => e.type === 'delta' && JSON.stringify(e).includes('apples')))
   check('the results went back paired with their calls', !!pairing && pairing.calls.length === 2 && pairing.outputs.length === 2 && pairing.calls.every((c, i) => pairing!.outputs[i] === c))
   check('the turn answered after the tools', r2.last?.content === 'DONE tools')
   check('earlier turns go back as assistant output text', lastResponses().body.input.some((i: Item) => i.type === 'message' && i.role === 'assistant' && i.content?.[0]?.type === 'output_text' && i.content[0].text === 'DONE text'))

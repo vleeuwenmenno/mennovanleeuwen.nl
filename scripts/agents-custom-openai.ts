@@ -110,6 +110,28 @@ const strata = createServer((req, res) => {
           usage: { prompt_tokens: 100, completion_tokens: 25, total_tokens: 125 },
         })
       }
+      if (name === 'writes' && round === 0) {
+        // A call whose arguments come slowly: a script, then a file; `stuck` never ends.
+        res.writeHead(200, { 'Content-Type': 'text/event-stream' })
+        const piece = (index: number, f: Record<string, string>) => res.write(sseChunk({ choices: [{ delta: { tool_calls: [{ index, ...(f.name ? { id: `c${index}`, type: 'function' } : {}), function: f }] } }] }))
+        const stuck = JSON.stringify(body.messages.at(-1)).includes('stuck')
+        void (async () => {
+          piece(0, { name: 'python_run', arguments: '' })
+          piece(0, { arguments: '{"description":"Find where\\nbelts are placed","code":"' })
+          for (let i = 0; i < 40; i++) {
+            piece(0, { arguments: `x = 'SECRET-ARGUMENT'\\n` })
+            await sleep(20)
+          }
+          if (stuck) return
+          piece(0, { arguments: '"}' })
+          piece(1, { name: 'write_file', arguments: '{"path":"src/index.html","content":"SECRET-ARGUMENT' })
+          await sleep(300)
+          piece(1, { arguments: '"}' })
+          res.write(sseChunk({ choices: [{ delta: {}, finish_reason: 'tool_calls' }], usage: { prompt_tokens: 400, completion_tokens: 40, total_tokens: 440 } }))
+          res.end('data: [DONE]\n\n')
+        })()
+        return
+      }
       if (name === 'tools' && round === 0) {
         res.writeHead(200, { 'Content-Type': 'text/event-stream' })
         res.write(sseChunk({ choices: [{ delta: { reasoning_content: 'Running two searches.' } }] }))
@@ -417,6 +439,30 @@ try {
   check('thread stats record provider=custom with usage counts', s0?.provider === 'custom' && s0.input === 1000 && s0.cached === 800 && s0.output === 150 && s0.reasoning === 50)
   const lastChat = [...seen].reverse().find((s) => s.path === '/v1/chat/completions')
   check('chat request sends stripped model ID and Bearer key', !!lastChat && lastChat.headers.authorization === `Bearer ${SECRET_KEY}` && JSON.parse(lastChat.body).model === 'Qwen/Qwen3-VL-32B')
+
+  // 7b. What it is writing while it writes a call: the tool, how much, its description or path; never the arguments.
+  type Writing = { tool: string; chars: number; lines: number; path?: string; description?: string } | null
+  const tw = (await api<{ id: string }>('POST', '/api/agents/threads', { model: modelName, mode: 'quick', tools: ['threads'] })).id
+  const w1 = await turn(tw, 'writes')
+  const written = w1.events.flatMap((e) => (e.type === 'delta' && (e as { writing?: Writing }).writing ? [(e as { writing: NonNullable<Writing> }).writing] : []))
+  const script = written.filter((w) => w.tool === 'python_run')
+  check('a script being written is told at once, and grows', script.length >= 2 && script[0].chars === 0 && script.at(-1)!.lines > script[1].lines && script[1].lines > 1, written)
+  check('…with what it is for, as one line', script.at(-1)?.description === 'Find where belts are placed', script.at(-1))
+  check('…at most about four times a second', script.length <= 6, script.length)
+  check('a file being written is told with its path', written.some((w) => w.tool === 'write_file' && w.path === 'src/index.html'), written)
+  check('no argument contents are streamed', !w1.events.some((e) => e.type === 'delta' && JSON.stringify(e).includes('SECRET')))
+  const slowWrite = callAs(sidAdmin, 'POST', `/api/agents/threads/${tw}/messages`, { text: 'SCENARIO writes stuck' }).then((r) => r.text())
+  await sleep(1200)
+  const joined = await callAs(sidAdmin, 'GET', `/api/agents/threads/${tw}/follow`)
+  const reader = joined.body!.getReader()
+  let first = ''
+  while (!first.includes('\n')) first += new TextDecoder().decode((await reader.read()).value)
+  const snap = JSON.parse(first.split('\n')[0]) as { type: string; now?: number; live: { content: string; writing?: Writing } | null }
+  check('a window that joins halfway hears it in its snapshot', snap.type === 'snapshot' && snap.live?.writing?.tool === 'python_run' && snap.live.writing.lines > 5 && typeof snap.now === 'number' && !JSON.stringify(snap.live).includes('SECRET'), snap.live)
+  await callAs(sidAdmin, 'POST', `/api/agents/threads/${tw}/stop`)
+  void reader.cancel()
+  const stoppedEvents = (await slowWrite).split('\n').filter(Boolean).map((l) => JSON.parse(l) as { type: string; writing?: Writing })
+  check('stopped halfway: said to be over', stoppedEvents.filter((e) => e.type === 'delta').at(-1)?.writing === null, stoppedEvents.filter((e) => e.type === 'delta').at(-1))
 
   // 8. Parallel tool calls + paired tool_call_id follow-up.
   const r2 = await turn(thread, 'tools')

@@ -12,6 +12,7 @@
 //   - The second milestone: `help --json` and terminal_capabilities come from the registry `help` and `man`
 //     use, name only options a usage line has, and describe this session (limits, grant, mounts).
 //   - The two windows (Agents app, agents command) both run calls through the same function.
+//   - What the agents command prints for a terminal and a Python step, and its status line.
 //
 // The work folder here is /tmp (the one writable place without an account); everything else, the site's
 // home and /etc, is "outside".
@@ -56,6 +57,25 @@ try {
   const { optionsOf, HELP_GROUPS } = await load<typeof import('../src/terminal/capabilities.ts')>('/src/terminal/capabilities.ts')
   const { lookup } = await load<typeof import('../src/terminal/fs.ts')>('/src/terminal/fs.ts')
   const { terminalGrant, readOnlyCommand } = await load<typeof import('../server/workdir.ts')>('/server/workdir.ts')
+
+  // What a step is called and how it ended, as the agents command prints it.
+  {
+    const { runningLines, toolLines, waitingWords } = await load<typeof import('../src/terminal/agents/render.ts')>('/src/terminal/agents/render.ts')
+    const { toolLabel, toolNow } = await load<typeof import('../src/data/agents.ts')>('/src/data/agents.ts')
+    const plain = (ls: { t: string }[][]) => ls.map((l) => l.map((s) => s.t).join('').trimEnd())
+    const term = { name: 'terminal', arguments: { command: 'ls maps', description: 'List the\nmaps' } }
+    const done = JSON.stringify({ exit_code: 0, stdout: 'a.json\n', stderr: '' })
+    eq(plain(toolLines(term, done, 80, false)), ['● Terminal(List the maps)', '  ⎿  a.json'], 'a terminal step is named after its description')
+    check(plain(toolLines(term, done, 80, true)).some((l) => l.includes('$ ls maps')), 'expanded, it shows the command too')
+    eq(plain(toolLines({ name: 'terminal', arguments: { command: 'ls maps' } }, done, 80, false))[0], '● Terminal(ls maps)', 'without one, after its command')
+    const py = { name: 'python_run', arguments: { code: 'x', description: 'Count the belts' } }
+    const ran = (r: object) => JSON.stringify({ exit_code: 0, timed_out: false, duration_ms: 164, stdout: '', stderr: '', files: [], ...r })
+    eq(plain(toolLines(py, ran({}), 80, false)), ['● Count the belts (Python)', '  ⎿  Done'], 'a Python step says what it did, without its exit code')
+    eq(plain(toolLines(py, ran({ exit_code: 1, stderr: 'KeyError: 1\n' }), 80, false)), ['● Count the belts (Python)', '  ⎿  failed', '     KeyError: 1'], 'a failed one says so, with the error')
+    eq([toolLabel({ name: 'web_search', arguments: { query: 'belts' } }), toolNow({ name: 'web_search', arguments: { query: 'belts' } }), toolNow({ name: 'python_run', arguments: {} }), toolNow({ name: 'terminal', arguments: { command: 'x', description: 'Read it' } })], ['Searched the web for “belts”', 'Searching the web for “belts”', 'Running a Python script', 'Read it'], 'a step under way is named in the present tense, the model’s own words as they are')
+    eq(plain(runningLines({ name: 'web_fetch', arguments: { url: 'https://a.example/' } }, 'running', 80, false)), ['● Fetch(https://a.example/)', '  ⎿  Running…'], 'a running step')
+    eq([waitingWords({ messages: [], approvals: [], model: 'Sonnet 5' }), waitingWords({ messages: [], approvals: [], writing: { tool: 'python_run', chars: 900, lines: 40 } })], ['Waiting for Sonnet 5…', 'Writing a Python script… 40 lines'], 'the status line')
+  }
 
   type Grant = Parameters<typeof execute>[2]
   const FOLDER = '/tmp'

@@ -9,6 +9,8 @@
 // 3. Inputs (inline, an artifact's file, an attachment) reach the runner; bad paths are refused.
 // 4. The run's files become an artifact (with a generated index.html), or a new version of one.
 // 5. The hourly limit (env default, tier, account, Unlimited, waits) and one run at a time.
+// 6. What the step is called (its description, title, or the script's own first words), how a run
+//    ended in plain words, and the waiting line's texts (src/data/agentSteps.ts).
 //
 //   node scripts/agents-python.ts
 //
@@ -94,6 +96,46 @@ try {
   process.env.RUNNER_SOCKET = socket
   check('Plan refuses a stale call', decide('t', 'plan', { name: 'python_run', arguments: { code: 'print(1)' } }) === 'refuse')
   check('Other modes run it without a card', (['default', 'auto', 'acceptEdits', 'bypass'] as const).every((m) => decide('t', m, { name: 'python_run', arguments: {} }) === 'run'))
+
+  // --- 6. what the step and the waiting line say ----------------------------------------------------
+
+  const { pythonTools } = await import('../server/agentPython.ts')
+  const tool = pythonTools()[0].function
+  check('The tool asks for a description, first, and it stays optional', Object.keys(tool.parameters.properties)[0] === 'description' && !tool.parameters.required!.includes('description') && tool.description.includes('`description`'))
+  const steps = await import('../src/data/agentSteps.ts')
+  const named = (args: J) => steps.pythonStep({ name: 'python_run', arguments: args })
+  const same = (name: string, got: unknown, want: unknown) => check(name, JSON.stringify(got) === JSON.stringify(want), got)
+  same('A step is called what its description says', named({ description: ' Find where\nbelts\u202e are placed ', title: 'T', code: '# Read the whole map' }), { label: 'Find where belts are placed', python: true })
+  same('A long description is cut', named({ description: 'a'.repeat(500) }).label, `${'a'.repeat(99)}…`)
+  same('Without one: its title', named({ title: 'Quarterly report', code: '# Read the whole map' }), { label: 'Ran a Python script for “Quarterly report”', python: false })
+  same('Then the first comment', named({ code: '#!/usr/bin/env python\nimport re\n\n# Find where belts are placed.\nx = 1' }), { label: 'Find where belts are placed', python: true })
+  same('…or docstring line', named({ code: '\"\"\"\nCount the belts per map.\nMore.\n\"\"\"\nx = 1' }).label, 'Count the belts per map')
+  for (const code of ['x = 1\n# Find where belts are placed', '# x = foo(1)', '# --- the config ---', '# type: ignore this line', '#imports', 'print(1)', '', undefined, 5]) same(`${JSON.stringify(code)} says nothing: today's words`, named({ code }), { label: 'Ran a Python script', python: false })
+  same('A description that is not text is passed over', named({ description: { a: 1 }, code: 'x' }).label, 'Ran a Python script')
+  same('A terminal step: its description, else its command', [{ description: 'List\n  the maps', command: 'ls' }, { command: 'ls -la\npwd' }].map((a) => steps.terminalStep({ name: 'terminal', arguments: a })), ['List the maps', 'Ran ls -la'])
+
+  const ended = (r: J) => {
+    const a = steps.pythonAnswer({ exit_code: 0, timed_out: false, duration_ms: 164, stdout: '', stderr: '', files: [], ...r })!
+    return [steps.pythonFailure(a), steps.pythonStatus(a), steps.pythonDetail(a)]
+  }
+  same('A quick good run says nothing more in its line', ended({}), ['', '', 'exit 0 · 164 ms'])
+  same('A slower one says its time and files', ended({ duration_ms: 1250, files: [{ path: 'a', size: 1 }] }), ['', '1.3 s · 1 file', 'exit 0 · 1.3 s · 1 file'])
+  same('A failed one says so; the exit code is inside', ended({ exit_code: 2 }), ['failed', '', 'exit 2 · 164 ms'])
+  same('Out of time', ended({ exit_code: null, signal: 9, timed_out: true, duration_ms: 60_000 }), ['out of time', '60.0 s', 'out of time · 60.0 s'])
+  same('Too much memory: killed, or by Python’s own word', [ended({ exit_code: null, signal: 9 })[0], ended({ exit_code: 1, stderr: 'Traceback\nnumpy._ArrayMemoryError: Unable to allocate\n' })[0]], ['stopped: too much memory', 'stopped: too much memory'])
+
+  const writes = (w: J) => Object.values(steps.writingText({ chars: 0, lines: 0, ...w } as Parameters<typeof steps.writingText>[0])).join(' ')
+  same('A script being written', writes({ tool: 'python_run', lines: 120, chars: 4000 }), 'Writing a Python script… 120 lines')
+  same('…with what it is for', writes({ tool: 'python_run', lines: 120, description: 'Find where belts are placed' }), 'Writing Python: Find where belts are placed… 120 lines')
+  same('A file, an edit, another tool, a plugin’s', [writes({ tool: 'artifact_create', path: 'js/index.html' }), writes({ tool: 'edit_file', path: 'sim.ts', chars: 340 }), writes({ tool: 'mail_search' }), writes({ tool: 'github__create_issue' }), writes({ tool: 'constructor' })], ['Writing index.html… ', 'Editing sim.ts… 340 characters', 'Preparing: Search mail… ', 'Preparing: github: create issue… ', 'Preparing: constructor… '])
+
+  const msg = (id: number, role: string, extra: J = {}) => ({ id, role, content: '', createdAt: id * 1000, ...extra }) as never
+  const waits = (messages: never[], more: J = {}) => steps.waitingFor({ messages, approvals: [], model: 'Claude Sonnet 5', ...more }).text
+  const two = msg(2, 'assistant', { toolCalls: [{ name: 'a', arguments: {} }, { name: 'b', arguments: {} }] })
+  same('Nothing yet: the model is waited for', [waits([msg(1, 'user')]), waits([msg(1, 'user')], { model: null })], ['Waiting for Claude Sonnet 5…', 'Working…'])
+  same('Steps running, one left, none left', [waits([two]), waits([two, msg(3, 'tool')]), waits([two, msg(3, 'tool'), msg(4, 'tool')])], ['Running 2 steps…', 'Running…', 'Waiting for Claude Sonnet 5…'])
+  same('The user is waited for; a subagent’s card is not this turn’s', [waits([two], { approvals: [{ kind: 'approval' }] }), waits([two], { approvals: [{ kind: 'question' }] }), waits([two], { approvals: [{ kind: 'approval', child: { id: 'x', name: 'y' } }] })], ['Waiting for you to allow this…', 'Waiting for your answer…', 'Running 2 steps…'])
+  same('Seconds only after a few', [3999, 12_400, 125_000].map(steps.waitedText), ['', '12 s', '2 min 5 s'])
 
   // --- 2. checked again on the call ---------------------------------------------------------------
 
