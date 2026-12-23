@@ -577,7 +577,11 @@ export function terminalNeedsNetwork(line: string): boolean {
   } catch { return false }
 }
 
-/** The command names in a line, for "don't ask again for these". */
+/**
+ * The command names a line's text shows, for its card and its grant. Not all it runs: a name made by
+ * an expansion and a command inside $(…) are left out, and the grant then stops those that delete or
+ * use the network. "Don't ask again" goes by rememberableCommands (src/terminal/msh/remembered.ts).
+ */
 export function commandNames(line: string): string[] {
   try {
     return [...new Set(commandWords(parse(line)).map((c) => canonicalCommand(c.name)).filter((n) => n && n !== 'function' && !/[$*?[]/.test(n)))]

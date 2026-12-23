@@ -105,7 +105,6 @@ import {
   SIDEBAR_STYLES,
   listMentionTools,
   type MentionTool,
-  canAlwaysAllow,
   PERMISSIONS,
   siteOf,
   type Permission,
@@ -146,6 +145,7 @@ import { failedWebRead, appendToDraft, pageTextParts } from '../data/agentWebRec
 import { HoldPictures, MarkdownPreview } from '../data/markdown/MarkdownPreview'
 import { xedThreads } from '../data/xedThreads'
 import { seafileAt } from '../data/agentPlaces'
+import { rememberableCommands } from '../terminal/msh/remembered'
 import { currenciesIn } from '../data/money'
 import { MoneyThread } from '../os/MoneyAmount'
 import { TaskEditDialog, TasksView, type TasksFocus } from './AgentsTasks'
@@ -3593,7 +3593,7 @@ function ApprovalActions({ call, decide, mailAlways, plugin: pluginTool }: { cal
                 Allow mail reads for 15 min
               </button>
             )}
-            {call.name === 'terminal' && typeof call.arguments?.command === 'string' && canAlwaysAllow(call.arguments.command) && (
+            {call.name === 'terminal' && typeof call.arguments?.command === 'string' && rememberableCommands(call.arguments.command) && (
               <button className="btn btn-small" onClick={() => decide(true, { always: 'command' })} title="Commands like this one run without asking in this thread">
                 Always allow this command
               </button>

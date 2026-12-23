@@ -1849,7 +1849,12 @@ descriptions and system prompt are untuned. Known limits:
   - Each call gets 60 s by default (180 s at most) and returns at most 60k characters per stream.
   - Interactive programs are refused, and prompts (rm's y/N) are answered no.
   - Reads are confined to the work folder too, so it cannot look at the rest of the OS.
-  - "Don't ask again" for a command lasts until the server restarts.
+  - "Don't ask again" for a command lasts until the server restarts, and covers only lines made up of
+    remembered commands ([`src/terminal/msh/remembered.ts`](src/terminal/msh/remembered.ts)). Quoted
+    text and variables in the arguments are fine. A line asks again, whatever is remembered, when it
+    holds `$(…)` or backticks (in a here-document or `${…}` too), names a command through a variable,
+    quotes, a glob or a script's path, defines a function or an alias, or redirects to a file other
+    than exactly `/dev/null`. Such a line is not offered the choice, and approving it remembers nothing.
   - Read-only detection is a fixed allowlist; any `$(…)` asks.
 - **A turn keeps running after `agents` closes.** Its terminal tool calls then fail until
   a window follows the thread again (`agents -c`, or the Agents app).

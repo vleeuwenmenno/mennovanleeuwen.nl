@@ -17,7 +17,6 @@ import {
   agentModels,
   answerApproval,
   answerForm,
-  canAlwaysAllow,
   compactionText,
   createProject,
   createThread,
@@ -97,6 +96,7 @@ import { loadMailAccounts, mailAccountsNow } from '../../data/mail'
 import { lookup, prepareFolder, readFileText, writeFile } from '../fs'
 import type { Ctx } from '../types'
 import { HOME, prettyPath, resolvePath } from '../vfs'
+import { rememberableCommands } from '../msh/remembered'
 import { runCommand, workdirPath } from './client'
 import { runAgentCall } from './exec'
 import { Editor } from './editor'
@@ -716,12 +716,12 @@ export class Session {
         return { title: call.name === 'make_dir' ? 'Make folder' : 'Move', preview: [[seg(toolLabel(call))]], question: 'Do it?', options: [{ label: 'Yes', run: allow() }, { label: 'Yes, allow all edits from now on', hint: 'shift+tab', run: allow({ always: 'edits' }) }, no] }
       case 'terminal': {
         const cmd = sarg('command')
-        const names = [...new Set(cmd.split(/[|;&\n]/).map((p) => p.trim().split(/\s+/)[0]).filter((n) => n && /^[\w.[-]+$/.test(n)))]
+        const names = rememberableCommands(cmd)
         return {
           title: 'Terminal command',
           preview: [...wrap([seg(cmd, 'green')], inner, [seg('  ')]), ...(sarg('description') ? [[seg(`  ${sarg('description')}`, 'muted')]] : [])],
           question: 'Run this command?',
-          options: [{ label: 'Yes', run: allow() }, ...(canAlwaysAllow(cmd) ? [{ label: `Yes, and don't ask again for ${names.slice(0, 3).join(', ') || 'these'} commands in this thread`, run: allow({ always: 'command' }) }] : []), no],
+          options: [{ label: 'Yes', run: allow() }, ...(names ? [{ label: `Yes, and don't ask again for ${names.join(', ')} commands in this thread`, run: allow({ always: 'command' }) }] : []), no],
         }
       }
       case 'exit_plan_mode':
