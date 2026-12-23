@@ -8,6 +8,7 @@ import { HttpError, json, readJson } from './http.ts'
 import { brokeOff, networkError, retryAfterMs, unreachableStatus, unreachableText, UnreachableError } from './agentUnreachable.ts'
 import { privateRequestAuthority, withProviderLifetime } from './privateRequest.ts'
 import { chatCompletionsStats, meter, type CallStats } from './agentStats.ts'
+import { callWriting, type ReplyDelta } from './agentCallWriting.ts'
 import { EFFORTS, clampEffort, type Effort, type ProviderModel } from './agentChatGPT.ts'
 
 // Custom OpenAI-compatible API endpoints (Strata API over NetBird, vLLM, llama.cpp, LM Studio,
@@ -580,7 +581,7 @@ function parseArgs(raw: unknown): Record<string, unknown> {
   }
 }
 
-async function readJsonReply(res: Response, who: string, onDelta: (d: { content?: string; thinking?: string }) => void, timer: ReturnType<typeof meter>, model: string): Promise<Reply> {
+async function readJsonReply(res: Response, who: string, onDelta: (d: ReplyDelta) => void, timer: ReturnType<typeof meter>, model: string): Promise<Reply> {
   const buf = await readCapped(res, MAX_JSON_CHAT_BYTES)
   let body: StreamChunk
   try {
@@ -618,11 +619,12 @@ async function readJsonReply(res: Response, who: string, onDelta: (d: { content?
   return { content, thinking, calls, used, stats: chatCompletionsStats('custom', model, u, timer.end()) }
 }
 
-async function readStreamReply(res: Response, who: string, onDelta: (d: { content?: string; thinking?: string }) => void, timer: ReturnType<typeof meter>, model: string, signal: AbortSignal, streamed: () => void): Promise<Reply> {
+async function readStreamReply(res: Response, who: string, onDelta: (d: ReplyDelta) => void, timer: ReturnType<typeof meter>, model: string, signal: AbortSignal, streamed: () => void): Promise<Reply> {
   let content = ''
   let thinking = ''
   let usage: ChatUsage | null = null
   const toolAcc = new Map<number, { name: string; args: string }>()
+  const writing = callWriting(onDelta)
 
   const handleChunk = (chunk: StreamChunk) => {
     if (chunk.error) {
@@ -653,6 +655,7 @@ async function readStreamReply(res: Response, who: string, onDelta: (d: { conten
         if (typeof tc.function?.name === 'string' && tc.function.name) entry.name += tc.function.name
         if (typeof tc.function?.arguments === 'string' && tc.function.arguments) entry.args += tc.function.arguments
         toolAcc.set(idx, entry)
+        writing(idx, entry.name, typeof tc.function?.arguments === 'string' ? tc.function.arguments : '')
       }
     }
   }
@@ -716,7 +719,7 @@ export async function customOpenAIChat(
   user: User,
   req: { model: string; messages: ChatMessage[]; tools?: ToolDef[]; toolChoice?: 'auto' | 'none'; effort?: Effort | null; session?: string },
   signal: AbortSignal,
-  onDelta: (d: { content?: string; thinking?: string }) => void,
+  onDelta: (d: ReplyDelta) => void,
 ): Promise<Reply> {
   const parsed = parseCustomModel(req.model)
   if (!parsed) throw new HttpError(400, 'Bad custom model ID')

@@ -86,6 +86,8 @@ import {
   alsoKnownAs,
   tokenCount,
   toolLabel,
+  toolNow,
+  liveAfter,
   updateThread,
   useAgentModelsVersion,
   useAgentSettings,
@@ -153,7 +155,9 @@ import { Artifacts } from './Artifacts'
 import { AgentsArtifactCard } from './AgentsArtifactCard'
 import { AgentsArtifactPanel } from './AgentsArtifactPanel'
 import { artifactHistory, artifactInLink, parseArtifactReturn, type ArtifactReturn, type ChatScroll } from './agentsArtifacts'
-import { PythonFiles, PythonResult, pythonAnswer, pythonStatus } from './AgentsPythonResult'
+import { PythonFiles, PythonResult } from './AgentsPythonResult'
+import { TurnWaiting, useWriting, writingNow, type WritingNow } from './AgentsWaiting'
+import { pythonAnswer, pythonFailure, pythonStatus, pythonStep } from '../data/agentSteps'
 import { useTaskBadge, useTasksChanged, type TasksChange } from '../data/agentTasks'
 import { ParentMessage, SubagentResult, SubagentStrip, TaskQuietLine, TaskRunBlock, TaskRunStrip } from './AgentsSubagents'
 import type { TaskSpec } from '../data/agentTaskPolicy'
@@ -1348,6 +1352,9 @@ export function Conversation({ embedded, id, draftProject, projects, listThread,
       } catch (err) { return { output: `msh: ${(err as Error).message}`, status: 1 } }
     }, async (a) => { try { await sendClientResult(id, e.callId, a.output, a.status, { result: 'result' in a ? a.result : undefined, capabilities: 'capabilities' in a ? a.capabilities : undefined }) } finally { embedded?.onCallDone() } }).catch(() => {})
   }
+  // The tool call the model is writing now, and how far the server's clock is ahead (a joined turn's).
+  const [callNow] = useState(writingNow)
+  const [ahead, setAhead] = useState<number | null>(null)
   // What a turn streams, whether this window started it or joined it later.
   const onEvent = (e: TurnEvent) => {
     if (e.type === 'snapshot' || e.type === 'thread') execThread.current = e.thread
@@ -1362,8 +1369,15 @@ export function Conversation({ embedded, id, draftProject, projects, listThread,
       // A picture being drawn: its start on this window's clock, from how long it has been going.
       setApprovals(e.pending.map((p) => (p.gpt ? { ...p, gpt: { ...p.gpt, startedAt: Date.now() - (p.gpt.elapsed ?? 0) } } : p)))
       setLive(e.live)
+      callNow.set(e.live?.writing ?? null)
+      setAhead(typeof e.now === 'number' ? e.now - Date.now() : null)
       found(e.messages)
-    } else if (e.type === 'delta') setLive((l) => ({ content: (l?.content ?? '') + (e.content ?? ''), thinking: (l?.thinking ?? '') + (e.thinking ?? '') }))
+    } else if (e.type === 'delta') {
+      // How far a call being written is only changes the waiting line, not the conversation.
+      if (e.writing !== undefined) callNow.set(e.writing)
+      else if (e.content || e.thinking) callNow.set(null)
+      setLive((l) => (l && !e.content && !e.thinking ? l : liveAfter(l, e)))
+    }
     else if (e.type === 'imageGeneration') setApprovals((a) => [...a, { callId: e.callId, messageId: e.messageId, index: e.index, kind: 'image', width: e.width, height: e.height, ...(e.gpt ? { gpt: { ...e.gpt, startedAt: Date.now() } } : {}) }])
     else if (e.type === 'gptPreview') setApprovals((a) => a.map((x) => (x.callId === e.callId && x.gpt ? { ...x, gpt: { ...x.gpt, previews: e.previews } } : x)))
     else if (e.type === 'imageProgress') setApprovals((a) => a.map((x) => (x.callId === e.callId ? { ...x, progress: e.progress } : x)))
@@ -1380,7 +1394,7 @@ export function Conversation({ embedded, id, draftProject, projects, listThread,
       // The agent changed the Notebook on the server: fetch it now rather than at the next sync.
       if (e.message.role === 'tool' && /^(create|update|delete)_note$/.test(e.message.toolName ?? '')) void pullAll()
       // A user message mid-stream is the next queued one: what a stopped turn left unsaved goes.
-      if (e.message.role === 'assistant' || e.message.role === 'user') setLive({ content: '', thinking: '' })
+      if (e.message.role === 'assistant' || e.message.role === 'user') (setLive({ content: '', thinking: '' }), callNow.set(null))
     } else if (e.type === 'thread') {
       setThread(e.thread)
       // At rest now (the last thing a chain of turns says): no reply is being written any more.
@@ -2274,6 +2288,9 @@ export function Conversation({ embedded, id, draftProject, projects, listThread,
   // Where the answering model changes (src/data/modelSwitch.ts), and, while something is answering
   // or waiting, where a model picked meanwhile will take over.
   const runningModel = answering ? (thread?.answeringModel ?? null) : null
+  useEffect(() => { if (!answering) callNow.set(null) }, [answering, callNow])
+  const workingModel = runningModel ?? model
+  const waitingLine = <TurnWaiting messages={messages} approvals={approvals} writing={callNow} ahead={ahead} model={workingModel ? modelName(workingModel, models.find((m) => m.name === workingModel)?.label).name : null} />
   const writing = !!live?.content
   // In the assistant: what arrived since you last looked gets a line above it, like the list's dot.
   // (Asked for by id, so it is read before the list marks the thread seen.)
@@ -2734,10 +2751,10 @@ export function Conversation({ embedded, id, draftProject, projects, listThread,
           <p className="agt-wait muted agt-compacting">{compacting.auto ? 'The context is nearly full: compacting the conversation…' : 'Compacting the conversation…'}</p>
         ) : live ? (
           <MoneyThread currencies={threadCurrencies}>
-            <LiveReply live={live} />
+            <LiveReply live={live} writing={callNow} waiting={waitingLine} />
           </MoneyThread>
         ) : (
-          answering && <p className="agt-wait muted">Working…</p>
+          answering && waitingLine
         )}
         </HoldPictures.Provider>
         {/* Not under a compaction that went well: Retry would answer the message before it again. A
@@ -3251,16 +3268,18 @@ function Thinking({ text, live = false }: { text: string; live?: boolean }) {
   )
 }
 
-function LiveReply({ live }: { live: Live }) {
-  if (!live.content && !live.thinking) return <p className="agt-wait muted">Working…</p>
+/** The reply as it comes; `waiting` (the line saying what goes on) under it while nothing is, or once it writes a call. */
+function LiveReply({ live, writing, waiting }: { live: Live; writing: WritingNow; waiting: ReactNode }) {
+  const calling = !!useWriting(writing)
   return (
     <>
-      {live.thinking && <Thinking text={live.thinking} live={!live.content} />}
+      {live.thinking && <Thinking text={live.thinking} live={!live.content && !calling} />}
       {live.content && (
         <article className="zed-preview agt-answer">
           <MarkdownPreview text={live.content} money />
         </article>
       )}
+      {(calling || (!live.content && !live.thinking)) && waiting}
     </>
   )
 }
@@ -3309,13 +3328,15 @@ function ToolCard({ tag, call, result, checked, pending, approval, inTerminal, s
   } catch {
     parsed = result
   }
-  const failed = !!parsed && typeof parsed === 'object' && !Array.isArray(parsed) && 'error' in parsed
-  // A finished successful artifact step's saved id, to show its card under the step.
   const python = call.name === 'python_run' ? pythonAnswer(parsed) : null
+  const pythonFailed = python ? pythonFailure(python) : ''
+  const failed = !!pythonFailed || (!!parsed && typeof parsed === 'object' && !Array.isArray(parsed) && 'error' in parsed)
+  // A finished successful artifact step's saved id, to show its card under the step.
   // artifact_view's screenshots: their sizes, said on the step.
   const viewed = call.name === 'artifact_view' && parsed && typeof parsed === 'object' && Array.isArray((parsed as { screenshots?: unknown }).screenshots) ? (parsed as { screenshots: { size?: unknown }[] }).screenshots.flatMap((s) => (typeof s?.size === 'string' ? [s.size] : [])) : []
   const artifactId = (call.name === 'artifact_create' || call.name === 'artifact_update') && !pending && parsed && typeof parsed === 'object' && !Array.isArray(parsed) && !('error' in parsed) && typeof (parsed as { id?: unknown }).id === 'string' && /^[0-9a-f]{16}$/.test((parsed as { id: string }).id) ? (parsed as { id: string }).id : python?.artifact && /^[0-9a-f]{16}$/.test(python.artifact.id) ? python.artifact.id : ''
   const readFailed = !!failedWebRead(call, result)
+  const step = call.name === 'python_run' ? pythonStep(call) : null
   const hits = call.name === 'web_search' && Array.isArray(parsed) ? (parsed as SearchHit[]) : null
   const events = call.name === 'calendar_list_events' && parsed && typeof parsed === 'object' && Array.isArray((parsed as { events?: unknown }).events) ? (parsed as { events: CalendarHit[]; more?: number }) : null
   // find_image's pictures, kept on this server (server/findImage.ts): only ids of that shape are shown.
@@ -3374,7 +3395,8 @@ function ToolCard({ tag, call, result, checked, pending, approval, inTerminal, s
         <span className="agt-tool-icon" aria-hidden>
           {pending ? '◌' : failed ? '✕' : '✓'}
         </span>
-        <span className="agt-tool-label" title={call.name === 'web_fetch' && typeof call.arguments?.url === 'string' ? call.arguments.url : undefined}>{toolLabel(call, result)}</span>
+        <span className="agt-tool-label" title={call.name === 'web_fetch' && typeof call.arguments?.url === 'string' ? call.arguments.url : undefined}>{step?.python ? step.label : pending ? toolNow(call) : toolLabel(call, result)}</span>
+        {step?.python && <span className="muted"> · Python</span>}
         {inTerminal && <span className="muted"> · running…</span>}
         {checked && (
           <span className="muted agt-tool-checked" title={checked}>
@@ -3383,7 +3405,8 @@ function ToolCard({ tag, call, result, checked, pending, approval, inTerminal, s
           </span>
         )}
         {hits && <span className="muted"> · {hits.length} results</span>}
-        {python && <span className="muted"> · {pythonStatus(python)}</span>}
+        {pythonFailed && <span className="t-red"> · {pythonFailed}</span>}
+        {python && pythonStatus(python) && <span className="muted"> · {pythonStatus(python)}</span>}
         {viewed.length > 0 && <span className="muted"> · {[...new Set(viewed)].join('; ')}</span>}
         {found && <span className="muted"> · {found.length} {found.length === 1 ? 'picture' : 'pictures'}</span>}
         {events && (

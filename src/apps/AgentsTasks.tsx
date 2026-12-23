@@ -6,12 +6,15 @@ import { MarkdownPreview } from './Zed'
 import { Select } from '../os/Select'
 import { ask, tell } from '../os/Dialogs'
 import { hasCalendar, useAccount } from '../os/account'
-import { agentModels, followThread, getThread, listThreads, useAgentModelsVersion, type AgentMessage, type ModelInfo, type Thread, type TurnEvent } from '../data/agents'
+import { agentModels, followThread, getThread, listThreads, liveAfter, toolLabel, useAgentModelsVersion, type AgentMessage, type LiveReply, type ModelInfo, type Thread, type TurnEvent } from '../data/agents'
 import { useAssistantPrefs } from '../data/assistant'
 import { useBackupPrefs } from '../data/backup'
 import { fallbackLine, NEVER_BACKUP } from '../data/backupPrefs'
 import { assistantName } from '../data/assistantPrefs'
 import { ModelSelect } from './AgentsModelPicker'
+import { WaitingLine } from './AgentsWaiting'
+import { waitingFor } from '../data/agentSteps'
+import { modelName } from '../data/agentModelNames'
 import { useHiddenNames } from '../data/agentHidden'
 import { shownModels } from '../data/agentModelSet'
 import { approveRun, cancelRun, clearPastTasks, continueRun, createTask, deleteTask, getRun, getTask, listRuns, listTasks, runTask, taskOptions, updateTask, useTasksChanged, type TaskOptionsInfo, type TasksChange } from '../data/agentTasks'
@@ -600,7 +603,7 @@ const VERDICT_LABEL: Record<CallVerdictKind, string> = { allowed: 'Allowed by po
 function RunView({ id, version, onBack, onOpenThread, onTask }: { id: string; version: number; onBack: () => void; onOpenThread: (id: string) => void; onTask: (id: string) => void }) {
   const [data, setData] = useState<{ run: TaskRunInfo; task: Task } | null>(null)
   const [messages, setMessages] = useState<AgentMessage[]>([])
-  const [live, setLive] = useState<{ content: string; thinking: string } | null>(null)
+  const [live, setLive] = useState<LiveReply | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const load = useCallback(() => getRun(id).then(setData, (e: Error) => setError(e.message)), [id])
@@ -618,9 +621,9 @@ function RunView({ id, version, onBack, onOpenThread, onTask }: { id: string; ve
       void followThread(
         thread,
         (e: TurnEvent) => {
-          if (e.type === 'snapshot') (setMessages(e.messages), setLive(e.live))
-          else if (e.type === 'message') (setMessages((m) => [...m.filter((x) => x.id !== e.message.id), e.message]), e.message.role === 'assistant' && setLive({ content: '', thinking: '' }))
-          else if (e.type === 'delta') setLive((l) => ({ content: (l?.content ?? '') + (e.content ?? ''), thinking: (l?.thinking ?? '') + (e.thinking ?? '') }))
+          setLive((l) => liveAfter(l, e))
+          if (e.type === 'snapshot') setMessages(e.messages)
+          else if (e.type === 'message') setMessages((m) => [...m.filter((x) => x.id !== e.message.id), e.message])
         },
         ctl.signal,
       )
@@ -767,7 +770,7 @@ function RunView({ id, version, onBack, onOpenThread, onTask }: { id: string; ve
           </>
         )}
         <h4 className="agt-tk-sub">Transcript</h4>
-        <Transcript messages={messages} live={live} />
+        <Transcript messages={messages} live={live} model={run.model ?? task.model} />
         {error && <p className="t-red copyable">{error}</p>}
       </div>
     </HoldPictures.Provider>
@@ -775,7 +778,7 @@ function RunView({ id, version, onBack, onOpenThread, onTask }: { id: string; ve
 }
 
 /** The run's messages: the instruction, the agent's words, and each tool call with how it was decided and what came back. */
-export function Transcript({ messages, live, userLabel = 'Instruction' }: { messages: AgentMessage[]; live: { content: string; thinking: string } | null; /** What a user message is here: a run's instruction, or (a subagent's) the user writing to it */ userLabel?: string }) {
+export function Transcript({ messages, live, model, asking, userLabel = 'Instruction' }: { messages: AgentMessage[]; /** The reply being written, while it works */ live: LiveReply | null; /** Who writes it, when known */ model?: string | null; /** It asks for something to be allowed */ asking?: boolean; /** What a user message is here: a run's instruction, or (a subagent's) the user writing to it */ userLabel?: string }) {
   const out: ReactNode[] = []
   for (let i = 0; i < messages.length; i++) {
     const m = messages[i]
@@ -825,9 +828,9 @@ export function Transcript({ messages, live, userLabel = 'Instruction' }: { mess
                   <span className="agt-tool-icon" aria-hidden>
                     {!r ? '◌' : failed ? '✕' : '✓'}
                   </span>
-                  <span className="agt-tool-label">{c.name === 'task_report' ? 'Report' : (TASK_TOOLS[c.name]?.label.replace(/ \(.*\)$/, '') ?? c.name)}</span>
+                  <span className="agt-tool-label">{c.name === 'task_report' ? 'Report' : c.name === 'python_run' || c.name === 'terminal' ? toolLabel(c) : (TASK_TOOLS[c.name]?.label.replace(/ \(.*\)$/, '') ?? c.name)}</span>
                   {kind && <span className={`agt-tk-verdict is-${kind}`}>{VERDICT_LABEL[kind]}</span>}
-                  {!r && <span className="muted"> · waiting</span>}
+                  {!r && !live && <span className="muted"> · waiting</span>}
                 </summary>
                 <pre className="agt-tool-body">{[`${c.name}(${JSON.stringify(c.arguments, null, 2)})`, r ? r.content.slice(0, 6000) : 'No result yet', r?.checked && !kind ? r.checked : r?.checked && r.checked !== CALL_VERDICTS[kind!] ? r.checked : ''].filter(Boolean).join('\n\n')}</pre>
               </details>
@@ -849,6 +852,7 @@ export function Transcript({ messages, live, userLabel = 'Instruction' }: { mess
         )}
       </div>,
     )
+  if (live && (live.writing || (!live.content && !live.thinking))) out.push(<WaitingLine key="waiting" wait={waitingFor({ messages, approvals: asking ? [{ kind: 'approval' }] : [], writing: live.writing, model: model ? modelName(model).name : null })} />)
   if (!out.length) return <p className="muted">Nothing yet.</p>
   return <div className="agt-tk-transcript">{out}</div>
 }

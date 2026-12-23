@@ -252,6 +252,16 @@ const anthropic = createServer((req, res) => {
     if (name === 'cuttext') return text('A long story'), end('max_tokens')
     if (name === 'cutcall' && round === 0) return think('Two.'), tool('search_threads', '{"query":"whole"}'), tool('search_threads', '{"query":"cut'), end('max_tokens')
     if (name === 'cutonly') return text('Let me look.'), tool('search_threads', '{"que'), end('max_tokens')
+    if (name === 'writes' && round === 0) {
+      event({ type: 'content_block_start', index, content_block: { type: 'tool_use', id: 'toolu_w', name: 'python_run', input: {} } })
+      const piece = (partial_json: string) => event({ type: 'content_block_delta', index, delta: { type: 'input_json_delta', partial_json } })
+      piece('{"descr')
+      // Its line breaks and quotes are escaped, and an escape can be cut in two; \\\\n is not a line break.
+      piece('iption":"Count \\u201cbelts\\u201d","code":"SECRET \\')
+      piece('nSECRET \\\\n \\"description\\": \\nSECRET')
+      setTimeout(() => (piece(' '), piece('"}'), event({ type: 'content_block_stop', index: index++ }), end('tool_use')), 400)
+      return
+    }
     if (name === 'tools' && round < 2) {
       think(`Round ${round} thought. `, 'More.')
       if (round === 0) text('Looking.'), tool('search_threads', '{"que', 'ry":"alpha"}'), tool('list_threads'), tool('search_threads', '{"query":"beta"}')
@@ -294,7 +304,7 @@ const api = async <T = Record<string, any>>(method: string, path: string, body?:
 const settings = (value: Record<string, unknown>) => api('PUT', '/api/state/agents', { value: { replySuggestions: false, titleRefresh: false, ...value } })
 type Model = { name: string; label?: string; provider?: string; contextLength: number | null; vision: boolean; thinking: boolean; efforts?: string[] }
 type Saved = { role: string; content: string; thinking?: string; toolName?: string; checked?: string; toolCalls?: { name: string; arguments: Record<string, unknown> }[] }
-type Ev = { type: string; error?: string; content?: string; thinking?: string; callId?: string }
+type Ev = { type: string; error?: string; content?: string; thinking?: string; callId?: string; writing?: { tool: string; chars: number; lines: number; path?: string; description?: string } | null }
 const newThread = async (body: Record<string, unknown>) => (await api<{ id: string }>('POST', '/api/agents/threads', { mode: 'quick', tools: [], ...body })).id
 async function turn(id: string, scenario: string, attachments: unknown[] = []) {
   const at = calls.length
@@ -353,8 +363,13 @@ try {
     check(`${model}: with that question's thinking sent back, not the first one's`, thinkingIn(second.calls[2]).join('|') === 'Round 0 thought. More.|Round 1 thought. More.')
   }
 
-  // --- one turn
+  // --- what it is writing while it writes a call
   await settings({})
+  const w = await turn(await newThread({ model: 'anthropic/claude-opus-9' }), 'writes')
+  const written = w.events.flatMap((e) => (e.type === 'delta' && e.writing ? [e.writing] : []))
+  check(`a call being written is told: its tool, how much, what it is for (${w.error ?? JSON.stringify(written)})`, written[0]?.tool === 'python_run' && written[0].chars === 0 && written.some((x) => x.lines === 3 && x.description === 'Count “belts”') && !JSON.stringify(written).includes('SECRET'))
+
+  // --- one turn
   const plain = await newThread({ model: 'anthropic/claude-opus-9' })
   const a = await turn(plain, 'text')
   const ask = a.calls[0]
