@@ -8395,6 +8395,13 @@ ruby > rt {
   white-space: nowrap;
   text-overflow: ellipsis;
 }
+@media (pointer: coarse) {
+  .zed-palette-item,
+  .zed-welcome-list .zed-row {
+    align-items: center;
+    min-height: 40px;
+  }
+}
 .zed-check {
   color: var(--accent);
 }

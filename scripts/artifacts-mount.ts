@@ -12,6 +12,9 @@
 //   - commitArtifact puts several files in one version (Xed's save), on a given base too;
 //   - Xed's Run (src/apps/xedRun.ts): unsaved changes saved first as one version that then runs, a
 //     refused save runs nothing, an older version runs as itself, one window per artifact;
+//   - a new artifact (noteNewArtifact, Xed's "New artifact…") is in the mount at once, by id: a twin
+//     title gets its own folder, a list asked for before it was made doesn't lose it, and a mount
+//     that can't be read answers no folder;
 //   - a write that breaks the artifact's rules (no index.html) is refused and changes nothing;
 //   - Files' side (src/data/fileOps.ts): what may change and why not, New text file, an editor
 //     save, deleting several files as one version, rename, pictures read typed;
@@ -67,12 +70,26 @@ const summary = (a: Art) => {
 const detail = (a: Art) => ({ ...summary(a), versionList: a.versions.map((v) => ({ version: v.version, createdAt: 0, note: v.note, author: 'user', files: v.files.size, bytes: 0, pinned: false })) })
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
 
+/** Holds the next list answer (taken before anything made meanwhile) until released; `failList` refuses lists. */
+let holdList: Promise<void> | null = null
+let failList = false
+const make = (title: string, text: string): Art => {
+  const a: Art = { id: (arts.length + 1).toString(16).padStart(16, '0'), title, current: 1, createdAt: arts.length + 10, versions: [{ version: 1, note: '', files: new Map([['index.html', text]]) }] }
+  arts.push(a)
+  return a
+}
+
 g.fetch = async (input: RequestInfo | URL, init: RequestInit = {}) => {
   const url = new URL(String(input), 'http://localhost')
   const method = init.method ?? 'GET'
   const body = typeof init.body === 'string' ? JSON.parse(init.body) : null
   if (url.pathname === '/api/me') return json({ authEnabled: true, user: { id: 7, login: 'menno', name: null, avatar: null, admin: false, githubScopes: [] }, forges: [] })
-  if (url.pathname === '/api/artifacts' && method === 'GET') return json({ artifacts: arts.map(summary), usage: { bytes: 0, used: 0, limit: null, artifacts: arts.length, maxArtifacts: null } })
+  if (url.pathname === '/api/artifacts' && method === 'GET') {
+    if (failList) return json({ error: 'No connection' }, 503)
+    const answer = json({ artifacts: arts.map(summary), usage: { bytes: 0, used: 0, limit: null, artifacts: arts.length, maxArtifacts: null } })
+    if (holdList) await holdList
+    return answer
+  }
   const m = /^\/api\/artifacts\/([0-9a-f]{16})(\/.*)?$/.exec(url.pathname)
   const a = m && arts.find((x) => x.id === m[1])
   if (!a) return json({ error: 'Artifact not found' }, 404)
@@ -228,6 +245,34 @@ try {
   const wins = [{ pid: 3, app: 'artifacts', props: { installed: 'b'.repeat(16) } }, { pid: 5, app: 'artifacts', props: {} }, { pid: 6, app: 'artifacts', props: { installed: sol.id, run: '1' } }] as never[]
   eq(run.artifactWindow(wins, sol.id)?.pid, 6, 'the run window is found by its artifact (one per artifact)')
   eq(run.artifactWindow(wins, 'c'.repeat(16)), null, 'and none for an artifact without one')
+
+  // A new artifact (Xed's "New artifact…"): in the mount at once, found by id.
+  const first = make('Fresh', 'first\n')
+  eq(await afs.noteNewArtifact(detail(first) as never), '/home/menno/Artifacts/Fresh', 'a new artifact has its folder straight away')
+  eq(fsm.lookup('/home/menno/Artifacts/Fresh/index.html')?.type, 'file', 'and its index.html is there to open')
+  const twin = make('Fresh', 'second\n')
+  eq(await afs.noteNewArtifact(detail(twin) as never), '/home/menno/Artifacts/Fresh (2)', 'a twin title: its own numbered folder')
+  eq((await sh("cat '/home/menno/Artifacts/Fresh (2)/index.html'")).out, 'second', 'with its own page')
+  let release = () => {}
+  holdList = new Promise<void>((r) => (release = r))
+  const stale = afs.loadArtifactList(true)
+  await new Promise((r) => setTimeout(r, 20))
+  const raced = make('Fresh', 'third\n')
+  const racedFolder = afs.noteNewArtifact(detail(raced) as never)
+  release()
+  holdList = null
+  await stale
+  eq(await racedFolder, '/home/menno/Artifacts/Fresh (3)', 'made while an older list is on its way: that list does not lose it')
+  check(!!afs.artifactById(raced.id) && !!afs.artifactById(sol.id), 'and the others are all still there')
+  afs.resetArtifactFs()
+  const cold = make('Fresh', 'fourth\n')
+  eq(await afs.noteNewArtifact(detail(cold) as never), '/home/menno/Artifacts/Fresh (4)', 'made before the list was ever read: numbered right')
+  afs.resetArtifactFs()
+  failList = true
+  const unread = await afs.noteNewArtifact(detail(cold) as never).then(() => null, (e: Error) => e.message)
+  check(!!unread && afs.artifactList() === null, 'the list cannot be read: no folder and no half list', String(unread))
+  failList = false
+  await afs.loadArtifactList(true)
 
   // umount shows what is under it for the session; mount puts the artifacts back.
   await sh('umount /home/menno/Artifacts', true)
