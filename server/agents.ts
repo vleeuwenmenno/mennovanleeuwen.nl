@@ -68,6 +68,7 @@ import { findSkill, folderOf, installSkills, listSkills, readSkillFile, removeSk
 import { listTasksCall, prepareTaskCall, stopTasksOf, TASK_CHAT_TOOLS, TASK_READ_TOOLS, taskChatTools, taskReadTools } from './agentTasks.ts'
 import { CALL_VERDICTS, defaultPolicy, MAX_TRUSTED_SITES, normalizePolicy, TASK_TOOLS, TOOL_NAMES, type CallScope, type Decision, type RunVerdict, type ThreadTools, type Verdict as TaskVerdict } from '../src/data/agentTaskPolicy.ts'
 import { CONTINUATIONS_PER_MESSAGE, findSubagent, overviewLine, SPAWNS_PER_MESSAGE, SUBAGENT_CAPS, SUBAGENTS_KEPT, SUBAGENTS_PER_THREAD, SUBAGENTS_PER_USER, SUBAGENTS_TOTAL, type SubagentInfo, type SubagentOverview, type SubagentStatus } from '../src/data/agentSubagents.ts'
+import { rememberableCommands } from '../src/terminal/msh/remembered.ts'
 import { commandNames, exitPlanTool, FILE_DELETE, readBody, STEERING, FILE_TOOLS, FILE_WRITES, PERMISSIONS, projectInstructions, readOnlyCommand, runFileTool, DELETE_COMMANDS, NETWORK_COMMANDS, STEERING_IN_LINE, terminalCapabilitiesTool, terminalGrant, terminalResourceGrants, terminalNeedsNetwork, terminalTool, workdirOf, workdirTools, type ClientGrant, type Permission, type TerminalAccess, type Workdir } from './workdir.ts'
 import { atLimit, limitFor } from './limits.ts'
 
@@ -530,12 +531,8 @@ function attachExecutor(thread: string, res: ServerResponse) {
 const attach = (thread: string, res: ServerResponse, how: unknown) => (how === 'terminal' ? attachTerminal(thread, res) : how === 'exec' ? attachExecutor(thread, res) : undefined)
 /** Command names the user said not to ask about again, by thread (until the server restarts). */
 const allowedCommands = new Map<string, { user: number; names: Set<string> }>()
-/** Commands that run other command lines, or anything at all: never "don't ask again" for these. */
-const NEVER_ALWAYS = new Set(['msh', 'sh', 'bash', 'eval', 'source', '.', 'xargs', 'find', 'fd', 'sudo', 'env', 'command', 'watch', 'exec', 'rm', 'mv', 'cp', 'curl', 'wget', 'calc', 'units', 'bc'])
 /** Commands that delete, use the network or raise rights: accepting edits does not cover them, so a line naming one waits for the user. */
 const NEEDS_CARD = new Set([...DELETE_COMMANDS, ...NETWORK_COMMANDS, 'sudo', 'su'])
-/** Whether a command line writes to a file through a redirect (> file, >> file, &> file). */
-const writesFile = (line: string) => /(^|[^<>&0-9])(\d?>{1,2}|&>)\s*(?!&|\/dev\/null\b)\S/.test(line)
 onUserGone((id) => {
   for (const [thread, a] of allowedCommands) if (a.user === id) allowedCommands.delete(thread)
 })
@@ -2794,20 +2791,20 @@ export function decide(thread: string, permission: Permission, call: ToolCall, u
  * terminalGrant). Read-only lines run in every mode (Plan too) and only read; a line that changes
  * something is refused in Plan, runs in Bypass (except when it names a steering file), runs when
  * edits are accepted so long as it does not name a command that deletes or uses the network, and
- * otherwise waits for the user, unless they said not to ask again for each of its commands. What the
- * shell then resolves is checked against the grant, not against this text (src/terminal/policy.ts).
+ * otherwise waits for the user, unless they said not to ask again for each of its commands and those
+ * names account for the whole line (rememberableCommands). What the shell then resolves is checked
+ * against the grant, not against this text (src/terminal/policy.ts).
  */
 export function decideTerminal(thread: string, permission: Permission, line: string): { decision: 'run' | 'ask' | 'refuse'; access: TerminalAccess } {
   if (readOnlyCommand(line)) return { decision: 'run', access: 'readonly' }
   if (permission === 'plan') return { decision: 'refuse', access: 'readonly' }
   const steering = STEERING_IN_LINE.test(line)
   if (permission === 'bypass') return { decision: steering ? 'ask' : 'run', access: steering ? 'approved' : 'bypass' }
-  const names = commandNames(line)
-  if (permission === 'acceptEdits' && !steering && !terminalNeedsNetwork(line) && !names.some((n) => NEEDS_CARD.has(n))) return { decision: 'run', access: 'edits' }
+  if (permission === 'acceptEdits' && !steering && !terminalNeedsNetwork(line) && !commandNames(line).some((n) => NEEDS_CARD.has(n))) return { decision: 'run', access: 'edits' }
   if (steering) return { decision: 'ask', access: 'approved' }
+  // Not commandNames: that leaves out what it cannot name, and here anything unnamed has to ask.
   const ok = allowedCommands.get(thread)?.names
-  if (writesFile(line) || names.some((n) => NEVER_ALWAYS.has(n))) return { decision: 'ask', access: 'approved' }
-  return { decision: names.length && ok && names.every((n) => ok.has(n)) ? 'run' : 'ask', access: 'approved' }
+  return { decision: ok && rememberableCommands(line)?.every((n) => ok.has(n)) ? 'run' : 'ask', access: 'approved' }
 }
 
 const setPermission = (thread: string, p: Permission) => database().prepare('UPDATE agent_threads SET permission = ? WHERE id = ? AND assistant = 0').run(p, thread)
@@ -5064,9 +5061,13 @@ async function turn(user: User, thread: string, ask: Ask, ctl: AbortController, 
               }
             }
             if (v.always === 'command' && c.name === 'terminal') {
-              const entry = allowedCommands.get(row.id) ?? { user: user.id, names: new Set<string>() }
-              for (const n of commandNames(argString(c.arguments ?? {}, 'command'))) if (!NEVER_ALWAYS.has(n)) entry.names.add(n)
-              allowedCommands.set(row.id, entry)
+              // A line that would ask again anyway is allowed once, and leaves no names behind.
+              const names = rememberableCommands(argString(c.arguments ?? {}, 'command'))
+              if (names) {
+                const entry = allowedCommands.get(row.id) ?? { user: user.id, names: new Set<string>() }
+                for (const n of names) entry.names.add(n)
+                allowedCommands.set(row.id, entry)
+              }
             }
           }
           if (c.name === 'terminal' || c.name === 'terminal_capabilities') {

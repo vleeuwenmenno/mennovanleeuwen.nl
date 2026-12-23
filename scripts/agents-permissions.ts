@@ -321,6 +321,55 @@ try {
   await turn(remembered.id, 'SCENARIO steering-tee', () => ({ allow: true }), 'exec')
   check('Fresh explicit steering approval grants steering', (clients.at(-1)?.grant as { steering?: boolean })?.steering === true)
   check('Text alone cannot manufacture a steering grant', !terminalGrant('default', 'tee AGENTS.md', 'approved').steering)
+  // "Don't ask again" covers a line only when remembered names are all it runs. Each line goes
+  // through a real turn; the user declines whatever asks.
+  const terminalTurn = (thread: string, command: string, answer: Answer = { allow: false }) => {
+    SCENARIOS['terminal-line'] = [[{ name: 'terminal', arguments: { command } }]]
+    return turn(thread, 'SCENARIO terminal-line', () => answer, 'exec')
+  }
+  const asksFor = async (thread: string, command: string, why: string) => {
+    const before = clients.length
+    const r = await terminalTurn(thread, command)
+    check(`Remembered: ${why} asks: ${JSON.stringify(command)}`, r.asked.length === 1 && clients.length === before)
+  }
+  const runsFor = async (thread: string, command: string) => {
+    const before = clients.length
+    const r = await terminalTurn(thread, command)
+    check(`Remembered: runs without asking: ${JSON.stringify(command)}`, r.asked.length === 0 && clients.length === before + 1)
+  }
+  const echoes = await newThread({ permission: 'default', workdir })
+  for (const command of ['echo "hello"', 'grep "foo bar" x']) {
+    const first = await terminalTurn(echoes.id, command, { allow: true, always: 'command' })
+    check(`Remembered: ${JSON.stringify(command)} asks the first time`, first.asked.length === 1)
+  }
+  for (const [why, commands] of Object.entries({
+    'a command named by an expansion': ['echo "a"; X=touch; $X notes.md', 'echo "x"; $(echo touch) a', 'echo "x"; ${X:-touch} a', 'echo "x" | "$X" a', 'echo "x"; "$@" a'],
+    'a quoted or globbed command word': ['echo "x"; "touch" a', "echo \"x\"; 'echo' a", 'echo "x"; ec\\ho a', 'echo "x"; /bin/t?uch a'],
+    'a command that is not remembered': ['echo "x"; touch a', 'if echo "x"; then touch a; fi', 'echo "x" & touch a', '( echo "x"; touch a )'],
+    "a script's path": ['echo "x"; ./echo', 'echo "x"; bin/echo a', 'echo "x"; ../../bin/echo a'],
+    'a substitution in an argument': ['echo "$(touch notes.md)"', 'echo "`touch notes.md`"', 'echo "\'$(touch a)\'"', 'echo "${X:-$(touch a)}"', 'echo "${X:-`touch a`}"', 'echo "${X/$(touch a)/b}"', 'echo "$((1 + $(touch a)))"', "echo \"$(( '$(touch a)' ))\"", 'echo "$\\\n(touch a)"'],
+    'a substitution in an assignment': ['X=$(touch a) echo "b"', 'X="`touch a`"; echo "b"', 'X=${Y:=$(touch a)}; echo "b"'],
+    'a substitution in a here-document': ['echo "x" <<EOF\n$(touch a)\nEOF', 'echo "x" <<EOF\n`touch a`\nEOF', "echo \"x\" <<EOF\n'$(touch a)'\nEOF", 'echo "x" <<-EOF\n\t${X:-$(touch a)}\n\tEOF'],
+    'a substitution in a compound command': ['for f in "$(touch a)"; do echo "$f"; done', 'case "$(touch a)" in *) echo "x";; esac', 'case x in "$(touch a)") echo "x";; esac', '(( $(touch a) )); echo "x"', "(( '$(touch a)' )); echo \"x\"", 'while echo "$(touch a)"; do echo "b"; done'],
+    'a substitution in a redirect target': ['echo "x" < "$(touch a)"', 'echo "x" > "$(touch a)"'],
+    'a process substitution': ['echo "x" <(touch a)', 'echo "x" > >(touch a)'],
+    'a redirect to a file': ['echo "x" > notes.md', 'echo "x" >> notes.md', 'echo "x" >| notes.md', 'echo "x" &> notes.md', 'echo "x" 2> notes.md', 'echo "x" >& notes.md', 'echo "x" >&3', 'echo "x" > $F', 'echo "x" > /dev/null/../../work/notes.md', 'echo "x" > /dev/null.md', '{ echo "x"; } > notes.md', 'if echo "x"; then echo "y"; fi > notes.md', 'for f in a; do echo "x"; done > notes.md', '(( 1 )) > notes.md; echo "x"'],
+    'a function or an alias': ['echo() { touch a; }; echo "x"', 'function echo { touch a; }; echo "x"', 'alias echo=touch\necho "x"'],
+    'a line that does not parse': ['echo "x', 'echo "x" )'],
+  })) for (const command of commands) await asksFor(echoes.id, command, why)
+  for (const command of [
+    'echo "$HOME"', 'grep "foo bar" x', 'grep "foo bar" x | echo "y" && echo "${HOME:-none}"', "echo '$(touch a) `b`'", 'echo "\\$(touch a)"', 'X="a b"; echo "$X"', 'echo "$((1 + 2))"', '/bin/echo "x"',
+    'echo "x" > /dev/null 2>&1', 'grep "foo" x 2>/dev/null', 'echo "x" >&2', 'grep "foo bar" < notes.md', "echo \"x\" <<'EOF'\n$(touch a)\nEOF", 'echo "x" <<EOF\n$HOME\nEOF',
+    'for f in "a b" *.md; do echo "$f"; done > /dev/null', 'case "$X" in "a b") echo "x";; esac',
+  ]) await runsFor(echoes.id, command)
+  // Nothing is remembered from a line that would ask again anyway, whatever the window sent.
+  const loose = await newThread({ permission: 'default', workdir })
+  for (const command of ['X=touch; $X a; tee b', 'f() { touch a; }; f', 'echo "$(touch a)"', 'touch a > b', 'alias touch=tee']) await terminalTurn(loose.id, command, { allow: true, always: 'command' })
+  for (const command of ['tee b', 'touch a', 'echo "a"']) await asksFor(loose.id, command, 'a name only seen in a line that cannot be remembered')
+  // A remembered command that writes keeps doing so, with the grant to write and no more.
+  await terminalTurn(loose.id, 'touch a', { allow: true, always: 'command' })
+  await runsFor(loose.id, 'touch "b c.md"')
+  check(`Remembered: touch may write, not delete, use the network or steer (got ${JSON.stringify(clients.at(-1)?.grant)})`, JSON.stringify({ ...(clients.at(-1)?.grant as object), appDataRead: undefined }) === '{"mode":"default","write":true,"delete":false,"network":false,"steering":false}')
   const calcThread = await newThread({ permission: 'default', workdir })
   await turn(calcThread.id, 'SCENARIO remember-calc', () => ({ allow: true, always: 'command' }), 'exec')
   const beforeCurrency = clients.length

@@ -488,16 +488,6 @@ export const setAgentSettings = (patch: Partial<AgentSettings>) => settingsStore
 /** Called when newer agents settings arrive from the server or another tab. */
 export const onAgentSettingsRemote = settingsStore.onRemote
 
-/**
- * Whether "don't ask again" makes sense for a terminal command: never for commands that run other
- * command lines or change files (the server asks for those anyway), nor for lines that write a file.
- */
-const NEVER_ALWAYS = new Set(['msh', 'sh', 'bash', 'eval', 'source', '.', 'xargs', 'find', 'fd', 'sudo', 'env', 'command', 'watch', 'exec', 'rm', 'mv', 'cp', 'curl', 'wget'])
-export function canAlwaysAllow(command: string): boolean {
-  const names = command.split(/[|;&\n]/).map((p) => p.trim().split(/\s+/)[0]).filter(Boolean)
-  return !!names.length && !names.some((n) => NEVER_ALWAYS.has(n)) && !/(^|[^<>&0-9])(\d?>{1,2}|&>)\s*(?!&|\/dev\/null\b)\S/.test(command)
-}
-
 /** A skill: instructions for a kind of task, in a folder with a SKILL.md (server/skills.ts). */
 export type Skill = { name: string; description: string; source: 'builtin' | 'user' | 'project'; folder: { repo: string; path: string } | null; label: string; userOnly: boolean; enabled: boolean; /** Its SKILL.md's size in bytes (what it takes always on) */ size: number }
 /** Where to look for skills besides the user's and the built-in ones: a thread's work folder, or a folder. */
