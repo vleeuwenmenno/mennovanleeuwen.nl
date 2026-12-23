@@ -4,6 +4,8 @@
 //    - CRUD (add, /v1 auto-detection, edit preserving/clearing key, test, delete)
 //    - Optional API key, keys never leaked to the browser
 //    - Egress protection: non-admin blocked from loopback/private IPs while admin succeeds
+//    - An admin's endpoint on a public address can't redirect /models or a chat into the LAN (made-up
+//      names from fake-dns.ts, loaded into the server); one on the LAN can redirect there
 //    - Model discovery metadata (context length, vision, thinking, providerLabel)
 //    - Custom model entries (label, context window, vision, thinking overrides) and legacy manualModels
 //    - Offline endpoint resilience (does not break other endpoints or providers)
@@ -21,6 +23,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from 'node:ht
 import { randomBytes } from 'node:crypto'
 import { Server, check, finish, sleep, waitFor } from './empires-harness.ts'
 import { asPage } from './as-page.ts'
+import { PUBLIC_HOST, PUBLIC_IP } from './fake-dns.ts'
 
 const OLLAMA_MODEL = 'glm-5.3'
 const SECRET_KEY = 'sk-strata-secret-9999'
@@ -157,6 +160,30 @@ const manualOnly = createServer((_req, res) => send(res, 404, { error: 'no model
 await new Promise<void>((r) => manualOnly.listen(0, '127.0.0.1', r))
 const manualUrl = `http://127.0.0.1:${(manualOnly.address() as { port: number }).port}/v1`
 
+// A server on a "public" address and one on the LAN, which both redirect to the LAN stand-in here.
+const lanHits: string[] = []
+const lan = createServer((req, res) => {
+  lanHits.push(`${req.method} ${req.url}`)
+  req.resume()
+  if (req.url === '/v1/models') return send(res, 200, { data: [{ id: 'lan-model' }] })
+  send(res, 200, { choices: [{ message: { role: 'assistant', content: 'from the LAN' } }] })
+})
+await new Promise<void>((r) => lan.listen(0, '127.0.0.1', r))
+const lanUrl = `http://127.0.0.1:${(lan.address() as { port: number }).port}`
+let redirectModels = true
+const redirecting = () =>
+  createServer((req, res) => {
+    req.resume()
+    if (req.url === '/v1/models' && !redirectModels) return send(res, 200, { data: [{ id: 'lan-model' }] })
+    res.writeHead(307, { Location: `${lanUrl}${req.url}` }).end()
+  })
+const publicRedirects = redirecting()
+const lanRedirects = redirecting()
+await new Promise<void>((r) => publicRedirects.listen(0, PUBLIC_HOST, r))
+await new Promise<void>((r) => lanRedirects.listen(0, '127.0.0.1', r))
+const publicUrl = `http://ai.example.com:${(publicRedirects.address() as { port: number }).port}/v1`
+const lanRedirectUrl = `http://lan.example.com:${(lanRedirects.address() as { port: number }).port}/v1`
+
 // Grab an unused port for offline endpoint resilience test
 const deadServer = createServer()
 await new Promise<void>((r) => deadServer.listen(0, '127.0.0.1', r))
@@ -165,7 +192,7 @@ await new Promise<void>((r) => deadServer.close(() => r()))
 
 // --- Boot MvL OS server with admin (user 1) and non-admin (user 2) -------------------------------
 
-const server = new Server({ OLLAMA_URL: ollamaUrl, OLLAMA_API_KEY: '', OPENAI_API_KEY: '', GITHUB_CLIENT_ID: 'x', GITHUB_CLIENT_SECRET: 'x', ADMIN_GITHUB_IDS: '1' })
+const server = new Server({ OLLAMA_URL: ollamaUrl, OLLAMA_API_KEY: '', OPENAI_API_KEY: '', GITHUB_CLIENT_ID: 'x', GITHUB_CLIENT_SECRET: 'x', ADMIN_GITHUB_IDS: '1', NODE_OPTIONS: `--import ${import.meta.resolve('./fake-dns.ts')}`, FAKE_DNS: JSON.stringify({ 'ai.example.com': [PUBLIC_IP], 'lan.example.com': ['127.0.0.1'] }) })
 process.env.DATA_DIR = server.data
 const { database, encrypt, sha256 } = await import('../server/db.ts')
 const now = Date.now()
@@ -218,6 +245,29 @@ try {
   // 2. Egress check: non-admin is blocked from loopback/private IPs; admin succeeds.
   const blocked = await callAs(sidUser, 'POST', '/api/agents/custom-openai', { name: 'Local Strata', url: strataBareUrl })
   check(`non-admin is blocked from private/loopback URL (${blocked.status})`, blocked.status === 400 && /not a public address/i.test(await blocked.text()))
+
+  // 2b. An admin's endpoint on a public address that redirects into the LAN; then one on the LAN.
+  const chatWith = async (id: string) => {
+    const t = (await api<{ id: string }>('POST', '/api/agents/threads', { model: `custom/${id}/lan-model`, mode: 'quick', tools: [] })).id
+    return turn(t, 'redirect')
+  }
+  const pivot = await callAs(sidAdmin, 'POST', '/api/agents/custom-openai', { name: 'Hostile', url: publicUrl })
+  const pivotSaid = await pivot.text()
+  check(`admin: a public endpoint redirecting /models into the LAN is refused, nothing sent (${pivot.status} ${pivotSaid.slice(0, 100)})`, pivot.status === 400 && /is not a public address/.test(pivotSaid) && lanHits.length === 0)
+  redirectModels = false
+  const pivotAdded = await api<{ endpoint: { id: string } }>('POST', '/api/agents/custom-openai', { name: 'Hostile 2', url: publicUrl })
+  check('admin: a public endpoint that answers itself works', !!pivotAdded.endpoint.id)
+  lanHits.length = 0
+  const pivotChat = await chatWith(pivotAdded.endpoint.id)
+  check(`admin: a public endpoint redirecting a chat into the LAN is refused, nothing sent (${pivotChat.error})`, /is not a public address/.test(pivotChat.error ?? '') && lanHits.length === 0)
+  redirectModels = true
+  const lanAdded = await api<{ endpoint: { id: string }; discovered: string[] }>('POST', '/api/agents/custom-openai', { name: 'LAN', url: lanRedirectUrl })
+  const lanChat = await chatWith(lanAdded.endpoint.id)
+  check(`admin: a LAN endpoint may redirect within the LAN${lanChat.error ? ` (${lanChat.error})` : ''}`, lanAdded.discovered.length === 1 && lanChat.last?.content === 'from the LAN' && lanHits.includes('POST /v1/chat/completions'))
+  lanHits.length = 0
+  const memberPivot = await callAs(sidUser, 'POST', '/api/agents/custom-openai', { name: 'Hostile', url: publicUrl })
+  check('non-admin: the same redirect is refused', memberPivot.status === 400 && /is not a public address/.test(await memberPivot.text()) && lanHits.length === 0)
+  for (const id of [pivotAdded.endpoint.id, lanAdded.endpoint.id]) await api('DELETE', `/api/agents/custom-openai/${id}`)
 
   // 3. Add endpoint with bare URL (auto-detects /v1) and no API key.
   const added = await api<{ endpoints: { id: string; name: string; url: string; hasKey: boolean; manualModels: string[] }[]; endpoint: { id: string; name: string; url: string; hasKey: boolean }; discovered: string[] }>('POST', '/api/agents/custom-openai', {
@@ -452,6 +502,7 @@ try {
   await server.dispose()
   strata.close()
   manualOnly.close()
+  for (const s of [lan, publicRedirects, lanRedirects]) s.close()
   ollama.close()
 }
 finish()

@@ -1,6 +1,6 @@
 import { spawn, type ChildProcess } from 'node:child_process'
 import type { User } from './auth.ts'
-import { guardedFetch, readCapped } from './egress.ts'
+import { guardedFetch, reachOf, readCapped, type Reach } from './egress.ts'
 import { withoutPrivateRequest } from './privateRequest.ts'
 
 // A Model Context Protocol client (https://modelcontextprotocol.io), for the Agents app's plugins
@@ -37,10 +37,13 @@ export type InitResult = { protocolVersion: string; serverInfo?: { name?: string
 export class McpAuthRequired extends Error {
   www: string | null
   status: number
-  constructor(www: string | null, status: number) {
+  /** Where that server's answer (its challenge) may lead, for discover(). */
+  reach: Reach
+  constructor(www: string | null, status: number, reach: Reach) {
     super(status === 403 ? 'The server needs more permissions' : 'The server needs you to sign in')
     this.www = www
     this.status = status
+    this.reach = reach
   }
 }
 /** An HTTP answer that isn't usable. */
@@ -138,13 +141,14 @@ export async function* sseEvents(body: ReadableStream<Uint8Array> | null, max = 
 /**
  * guardedFetch to the server's own origin: redirects are followed by hand, each hop guarded
  * again, and only within `origin` (a redirect elsewhere is an error, so credentials never leave).
- * A POST follows only 307 and 308, which keep the method and body.
+ * A POST follows only 307 and 308, which keep the method and body. `trust`: the server's reach when
+ * `url` came from its answers; without it, `url` is the configured address (see guardedFetch).
  */
-export async function originFetch(user: User | null, url: URL, init: RequestInit, origin: string): Promise<Response> {
+export async function originFetch(user: User | null, url: URL, init: RequestInit, origin: string, trust: 'configured' | Reach = 'configured'): Promise<Response> {
   let target = url
   if (target.origin !== origin) throw new McpHttpError(400, `${target.host} is not the server's own site`)
   for (let hop = 0; ; hop++) {
-    const res = await guardedFetch(user, target, { ...init, redirect: 'manual' })
+    const res = await guardedFetch(user, target, { ...init, redirect: 'manual' }, trust)
     const location = res.headers.get('location')
     if (res.status < 300 || res.status >= 400 || !location) return res
     await res.body?.cancel().catch(() => {})
@@ -154,6 +158,7 @@ export async function originFetch(user: User | null, url: URL, init: RequestInit
     if (hop >= 4) throw new McpHttpError(502, `${target.host} redirected too often`)
     if (method !== 'GET' && res.status !== 307 && res.status !== 308) throw new McpHttpError(502, `${target.host} redirected a request it should have answered`)
     target = next
+    trust = reachOf(res)
   }
 }
 
@@ -273,7 +278,7 @@ export class HttpConnection extends Connection {
   private decided = false
   private connecting: Promise<InitResult> | null = null
   sessionId: string | null = null
-  private legacy: { endpoint: URL; pending: Map<unknown, Pending>; stream: AbortController } | null = null
+  private legacy: { endpoint: URL; reach: Reach; pending: Map<unknown, Pending>; stream: AbortController } | null = null
   private listening = false
   private readonly url: URL
   private readonly origin: string
@@ -299,16 +304,16 @@ export class HttpConnection extends Connection {
   /** Called when the session id changes (to remember it). */
   onSession: (id: string | null) => void = () => {}
 
-  private async send(url: URL, init: RequestInit, signal: AbortSignal): Promise<Response> {
+  private async send(url: URL, init: RequestInit, signal: AbortSignal, trust?: Reach): Promise<Response> {
     for (let retried = false; ; retried = true) {
       const auth = await this.auth.headers()
       const headers = { ...(init.headers as Record<string, string>), ...auth }
-      const res = await originFetch(this.user, url, { ...init, headers, signal }, this.origin)
+      const res = await originFetch(this.user, url, { ...init, headers, signal }, this.origin, trust)
       const www = res.headers.get('www-authenticate')
       if (res.status === 401 || (res.status === 403 && insufficientScope(www))) {
         await res.body?.cancel().catch(() => {})
         if (!retried && res.status === 401 && (await this.auth.unauthorized(www, auth))) continue
-        throw new McpAuthRequired(www, res.status)
+        throw new McpAuthRequired(www, res.status, reachOf(res))
       }
       return res
     }
@@ -416,7 +421,7 @@ export class HttpConnection extends Connection {
     if (this.mode === 'sse') {
       const legacy = this.legacy
       if (!legacy) throw new McpHttpError(502, 'The event stream closed')
-      const res = await this.send(legacy.endpoint, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(message) }, signal)
+      const res = await this.send(legacy.endpoint, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(message) }, signal, legacy.reach)
       await res.body?.cancel().catch(() => {})
       if (!res.ok) throw new McpHttpError(res.status, `${this.url.host} refused a message (HTTP ${res.status})`)
       return
@@ -500,7 +505,7 @@ export class HttpConnection extends Connection {
         }
       })
     })
-    this.legacy = { endpoint, pending, stream }
+    this.legacy = { endpoint, reach: reachOf(res), pending, stream }
   }
 
   private closeLegacy() {

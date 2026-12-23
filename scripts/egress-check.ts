@@ -1,12 +1,19 @@
 // Checks server/egress.ts's address rules: which IPv4 and IPv6 addresses count as private, IPv6
 // forms that carry an IPv4 address inside (mapped, compatible, SIIT, NAT64, 6to4) judged by that
-// address, and that URLs written with them are refused before anything is fetched.
+// address, and that URLs written with them are refused before anything is fetched. Then where an
+// admin's requests may go from there: a configured server on a public address leads to public
+// addresses only (redirects, mixed and changing DNS answers), one on a private address anywhere.
 //
 //   node scripts/egress-check.ts
 //
-// No network: only literal addresses. Exits 1 on any failure.
+// No network: literal addresses, and made-up names with stand-ins on loopback (scripts/fake-dns.ts).
+// Exits 1 on any failure.
 
-import { isPrivate, publicAddresses, resolveHost, v6Groups } from '../server/egress.ts'
+import { createServer } from 'node:http'
+import type { AddressInfo } from 'node:net'
+import { names, PUBLIC_HOST, PUBLIC_IP } from './fake-dns.ts'
+import { guardedFetch, isPrivate, publicAddresses, resolveHost, v6Groups } from '../server/egress.ts'
+import type { User } from '../server/auth.ts'
 
 let failed = false
 const check = (what: string, test: boolean, detail?: unknown) => {
@@ -53,6 +60,77 @@ const local = await resolveHost('localhost')
 check('localhost resolves to 127.0.0.1 without DNS', local.length === 1 && local[0].address === '127.0.0.1')
 const aborted = await resolveHost('example.com', AbortSignal.abort())
 check('an aborted lookup answers nothing', aborted.length === 0)
+
+// --- an admin's configured server, and where its answers lead ---------------------------------------
+// The LAN and the public server share a port, so only the address tells them apart.
+let hits: string[] = []
+const standIn = (name: string, log: boolean) =>
+  createServer((req, res) => {
+    if (log) hits.push(req.url ?? '')
+    const to = new URL(req.url ?? '/', 'http://x').searchParams.get('to')
+    if (to) res.writeHead(307, { Location: to }).end()
+    else res.end(name)
+  })
+const lan = standIn('lan', true)
+await new Promise<void>((r) => lan.listen(0, '127.0.0.1', r))
+const port = (lan.address() as AddressInfo).port
+const web = standIn('public', false)
+await new Promise<void>((r) => web.listen(port, PUBLIC_HOST, r))
+
+const admin = { id: 1, admin: true } as User
+const member = { id: 2, admin: false } as User
+names['mcp.example.com'] = [PUBLIC_IP]
+names['other.example.com'] = [PUBLIC_IP]
+names['lan.example.com'] = ['127.0.0.1']
+names['mixed.example.com'] = [PUBLIC_IP, '127.0.0.1']
+const go = async (user: User, host: string, to?: string) => {
+  hits = []
+  return guardedFetch(user, `http://${host}:${port}/${to ? `?to=${encodeURIComponent(to)}` : ''}`, { signal: AbortSignal.timeout(5000) }, 'configured').then((r) => r.text(), (e: Error) => `refused: ${e.message}`)
+}
+const inLan = `http://127.0.0.1:${port}/internal`
+let said = await go(admin, 'mcp.example.com')
+check('admin: a public server answers', said === 'public', said)
+said = await go(admin, 'mcp.example.com', `http://other.example.com:${port}/`)
+check('admin: a public server may redirect to another public one', said === 'public', said)
+for (const [what, to] of [['an address', inLan], ['a name', `http://lan.example.com:${port}/internal`], ['a name with both', `http://mixed.example.com:${port}/internal`], ['localhost', `http://localhost:${port}/internal`], ['after a public hop', `http://other.example.com:${port}/?to=${encodeURIComponent(inLan)}`]]) {
+  said = await go(admin, 'mcp.example.com', to)
+  check(`admin: a public server redirecting to the LAN (${what}) is refused, nothing sent (${said})`, hits.length === 0 && /^refused: .* is not a public address$/.test(said), hits)
+}
+said = await go(admin, 'mixed.example.com')
+check('admin: a configured server with public and private addresses is reached', said === 'public' || said === 'lan', said)
+// Whichever of its addresses takes the first request redirects: only /internal counts.
+said = await go(admin, 'mixed.example.com', inLan)
+check(`admin: ...and counts as public for its redirects (${said})`, !hits.includes('/internal') && said.startsWith('refused: '), hits)
+said = await go(admin, 'mixed.example.com', '/internal')
+check(`admin: ...and a redirect on that host goes to its public address only (${said})`, !hits.includes('/internal') && said === 'public', hits)
+// DNS rebinding: the first lookup says public, every later one private.
+const rebind = () => {
+  let asked = 0
+  return () => (asked++ ? ['127.0.0.1'] : [PUBLIC_IP])
+}
+names['rebind.example.com'] = rebind()
+said = await go(admin, 'rebind.example.com', '/internal')
+check(`admin: DNS that turns private after the check: a redirect stays at the checked address (${said})`, hits.length === 0 && said === 'public', hits)
+names['rebind.example.com'] = rebind()
+said = await go(admin, 'rebind.example.com', inLan)
+check(`admin: ...and that doesn't make the server a private one (${said})`, hits.length === 0 && said.startsWith('refused: '), hits)
+said = await go(admin, 'gone.example.com')
+check(`admin: a name that doesn't resolve (${said})`, said === `refused: gone.example.com:${port} does not exist`)
+said = await go(admin, 'lan.example.com', inLan)
+check('admin: a private server may redirect within the LAN', said === 'lan' && hits.includes('/internal'), said)
+said = await go(admin, '127.0.0.1', `http://mcp.example.com:${port}/`)
+check('admin: a private server may redirect to a public one', said === 'public', said)
+hits = []
+said = await guardedFetch(admin, `http://mcp.example.com:${port}/?to=${encodeURIComponent(inLan)}`).then((r) => r.text(), (e: Error) => e.message)
+check('admin: a request without `trust` is as before', said === 'lan' && hits.length === 1, said)
+said = await go(member, 'mcp.example.com')
+check('not an admin: a public server answers', said === 'public', said)
+for (const [host, to] of [['mcp.example.com', inLan], ['lan.example.com'], ['mixed.example.com'], ['127.0.0.1']]) {
+  said = await go(member, host, to)
+  check(`not an admin: refused${to ? ' on a redirect to the LAN' : ''}: ${host} (${said})`, hits.length === 0 && /is not a public address$/.test(said), hits)
+}
+lan.close()
+web.close()
 
 console.log(failed ? 'some checks failed' : 'all passed')
 process.exit(failed ? 1 : 0)

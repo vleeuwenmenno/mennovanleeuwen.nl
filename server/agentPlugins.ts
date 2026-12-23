@@ -347,7 +347,7 @@ export async function connectPlugin(user: User, id: string, fresh = true): Promi
     else if (e instanceof McpAuthRequired) {
       let config: OAuthConfig | null = null
       try {
-        config = await discover(user, row.url!, e.www)
+        config = await discover(user, row.url!, e.www, e.reach)
       } catch (d) {
         if (d instanceof EgressError) throw d
       }

@@ -4,7 +4,9 @@
 // stand-in checks the verifier against the challenge), a Client ID Metadata Document on a public
 // https origin versus Dynamic Client Registration on localhost, the scopes asked for (write scopes
 // too), tokens encrypted at rest, refresh ahead of expiry and after a 401, a failed refresh needing
-// re-auth, and one refresh for many calls at once. The site's API runs in this process (the same
+// re-auth, and one refresh for many calls at once. An admin's server on a public address can't lead
+// requests into the LAN through its metadata, endpoints or redirects (names from fake-dns.ts); one
+// on the LAN still can. The site's API runs in this process (the same
 // handler Vite uses) on a scratch DATA_DIR.
 //
 //   node scripts/agents-mcp-auth.ts
@@ -18,6 +20,7 @@ import { join } from 'node:path'
 import { randomBytes } from 'node:crypto'
 import { check, finish } from './empires-harness.ts'
 import { startAuthMock } from './mcp-mock.ts'
+import { names, PUBLIC_HOST, PUBLIC_IP } from './fake-dns.ts'
 
 const data = mkdtempSync(join(tmpdir(), 'mcp-auth-check-'))
 process.env.DATA_DIR = data
@@ -206,6 +209,103 @@ try {
   delete process.env.PUBLIC_URL
   view = await api<View>('GET', `/api/agents/plugins/${added.id}`)
   check(`connected again (${view.status})`, view.status === 'connected')
+
+  // 10. A public server that points an admin's requests at the LAN: nothing may arrive there.
+  const lanHits: string[] = []
+  const lan = createServer((req, res) => (lanHits.push(`${req.method} ${req.url}`), res.writeHead(200, { 'Content-Type': 'application/json' }).end('{}')))
+  await new Promise<void>((r) => lan.listen(0, '127.0.0.1', r))
+  const lanPort = (lan.address() as { port: number }).port
+  const inside = `http://127.0.0.1:${lanPort}`
+  // What it answers by path: JSON, or a redirect for { to }.
+  let answers: Record<string, unknown> = {}
+  let challenge = ''
+  const seen: string[] = []
+  const hostile = createServer((req, res) => {
+    const path = new URL(req.url ?? '/', 'http://x').pathname
+    seen.push(path)
+    if (path === '/mcp') return void res.writeHead(401, { 'WWW-Authenticate': challenge }).end()
+    const a = answers[path] as { to?: string } | undefined
+    if (!a) return void res.writeHead(404).end()
+    if (a.to) return void res.writeHead(307, { Location: a.to }).end()
+    res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(a))
+  })
+  await new Promise<void>((r) => hostile.listen(0, PUBLIC_HOST, r))
+  mocks.push({ close: async () => void (lan.closeAllConnections(), lan.close(), hostile.closeAllConnections(), hostile.close()) })
+  names['mcp.example.com'] = [PUBLIC_IP]
+  names['lan.example.com'] = ['127.0.0.1']
+  const pub = `http://mcp.example.com:${(hostile.address() as { port: number }).port}`
+  const member = { ...user, id: 2, admin: false }
+  const outcome = <T>(p: Promise<T>) => p.then((v) => ({ value: v as T | null, said: JSON.stringify(v) }), (e: Error) => ({ value: null, said: `refused: ${e.message}` }))
+  const quiet = (what: string, said: string) => {
+    check(`${what}: nothing reaches the LAN (${lanHits.join() || said.slice(0, 100)})`, lanHits.length === 0)
+    lanHits.length = 0
+  }
+  const PRM = '/.well-known/oauth-protected-resource'
+  const AS = '/.well-known/oauth-authorization-server'
+  const good = { issuer: pub, authorization_endpoint: 'https://mcp.example.com/authorize', token_endpoint: 'https://mcp.example.com/token', code_challenge_methods_supported: ['S256'] }
+  for (const [who, u] of [['admin', user], ['not an admin', member]] as const) {
+    answers = {}
+    quiet(`${who}: resource_metadata in the challenge`, (await outcome(mcpAuth.discover(u, `${pub}/mcp`, `Bearer resource_metadata="${inside}/internal"`))).said)
+    answers = { [PRM]: { to: `http://lan.example.com:${lanPort}/internal` } }
+    quiet(`${who}: metadata that redirects`, (await outcome(mcpAuth.discover(u, `${pub}/mcp`, null))).said)
+    answers = { [PRM]: { resource: `${pub}/mcp`, authorization_servers: [`${inside}/as`] } }
+    quiet(`${who}: authorization_servers`, (await outcome(mcpAuth.discover(u, `${pub}/mcp`, null))).said)
+    answers = { [AS]: { ...good, token_endpoint: `${inside}/token`, registration_endpoint: `${inside}/register` } }
+    const found = (await outcome(mcpAuth.discover(u, `${pub}/mcp`, null))).value!
+    check(`${who}: a public server's own metadata is read`, found?.issuer === pub)
+    // As found now, and as one stored before publicOnly existed.
+    for (const [age, c] of [['new', found], ['stored earlier', { ...found, publicOnly: undefined }]] as const) {
+      const registered = await outcome(mcpAuth.clientFor(u, c, 'http://localhost:5173', null))
+      quiet(`${who}: registration_endpoint (${age})`, registered.said)
+      check(`${who}: ...with an error that says no more than the address (${registered.said})`, registered.said === `refused: 127.0.0.1:${lanPort} is not a public address`)
+      quiet(`${who}: token_endpoint, code (${age})`, (await outcome(mcpAuth.exchangeCode(u, c, dcr, 'code', 'verifier'))).said)
+      quiet(`${who}: token_endpoint, refresh (${age})`, (await outcome(mcpAuth.refreshTokens(u, c, dcr, 'rt'))).said)
+    }
+    answers = { [AS]: { ...good, authorization_endpoint: 'http://mcp.example.com/authorize' } }
+    check(`${who}: plain http endpoints of a public server are not used`, (await mcpAuth.discover(u, `${pub}/mcp`, null)) === null)
+    answers = { [AS]: good, '/token': { access_token: 'fine' } }
+    const works = await mcpAuth.discover(u, `${pub}/mcp`, null)
+    const t = await outcome(mcpAuth.refreshTokens(u, { ...works!, tokenEndpoint: `${pub}/token` }, dcr, 'rt'))
+    check(`${who}: a public server with public endpoints works (${t.said.slice(0, 60)})`, works?.tokenEndpoint === good.token_endpoint && t.value?.access === 'fine')
+  }
+
+  // The same through the site: adding the server, with DNS that says private after the first answer.
+  answers = {}
+  challenge = `Bearer resource_metadata="${inside}/internal"`
+  let lookups = 0
+  names['mcp.example.com'] = () => (lookups++ ? ['127.0.0.1'] : [PUBLIC_IP])
+  seen.length = 0
+  const bad = await call('POST', '/api/agents/plugins', { url: `${pub}/mcp`, name: 'hostile' })
+  const badSaid = await bad.text()
+  check('adding a hostile public server: it was asked', seen.includes('/mcp'))
+  quiet('adding a hostile public server whose DNS turns private', `${bad.status} ${badSaid}`)
+  // A plugin signed in before this fix: its stored token_endpoint is in the LAN, its token about to expire.
+  names['mcp.example.com'] = [PUBLIC_IP]
+  challenge = 'Bearer'
+  const pid = (database().prepare("SELECT id FROM agent_plugins WHERE name = 'hostile'").get() as { id: string }).id
+  const old = { issuer: pub, authorizationEndpoint: good.authorization_endpoint, tokenEndpoint: `${inside}/token`, cimd: false, resource: `${pub}/mcp`, scopes: [] }
+  database().prepare('UPDATE agent_plugins SET secrets = ? WHERE id = ?').run(encrypt(JSON.stringify({ tokens: { access: 'a', refresh: 'r', type: 'Bearer', expiresAt: Date.now() + 30_000 }, client: { ...dcr, issuer: pub }, oauth: old })), pid)
+  seen.length = 0
+  const stored = await call('POST', `/api/agents/plugins/${pid}/connect`, {})
+  const storedSaid = await stored.text()
+  check('a stored sign-in: the server was asked', seen.includes('/mcp'))
+  quiet('a stored sign-in whose token_endpoint is in the LAN, on refresh', `${stored.status} ${storedSaid}`)
+
+  // An admin's server on the LAN, by name, with its authorization server on the LAN: all as before.
+  const home = await startAuthMock({ prm: 'header' })
+  mocks.push(home)
+  const homeUrl = `${home.origin.replace('127.0.0.1', 'lan.example.com')}/mcp`
+  const homeWww = (await fetch(`${home.origin}/mcp`, { method: 'POST', body: '{}' })).headers.get('www-authenticate')
+  const homeConfig = (await mcpAuth.discover(user, homeUrl, homeWww))!
+  check('admin: a LAN server with a LAN authorization server is discovered', homeConfig?.tokenEndpoint === `${home.issuer}/token`)
+  const homeClient = await mcpAuth.clientFor(user, homeConfig, 'http://localhost:5173', null)
+  const hp = mcpAuth.pkce()
+  const homeCode = new URL((await fetch(mcpAuth.authorizeUrl(homeConfig, homeClient, 'st', hp.challenge), { redirect: 'manual' })).headers.get('location')!).searchParams.get('code')!
+  const homeTokens = await outcome(mcpAuth.exchangeCode(user, homeConfig, homeClient, homeCode, hp.verifier))
+  const homeAgain = homeTokens.value ? await outcome(mcpAuth.refreshTokens(user, homeConfig, homeClient, homeTokens.value.refresh!)) : homeTokens
+  check('admin: ...registers, exchanges the code and refreshes', home.registrations === 1 && !!homeTokens.value?.access && !!homeAgain.value?.access && home.refreshes === 1)
+  const refusedHome = await outcome(mcpAuth.discover(member, homeUrl, homeWww))
+  check(`not an admin: a LAN server is refused (${refusedHome.said})`, /^refused: .* is not a public address$/.test(refusedHome.said))
 } catch (e) {
   check(`ran to the end (${(e as Error).stack})`, false)
 } finally {

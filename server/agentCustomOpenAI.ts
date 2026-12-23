@@ -14,7 +14,8 @@ import { EFFORTS, clampEffort, type Effort, type ProviderModel } from './agentCh
 // LiteLLM, OpenRouter, etc.) as a chat provider for the Agents app. Up to 8 endpoints per account,
 // stored encrypted in SQLite under integrations.name = 'agents-custom-openai'. Every outbound
 // request goes through guardedFetch (so admins may reach LAN/NetBird/private addresses while
-// non-admins are limited to public addresses).
+// non-admins are limited to public addresses), as 'configured': an endpoint on a public address
+// can't redirect an admin's request to a private one.
 
 const INTEGRATION = 'agents-custom-openai'
 const MAX_ENDPOINTS = 8
@@ -358,7 +359,7 @@ async function fetchModelsOnce(user: User, url: string, apiKey: string, timeoutM
   const headers: Record<string, string> = { Accept: 'application/json' }
   if (apiKey) headers.Authorization = `Bearer ${apiKey}`
   try {
-    return await guardedFetch(user, `${url}/models`, { method: 'GET', headers, signal: AbortSignal.timeout(timeoutMs) })
+    return await guardedFetch(user, `${url}/models`, { method: 'GET', headers, signal: AbortSignal.timeout(timeoutMs) }, 'configured')
   } catch (e) {
     rethrowEgress(e)
     throw new HttpError(502, 'Could not reach the endpoint')
@@ -760,11 +761,11 @@ export async function customOpenAIChat(
             headers,
             body: JSON.stringify(body),
             signal: watched,
-          })
+          }, 'configured')
         } catch (e) {
           if (signal.aborted) throw e
           if (stalled.signal.aborted) throw slow()
-          // A name that resolves to nothing, as the check for non-admins says it.
+          // A name that resolves to nothing, as guardedFetch says it.
           if (e instanceof EgressError && e.status === 404) throw new UnreachableError(502, `${who} did not answer (${endpoint.url.replace(/^https?:\/\//, '').split('/')[0]} does not exist)`, 'dns')
           rethrowEgress(e)
           throw networkError(`${who} did not answer`, e)
