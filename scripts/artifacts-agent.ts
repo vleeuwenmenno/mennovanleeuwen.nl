@@ -170,9 +170,17 @@ try {
   await assert.rejects(() => runArtifactTool(user1, 'artifact_nope', {}), /artifact_nope/)
   console.log('unknown tool: throws')
 
+  // It is in every round's system prompt: 600 characters of guidance, plus a sentence when the
+  // agent can't look at what it made, and one more for an admin who can set that up.
   const prompt = artifactPrompt()
-  assert.ok(prompt.length > 0 && prompt.length <= 600, `prompt is ${prompt.length} chars`)
-  console.log(`artifactPrompt: ${prompt.length} chars`)
+  assert.ok(prompt.length > 0 && prompt.length <= 780, `prompt is ${prompt.length} chars`)
+  assert.match(prompt, /cannot run artifacts yourself here: never ask the user for a public share link/)
+  assert.doesNotMatch(prompt, /artifact_view|Settings/)
+  const setUp = artifactPrompt(false, true)
+  assert.ok(setUp.startsWith(prompt) && setUp.length <= 870, `admin prompt is ${setUp.length} chars`)
+  assert.match(setUp, /Settings → Users/)
+  assert.doesNotMatch(artifactPrompt(true), /share link|cannot run artifacts/)
+  console.log(`artifactPrompt: ${prompt.length} chars, ${setUp.length} for an admin who can set the viewer up`)
 } finally {
   rmSync(dir, { recursive: true, force: true })
 }

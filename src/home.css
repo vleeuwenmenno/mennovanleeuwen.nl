@@ -3825,6 +3825,14 @@ textarea.agt-q-input {
   background: var(--on-accent);
   transform: translateX(16px);
 }
+/* What it switches doesn't work now: its position without the accent of something working. */
+.set-toggle.is-on.is-idle {
+  background: transparent;
+  border-color: var(--line-strong);
+}
+.set-toggle.is-idle::after {
+  background: var(--muted);
+}
 @container (max-width: 560px) {
   .set-side {
     flex-basis: 100%;
@@ -6134,6 +6142,7 @@ button.cal-day.is-picked:not(.is-today) {
 .set-row-text > .set-row-wrap {
   white-space: normal;
   overflow: visible;
+  overflow-wrap: anywhere;
 }
 
 /* Settings → Users (admins, src/apps/UsersSettings.tsx) */
@@ -6156,7 +6165,24 @@ button.cal-day.is-picked:not(.is-today) {
   margin-left: 6px;
   vertical-align: 1px;
   font-weight: normal;
+  white-space: nowrap;
 }
+/* In a title that wraps, the badge may start a line of its own. */
+.set-row-text > .set-row-wrap .set-badge {
+  margin-left: 0;
+}
+.usr-cmd {
+  white-space: nowrap;
+}
+.set-badge.is-muted {
+  color: var(--muted);
+  border-color: var(--line-strong);
+}
+.set-badge.is-warn {
+  color: var(--yellow);
+  border-color: color-mix(in srgb, var(--yellow) 50%, transparent);
+}
+.set-badge.is-bad,
 .set-badge.usr-banned {
   color: var(--red);
   border-color: color-mix(in srgb, var(--red) 50%, transparent);

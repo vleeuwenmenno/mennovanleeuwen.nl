@@ -271,6 +271,13 @@ try {
 
   const health = (await (await api('GET', '/api/admin/browser')).json()) as J
   check('Settings → Users hears whether the browser answers', health.ok === true && /Stand-in/.test(health.message), health)
+
+  // Without the browser: no tool, and the prompt says not to ask for a public link instead.
+  await server.stop()
+  server['env'].BROWSER_SOCKET = ''
+  await server.start()
+  const without = (await run(SEES, '')).first
+  check('Without the browser the prompt says so, with where an admin sets it up', !without.tools?.some((t) => t.function.name === 'artifact_view') && /never ask the user for a public share link/.test(without.messages[0].content) && /As an admin the user can set this up: Settings → Users/.test(without.messages[0].content))
 } finally {
   if (server.running) await server.stop()
   sidecar.close()

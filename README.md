@@ -5873,7 +5873,13 @@ data), and without one it is told it got no picture and works from the errors an
 
 **Who can use it.** Only where the server has the browser (`BROWSER_SOCKET`): then admins, and any
 account an admin switches on in **Settings → Users → (an account) → Agents can look at artifacts**
-(`users.artifact_view`, default off). Otherwise the tool doesn't exist. It is part of the
+(`users.artifact_view`, default off). Otherwise the tool doesn't exist, and the prompt tells the
+agent that it can't run artifacts itself: it finishes, says what it couldn't check and lets you try
+it, and never asks for a public share link to do so (for an admin on a server without the browser
+it may add that this can be set up). An admin's own row has no switch, only **Always on**. Without
+the browser the row says **Not set up** and how to do it, and when the browser doesn't answer or
+Chromium doesn't start it says **Not working** and why; a switch that is on then loses its accent
+colour. Accounts can be switched on beforehand. The tool is part of the
 *Artifacts* tool group, only reads, so it runs without a card, in Plan mode too, and subagents have
 it like `artifact_read`; task runs don't (like the other artifact tools). In a thread that holds
 bank data it asks first, since a page could put data into the address of a library it loads. Each
@@ -6000,8 +6006,8 @@ RUNNER_SOCKET=/run/runner/runner.sock
 ```
 
 then `docker compose up -d`, and switch it on for the accounts in Settings → Users (the Python
-runner row also says when the runner doesn't answer). The site and the runner share only the
-`runner_socket` volume, a 1 MB tmpfs owned by the runner's user, where the runner listens: HTTP on
+runner row says **Not set up** or **Not working**, and why, until the runner answers). The site and the runner
+share only the `runner_socket` volume, a 1 MB tmpfs owned by the runner's user, where the runner listens: HTTP on
 a Unix socket, `GET /health` and `POST /run` with JSON (the script, base64 input files and the
 timeout in; exit code, signal, timed out, stdout and stderr cut to 64 KB, and the output files as
 base64 out).
