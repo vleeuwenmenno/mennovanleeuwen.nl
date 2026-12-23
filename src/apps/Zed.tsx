@@ -9,8 +9,8 @@ import { browserPathOf, canWriteFolder, deleteNoteFor, dropOpFor, inBrowser, sav
 import { browserFilesState, useBrowserFiles } from '../data/browserfs'
 import { notify } from '../os/notify'
 import { cachedDir, DRAG_FILES, getClipboard, getDragged, getLibrary, isInside, isSf, libraryName, openSeafile, parseSf, readText, seafileWebUrl, setClipboard, setDragged, SF, sfPath, shareLink, useClipboard, useDir, writeText } from '../data/seafile'
-import { mounts, posixOf, useMounts, whereIs } from '../data/mounts'
-import { ARTIFACTS_MOUNT, artifactById, artifactFolder, artifactList, artifactPath, commitArtifact, loadArtifactList, loadFiles, onArtifactChange, shownVersion } from '../data/artifactfs'
+import { isArtifactsType, mounts, posixOf, useMounts, whereIs } from '../data/mounts'
+import { ARTIFACTS_MOUNT, artifactById, artifactFolder, artifactList, artifactPath, commitArtifact, loadArtifactList, loadFiles, noteNewArtifact, onArtifactChange, shownVersion } from '../data/artifactfs'
 import { droppedFiles, hasOsFiles, uploadFiles } from '../data/uploads'
 import { openContextMenu, type MenuItem } from '../os/ContextMenu'
 import { openLink } from '../data/links'
@@ -26,6 +26,7 @@ import { breakpointsIn, editorBreakpoints, moveBreakpoints, removeBreakpoints, s
 import { analyzeMsh } from '../terminal/msh/analysis'
 import { toUi } from '../os/uiScale'
 import { useXedSymbols, XedSymbolsPanel } from './XedSymbols'
+import { newArtifact } from './newArtifact'
 import { artifactWindow, runVersion, runWindowProps } from './xedRun'
 import { useIsMobile } from '../os/useIsMobile'
 
@@ -372,6 +373,14 @@ export function Zed({ win }: { win: WinState }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [win.props.root, win.props.t])
 
+  /** An artifact's folder as the project, with index.html in a tab; other tabs stay, as with any project. */
+  const openArtifact = (folder: string) => {
+    setRoot(folder)
+    setExpanded(new Set([folder]))
+    setSel(null)
+    return openFile(`${folder}/index.html`)
+  }
+
   // Asked to open an artifact (Open in Xed from Artifacts or an Agents card, or /?open=zed&artifact=…):
   // its folder in ~/Artifacts, at the version asked for (an older one is <title>@v<N>), with index.html open.
   useEffect(() => {
@@ -383,10 +392,7 @@ export function Zed({ win }: { win: WinState }) {
         if (!live) return
         const folder = artifactFolder(id, win.props.version ? Number(win.props.version) : null)
         if (!folder) return setStatus('That artifact is not there any more')
-        setRoot(folder)
-        setExpanded(new Set([folder]))
-        setSel(null)
-        openFile(`${folder}/index.html`)
+        openArtifact(folder)
       })
       .catch((e: Error) => live && setStatus(`Could not open the artifact: ${e.message}`))
     return () => {
@@ -1183,7 +1189,7 @@ export function Zed({ win }: { win: WinState }) {
 
   const closePicker = () => {
     setPicker(null)
-    requestAnimationFrame(() => (text.current ?? rootEl.current)?.focus({ preventScroll: true }))
+    returnToEditor()
   }
 
   const pickProject = (dir: string) => {
@@ -1193,6 +1199,35 @@ export function Zed({ win }: { win: WinState }) {
     closePicker()
     setStatus(`Opened ${prettyPath(dir)}`)
   }
+
+  const caretIn = useRef<string | null>(null)
+  /**
+   * "New artifact…": made as Artifacts' New does, then opened as the project once its files are in
+   * the mount. Cancelled or refused (a dialog says why), nothing here changes.
+   */
+  const createProject = async () => {
+    setPicker(null) // the title's field takes the focus, so not closePicker
+    const made = await newArtifact((title) => setStatus(`Creating ${title}…`))
+    if (!made) setStatus(null)
+    else
+      try {
+        const folder = await noteNewArtifact(made)
+        caretIn.current = openArtifact(folder)
+        setStatus(`Created ${prettyPath(folder)}`)
+      } catch (e) {
+        setStatus(`Created ${made.title}, but could not open it: ${(e as Error).message}`)
+      }
+    returnToEditor()
+  }
+  // Its text comes in a moment after its tab: the caret goes in then.
+  useEffect(() => {
+    if (!caretIn.current || caretIn.current !== active || !buf || buf.loading) return
+    caretIn.current = null
+    returnToEditor()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [active, buf?.loading])
+  // Only where it could be opened: signed in, with ~/Artifacts mounted.
+  const onNewArtifact = mounts().some(isArtifactsType) ? () => void createProject() : undefined
 
   const runAt = runTarget()
   const runDirty = !!runAt && artifactDirty(runAt).length > 0
@@ -1212,7 +1247,7 @@ export function Zed({ win }: { win: WinState }) {
         </button>
       </div>
 
-      {picker === 'project' && <ProjectPicker root={root} onPick={pickProject} onClose={closePicker} />}
+      {picker === 'project' && <ProjectPicker root={root} onPick={pickProject} onNewArtifact={onNewArtifact} onClose={closePicker} />}
       {picker === 'files' && (
         <FileFinder
           root={root}
@@ -1464,7 +1499,7 @@ export function Zed({ win }: { win: WinState }) {
               </div>
             </>
           ) : (
-            <Welcome root={root} onOpen={openFile} onProject={() => setPicker('project')} />
+            <Welcome root={root} onOpen={openFile} onProject={() => setPicker('project')} onNewArtifact={onNewArtifact} />
           )}
           <XedSymbolsPanel ctl={intelligence} />
           {dbg.open && (dbg.msh || dbg.session) && <XedDebugPanel ctl={dbg} path={active && active !== SEARCH ? active : null} caretLine={cursor.line} diagnostics={mshAnalysis?.diagnostics ?? []} commands={mshAnalysis?.commands ?? null} jump={(path, line, col) => openFile(path, { line, col, len: 0 })} />}
@@ -1849,7 +1884,7 @@ function recentProjects() {
   return [HOME, ...kids(`${HOME}/projects`), ...kids(`${HOME}/contributions`), `${HOME}/games`, ...site, ...kids('/mnt/seafile'), '/etc', '/tmp', '/'].filter((p) => lookup(p)?.type === 'dir')
 }
 
-function ProjectPicker({ root, onPick, onClose }: { root: string; onPick: (dir: string) => void; onClose: () => void }) {
+function ProjectPicker({ root, onPick, onNewArtifact, onClose }: { root: string; onPick: (dir: string) => void; /** Missing where artifacts can't be opened (signed out) */ onNewArtifact?: () => void; onClose: () => void }) {
   const mounted = useMounts() // the artifacts' list comes in after the picker opens
   const [query, setQuery] = useState('')
   const [all, setAll] = useState(false)
@@ -1859,18 +1894,20 @@ function ProjectPicker({ root, onPick, onClose }: { root: string; onPick: (dir: 
     // The account's artifacts, by title (each one's folder under ~/Artifacts).
     const artifacts = (artifactList() ?? []).map((a) => ({ a, dir: artifactFolder(a.id) })).filter((x): x is { a: typeof x.a; dir: string } => !!x.dir)
     const artifactPick = ({ a, dir }: (typeof artifacts)[number]): PickItem => ({ id: `artifact:${a.id}`, label: `${a.icon ? `${a.icon} ` : ''}${a.title}`, detail: `v${a.currentVersion} · ${prettyPath(dir)}`, section: 'Artifacts', checked: dir === root, run: () => onPick(dir) })
+    const create: PickItem[] = onNewArtifact && 'new artifact…'.includes(q) ? [{ id: 'new-artifact', label: 'New artifact…', detail: 'a page to edit and run', section: 'Artifacts', run: onNewArtifact }] : []
     if (q || all) {
       const dirs = walk('/').filter((p) => lookup(p)?.type === 'dir' && !isArtifactPath(p))
       const found = artifacts.filter(({ a }) => !q || a.title.toLowerCase().includes(q)).slice(0, 20).map(artifactPick)
-      return [...dirs.filter((p) => !q || `${prettyPath(p)}\n${p}`.toLowerCase().includes(q)).slice(0, 60).map((p) => pick(p, 'Folders')), ...found]
+      return [...dirs.filter((p) => !q || `${prettyPath(p)}\n${p}`.toLowerCase().includes(q)).slice(0, 60).map((p) => pick(p, 'Folders')), ...create, ...found]
     }
     return [
       pick(root, 'This Window'),
       ...recentProjects().filter((p) => p !== root).map((p) => pick(p, 'Recent Projects')),
+      ...create,
       ...[...artifacts].sort((x, y) => y.a.updatedAt - x.a.updatedAt).slice(0, 8).filter((x) => x.dir !== root).map(artifactPick),
       { id: 'all', label: 'Open Local Folder…', section: ' ', run: () => setAll(true) },
     ]
-  }, [query, all, root, onPick, mounted])
+  }, [query, all, root, onPick, onNewArtifact, mounted])
   return <Palette className="is-project" placeholder="Search projects…" items={items} query={query} setQuery={setQuery} onClose={onClose} />
 }
 
@@ -1979,7 +2016,7 @@ function ProjectSearch({ root, query, setQuery, onOpen }: { root: string; query:
   )
 }
 
-function Welcome({ root, onOpen, onProject }: { root: string; onOpen: (p: string) => void; onProject: () => void }) {
+function Welcome({ root, onOpen, onProject, onNewArtifact }: { root: string; onOpen: (p: string) => void; onProject: () => void; onNewArtifact?: () => void }) {
   const picks = ['README.md', 'cv.md', 'contact.txt'].map((n) => join(root, n)).filter((p) => lookup(p)?.type === 'file')
   return (
     <div className="zed-welcome">
@@ -2000,6 +2037,12 @@ function Welcome({ root, onOpen, onProject }: { root: string; onOpen: (p: string
           <span className="zed-caret">▸</span>
           Open another project…
         </button>
+        {onNewArtifact && (
+          <button className="zed-row" onClick={onNewArtifact}>
+            <span className="zed-caret">+</span>
+            New artifact…
+          </button>
+        )}
       </div>
       <p className="muted zed-keys">Ctrl+P file · Ctrl+F find · Ctrl+Shift+F search project · Ctrl+Shift+V preview · Ctrl+S save</p>
     </div>

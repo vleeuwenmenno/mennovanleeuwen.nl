@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
-import { ARTIFACT_LIMITS, type ArtifactDetail, type ArtifactListResponse } from '../data/artifacts'
-import { createArtifact, getArtifact, listArtifacts } from '../data/artifactsClient'
+import { type ArtifactDetail, type ArtifactListResponse } from '../data/artifacts'
+import { getArtifact, listArtifacts } from '../data/artifactsClient'
 import { importArtifact } from '../data/artifactExport'
 import { useLaunchers } from '../data/launchers'
 import { timeAgo } from '../data/recents'
@@ -8,7 +8,8 @@ import { noteArtifactList, noteArtifactVersion, onArtifactChange } from '../data
 import { type MenuItem } from '../os/ContextMenu'
 import { artifactMenuItems, MenuIcon, openMenuButton } from './artifactMenu'
 import { useAccount } from '../os/account'
-import { askText, tell } from '../os/Dialogs'
+import { tell } from '../os/Dialogs'
+import { newArtifact } from './newArtifact'
 import { ArtifactsEditor } from './ArtifactsEditor'
 import { useArtifactRender, VersionPicker, ViewerFrame } from './ArtifactViewer'
 import { useIsMobile } from '../os/useIsMobile'
@@ -25,26 +26,6 @@ function formatBytes(n: number) {
   if (n < 1024 * 1024) return `${(n / 1024).toFixed(1).replace(/\.0$/, '')} KB`
   return `${(n / (1024 * 1024)).toFixed(1).replace(/\.0$/, '')} MB`
 }
-
-/** What a new artifact starts with: one page to change in the editor or with an agent. */
-const STARTER = `<!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>New artifact</title>
-<style>
-  body { font: 16px system-ui, sans-serif; display: grid; place-items: center; min-height: 100vh; margin: 0; }
-</style>
-</head>
-<body>
-<h1>Hello!</h1>
-<script>
-  document.querySelector('h1').addEventListener('click', (e) => (e.target.textContent += '!'))
-</script>
-</body>
-</html>
-`
 
 /** An artifact's picture, or its emoji; the default mark when it has neither or the picture won't load. */
 function GalleryIcon({ icon, url }: { icon: string | null; url: string | null }) {
@@ -179,15 +160,10 @@ export function Artifacts({ win, onBack, returnTo }: { win: WinState; /** When s
   }
 
   const make = async () => {
-    const title = await askText({ title: 'New artifact', label: 'Title', confirm: 'Create', validate: (t) => (!t.trim() ? 'Type a title.' : t.length > ARTIFACT_LIMITS.titleChars ? `Use at most ${ARTIFACT_LIMITS.titleChars} characters.` : null) })
-    if (title === null) return
-    try {
-      const made = await createArtifact({ title: title.trim(), files: [{ path: 'index.html', text: STARTER }] })
-      setOpenId(made.id)
-      setEditing(true)
-    } catch (e) {
-      await tell({ title: 'Could not create', body: message(e) })
-    }
+    const made = await newArtifact()
+    if (!made) return
+    setOpenId(made.id)
+    setEditing(true)
   }
 
   const importZip = async (file: File | undefined) => {

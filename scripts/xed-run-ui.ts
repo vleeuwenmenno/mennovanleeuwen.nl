@@ -9,6 +9,9 @@
 // Run again (F5) focuses the same window rather than opening another; Xed's status bar shows
 // "Running v<N>"; an older version (<title>@v1) runs as itself; a refused save runs nothing; and on
 // a phone-sized touch screen, tapping Run opens the window and tapping "Xed" goes back.
+// "New artifact…" (project picker and start screen): offered without any artifacts, by keyboard
+// (typed "new", Enter, a title, Enter, F5), a twin title, cancelled, refused by the server, with
+// unsaved changes in another project, not offered signed out, and by touch on a phone.
 
 import { randomBytes } from 'node:crypto'
 import { spawn } from 'node:child_process'
@@ -32,8 +35,12 @@ const check = (what: string, ok: boolean, extra?: unknown) => {
 
 const now = Date.now()
 const U = { id: 1, login: 'xed-run', sid: randomBytes(24).toString('hex') }
-database().prepare('INSERT INTO users (id, github_id, login, github_token, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)').run(U.id, U.id, U.login, encrypt('none'), now, now)
-database().prepare('INSERT INTO sessions (id, user_id, created_at, expires_at) VALUES (?, ?, ?, ?)').run(sha256(U.sid), U.id, now, now + 86400_000)
+/** New artifact… has an account of its own: none made yet, and no windows shared with the Run checks (the layout follows the account). */
+const N = { id: 2, login: 'xed-maker', sid: randomBytes(24).toString('hex') }
+for (const u of [U, N]) {
+  database().prepare('INSERT INTO users (id, github_id, login, github_token, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)').run(u.id, u.id, u.login, encrypt('none'), now, now)
+  database().prepare('INSERT INTO sessions (id, user_id, created_at, expires_at) VALUES (?, ?, ?, ?)').run(sha256(u.sid), u.id, now, now + 86400_000)
+}
 
 const vite = spawn(`${WT}/node_modules/.bin/vite`, ['--port', String(PORT), '--strictPort'], {
   cwd: WT,
@@ -59,8 +66,8 @@ if (!log.includes('ready')) {
   throw new Error(`vite did not start:\n${log}`)
 }
 
-const api = (p: string, init: { method?: string; json?: unknown } = {}) =>
-  fetch(origin + p, { method: init.method ?? 'GET', headers: { Cookie: `mvlos_sid=${U.sid}`, Origin: origin, 'Content-Type': 'application/json', 'X-MvL-Account': String(U.id) }, body: init.json === undefined ? undefined : JSON.stringify(init.json) }).then(async (r) => {
+const api = (p: string, init: { method?: string; json?: unknown } = {}, who = U) =>
+  fetch(origin + p, { method: init.method ?? 'GET', headers: { Cookie: `mvlos_sid=${who.sid}`, Origin: origin, 'Content-Type': 'application/json', 'X-MvL-Account': String(who.id) }, body: init.json === undefined ? undefined : JSON.stringify(init.json) }).then(async (r) => {
     const body = await r.json()
     if (!r.ok) throw new Error(`${p}: ${r.status} ${JSON.stringify(body)}`)
     return body
@@ -71,16 +78,16 @@ const served = (src: string) => fetch(new URL(src, origin)).then((r) => r.text()
 let browser: Awaited<ReturnType<typeof launch>> | null = null
 try {
   browser = await launch(1400, 900)
-  const made = await api('/api/artifacts', { method: 'POST', json: { title: 'Run me', files: [{ path: 'index.html', text: '<h1>One</h1>\n' }] } })
-  const id: string = made.id
-
-  async function desktop(width: number, height: number, phone = false) {
+  async function desktop(width: number, height: number, phone = false, who: typeof U | null = U) {
     const page = await newPage(browser!, width, height, '')
     if (phone) {
       await page.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 2, mobile: true })
       await page.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 })
     }
-    for (const [name, value] of [['mvlos_sid', U.sid], ['mvlos_login', U.login], ['mvlos_uid', String(U.id)]]) await page.send('Network.setCookie', { name, value, url: origin })
+    await page.send('Network.clearBrowserCookies')
+    // Another account than the page before's would make the desktop reload under the checks.
+    await page.send('Storage.clearDataForOrigin', { origin, storageTypes: 'local_storage,indexeddb' })
+    if (who) for (const [name, value] of [['mvlos_sid', who.sid], ['mvlos_login', who.login], ['mvlos_uid', String(who.id)]]) await page.send('Network.setCookie', { name, value, url: origin })
     await page.send('Page.navigate', { url: `${origin}/` })
     await page.waitFor(`document.readyState === 'complete' && !!document.querySelector('.desktop, .phone, #root > *')`, 90_000)
     const esc = async () => {
@@ -88,7 +95,7 @@ try {
       await sleep(250)
     }
     for (let i = 0; i < 40 && (await page.eval(`!!document.querySelector('.boot')`)); i++) await esc()
-    await page.waitFor(`import('/src/os/account.ts').then(m => m.getAccount().status === 'user')`, 30_000)
+    await page.waitFor(`import('/src/os/account.ts').then(m => m.getAccount().status ${who ? '===' : '!=='} 'user')`, 30_000)
     return page
   }
   type P = Awaited<ReturnType<typeof desktop>>
@@ -110,6 +117,184 @@ try {
     const { data: png } = await page.send('Page.captureScreenshot', { format: 'png' })
     writeFileSync(join(process.env.XED_RUN_SHOTS, `${name}.png`), Buffer.from(png, 'base64'))
   }
+
+  // --- New artifact… -------------------------------------------------------------------------------
+  const Z = '.window[data-app="zed"]'
+  const openXed = async (page: P) => {
+    await page.eval(`window.dispatchEvent(new CustomEvent('mvlos:open', { detail: { app: 'zed', props: { t: '0' } } }))`)
+    await page.waitFor(`!!document.querySelector('${Z}.is-focused .zed-project')`, 30_000)
+  }
+  const labels = (page: P) => page.eval<string[]>(`[...document.querySelectorAll('${Z} .zed-palette-item > span:first-child')].map((e) => e.textContent)`)
+  const project = (page: P) => page.eval<string>(`document.querySelector('${Z} .zed-project').textContent`)
+  const tabsOf = (page: P) => page.eval<string[]>(`[...document.querySelectorAll('${Z} .zed-tab')].map((e) => e.textContent)`)
+  const text = (page: P) => page.eval<string>(`document.querySelector('${Z} textarea.zed-input')?.value ?? ''`)
+  const state = async (page: P) => JSON.stringify([await project(page), await tabsOf(page), await text(page)])
+  const enter = async (page: P) => {
+    await page.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, text: '\r' })
+    await page.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 })
+  }
+  const DLG = `!!document.querySelector('.dlg .dlg-input') && document.querySelector('.dlg .dlg-input') === document.activeElement`
+  /** Ctrl+O, "new", Enter: up to the title's field, by keyboard alone. */
+  const askNew = async (page: P) => {
+    await sleep(200) // the frame in which closing the last picker or dialog gives the editor the focus
+    await key(page, 'o', 'KeyO', 79, 2)
+    await page.waitFor(`document.activeElement?.matches('${Z} .zed-palette-input')`, 5000)
+    await page.send('Input.insertText', { text: 'new' })
+    await page.waitFor(`document.querySelector('${Z} .zed-palette-item.is-sel')?.textContent.includes('New artifact…')`, 5000)
+    await enter(page)
+    await page.waitFor(DLG, 5000)
+  }
+  const count = async () => (await api('/api/artifacts', {}, N)).artifacts.length
+  const setMode = (page: P, mode: string) => page.eval(`import('/src/os/theme.ts').then((m) => m.setMode('${mode}'))`)
+
+  const out = await desktop(1400, 900, false, null)
+  await openXed(out)
+  await out.clickText(`${Z} .zed-project`)
+  await out.waitFor(`!!document.querySelector('${Z} .zed-palette-item')`)
+  check('signed out: no "New artifact…" in the picker or on the start screen', !(await labels(out)).includes('New artifact…') && !(await out.eval<boolean>(`document.querySelector('${Z}').textContent.includes('New artifact…')`)))
+  await out.close()
+
+  const np = await desktop(1400, 900, false, N)
+  await openXed(np)
+  await np.waitFor(`document.querySelector('${Z} .zed-welcome')?.textContent.includes('New artifact…')`, 10_000)
+  check('the start screen has "New artifact…"', true)
+  await shot(np, 'new-welcome-dark')
+  await np.clickText(`${Z} .zed-project`)
+  await np.waitFor(`document.querySelector('${Z} .zed-palette')?.textContent.includes('New artifact…')`, 10_000)
+  check('no artifacts yet: the picker\'s Artifacts group is there with "New artifact…"', (await count()) === 0 && (await np.eval<boolean>(`[...document.querySelectorAll('${Z} .zed-palette-section')].some((e) => e.textContent === 'Artifacts')`)))
+  await shot(np, 'new-picker-empty-dark')
+  await key(np, 'Escape', 'Escape', 27)
+  await np.waitFor(`!document.querySelector('${Z} .zed-palette')`, 5000)
+
+  await askNew(np)
+  await np.send('Input.insertText', { text: 'Bouncing ball' })
+  await shot(np, 'new-title-dark')
+  await enter(np)
+  await np.waitFor(`document.querySelector('${Z} textarea.zed-input')?.value.includes('<h1>Hello!</h1>')`, 15_000)
+  check('by keyboard: made and opened as the project, index.html in a tab', (await project(np)) === 'Bouncing ball' && (await tabsOf(np)).length === 1 && (await tabsOf(np))[0].includes('index.html') && (await count()) === 1, await state(np))
+  await np.waitFor(`document.activeElement?.matches('${Z} textarea.zed-input')`, 5000)
+  check('the caret is in the editor', true)
+  await shot(np, 'new-opened-dark')
+  await key(np, 'F5', 'F5', 116)
+  await np.waitFor(`document.querySelector('.window[data-app="artifacts"] .titlebar-title')?.textContent === 'Bouncing ball · v1'`, 20_000)
+  await np.waitFor(`!!document.querySelector('.window[data-app="artifacts"] iframe')`, 10_000)
+  check('F5 runs it at v1', (await served(await frameSrc(np))).includes('<h1>Hello!</h1>'))
+  await shot(np, 'new-run-dark')
+  await np.clickText('.window[data-app="artifacts"] .art-run-bar button', 'Xed')
+  await np.waitFor(`document.querySelector('${Z}').classList.contains('is-focused')`, 5000)
+
+  // Unsaved changes in it, then cancelled, refused and a twin.
+  await typeAtEnd(np, '<!-- unsaved -->')
+  const before = await state(np)
+  await askNew(np)
+  await enter(np)
+  await np.waitFor(`/Type a title/.test(document.querySelector('.dlg-problem')?.textContent ?? '')`, 5000)
+  check('an empty title is asked again', true)
+  await key(np, 'Escape', 'Escape', 27)
+  await np.waitFor(`!document.querySelector('.dlg')`, 5000)
+  await sleep(300)
+  check('cancelled: nothing made, project, tabs and unsaved text as they were', (await state(np)) === before && (await count()) === 1, await state(np))
+
+  await np.eval(`window.__fetch = fetch; window.fetch = (u, i) => (String(u).endsWith('/api/artifacts') && i?.method === 'POST' ? Promise.resolve(new Response(JSON.stringify({ error: 'You have 200 artifacts, the most this account may keep' }), { status: 409, headers: { 'content-type': 'application/json' } })) : window.__fetch(u, i))`)
+  await askNew(np)
+  await np.send('Input.insertText', { text: 'One too many' })
+  await enter(np)
+  await np.waitFor(`document.querySelector('.dlg-title')?.textContent === 'Could not create' && document.activeElement?.matches('.dlg .btn-primary') && document.querySelector('.dlg-body').textContent.includes('200 artifacts')`, 5000)
+  await shot(np, 'new-refused-dark')
+  check('refused by the server: a dialog says why, nothing opened', (await state(np)) === before, await state(np))
+  await enter(np)
+  await np.waitFor(`!document.querySelector('.dlg')`, 5000)
+  await np.eval(`window.fetch = () => Promise.reject(new TypeError('Failed to fetch'))`)
+  await askNew(np)
+  await np.send('Input.insertText', { text: 'Offline' })
+  await enter(np)
+  await np.waitFor(`document.querySelector('.dlg-title')?.textContent === 'Could not create' && document.activeElement?.matches('.dlg .btn-primary')`, 15_000)
+  check('offline: the same dialog, nothing opened', (await state(np)) === before, await np.eval(`document.querySelector('.dlg-body').textContent`))
+  await enter(np)
+  await np.eval(`window.fetch = window.__fetch`)
+  await np.waitFor(`!document.querySelector('.dlg')`, 5000)
+
+  await askNew(np)
+  await np.send('Input.insertText', { text: 'Bouncing ball' })
+  await enter(np)
+  await np.waitFor(`document.querySelector('${Z} .zed-project').textContent === 'Bouncing ball (2)'`, 15_000)
+  await np.waitFor(`document.querySelector('${Z} textarea.zed-input')?.value.includes('<h1>Hello!</h1>')`, 10_000)
+  check('a twin title opens its own folder; the first one\'s unsaved tab stays', (await tabsOf(np)).length === 2 && !(await text(np)).includes('unsaved') && (await np.eval<number>(`document.querySelectorAll('${Z} .zed-tab-x.is-dirty').length`)) === 1, await tabsOf(np))
+  await typeAtEnd(np, '<p>twin</p>\n')
+  await key(np, 's', 'KeyS', 83, 2)
+  await np.waitFor(`document.querySelector('${Z} .zed-status-artifact')?.textContent === 'Artifact v2'`, 15_000)
+  const both = (await api('/api/artifacts', {}, N)).artifacts as { id: string; currentVersion: number; createdAt: number }[]
+  both.sort((a, b) => a.createdAt - b.createdAt)
+  check('saving goes to the new one, not its twin', both.length === 2 && both[0].currentVersion === 1 && both[1].currentVersion === 2, both)
+  await setMode(np, 'light')
+  await np.clickText(`${Z} .zed-project`)
+  await np.waitFor(`document.querySelector('${Z} .zed-palette')?.textContent.includes('New artifact…')`, 5000)
+  await sleep(400)
+  await shot(np, 'new-picker-light')
+  await np.clickText(`${Z} .zed-palette-item`, 'New artifact…')
+  await np.waitFor(DLG, 5000)
+  await shot(np, 'new-title-light')
+  await key(np, 'Escape', 'Escape', 27)
+  // Artifacts' own New makes it with the same code.
+  await np.eval(`window.dispatchEvent(new CustomEvent('mvlos:open', { detail: { app: 'artifacts', props: { t: '1' } } }))`)
+  await np.waitFor(`[...document.querySelectorAll('.window[data-app="artifacts"].is-focused button')].some((b) => b.textContent.trim() === 'New')`, 15_000)
+  await sleep(300)
+  await np.clickText('.window[data-app="artifacts"].is-focused button', 'New')
+  await np.waitFor(DLG, 5000)
+  await np.send('Input.insertText', { text: 'From the app' })
+  await enter(np)
+  await np.waitFor(`document.querySelector('.window[data-app="artifacts"].is-focused .art-viewer')?.textContent.includes('From the app')`, 15_000)
+  check('New in Artifacts still makes one and opens it', (await count()) === 3)
+  check('no page errors (new artifact)', np.errors.length === 0, np.errors)
+  await setMode(np, 'auto')
+  await np.close()
+
+  const tap = async (page: P, sel: string, has = '') => {
+    const at = await page.eval<{ x: number; y: number; h: number; inside: boolean } | null>(`(() => {
+      const e = [...document.querySelectorAll(${JSON.stringify(sel)})].find((e) => e.textContent.includes(${JSON.stringify(has)}))
+      if (!e) return null
+      e.scrollIntoView({ block: 'nearest' })
+      const b = e.getBoundingClientRect()
+      return { x: b.x + b.width / 2, y: b.y + b.height / 2, h: b.height, inside: b.left >= 0 && b.right <= innerWidth && b.top >= 0 && b.bottom <= innerHeight }
+    })()`)
+    if (!at) throw new Error(`Nothing to tap: ${sel} ${has}`)
+    await page.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: at.x, y: at.y }] })
+    await page.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
+    return at
+  }
+  const nm = await desktop(390, 844, true, N)
+  await openXed(nm)
+  await sleep(500)
+  await shot(nm, 'new-phone-welcome-dark')
+  await tap(nm, `${Z} .zed-project`)
+  await nm.waitFor(`document.querySelector('${Z} .zed-palette')?.textContent.includes('New artifact…')`, 10_000)
+  await sleep(300)
+  await shot(nm, 'new-phone-picker-dark')
+  const row = await tap(nm, `${Z} .zed-palette-item`, 'New artifact…')
+  check('phone: "New artifact…" is on screen and touch-sized', row.inside && row.h >= 36, row)
+  await nm.waitFor(DLG, 5000)
+  await nm.send('Input.insertText', { text: 'Made by touch' })
+  await shot(nm, 'new-phone-title-dark')
+  await tap(nm, '.dlg .btn-primary')
+  await nm.waitFor(`document.querySelector('${Z} .zed-project').textContent === 'Made by touch' && document.querySelector('${Z} textarea.zed-input')?.value.includes('<h1>Hello!</h1>')`, 15_000)
+  check('phone: made and opened by touch', (await count()) === 4)
+  await sleep(300)
+  await shot(nm, 'new-phone-opened-dark')
+  await setMode(nm, 'light')
+  await tap(nm, `${Z} .zed-project`)
+  await nm.waitFor(`document.querySelector('${Z} .zed-palette')?.textContent.includes('New artifact…')`, 10_000)
+  await sleep(400)
+  await shot(nm, 'new-phone-picker-light')
+  await tap(nm, `${Z} .zed-palette-item`, 'New artifact…')
+  await nm.waitFor(DLG, 5000)
+  await shot(nm, 'new-phone-title-light')
+  await key(nm, 'Escape', 'Escape', 27)
+  check('no page errors (new artifact, phone)', nm.errors.length === 0, nm.errors)
+  await setMode(nm, 'auto')
+  await nm.close()
+
+  const made = await api('/api/artifacts', { method: 'POST', json: { title: 'Run me', files: [{ path: 'index.html', text: '<h1>One</h1>\n' }] } })
+  const id: string = made.id
 
   // --- desktop ------------------------------------------------------------------------------------
   const page = await desktop(1400, 900)

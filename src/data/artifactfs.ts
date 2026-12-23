@@ -150,6 +150,24 @@ function applyDetail(d: ArtifactDetail, ours: boolean) {
   noteArtifactList([...(list ?? []).filter((a) => a.id !== d.id), summary], ours)
 }
 
+/**
+ * An artifact just made here: in the mount straight away, its index.html fetched. Answers its folder
+ * (found by id, so a twin title gets its own numbered one); throws when it can't be shown yet.
+ */
+export async function noteNewArtifact(d: ArtifactDetail): Promise<string> {
+  wire()
+  // A list asked for before it was made lacks it, and would take it out again when it comes in.
+  while (listLoad) await listLoad.catch(() => {})
+  // Without the others its folder could get a twin's name.
+  if (!list) await loadArtifactList(true)
+  if (!artifactById(d.id)) applyDetail(d, true)
+  const index = (await loadFiles(d.id, d.currentVersion)).find((f) => f.path === 'index.html')
+  if (index) await loadArtifactText(d.id, d.currentVersion, index)
+  const folder = artifactFolder(d.id)
+  if (!folder) throw new Error('it is not there any more')
+  return folder
+}
+
 /** A title as a folder name: no slashes, never empty or a dot name. */
 const folderBase = (a: ArtifactSummary) => {
   const name = a.title.replace(/\//g, '-').replace(/[\u0000-\u001f\u007f]/g, '').trim()

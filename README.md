@@ -1242,7 +1242,14 @@ their contents with an explicit deletion notice. In-flight reads cannot overwrit
 saves, or reopened tabs.
 
 **Artifacts as projects.** The project picker (Ctrl+O) has an **Artifacts** group (the most
-recently changed ones; typing searches every artifact by title), and **Open in Xed** is in the
+recently changed ones; typing searches every artifact by title) that starts with **New
+artifact…** (typing "new" finds it, and Xed's start screen has it too): it asks for a title, makes
+the artifact with the same one-page template as **New** in Artifacts
+([`src/apps/newArtifact.ts`](src/apps/newArtifact.ts)) and opens it as the project with
+`index.html` in a tab, ready for F5. Open tabs and unsaved changes stay, as when switching to any
+project; cancelling changes nothing, and when it can't be made (a limit, no storage left, no
+connection) a dialog says why and nothing opens. It is there while you are signed in and
+`~/Artifacts` is mounted. **Open in Xed** is in the
 Artifacts viewer's menu, an Agents artifact card's menu and Files' menu for an artifact's folder
 (`/?open=zed&artifact=<id>&version=<n>` does the same). An artifact opens as the folder
 `~/Artifacts/<title>` (see
@@ -1515,7 +1522,9 @@ reloads.
 `XED_RUN_PORT`, default 5281) and runs an artifact from Xed in the same muted Chromium: Run and
 Save & Run, one version per save, the run window's title, bar, sandbox and served page, a save
 reloading it, F5 focusing the same window, an older version, a refused save running nothing, and
-a phone-sized touch screen (tap Run, tap back to Xed).
+a phone-sized touch screen (tap Run, tap back to Xed). It also makes artifacts with **New
+artifact…**: without any yet, by keyboard, a twin title, cancelled, refused, with unsaved changes
+open, signed out, and by touch.
 
 ### The shell, agents and skills
 
