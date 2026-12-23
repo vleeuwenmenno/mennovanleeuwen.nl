@@ -12,7 +12,9 @@
 // isn't there; a fork bomb, a memory hog, an infinite loop and a sleeper are each stopped within
 // their limits, with the runner still answering afterwards; output caps; nested namespaces are
 // refused; nothing a run leaves behind is there for the next one; and links, special files,
-// unreadable entries and very deep folders in ./out/ (or in its place) return nothing from outside it.
+// unreadable entries and very deep folders in ./out/ (or in its place) return nothing from outside it;
+// and whatever a run leaves (folders without permissions, very deep trees, links, many files, a
+// process that outlives nsjail) is gone afterwards, so runs can't fill the runner's disk.
 //
 // Exits 1 on any failure.
 
@@ -238,12 +240,8 @@ with tempfile.TemporaryDirectory() as work:
 
   const locked = await run('import os\nopen("out/locked.txt", "w").write("x"); os.chmod("out/locked.txt", 0); open("out/real.txt", "w").write("real")')
   check('An unreadable file is skipped, the rest is kept', locked.files?.length === 1 && file(locked, 'real.txt')?.toString() === 'real' && locked.skipped.includes('locked.txt: could not be read'), brief(locked))
-  // The runner can't delete a chmod-000 folder afterwards, so only in the container made (and
-  // removed) here, not in one that is in use.
-  if (container) {
-    const lockedDir = await run('import os\nos.mkdir("out/locked"); os.chmod("out/locked", 0); open("out/real.txt", "w").write("real")')
-    check('An unreadable folder is skipped, the rest is kept', lockedDir.files?.length === 1 && lockedDir.skipped.includes('locked: could not be read'), brief(lockedDir))
-  }
+  const lockedDir = await run('import os\nos.mkdir("out/locked"); os.chmod("out/locked", 0); open("out/real.txt", "w").write("real")')
+  check('An unreadable folder is skipped, the rest is kept', lockedDir.files?.length === 1 && lockedDir.skipped.includes('locked: could not be read'), brief(lockedDir))
 
   const deep = await run(`
 import os
@@ -258,6 +256,146 @@ open("deep.txt", "w").write("x")
 
   const moved = await run('import os\nopen("/work/x.pdf", "w").write("moved"); os.rename("/work/x.pdf", "out/x.pdf")')
   check('A file made in /work can be renamed into out/', moved.exit_code === 0 && file(moved, 'x.pdf')?.toString() === 'moved', brief(moved))
+
+  // --- nothing stays on the runner's disk --------------------------------------------------------
+
+  // docker exec runs as the runner's own user, without capabilities either.
+  const inContainer = (code: string) => spawnSync('docker', ['exec', container, 'timeout', '60', 'python', '-I', '-c', code], { encoding: 'utf8' })
+  const leavesNothing = async (name: string, code: string) => {
+    const started = Date.now()
+    const r = await run(code, 60)
+    const ms = Date.now() - started - r.duration_ms
+    check(`${name}: the run is answered`, r.exit_code === 0 && ms < 15_000, { ms, ...brief(r) })
+    if (!container) return
+    const left = inContainer('import os; print([n for n in os.listdir("/jobs") if n != ".failed"])')
+    check(`…and its folder is gone (${ms} ms besides the script)`, left.stdout.trim() === '[]', left.stdout + left.stderr)
+    // Each case counts for itself: what an earlier one left is moved out of sight.
+    if (left.stdout.trim() !== '[]') inContainer('import os, uuid\nos.makedirs("/jobs/.failed", exist_ok=True)\nfor n in os.listdir("/jobs"):\n    if n != ".failed": os.rename("/jobs/" + n, "/jobs/.failed/" + n)')
+  }
+
+  if (container) {
+    const left = inContainer('import os; print(os.listdir("/jobs"))')
+    check('The runs so far left nothing in /jobs', left.stdout.trim() === '[]', left.stdout + left.stderr)
+  }
+  await leavesNothing('A chmod-000 folder with a big file', `
+import os
+os.makedirs("a/b"); open("a/b/big", "wb").write(b"x" * 10 * 1024 * 1024)
+for p in ["a/b", "a", "out", "/tmp", "."]: os.chmod(p, 0)
+`)
+  await leavesNothing('Read-only folders (0500) with files', `
+import os
+os.makedirs("ro/sub")
+for i in range(20): open(f"ro/{i}", "w").write("x"); open(f"ro/sub/{i}", "w").write("x")
+os.chmod("ro/sub", 0o500); os.chmod("ro", 0o500)
+`)
+  await leavesNothing('A tree 20,000 folders deep, some without permissions', `
+import os
+for i in range(20000):
+    os.mkdir("d"); open("f", "w").close(); os.chdir("d")
+    if i % 1000 == 999: os.chmod("..", 0)
+open("deepest", "w").write("x")
+`)
+  await leavesNothing('Odd names, links and a socket', `
+import os, socket
+for name in [b"\\xff\\xfe", b"new\\nline", b"-rf", b"*", b" ", b"x" * 255]:
+    os.mkdir(name); open(name + b"/" + name, "w").close(); os.chmod(name, 0)
+os.symlink("loop", "loop"); os.symlink("/", "root"); os.symlink("missing", "broken")
+open("file", "w").close(); os.link("file", "hard"); os.chmod("file", 0)
+socket.socket(socket.AF_UNIX).bind("sock")
+`)
+  await leavesNothing('60,000 small files in 300 folders', `
+import os
+for d in range(300):
+    os.mkdir(f"d{d}")
+    for f in range(200): os.close(os.open(f"d{d}/{f}", os.O_CREAT | os.O_WRONLY))
+`)
+
+  // A folder outside the job (in the container's /tmp, which the runner could change): neither what
+  // is in it nor its mode may change.
+  if (container) inContainer('import os; os.mkdir("/tmp/target"); open("/tmp/target/keep", "w").write("x"); os.chmod("/tmp/target", 0o500)')
+  await leavesNothing('Links to a folder outside', `
+import os
+os.symlink("/tmp/target", "link"); os.mkdir("a"); os.symlink("/tmp/target", "a/link"); os.chmod("a", 0)
+os.rmdir("out"); os.symlink("/tmp/target", "out")
+`)
+  if (container) {
+    const target = inContainer('import os; print(oct(os.stat("/tmp/target").st_mode & 0o7777), os.listdir("/tmp/target"))')
+    check('…and that folder is untouched, its mode too', target.stdout.trim() === "0o500 ['keep']", target.stdout + target.stderr)
+  }
+
+  // nsjail killed from outside (as the backstop for a hung nsjail does, or the kernel out of memory),
+  // under a script that switched off dying with it and keeps writing.
+  if (container) {
+    const orphan = run(`
+import ctypes, os, time
+os.fork(); ctypes.CDLL(None).prctl(1, 0, 0, 0, 0)
+n = 0
+while True:
+    n += 1; d = f"d{os.getpid()}-{n}"; os.mkdir(d); open(d + "/f", "w").write("x"); time.sleep(0.001)
+`, 30)
+    await new Promise((r) => setTimeout(r, 3000))
+    const named = `
+import os, signal
+def named(name):
+    found = []
+    for pid in filter(str.isdigit, os.listdir("/proc")):
+        try: args = open(f"/proc/{pid}/cmdline", "rb").read().split(b"\\0")
+        except OSError: continue
+        if args[0] == name or name in args[-2:]: found.append(int(pid))
+    return found
+`
+    const kill = inContainer(`${named}\nfor pid in named(b"/usr/local/bin/nsjail"): os.kill(pid, signal.SIGKILL); print("killed")`)
+    const r = await orphan
+    const left = inContainer(`${named}\nprint(named(b"/code/main.py"), os.listdir("/jobs"))`)
+    check('A script that outlives a killed nsjail is killed, and its folder is gone', kill.stdout.trim() === 'killed' && r.signal === 9 && left.stdout.trim() === '[] []', { kill: kill.stdout + kill.stderr, left: left.stdout.slice(0, 300) + left.stderr, r: brief(r) })
+  }
+
+  // Ten runs of 40 MB each: together more than the 256 MB of /jobs.
+  const fills: unknown[] = []
+  for (let i = 0; i < 10; i++) {
+    const r = await run('import os\nos.mkdir("a"); open("a/big", "wb").write(b"x" * 40 * 1024 * 1024); os.chmod("a", 0)').catch((e: Error) => e.message)
+    fills.push(typeof r === 'string' ? r : r.exit_code)
+  }
+  check('Ten runs that each leave 40 MB in a chmod-000 folder all work', fills.every((x) => x === 0), fills)
+  const later = await run('open("out/a", "wb").write(b"x" * 20 * 1024 * 1024)').catch((e: Error) => e.message)
+  check('…and the next one still has room', typeof later !== 'string' && later.exit_code === 0 && later.files.length === 1, typeof later === 'string' ? later : brief(later))
+
+  // A second server.py in the container with its own folder, so the running one isn't disturbed.
+  if (container) {
+    const full = inContainer(`
+import os, shutil, sys
+sys.path.insert(0, "/opt/runner")
+import server
+os.mkdir("/jobs/test"); server.JOBS = "/jobs/test"
+def attempt():
+    try: server.run_job({"code": "print(1)"}); print("ran")
+    except Exception as e: print(type(e).__name__, getattr(e, "status", ""), end=";")
+usage = shutil.disk_usage
+shutil.disk_usage = lambda p: usage(p)._replace(free=1024)
+attempt()
+shutil.disk_usage = usage
+def full(src, dst):
+    os.mkdir(dst); open(dst + "/part", "w").close(); raise OSError(28, "No space left on device")
+shutil.copytree = full
+attempt()
+print(os.listdir("/jobs/test")); os.rmdir("/jobs/test")
+`)
+    check('A run without room is refused, and a half-made folder is deleted', full.stdout.trim() === 'Refused 503;OSError ;[]', full.stdout + full.stderr)
+
+    const start = inContainer(`
+import os, sys
+sys.path.insert(0, "/opt/runner")
+import server
+os.makedirs("/jobs/test/old/a/b"); open("/jobs/test/old/a/b/f", "w").write("x"); open("/jobs/test/stray", "w").close()
+os.symlink("/tmp/target", "/jobs/test/link"); os.chmod("/jobs/test/old/a", 0); os.chmod("/jobs/test/old", 0)
+def no_server(*a): raise InterruptedError
+server.Server = no_server; server.SOCKET = "/tmp/none.sock"; server.JOBS = "/jobs/test"
+try: server.main()
+except InterruptedError: pass
+print(os.listdir("/jobs/test"), os.listdir("/tmp/target"))
+`)
+    check('Leftovers go when the runner starts', start.stdout.trim() === "[] ['keep']", start.stdout + start.stderr)
+  }
 
   const after = await health().catch(() => null)
   check('The runner still answers after all that', !!after?.ok)

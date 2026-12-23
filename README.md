@@ -5979,7 +5979,8 @@ base64 out).
    `timeout_s` up to `RUNNER_MAX_TIMEOUT_S`, 120), 32 processes (`RUNNER_PIDS`), 50 MB per file
    (`RUNNER_FILE_MB`), 128 open files, one CPU, no core dumps, `no_new_privs`. The runner's server
    kills nsjail too if it hangs ten seconds past the timeout, and makes a run the first thing the
-   kernel kills when the container runs out of memory.
+   kernel kills when the container runs out of memory. A script can outlive an nsjail that was
+   killed, so the server then kills what is left of the run before it touches the run's folder.
 4. *Seccomp for the run* (nsjail's own, `SECCOMP` in `runner/server.py`): refuses `ptrace`,
    mounts, `unshare`, `setns`, new namespaces through `clone` (and `clone3`, so glibc uses `clone`),
    BPF, perf, keyrings, `userfaultfd`, io_uring, modules and the like, on top of layer 2.
@@ -5987,8 +5988,14 @@ base64 out).
    (`RUNNER_OUTPUT_FILES`, `RUNNER_OUTPUT_MB`) and 100 folders deep. The server reads them outside
    the sandbox, so it opens each folder and file relative to its parent and never through a link: a
    script that replaces `out/` itself with a link gets no files back. Links, special files and
-   unreadable entries are named as skipped, and the other files are kept. The run's folder is
-   deleted afterwards, whatever happened, and at the runner's start. Nothing persists between runs.
+   unreadable entries are named as skipped, and the other files are kept.
+6. *Cleaning up* (`remove_tree` in `runner/server.py`): the run's folder is deleted afterwards,
+   whatever happened, and at the runner's start. Nothing persists between runs. This also runs
+   outside the sandbox on whatever the script left, so it gives folders without permissions theirs
+   back, never follows a link (not for a permission change either), and moves nested folders up
+   instead of recursing, so no depth or number of files stops it. Something that still can't be
+   deleted is logged. A run is refused with a clear error when `/jobs` has less than 16 MB free on
+   top of its input.
 
 cgroup v2 limits per run are not used: inside a hardened container the cgroup tree is read-only,
 and delegating it would need more privilege; the container's own cgroup (layer 1) plays that part,
@@ -6016,7 +6023,9 @@ outside the run's folders is writable, the socket and `/proc` aren't there and n
 that new namespaces are refused; that a fork bomb, a memory hog, an infinite loop and a sleeper are
 each stopped within their limits; that output and stdout are capped; that links, special files,
 unreadable entries and very deep folders in `out/`, or a link in its place, return nothing from
-outside it; and that the runner still answers afterwards.
+outside it; that nothing a run leaves (folders without permissions, very deep trees, many files, a
+process that outlives nsjail) stays in `/jobs`, and links to elsewhere leave their target alone; and
+that the runner still answers afterwards.
 
 ## Image Studio
 
