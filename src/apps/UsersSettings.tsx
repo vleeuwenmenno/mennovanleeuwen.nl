@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react'
+import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from 'react'
 import { adminStats, adminUser, adminUsers, banUser, clearUserLimits, deleteUser, getLimitDefaults, getSttAdmin, runnerHealth, setAdminSettings, setLimitDefaults, setSttAdmin, setUserLimits, setUserPython, setUserViewer, browserHealth, signOutUser, testSttAdmin, unbanUser, type AdminStats, type AdminUser, type LimitPatch, type SttAdmin } from '../data/admin'
 import { fileSize } from '../data/agents'
 import { checkLimitValue, formatLimit, LIMITS, limitDef, type EffectiveLimit, type LimitDefaults, type LimitId, type LimitTier } from '../data/limits'
@@ -13,8 +13,8 @@ import { ask } from '../os/Dialogs'
 
 const ago = (t: number | null) => (t ? timeAgo(new Date(t).toISOString()) : 'never')
 
-function Toggle({ on, onChange, label }: { on: boolean; onChange: (on: boolean) => void; label: string }) {
-  return <button role="switch" aria-checked={on} aria-label={label} className={`set-toggle ${on ? 'is-on' : ''}`} onClick={() => onChange(!on)} />
+function Toggle({ on, idle, onChange, label }: { on: boolean; /** What it switches doesn't work now, on or off */ idle?: boolean; onChange: (on: boolean) => void; label: string }) {
+  return <button role="switch" aria-checked={on} aria-label={label} className={`set-toggle ${on ? 'is-on' : ''} ${idle ? 'is-idle' : ''}`} onClick={() => onChange(!on)} />
 }
 
 function Avatar({ u }: { u: AdminUser }) {
@@ -70,7 +70,7 @@ export function UsersSettings() {
     refreshStats()
   }
 
-  if (open) return <UserDetail u={open} runner={!!stats?.runner} browser={!!stats?.browser} self={open.id === account.user.id} onBack={() => setOpen(null)} onChange={(u) => changed(u, open.id)} />
+  if (open) return <UserDetail u={open} runner={stats?.runner} browser={stats?.browser} self={open.id === account.user.id} onBack={() => setOpen(null)} onChange={(u) => changed(u, open.id)} />
 
   const submitCap = (e: FormEvent) => {
     e.preventDefault()
@@ -152,7 +152,7 @@ export function UsersSettings() {
   )
 }
 
-function UserDetail({ u: listed, runner, browser, self, onBack, onChange }: { u: AdminUser; /** RUNNER_SOCKET is set on the server */ runner: boolean; /** BROWSER_SOCKET is set on the server */ browser: boolean; /** The admin's own account */ self: boolean; onBack: () => void; onChange: (u: AdminUser | null) => void }) {
+function UserDetail({ u: listed, runner, browser, self, onBack, onChange }: { u: AdminUser; /** RUNNER_SOCKET is set on the server; undefined while that loads */ runner?: boolean; /** BROWSER_SOCKET is set on the server */ browser?: boolean; /** The admin's own account */ self: boolean; onBack: () => void; onChange: (u: AdminUser | null) => void }) {
   // The list's entry first, then the account in full (with its limits).
   const [full, setFull] = useState<AdminUser | null>(null)
   useEffect(() => {
@@ -604,35 +604,80 @@ function SpeechToText() {
   )
 }
 
+type Service = 'checking' | 'ok' | 'missing' | 'failing' | 'unknown'
+const SERVICE_BADGE: Record<Exclude<Service, 'ok'>, [text: string, className: string]> = {
+  checking: ['Checking…', 'is-muted'],
+  missing: ['Not set up', 'is-warn'],
+  failing: ['Not working', 'is-bad'],
+  unknown: ['Not checked', 'is-warn'],
+}
+
+/** Whether a sandbox container (the browser, the runner) is set up and answers, and what is wrong when it doesn't. */
+function useService(configured: boolean | undefined, health: typeof browserHealth): { state: Service; message: string } {
+  const [got, setGot] = useState<{ state: Service; message: string }>({ state: 'checking', message: '' })
+  useEffect(() => {
+    if (!configured) return
+    let alive = true
+    health().then(
+      (h) => alive && setGot({ state: h.ok ? 'ok' : h.configured ? 'failing' : 'missing', message: h.message }),
+      (e: Error) => alive && setGot({ state: 'unknown', message: e.message }),
+    )
+    return () => {
+      alive = false
+    }
+  }, [configured, health])
+  return configured === false ? { state: 'missing', message: '' } : got
+}
+
+const ComposeUp = () => <span className="usr-cmd">docker compose up -d</span>
+
+/**
+ * A switch for something that needs its own container on the server: a badge says when that isn't
+ * there or doesn't work, and the switch then doesn't look like it is working. `always`: the account
+ * has it without a switch, so there is only the badge.
+ */
+function ServiceRow({ title, about, setup, service, on, always, busy, onToggle }: { title: string; /** What it does, while it works */ about: string; /** How to set it up on the server */ setup: ReactNode; service: { state: Service; message: string }; on: boolean; always?: boolean; busy: boolean; onToggle: (on: boolean) => void }) {
+  const { state, message } = service
+  // The server words it for anyone who uses it; here the reader is the admin.
+  const [said, stopped] = message.split('Ask the admin to start it.')
+  const wrong = stopped === undefined ? message : <>{said}Start it with <ComposeUp />.</>
+  const later = always ? 'Admins have it once that is done.' : on ? 'It is switched on for this account and works once that is done.' : 'It can be switched on now and works once that is done.'
+  const hint = state === 'missing' ? <>{setup} {later}</> : state === 'failing' ? <>Agents can&apos;t use it now. {wrong}</> : state === 'unknown' ? <>Couldn&apos;t check whether it works. {wrong}</> : about
+  const [badge, look] = state !== 'ok' ? SERVICE_BADGE[state] : always ? ['Always on', ''] : ['', '']
+  return (
+    <li className="set-row">
+      <span className="set-row-text">
+        <strong className="set-row-wrap">
+          {title}{' '}
+          {badge && <span className={`set-badge ${look}`}>{badge}</span>}
+        </strong>
+        <span className="muted set-row-wrap">{hint}</span>
+      </span>
+      {!always && (
+        <span className={busy ? 'is-busy' : undefined}>
+          <Toggle on={on} idle={state !== 'ok'} onChange={(next) => !busy && onToggle(next)} label={state === 'ok' ? title : `${title} (${badge})`} />
+        </span>
+      )}
+    </li>
+  )
+}
+
 /**
  * Looking at artifacts for one account (README "Looking at artifacts"): admins have it, anyone else
  * once an admin switches it on here. The server checks it on every view; this only asks.
  */
-function ViewerRow({ u, browser, busy, onToggle }: { u: AdminUser; browser: boolean; busy: boolean; onToggle: (on: boolean) => void }) {
-  const [health, setHealth] = useState<string>('')
-  useEffect(() => {
-    if (!browser) return
-    let alive = true
-    browserHealth().then((h) => alive && setHealth(h.ok ? '' : h.message), () => {})
-    return () => {
-      alive = false
-    }
-  }, [browser])
-  const hint = !browser
-    ? 'Not set up on this server: start the browser (COMPOSE_PROFILES=browser) and set BROWSER_SOCKET. It can be switched on now and works once it is.'
-    : health
-      ? `The browser doesn't answer: ${health}`
-      : `Agents can look at this account's own artifacts in a sandboxed browser with no network, to check what they made.${u.admin ? ' Admins always have it.' : ''}`
+function ViewerRow({ u, browser, busy, onToggle }: { u: AdminUser; browser?: boolean; busy: boolean; onToggle: (on: boolean) => void }) {
   return (
-    <li className="set-row">
-      <span className="set-row-text">
-        <strong>Agents can look at artifacts</strong>
-        <span className="muted">{hint}</span>
-      </span>
-      <span className={busy ? 'is-busy' : undefined}>
-        <Toggle on={u.admin || u.viewer} onChange={(on) => !busy && !u.admin && onToggle(on)} label="Agents can look at artifacts" />
-      </span>
-    </li>
+    <ServiceRow
+      title="Agents can look at artifacts"
+      about={`Agents can look at this account's own artifacts in a sandboxed browser with no network, to check what they made.${u.admin ? ' Admins always have it.' : ''}`}
+      setup={<>This server has no browser for it yet. In .env next to compose.yml, add browser to COMPOSE_PROFILES and set BROWSER_SOCKET=<wbr />/run/browser/browser.sock, then run <ComposeUp />.</>}
+      service={useService(browser, browserHealth)}
+      on={u.admin || u.viewer}
+      always={u.admin}
+      busy={busy}
+      onToggle={onToggle}
+    />
   )
 }
 
@@ -640,30 +685,16 @@ function ViewerRow({ u, browser, busy, onToggle }: { u: AdminUser; browser: bool
  * The Python runner for one account (README "Python runner"): off for everyone until an admin
  * switches it on here, admins included. The server checks it on every run; this only asks.
  */
-function PythonRow({ u, runner, busy, onToggle }: { u: AdminUser; runner: boolean; busy: boolean; onToggle: (on: boolean) => void }) {
-  const [health, setHealth] = useState<string>('')
-  useEffect(() => {
-    if (!runner) return
-    let alive = true
-    runnerHealth().then((h) => alive && setHealth(h.ok ? '' : h.message), () => {})
-    return () => {
-      alive = false
-    }
-  }, [runner])
-  const hint = !runner
-    ? 'Not set up on this server: start the runner (COMPOSE_PROFILES=runner) and set RUNNER_SOCKET. It can be switched on now and works once it is.'
-    : health
-      ? `The runner doesn't answer: ${health}`
-      : 'Agents can write and run Python scripts in a sandbox with no network, to make PDFs, documents, spreadsheets and charts.'
+function PythonRow({ u, runner, busy, onToggle }: { u: AdminUser; runner?: boolean; busy: boolean; onToggle: (on: boolean) => void }) {
   return (
-    <li className="set-row">
-      <span className="set-row-text">
-        <strong>Python runner</strong>
-        <span className="muted">{hint}</span>
-      </span>
-      <span className={busy ? 'is-busy' : undefined}>
-        <Toggle on={u.python} onChange={(on) => !busy && onToggle(on)} label="Python runner" />
-      </span>
-    </li>
+    <ServiceRow
+      title="Python runner"
+      about="Agents can write and run Python scripts in a sandbox with no network, to make PDFs, documents, spreadsheets and charts."
+      setup={<>This server has no runner yet. In .env next to compose.yml, add runner to COMPOSE_PROFILES and set RUNNER_SOCKET=<wbr />/run/runner/runner.sock, then run <ComposeUp />.</>}
+      service={useService(runner, runnerHealth)}
+      on={u.python}
+      busy={busy}
+      onToggle={onToggle}
+    />
   )
 }
