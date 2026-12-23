@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { MarkdownPreview } from '../apps/Zed'
-import { agentSettings, createThread, deleteThread, getThread, listQuick, sendMessage, toolLabel, updateThread, type AgentMessage, type QuickAnswerInfo, type Thread } from '../data/agents'
+import { agentSettings, createThread, deleteThread, getThread, listQuick, liveAfter, sendMessage, toolLabel, updateThread, type AgentMessage, type LiveReply, type QuickAnswerInfo, type Thread } from '../data/agents'
+import { WaitingLine } from '../apps/AgentsWaiting'
+import { waitingFor } from '../data/agentSteps'
+import { modelName } from '../data/agentModelNames'
 import { AppIcon } from './icons'
 import { useWM } from './wm'
 
@@ -14,7 +17,7 @@ export type QuickAnswer = {
   question: string
   thread: Thread | null
   messages: AgentMessage[]
-  live: { content: string; thinking: string }
+  live: LiveReply
   /** The agent asked for an approval or filled in a form: only the Agents window can answer it */
   waiting: boolean
   error: string | null
@@ -79,7 +82,7 @@ export function useQuickAnswer(enabled: boolean) {
             [],
             (e) => {
               if (ctl.signal.aborted) return
-              if (e.type === 'delta') setAnswer((a) => a && { ...a, live: { content: a.live.content + (e.content ?? ''), thinking: a.live.thinking + (e.thinking ?? '') } })
+              if (e.type === 'delta') setAnswer((a) => a && { ...a, live: liveAfter(a.live, e)! })
               else if (e.type === 'message') setAnswer((a) => a && { ...a, messages: [...a.messages, e.message], live: e.message.role === 'assistant' ? { content: '', thinking: '' } : a.live })
               else if (e.type === 'approval' || e.type === 'question') patch({ waiting: true })
               else if (e.type === 'approved' || e.type === 'answered') patch({ waiting: false })
@@ -172,7 +175,8 @@ export function QuickAnswerView({ answer, onAdopt }: { answer: QuickAnswer; onAd
   const replies = messages.filter((m) => m.role === 'assistant')
   const steps = replies.flatMap((m) => m.toolCalls ?? [])
   const shown = answerText(answer)
-  const thinking = !done && !live.content && !!live.thinking
+  const thinking = !done && !live.content && !!live.thinking && !live.writing
+  const model = answer.thread?.answeringModel ?? answer.thread?.model
 
   return (
     <div className="sp-answer selectable" ref={scroller} onScroll={(e) => (pinned.current = e.currentTarget.scrollHeight - e.currentTarget.scrollTop - e.currentTarget.clientHeight < 40)}>
@@ -195,7 +199,7 @@ export function QuickAnswerView({ answer, onAdopt }: { answer: QuickAnswer; onAd
           <MarkdownPreview text={shown} />
         </article>
       ) : (
-        !error && !done && <p className="agt-wait muted">{!answer.thread ? 'Starting…' : thinking ? 'Thinking…' : steps.length ? 'Reading…' : 'Working…'}</p>
+        !error && !done && !waiting && (!answer.thread || thinking ? <p className="agt-wait muted">{thinking ? 'Thinking…' : 'Starting…'}</p> : <WaitingLine wait={waitingFor({ messages, approvals: [], writing: live.writing, model: model ? modelName(model).name : null })} />)
       )}
       {waiting && <p className="sp-answer-note">The agent is waiting for you: continue in Agents to answer it.</p>}
       {error && <p className="sp-answer-note t-red copyable">{error}</p>}

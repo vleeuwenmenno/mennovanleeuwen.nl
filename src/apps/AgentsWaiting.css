@@ -1,0 +1,17 @@
+/* The waiting line (src/apps/AgentsWaiting.tsx): one line, its count always in view. */
+.agt-waiting {
+  display: flex;
+  gap: 0.5ch;
+  min-width: 0;
+  max-width: 760px;
+  white-space: nowrap;
+}
+.agt-waiting-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.agt-waiting-amount {
+  flex: none;
+  font-variant-numeric: tabular-nums;
+}

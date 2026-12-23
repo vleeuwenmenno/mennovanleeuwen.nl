@@ -8,6 +8,7 @@ import { HttpError } from './http.ts'
 import { brokeOff, networkError, retryAfterMs, unreachableStatus, unreachableText } from './agentUnreachable.ts'
 import { openaiChatAccess as access } from './agentOpenAI.ts'
 import { meter, responsesStats, type CallStats } from './agentStats.ts'
+import { callWriting, type ReplyDelta } from './agentCallWriting.ts'
 import { claudeReady } from './agentClaude.ts'
 import { refreshPrices } from './agentPrices.ts'
 import { charge, forgetPlanUsage, notePlanUsage } from './agentSpend.ts'
@@ -247,6 +248,7 @@ type Event = {
   type?: string
   delta?: string
   summary_index?: number
+  output_index?: number
   item?: { type?: string; call_id?: string; name?: string; arguments?: string }
   response?: { usage?: { input_tokens?: number; output_tokens?: number; total_tokens?: number; input_tokens_details?: { cached_tokens?: number; cache_write_tokens?: number }; output_tokens_details?: { reasoning_tokens?: number } }; error?: { message?: string; code?: string } }
   error?: { message?: string; code?: string } | string
@@ -259,12 +261,15 @@ type Event = {
  * at the end. `timer` started when the request went out: anything the model streams back (text,
  * reasoning, a tool call's arguments) counts for the time to the first token.
  */
-async function readStream(res: Response, who: string, onDelta: (d: { content?: string; thinking?: string }) => void, timer: ReturnType<typeof meter>, provider: ChatProvider, model: string, signal: AbortSignal, bill?: (stats: CallStats) => void): Promise<Reply> {
+async function readStream(res: Response, who: string, onDelta: (d: ReplyDelta) => void, timer: ReturnType<typeof meter>, provider: ChatProvider, model: string, signal: AbortSignal, bill?: (stats: CallStats) => void): Promise<Reply> {
   let content = ''
   let thinking = ''
   let used: number | null = null
   let usage: NonNullable<Event['response']>['usage'] | null = null
   const calls: ToolCall[] = []
+  /** The tool each call being written is for, by its place in the reply */
+  const names = new Map<number, string>()
+  const writing = callWriting(onDelta)
   let lastSummary = -1
   const take = (data: string) => {
     if (!data || data === '[DONE]') return
@@ -278,8 +283,14 @@ async function readStream(res: Response, who: string, onDelta: (d: { content?: s
       case 'response.output_text.delta':
         if (e.delta) timer.first(), (content += e.delta), onDelta({ content: e.delta })
         break
+      case 'response.output_item.added':
+        if (e.item?.type !== 'function_call' || !e.item.name) break
+        names.set(e.output_index ?? 0, e.item.name)
+        writing(e.output_index ?? 0, e.item.name)
+        break
       case 'response.function_call_arguments.delta':
         timer.first()
+        writing(e.output_index ?? 0, names.get(e.output_index ?? 0) ?? '', e.delta)
         break
       case 'response.reasoning_summary_text.delta':
       case 'response.reasoning_text.delta':
@@ -361,7 +372,7 @@ async function responsesChatInner(
   user: User,
   req: { model: string; messages: ChatMessage[]; tools?: ToolDef[]; toolChoice?: 'auto' | 'none'; effort?: Effort | null; session?: string },
   signal: AbortSignal,
-  onDelta: (d: { content?: string; thinking?: string }) => void,
+  onDelta: (d: ReplyDelta) => void,
 ): Promise<Reply> {
   const provider = providerOf(req.model)
   if (provider !== 'chatgpt' && provider !== 'openai') throw new HttpError(500, 'Not an OpenAI model')

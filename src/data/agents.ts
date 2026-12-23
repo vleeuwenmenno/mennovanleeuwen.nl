@@ -13,6 +13,7 @@ import type { CheckinMeta } from './checkinPrefs'
 import type { ThreadStats } from './agentStats'
 import type { SubagentInfo, SubagentOverview } from './agentSubagents'
 import { labelUrl } from './agentWebRecovery'
+import { pythonStep, terminalStep, type CallWriting } from './agentSteps'
 import { isHeifFile, isRawFile, stillPicture } from './stillPicture'
 import { whisperLanguage } from './vocabulary'
 
@@ -231,7 +232,8 @@ export type TurnEvent =
   | { type: 'approved'; callId: string; allow: boolean }
   | { type: 'question'; callId: string; messageId: number; index: number; form: Form }
   | { type: 'answered'; callId: string }
-  | { type: 'delta'; content?: string; thinking?: string }
+  /** A piece of the reply; `writing`: the tool call the model is writing now, null when it stopped */
+  | { type: 'delta'; content?: string; thinking?: string; writing?: CallWriting | null }
   | { type: 'message'; message: AgentMessage }
   | { type: 'thread'; thread: Thread }
   /** The thread's queue changed */
@@ -245,7 +247,17 @@ export type TurnEvent =
   /** In a parent thread: its subagents changed */
   | { type: 'subagents'; subagents: SubagentInfo[] }
   /** First on a follow stream: the thread as it is, with the reply being written so far (null when not running) */
-  | { type: 'snapshot'; more?: boolean; by?: AnsweredBy | null; thread: Thread; messages: AgentMessage[]; pending: PendingApproval[]; live: { content: string; thinking: string } | null }
+  | { type: 'snapshot'; more?: boolean; by?: AnsweredBy | null; thread: Thread; messages: AgentMessage[]; pending: PendingApproval[]; live: LiveReply | null; /** The server's clock (a server from before this has none) */ now?: number }
+
+/** The reply a turn is writing now. */
+export type LiveReply = { content: string; thinking: string; writing?: CallWriting | null }
+/** That reply after an event of its turn. */
+export function liveAfter(l: LiveReply | null, e: TurnEvent): LiveReply | null {
+  if (e.type === 'snapshot') return e.live
+  if (e.type === 'message') return e.message.role === 'assistant' || e.message.role === 'user' ? { content: '', thinking: '' } : l
+  if (e.type !== 'delta') return l
+  return { content: (l?.content ?? '') + (e.content ?? ''), thinking: (l?.thinking ?? '') + (e.thinking ?? ''), writing: e.writing !== undefined ? e.writing : e.content || e.thinking ? null : l?.writing }
+}
 
 export const listThreads = (archived: boolean) => api<Thread[]>(`/api/agents/threads${archived ? '?archived=1' : ''}`)
 export const createThread = (input: { mode: Mode; model?: string; tools?: ToolGroup[]; projectId?: number | null; quick?: boolean; workdir?: Workdir | null; permission?: Permission; skillsOff?: string[]; effort?: Effort | null }) => api<Thread>('/api/agents/threads', { method: 'POST', json: input })
@@ -799,7 +811,10 @@ export function toolLabel(call: ToolCall, result?: string): string {
       }
       return title ? `Looked at “${title.slice(0, 80)}”` : 'Looked at an artifact'
     }
-    case 'python_run': return s('title') ? `Ran a Python script for “${s('title')}”` : 'Ran a Python script'
+    case 'python_run': {
+      const step = pythonStep(call)
+      return step.python ? `${step.label} (Python)` : step.label
+    }
     case 'list_threads': return a.query ? `Looked for the thread “${s('query')}”` : 'Listed the threads'
     case 'create_thread': return `Started the thread “${s('title') || 'New thread'}”`
     case 'rename_thread': return `Renamed a thread to “${s('title')}”`
@@ -946,7 +961,7 @@ export function toolLabel(call: ToolCall, result?: string): string {
     case 'delete_path':
       return `Delete ${s('path')}`
     case 'terminal':
-      return s('description') || `Ran ${s('command').split('\n')[0].slice(0, 80)}`
+      return terminalStep(call)
     case 'terminal_capabilities':
       return s('command') ? `Checked what ${s('command')} can do` : 'Checked what the terminal can do'
     case 'exit_plan_mode':
@@ -963,6 +978,21 @@ export function toolLabel(call: ToolCall, result?: string): string {
       return at > 0 ? `${call.name.slice(0, at)}: ${call.name.slice(at + 2)}` : call.name
     }
   }
+}
+
+/** The first word of a label above, as said of a step still under way. */
+const NOW: Record<string, string> = {
+  Searched: 'Searching', Looked: 'Looking', Listed: 'Listing', Read: 'Reading', Ran: 'Running', Found: 'Finding', Checked: 'Checking', Made: 'Making', Make: 'Making',
+  Started: 'Starting', Stopped: 'Stopping', Renamed: 'Renaming', Rename: 'Renaming', Archived: 'Archiving', Restored: 'Restoring', Pinned: 'Pinning', Unpinned: 'Unpinning',
+  Deleted: 'Deleting', Delete: 'Deleting', Moved: 'Moving', Move: 'Moving', Copy: 'Copying', Saved: 'Saving', Save: 'Saving', Updated: 'Updating', Changed: 'Changing', Change: 'Changing',
+  Write: 'Writing', Replace: 'Replacing', Edit: 'Editing', Add: 'Adding', Link: 'Linking', Unlink: 'Unlinking', Render: 'Rendering',
+}
+/** toolLabel for a call still under way: "Searching the web for …". The model's own words stay as they are. */
+export function toolNow(call: ToolCall): string {
+  const label = toolLabel(call)
+  if ((call.name === 'python_run' && pythonStep(call).python) || (call.name === 'terminal' && call.arguments?.description)) return label
+  const first = label.split(' ', 1)[0]
+  return Object.hasOwn(NOW, first) ? NOW[first] + label.slice(first.length) : label
 }
 
 // --- reading files to attach ------------------------------------------------------------------

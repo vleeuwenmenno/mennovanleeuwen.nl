@@ -101,9 +101,10 @@ import { runCommand, workdirPath } from './client'
 import { runAgentCall } from './exec'
 import { Editor } from './editor'
 import { markdown } from './markdown'
-import { assistantLines, compactLines, modelLines, editPreview, filePreview, runningLines, thinkingLines, todoLines, toolLines, userLines } from './render'
+import { assistantLines, compactLines, modelLines, editPreview, filePreview, runningLines, thinkingLines, todoLines, toolLines, userLines, waitingWords } from './render'
 import { ago, box, clipLine, count, lines as toMarkup, seg, width, wrap, type Line } from './text'
 import { shortModelName } from '../../data/agentModelNames'
+import type { CallWriting } from '../../data/agentSteps'
 
 // The agents command's session: a coding-agent CLI in the MvL OS terminal. Finished messages go to
 // the terminal's scrollback; the reply being written, tool calls under way, the prompt box, menus
@@ -205,7 +206,7 @@ export class Session {
   private artController = new AbortController()
 
   private editor = new Editor()
-  private turn: { ctl: AbortController; started: number; content: string; thinking: string; chars: number; verb: string } | null = null
+  private turn: { ctl: AbortController; started: number; content: string; thinking: string; writing?: CallWriting | null; chars: number; verb: string } | null = null
   private follow: AbortController | null = null
   private liveCalls: LiveCall[] = []
   /** Image jobs under way: which call each one is, for its progress events */
@@ -434,7 +435,11 @@ export class Session {
       const t = this.turn
       const secs = Math.floor((Date.now() - t.started) / 1000)
       const tokens = Math.round(t.chars / 4)
-      L.push([seg(`${FRAMES[this.tick % FRAMES.length]} `, 'accent'), seg(`${t.verb}… `, 'accent'), seg(`(${secs}s${tokens ? ` · ↓ ${count(tokens)} tokens` : ''} · esc to interrupt)`, 'muted')])
+      // While it thinks or writes the answer, one of the verbs (and a compaction says so itself).
+      const idle = VERBS.includes(t.verb) && (!!t.writing || (!t.content && !t.thinking))
+      const model = this.thread?.answeringModel ?? this.thread?.model
+      const doing = idle ? waitingWords({ messages: this.messages, approvals: [...this.approvals.map((a) => ({ kind: 'approval' as const, child: a.child })), ...this.asked.map(() => ({ kind: 'question' as const }))], writing: t.writing, model: model ? shortModelName(model) : null }) : `${t.verb}…`
+      L.push(clipLine([seg(`${FRAMES[this.tick % FRAMES.length]} `, 'accent'), seg(`${doing} `, 'accent'), seg(`(${secs}s${tokens ? ` · ↓ ${count(tokens)} tokens` : ''} · esc to interrupt)`, 'muted')], w))
       if (this.showTodos && this.thread?.todos.length) L.push(...todoLines(this.thread.todos, w))
       L.push([])
     }
@@ -1656,6 +1661,7 @@ export class Session {
         if (e.live && this.turn) {
           this.turn.content = e.live.content
           this.turn.thinking = e.live.thinking
+          this.turn.writing = e.live.writing
         }
         // Calls of the last reply that have no result yet are under way.
         const lastA = [...e.messages].reverse().find((m) => m.role === 'assistant')
@@ -1678,13 +1684,15 @@ export class Session {
         if (!this.turn) break
         this.turn.content += e.content ?? ''
         this.turn.thinking += e.thinking ?? ''
+        if (e.writing !== undefined) this.turn.writing = e.writing
+        else if (e.content || e.thinking) this.turn.writing = null
         this.turn.chars += (e.content ?? '').length + (e.thinking ?? '').length
         this.draw()
         break
       case 'message':
         this.messages.push(e.message)
         // The next queued message, answered on the same stream: a new turn.
-        if (e.message.role === 'user' && this.turn) this.turn.started = Date.now()
+        if (e.message.role === 'user' && this.turn) (this.turn.started = Date.now()), (this.turn.writing = null)
         this.showMessage(e.message)
         break
       case 'queue':
@@ -1865,6 +1873,7 @@ export class Session {
       if (this.turn) {
         this.turn.content = ''
         this.turn.thinking = ''
+        this.turn.writing = null
       }
       this.liveCalls.push(...(m.toolCalls ?? []).map((call, index) => ({ call, messageId: m.id, index, state: 'running' as const })))
       this.draw()

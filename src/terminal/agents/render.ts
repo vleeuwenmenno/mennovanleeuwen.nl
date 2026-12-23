@@ -1,7 +1,8 @@
 import { shortModelName } from '../../data/agentModelNames'
 import { agentMasks, generatedImage } from '../../data/agentImages'
-import { calendarTime, compactionText, toolLabel, type AgentMessage, type Todo, type ToolCall } from '../../data/agents'
+import { calendarTime, compactionText, toolLabel, toolNow, type AgentMessage, type Todo, type ToolCall } from '../../data/agents'
 import { IMAGE_REVIEW_LABEL, isImageReview, modelDetailsLabel, qualityNote } from '../../data/imageToolLabel'
+import { pythonAnswer, pythonDetail, pythonFailure, pythonStatus, plainLine, waitingFor } from '../../data/agentSteps'
 import { diffCounts, diffLines } from './diff'
 import { markdown } from './markdown'
 import { clipLine, count, seg, width, wrap, type Line } from './text'
@@ -98,7 +99,7 @@ export function toolTitle(call: ToolCall): [string, string] {
     case 'delete_path':
       return ['Delete', s(call, 'path')]
     case 'terminal':
-      return ['Terminal', oneLine(s(call, 'command'), 120)]
+      return ['Terminal', plainLine(s(call, 'description')) || oneLine(s(call, 'command'), 120)]
     case 'terminal_capabilities':
       return ['Capabilities', s(call, 'command') || 'terminal']
     case 'web_search':
@@ -142,8 +143,9 @@ export function toolTitle(call: ToolCall): [string, string] {
   }
 }
 
-function header(call: ToolCall, color: string, w: number): Line {
-  const [name, arg] = toolTitle(call)
+function header(call: ToolCall, color: string, w: number, running = false): Line {
+  const [title, arg] = toolTitle(call)
+  const name = running && !arg && title === toolLabel(call) ? toolNow(call) : title
   return clipLine([seg('● ', color), seg(name, 'bold'), ...(arg ? [seg(`(${arg})`)] : [])], w)
 }
 
@@ -295,7 +297,17 @@ export function toolLines(call: ToolCall, result: string, w: number, verbose: bo
       const ls = out.replace(/\n$/, '').split('\n')
       const errs = err ? err.replace(/\n$/, '').split('\n') : []
       const shown = out.trim() ? ls.slice(0, max).map((l, i) => clipLine([seg(i === 0 ? '  ⎿  ' : '     ', 'muted'), seg(l)], w)) : errs.length ? [] : [under('(no output)')]
-      return [header(call, code === 0 ? 'green' : 'red', w), ...shown, ...more(out.trim() ? ls.length - max : 0, verbose), ...errs.slice(0, max).map((l) => clipLine([seg('     '), seg(l, 'red')], w)), ...(stopped ? [[seg(`     stopped: ${stopped}`, 'red')]] : []), ...(code !== 0 ? [[seg(`     exit code ${code}`, 'red')]] : [])]
+      // Named after what it does: the command itself is a ctrl+o away.
+      const ran = verbose && s(call, 'description').trim() ? wrap([seg(`$ ${s(call, 'command')}`, 'muted')], w, [seg('     ')], [seg('     ')]) : []
+      return [header(call, code === 0 ? 'green' : 'red', w), ...ran, ...shown, ...more(out.trim() ? ls.length - max : 0, verbose), ...errs.slice(0, max).map((l) => clipLine([seg('     '), seg(l, 'red')], w)), ...(stopped ? [[seg(`     stopped: ${stopped}`, 'red')]] : []), ...(code !== 0 ? [[seg(`     exit code ${code}`, 'red')]] : [])]
+    }
+    case 'python_run': {
+      const r = pythonAnswer(obj)
+      if (!r) return ok([under(oneLine(result))])
+      const failed = pythonFailure(r)
+      const block = (text: string, color?: string) => (text.trim() ? text.replace(/\n$/, '').split('\n') : []).slice(failed && !verbose ? -max : 0).slice(0, max).map((l) => clipLine([seg('     '), seg(l, color)], w))
+      const end = verbose ? pythonDetail(r) : pythonStatus(r)
+      return [header(call, failed ? 'red' : 'green', w), under([failed, end].filter(Boolean).join(' · ') || 'Done', failed ? 'red' : 'muted'), ...block(r.stdout), ...block(r.stderr, failed ? 'red' : 'muted')]
     }
     case 'web_search': {
       const list = Array.isArray(json) ? (json as { title?: string; url?: string }[]) : []
@@ -371,5 +383,11 @@ export function toolLines(call: ToolCall, result: string, w: number, verbose: bo
 /** `detail`: what a running call reports about itself (an image job's step and percentage), instead of "Running…". */
 export function runningLines(call: ToolCall, state: 'running' | 'approval' | 'question' | 'client', w: number, blink: boolean, detail?: string): Line[] {
   const text = state === 'approval' ? 'Waiting for you to allow it…' : state === 'question' ? 'Waiting for your answers…' : state === 'client' ? 'Running in this terminal…' : detail ?? 'Running…'
-  return [header(call, blink ? 'muted' : 'bold', w), under(text)]
+  return [header(call, blink ? 'muted' : 'bold', w, true), under(text)]
+}
+
+/** The status line's words while nothing is thought or written yet: the call being written, a step running, or the model waited for. */
+export function waitingWords(o: Parameters<typeof waitingFor>[0]): string {
+  const wait = waitingFor(o)
+  return `${wait.text}${wait.amount ? ` ${wait.amount}` : ''}`
 }

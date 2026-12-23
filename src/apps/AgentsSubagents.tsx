@@ -4,7 +4,7 @@ import { MarkdownPreview } from './Zed'
 import { Transcript } from './AgentsTasks'
 import { ask } from '../os/Dialogs'
 import { useIsMobile } from '../os/useIsMobile'
-import { branchThread, followThread, getThread, messageSubagent, stopSubagent, type AgentMessage, type MessageMeta, type PendingApproval, type Thread, type ThreadTaskRun, type TurnEvent } from '../data/agents'
+import { branchThread, followThread, getThread, liveAfter, messageSubagent, stopSubagent, type AgentMessage, type LiveReply, type MessageMeta, type PendingApproval, type Thread, type ThreadTaskRun, type TurnEvent } from '../data/agents'
 import { approveRun, cancelRun, getRun } from '../data/agentTasks'
 import { askArgLines, TASK_TOOLS, type TaskRunInfo } from '../data/agentTaskPolicy'
 import { overviewLine, shortCount, shortDuration, SUBAGENT_STATUS_LABEL, type SubagentInfo } from '../data/agentSubagents'
@@ -159,9 +159,9 @@ function ChildCard({ p, onDecide }: { p: PendingApproval; onDecide: (callId: str
 }
 
 /** One subagent, opened: its work (live while it works), a box to write to it, Stop and Open as thread. */
-function SubagentPanel({ thread, s, onOpenThread, onError }: { thread: Thread; s: SubagentInfo; onOpenThread: (id: string) => void; onError: (e: string) => void }) {
+function SubagentPanel({ thread, s, asking, onOpenThread, onError }: { thread: Thread; s: SubagentInfo; /** One of its cards waits for you */ asking: boolean; onOpenThread: (id: string) => void; onError: (e: string) => void }) {
   const [messages, setMessages] = useState<AgentMessage[]>([])
-  const [live, setLive] = useState<{ content: string; thinking: string } | null>(null)
+  const [live, setLive] = useState<LiveReply | null>(null)
   const [text, setText] = useState('')
   const [busy, setBusy] = useState(false)
   const going = s.status === 'running'
@@ -171,9 +171,9 @@ function SubagentPanel({ thread, s, onOpenThread, onError }: { thread: Thread; s
       void followThread(
         s.id,
         (e: TurnEvent) => {
-          if (e.type === 'snapshot') (setMessages(e.messages), setLive(e.live))
-          else if (e.type === 'message') (setMessages((m) => [...m.filter((x) => x.id !== e.message.id), e.message]), e.message.role === 'assistant' && setLive({ content: '', thinking: '' }))
-          else if (e.type === 'delta') setLive((l) => ({ content: (l?.content ?? '') + (e.content ?? ''), thinking: (l?.thinking ?? '') + (e.thinking ?? '') }))
+          setLive((l) => liveAfter(l, e))
+          if (e.type === 'snapshot') setMessages(e.messages)
+          else if (e.type === 'message') setMessages((m) => [...m.filter((x) => x.id !== e.message.id), e.message])
         },
         ctl.signal,
       )
@@ -203,7 +203,7 @@ function SubagentPanel({ thread, s, onOpenThread, onError }: { thread: Thread; s
         {s.writeFiles ? ' · may change files' : ''} · {shortCount(s.tokensIn + s.tokensOut)} tokens · {s.toolCalls} tool calls · {shortDuration(s.activeMs)}
       </p>
       <div className="agt-sub-transcript">
-        <Transcript messages={messages} live={live} userLabel="From you" />
+        <Transcript messages={messages} live={live} model={s.model} asking={asking} userLabel="From you" />
       </div>
       {s.error && <p className="t-red copyable">{s.error}</p>}
       <form
@@ -276,7 +276,7 @@ export function SubagentStrip({ thread, approvals, onDecide, onOpenThread, onErr
                 <strong>{s.name}</strong>
                 <span className="muted agt-sub-line">{s.lastOutput ? s.lastOutput.replace(/\s+/g, ' ').slice(0, 120) : s.instruction.replace(/\s+/g, ' ').slice(0, 120)}</span>
               </button>
-              {open === s.id && <SubagentPanel thread={thread} s={s} onOpenThread={onOpenThread} onError={onError} />}
+              {open === s.id && <SubagentPanel asking={cards.some((c) => c.child?.id === s.id)} thread={thread} s={s} onOpenThread={onOpenThread} onError={onError} />}
             </li>
           ))}
         </ul>
@@ -291,7 +291,7 @@ const RUN_STATE: Record<ThreadTaskRun['status'], string> = { queued: 'Queued', r
 function TaskRunPanel({ id, onError }: { id: string; onError: (e: string) => void }) {
   const [run, setRun] = useState<TaskRunInfo | null>(null)
   const [messages, setMessages] = useState<AgentMessage[]>([])
-  const [live, setLive] = useState<{ content: string; thinking: string } | null>(null)
+  const [live, setLive] = useState<LiveReply | null>(null)
   const [tick, setTick] = useState(0)
   useEffect(() => void getRun(id).then((r) => setRun(r.run), (e: Error) => onError(e.message)), [id, tick, onError])
   const thread = run?.threadId ?? null
@@ -303,9 +303,9 @@ function TaskRunPanel({ id, onError }: { id: string; onError: (e: string) => voi
       void followThread(
         thread,
         (e: TurnEvent) => {
-          if (e.type === 'snapshot') (setMessages(e.messages), setLive(e.live))
+          setLive((l) => liveAfter(l, e))
+          if (e.type === 'snapshot') setMessages(e.messages)
           else if (e.type === 'message') setMessages((m) => [...m.filter((x) => x.id !== e.message.id), e.message])
-          else if (e.type === 'delta') setLive((l) => ({ content: (l?.content ?? '') + (e.content ?? ''), thinking: (l?.thinking ?? '') + (e.thinking ?? '') }))
         },
         ctl.signal,
       )
@@ -345,7 +345,7 @@ function TaskRunPanel({ id, onError }: { id: string; onError: (e: string) => voi
         </div>
       ))}
       <div className="agt-sub-transcript">
-        <Transcript messages={messages.filter((m) => !(m.role === 'compact' && m.compact?.seed))} live={live} />
+        <Transcript messages={messages.filter((m) => !(m.role === 'compact' && m.compact?.seed))} live={live} model={run.model} />
       </div>
     </div>
   )

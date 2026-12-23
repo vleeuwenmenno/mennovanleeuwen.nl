@@ -1720,7 +1720,7 @@ In a folder on Seafile, that folder becomes the thread's work folder:
 - File tools ([`server/workdir.ts`](server/workdir.ts)) let the agent read, write, edit, list,
   glob, grep, move and delete inside the folder, and it follows the folder's `AGENTS.md` or
   `CLAUDE.md`.
-- A `terminal` tool runs msh command lines in a fresh msh in the work folder (see *The agents' terminal tool* above), and `terminal_capabilities` says what that terminal can do.
+- A `terminal` tool runs msh command lines in a fresh msh in the work folder (see *The agents' terminal tool* above); a step is named after the `description` the agent gives it, else its command (ctrl+o in the `agents` command shows both), and `terminal_capabilities` says what that terminal can do.
 - Changes wait for approval, which can carry a note for the agent. Shift+Tab cycles between
   asking first, accepting edits, and plan mode (read only until a plan is approved).
 - `/threads <words>` searches earlier conversations across projects, including marked archives.
@@ -5382,6 +5382,25 @@ endpoints are `POST /api/agents/threads/:id/queue` and `/override`, `PATCH` and 
 …/queue/:qid` (`editing: true` holds the queue and returns the whole message) and `POST
 …/queue/:qid/send` (Send now) and `/move`.
 
+While a turn is under way, one line under the conversation says what is happening now, where there
+is no text or thinking coming in to show: *Waiting for <model>…* until the model sends something;
+*Writing a Python script… 120 lines*, *Writing Python: <what it is for>…*, *Writing index.html…* or
+*Preparing: <tool>…* while it writes a tool call; *Running…* (or *Running 3 steps…*) under the cards of
+the steps that run, which are named in the present tense until they are done; *Waiting for your
+answer…* or *Waiting for you to allow this…* when it is your turn. Waits and runs show their seconds
+after the first few. The line keeps its own count
+([`src/apps/AgentsWaiting.tsx`](src/apps/AgentsWaiting.tsx)), so the messages above it don't render
+again, and screen readers hear what it says but not the numbers. Quick answers, subagents and task
+runs have the same line, and the `agents` command says the same in its status line.
+
+What the model is writing comes from the providers' own streams of a call's arguments (Claude,
+ChatGPT and OpenAI, custom endpoints; Ollama sends a call whole, so there it stays *Waiting for…*).
+[`server/agentCallWriting.ts`](server/agentCallWriting.ts) adds a `writing` field to the stream's
+`delta` events, at most four times a second: the tool's name, the characters and lines so far and,
+once whole, a file's path or a script's or command's description. Never the arguments themselves. It
+is null when a reply breaks off, gone once the call is saved, and part of the `snapshot` a window
+gets when it joins a turn halfway.
+
 A turn that does not end with an answer says how it ended, with **Retry**: *Interrupted: the
 server restarted (an update)*, *Interrupted: the server stopped unexpectedly*, an error, or
 *Stopped* (the thread's `interrupted`, saved with it). On SIGTERM (a deploy; Docker waits about 10
@@ -5923,8 +5942,9 @@ runs don't get it (yet). Each account has an hourly limit of runs (*Python runs 
 Settings → Users → Limits; 120, admins 1,200) and one run at a time, and the site sends the runner one
 run at a time with at most 8 waiting; the count is kept in memory, so a restart forgets it.
 
-**The tool.** `python_run({ code, files?, timeout_s?, title?, artifact_id? })`
-([`server/agentPython.ts`](server/agentPython.ts)). `files` puts input files in the working
+**The tool.** `python_run({ description?, code, files?, timeout_s?, title?, artifact_id? })`
+([`server/agentPython.ts`](server/agentPython.ts)). `description` is a few words for the user on
+what the run does ("Find where belts are placed"), which is the step's name in the thread. `files` puts input files in the working
 folder: inline text or base64, a file of one of the user's artifacts (`artifact_id`,
 `artifact_path`, `version?`), or a file the user attached in the thread (`attachment`, by name), up
 to 20 MB together. The result is the exit code, whether it timed out, the time it took, stdout and
@@ -5935,6 +5955,16 @@ libraries, that there is no network, the limits and to write into `./out/`. A fi
 (the artifact store's limit per file) or with a path the artifact store refuses is not kept, and the
 result says so. Saving checks the account's room (`server/quota.ts`) and the artifact store's own
 100 MB.
+
+**In the thread.** A step is called what its `description` says, with a quiet *Python* after it.
+Without one it falls back to the `title` (*Ran a Python script for “…”*), then to the script's own
+first comment or docstring line when that reads like a sentence, then to *Ran a Python script*. All of
+that is the model's text, shown as one plain line of at most 100 characters
+([`src/data/agentSteps.ts`](src/data/agentSteps.ts)). A run that went well adds only its time, from a
+second up, and the number of files; one that didn't looks failed and says why in plain words:
+*failed*, *out of time*, *stopped: too much memory*, *stopped*, *the sandbox failed* or *files not
+saved*. The exact exit code, signal and time are in the opened step. A shared thread names neither
+the description nor the title.
 
 **Running it.** The runner is a separate container, not part of the site's image: [`runner/`](runner)
 (CPython 3.12 on Debian slim with pinned libraries, DejaVu fonts, nsjail built from a pinned tag,
