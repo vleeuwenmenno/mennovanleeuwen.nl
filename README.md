@@ -3682,9 +3682,21 @@ worked out: **tokens × list price**, an estimate that your provider's invoice c
   headers of its replies (as the Codex CLI reads them); the last ones are kept and shown on the
   sign-in card (percent used, when it resets, as of when). No request is made for them, and nothing
   shows when there are none. Signing out forgets them.
+- **Ollama Cloud plan** ([`server/agentOllamaUsage.ts`](server/agentOllamaUsage.ts)). The Ollama
+  Cloud card shows what Ollama's [balance API](https://docs.ollama.com/api/balance) says when the
+  card is opened: the month's credit in dollars used of the allowance, or a session and a weekly
+  limit on older plans, each with when it resets, and purchased credit when there is any. It has a
+  request of its own (`GET /api/agents/spend/ollama`), so a slow Ollama (given up on after 5
+  seconds) holds up nothing else. An answer, a failure too, is kept in memory for a minute per key
+  and shared by requests at the same time; a `429` is waited out as its `Retry-After` says, up to 15
+  minutes. When Ollama doesn't say, the card has one quiet line. With your own key only you see it; with
+  the server's `OLLAMA_API_KEY` only admins do. Another key never shows the last one's numbers. An
+  Ollama of your own (`OLLAMA_URL` not on `https://ollama.com`) has no balance: it isn't asked, nothing
+  shows, and the key goes nowhere else.
 
 ```sh
 pnpm check:agents-costs   # Against fake models.dev, Anthropic, OpenAI and Codex: price matching, tiers, cache reads and writes, unknown prices, a list that fails or makes no sense, saved costs against later prices, the ledger (helpers, compaction, subagent, task, stopped and failed calls, each once), deletion, account isolation, credit arithmetic and the plan's headers
+pnpm check:agents-ollama-usage   # Against a stand-in ollama.com: both kinds of plan, odd and broken answers, 401, 429, redirects, timeouts, one request a minute, who may see it, a changed key and a self-hosted Ollama
 ```
 
 **Prompt caching.** Providers reuse the work on a prompt prefix they saw before, up to the first
@@ -5592,7 +5604,7 @@ Settings → Agents (also the app's ⚙) picks the model for Quick, Deep and tit
 keep up to date (and how often they are checked), what a new thread starts with, whether and when long threads compact by themselves, and shows the system prompt: `~/AGENTS.md`, your own from Seafile when Seafile is
 home, otherwise a read-only built-in one ([`src/data/agentsPrompt.ts`](src/data/agentsPrompt.ts)).
 It is one component everywhere (the Agents window, the Agents page and Settings → Apps → Agents), and opens on an *Overview*: one card per section with a line on how it is set up (ComfyUI not connected, Ollama Cloud missing a key and failed checks are marked), and a card opens its section. The sections are grouped: **Models** (Providers, Models), **Chats** (Assistant, New threads, Sidebar, System prompt, Memory, Archived), **Tools** (Plugins, Images, Web search, Skills, Dictation), **Automation** (Tasks) and **Safety & sharing** (Permissions, Shared links, Notifications). With room they are a list on the left; on a phone or in a narrow window the groups are tabs that scroll sideways, a group's sections a list under them, and a section opens over that list with a way back.
-- **Providers**: Ollama Cloud, the OpenAI API key, Sign in with ChatGPT, the Claude (Anthropic) API key and each custom API are cards of one shape (name, a *Connected* / *Not set* / *Error* badge, one line, and Test, Edit, Remove or Sign in / Sign out), set right there (`POST /api/integrations/ollama/test`, `POST /api/integrations/claude/test` and `POST /api/agents/openai/key/test` check the key in use). The Claude and OpenAI cards also show what was spent and the credit left, and the ChatGPT card the plan's usage (see *Costs*). Agents with no provider yet shows these cards on its start screen. Settings → Integrations keeps its own Ollama form.
+- **Providers**: Ollama Cloud, the OpenAI API key, Sign in with ChatGPT, the Claude (Anthropic) API key and each custom API are cards of one shape (name, a *Connected* / *Not set* / *Error* badge, one line, and Test, Edit, Remove or Sign in / Sign out), set right there (`POST /api/integrations/ollama/test`, `POST /api/integrations/claude/test` and `POST /api/agents/openai/key/test` check the key in use). The Claude and OpenAI cards also show what was spent and the credit left, and the ChatGPT and Ollama Cloud cards the plan's usage (see *Costs*). Agents with no provider yet shows these cards on its start screen. Settings → Integrations keeps its own Ollama form.
 - **Bank accounts**: connecting your bank, which accounts and models agents may use (see *Bank accounts*).
 - **Models**: the model and the thinking effort for Quick, Deep research, thread titles and the safety check, and which models the pickers show (see *Models, makers and thinking effort*).
 - **Memory**: what the agent remembers, yours or a project's, as a tree to search, add to, edit, move and forget (a project's *Project memory* opens it at that project).

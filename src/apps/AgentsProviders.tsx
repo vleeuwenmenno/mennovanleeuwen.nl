@@ -7,9 +7,9 @@ import { SecretInput } from '../os/SecretInput'
 import { AgentsCustomOpenAISettings } from './AgentsCustomOpenAISettings'
 import type { ModelGroup } from '../data/agentModelNames'
 import { ProviderIcon } from './ProviderIcon'
-import { getSpend } from '../data/agentSpend'
-import type { PlanUsage, Spend } from '../data/agentStats'
-import { lowCredit, PlanUsageBars, ProviderSpending } from './AgentsSpend'
+import { getOllamaPlan, getSpend } from '../data/agentSpend'
+import type { OllamaPlan, PlanUsage, Spend } from '../data/agentStats'
+import { lowCredit, OllamaUsage, PlanUsageBars, ProviderSpending } from './AgentsSpend'
 
 // Settings → Agents → Providers: where the agents' models come from. Ollama Cloud, an OpenAI API
 // key, Sign in with ChatGPT, a Claude API key and each custom OpenAI-compatible API are a card each, of one shape:
@@ -63,19 +63,34 @@ export function ProvidersSettings() {
 }
 
 function OllamaCard() {
+  const source = useAccount().integrations.ollama
+  const [plan, setPlan] = useState<OllamaPlan | null>(null)
+  // The usage belongs to the key: forgotten and read again when that changes.
+  const [keys, setKeys] = useState(0)
+  const onKey = () => setKeys((n) => n + 1)
+  useEffect(() => {
+    if (!source) return
+    let current = true
+    void getOllamaPlan().then((p) => current && setPlan(p), () => {})
+    return () => {
+      current = false
+      setPlan(null)
+    }
+  }, [source, keys])
   return (
     <KeyCard
       name="Ollama Cloud"
       icon="ollama"
       keyName="Ollama API key"
-      source={useAccount().integrations.ollama}
+      source={source}
+      extra={<OllamaUsage plan={plan} />}
       env="OLLAMA_API_KEY"
       connected="Key set"
       unset="Models, web search and reading pages"
       page={{ url: 'https://ollama.com/settings/keys', label: 'ollama.com → Settings → Keys' }}
-      set={setOllamaKey}
+      set={(key) => setOllamaKey(key).then(onKey)}
       test={testOllamaKey}
-      forget={removeOllamaKey}
+      forget={() => removeOllamaKey().then(onKey)}
       warning={{ title: 'Remove the Ollama key?', body: 'Ollama Cloud models, web search and reading pages stop until a key is added again. So do thread titles and the safety check, unless you picked a model from another provider for them.' }}
       first
     />

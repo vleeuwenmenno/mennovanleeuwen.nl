@@ -1,11 +1,12 @@
 import { useState, type FormEvent } from 'react'
-import { money, type PlanUsage, type PlanWindow, type Spend, type SpendProvider } from '../data/agentStats'
+import { money, type OllamaPlan, type PlanUsage, type PlanWindow, type Spend, type SpendProvider } from '../data/agentStats'
 import { clearCredit, setCredit } from '../data/agentSpend'
 import { ask } from '../os/Dialogs'
 
 // What a paid provider has cost this account, on its card in Settings → Agents → Providers, with the
 // credit left as an estimate (the balance the account entered, less what was spent here since), and
-// the ChatGPT plan's usage windows on its card. All from server/agentSpend.ts.
+// the ChatGPT and Ollama Cloud plans' usage on theirs. From server/agentSpend.ts and
+// server/agentOllamaUsage.ts.
 
 const ABOUT: Record<SpendProvider, { billing: { url: string; label: string }; uncounted?: string }> = {
   anthropic: { billing: { url: 'https://platform.claude.com/settings/billing', label: 'platform.claude.com → Settings → Billing' } },
@@ -136,6 +137,7 @@ export function ProviderSpending({ provider, spend, onSpend, source }: { provide
 
 /** "5-hour limit", "Weekly limit", as the window's length says. */
 function windowName(w: PlanWindow, k: number) {
+  if (w.name) return w.name
   const m = w.minutes
   if (!m) return k ? 'Second limit' : 'Limit'
   if (m === 10_080) return 'Weekly limit'
@@ -150,8 +152,10 @@ const clock = (at: number) => {
   return d.toLocaleString(undefined, { ...(today ? {} : { weekday: 'short', day: 'numeric', month: 'short' }), hour: '2-digit', minute: '2-digit' })
 }
 
-export function PlanUsageBars({ usage }: { usage: PlanUsage | null }) {
-  if (!usage?.windows.length) return null
+const cents = (usd: number) => `$${usd.toFixed(2)}`
+
+export function PlanUsageBars({ usage, source = 'from the last reply' }: { usage: PlanUsage | null; /** Where the numbers come from */ source?: string }) {
+  if (!usage || (!usage.windows.length && usage.purchased === undefined)) return null
   const now = Date.now()
   return (
     <div className="agt-spend">
@@ -163,12 +167,31 @@ export function PlanUsageBars({ usage }: { usage: PlanUsage | null }) {
               <span style={{ width: `${w.used}%` }} />
             </span>
             <span className="muted">
-              {w.used}% used{w.resetAt === null ? '' : w.resetAt > now ? ` · resets ${clock(w.resetAt)}` : ' · has reset since'}
+              {w.credit ? `${cents(w.credit.used)} of ${cents(w.credit.of)}` : `${w.used}%`} used{w.resetAt === null ? '' : w.resetAt > now ? ` · resets ${clock(w.resetAt)}` : ' · has reset since'}
             </span>
           </li>
         ))}
+        {usage.purchased !== undefined && (
+          <li className="is-text">
+            <span>Purchased credit</span>
+            <span className="muted">{cents(usage.purchased)} left</span>
+          </li>
+        )}
       </ul>
-      <p className="muted set-help">Your plan’s usage as of {clock(usage.at)}, from the last reply.</p>
+      <p className="muted set-help">
+        Your plan’s usage as of {clock(usage.at)}, {source}.
+      </p>
     </div>
   )
+}
+
+/** Ollama Cloud's plan on its card, or a quiet line when Ollama didn't say. */
+export function OllamaUsage({ plan }: { plan: OllamaPlan | null }) {
+  if (plan?.error)
+    return (
+      <div className="agt-spend">
+        <p className="muted set-help">{plan.error}</p>
+      </div>
+    )
+  return <PlanUsageBars usage={plan?.usage ?? null} source="from Ollama" />
 }

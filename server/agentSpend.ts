@@ -16,6 +16,8 @@ import type { PlanUsage, PlanWindow, ProviderSpend, Spend, SpendProvider } from 
 //   GET    /api/agents/spend
 //   PUT    /api/agents/spend/credit/<anthropic|openai>  { balance?: number, low?: number | null }
 //   DELETE /api/agents/spend/credit/<anthropic|openai>
+//
+// Ollama Cloud's plan has a request of its own (server/agentOllamaUsage.ts), so it can't hold these up.
 
 const PAID: readonly SpendProvider[] = ['anthropic', 'openai']
 const isPaid = (p: unknown): p is SpendProvider => PAID.includes(p as SpendProvider)

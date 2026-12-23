@@ -42,8 +42,12 @@ export type ProviderSpend = {
   unpriced: number
   credit: { balance: number; left: number; unpriced: number; at: number; low: number | null } | null
 }
-export type PlanWindow = { used: number; minutes: number | null; resetAt: number | null }
-export type PlanUsage = { at: number; windows: PlanWindow[] }
+/** `used` in percent. `name`: what to call it when its length doesn't say; `credit`: a limit in dollars. */
+export type PlanWindow = { used: number; minutes: number | null; resetAt: number | null; name?: string; credit?: { used: number; of: number } }
+/** `purchased`: dollars left of credit bought on top of the plan. */
+export type PlanUsage = { at: number; windows: PlanWindow[]; purchased?: number }
+/** Ollama Cloud's, asked apart from the rest (GET /api/agents/spend/ollama); `error` when Ollama didn't say. */
+export type OllamaPlan = { usage: PlanUsage | null; error?: string }
 export type Spend = { anthropic: ProviderSpend; openai: ProviderSpend; chatgpt: PlanUsage | null }
 
 /** $12.34, $0.042, $0.0042, <$0.0001. */
