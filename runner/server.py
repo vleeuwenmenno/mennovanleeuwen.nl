@@ -10,10 +10,12 @@ Each run gets a fresh, empty folder under RUNNER_JOBS and runs in nsjail: its ow
 network (nothing but a down loopback), UTS and IPC namespaces; a root of read-only binds of the
 Python install and nothing else; rlimits on memory, CPU time, processes, file size and open files;
 a seccomp filter; and a hard wall-clock kill. One run at a time (a lock: the rest wait in line, and
-past RUNNER_QUEUE waiting they are turned away). The folder is deleted afterwards, whatever happened.
+past RUNNER_QUEUE waiting they are turned away). Whatever the run left (processes, its folder) is
+removed afterwards, whatever happened.
 """
 
 import base64
+import ctypes
 import errno
 import json
 import os
@@ -77,6 +79,9 @@ SECCOMP = (
     "ERRNO(1) { clone { (clone_flags & 0x7E020000) != 0 } } "
     "DEFAULT ALLOW"
 )
+
+# A run is refused when the jobs folder has less room than this on top of its input.
+MIN_FREE_MB = 16
 
 lock = threading.Lock()
 waiting = 0
@@ -197,6 +202,137 @@ def collect(work_dir):
     return files, skipped
 
 
+def remove_tree(path):
+    """Delete a run's folder with everything in it. Never raises: what can't go is logged.
+
+    This too runs outside the jail on whatever the script left: folders without permissions, trees
+    deeper than there are descriptors, hundreds of thousands of entries, links out of the folder. So
+    nothing recurses, names aren't collected in memory, and only a handful of descriptors are open:
+    folders inside a folder are moved up to the job's own folder, which is worked through until it is
+    empty. Everything goes by its bare name relative to its parent's descriptor, never through a link.
+    """
+    parent, name = os.path.split(path)
+    prefix = uuid.uuid4().hex
+    removed = moved = 0
+    problem = None
+
+    def open_dir(name, dir_fd):
+        """Open a folder, first giving its owner (this server) the permissions to empty it."""
+        # O_PATH needs no permission on the folder itself, and the chmod then goes to exactly the
+        # folder that was opened: a chmod by name could follow a link.
+        fd = os.open(name, os.O_PATH | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=dir_fd)
+        try:
+            if os.fstat(fd).st_mode & 0o700 != 0o700:
+                os.chmod(f"/proc/self/fd/{fd}", 0o700)
+            return os.open(".", OPEN_DIR, dir_fd=fd)
+        finally:
+            os.close(fd)
+
+    def drop(entry, dir_fd):
+        """Delete one entry; False for a folder that isn't empty."""
+        nonlocal removed
+        if entry.is_dir(follow_symlinks=False):
+            try:
+                os.rmdir(entry.name, dir_fd=dir_fd)
+            except OSError as e:
+                if e.errno in (errno.ENOTEMPTY, errno.EEXIST):
+                    return False
+                raise
+        else:
+            os.unlink(entry.name, dir_fd=dir_fd)
+        removed += 1
+        return True
+
+    def empty(name, top_fd):
+        """Delete what is in one of the top's folders, moving the folders in it up to the top."""
+        nonlocal moved, problem
+        fd = open_dir(name, top_fd)
+        try:
+            with os.scandir(fd) as entries:
+                for entry in entries:
+                    try:
+                        if not drop(entry, fd):
+                            # Moving a folder changes its "..", which needs write permission on it.
+                            os.close(open_dir(entry.name, fd))
+                            os.rename(entry.name, f"{prefix}-{moved}", src_dir_fd=fd, dst_dir_fd=top_fd)
+                            moved += 1
+                    except OSError as e:
+                        problem = e
+        finally:
+            os.close(fd)
+
+    try:
+        parent_fd = os.open(parent, OPEN_DIR)
+        try:
+            if not stat.S_ISDIR(os.lstat(name, dir_fd=parent_fd).st_mode):
+                os.unlink(name, dir_fd=parent_fd)
+                return
+            top_fd = open_dir(name, parent_fd)
+            try:
+                before = None
+                # Until a pass over it changes nothing: normally because it is empty.
+                while before != (removed, moved):
+                    before = (removed, moved)
+                    with os.scandir(top_fd) as entries:
+                        for entry in entries:
+                            try:
+                                if not drop(entry, top_fd):
+                                    empty(entry.name, top_fd)
+                                    drop(entry, top_fd)
+                            except OSError as e:
+                                problem = e
+            finally:
+                os.close(top_fd)
+            os.rmdir(name, dir_fd=parent_fd)
+        finally:
+            os.close(parent_fd)
+    except Exception as e:  # noqa: BLE001 - the run's answer matters more
+        sys.stderr.write(f"runner: could not delete {path}: {problem or e!r}\n")
+
+
+def adopt_orphans():
+    """Make this server the parent of any process whose own parent dies, also when it isn't PID 1."""
+    PR_SET_CHILD_SUBREAPER = 36
+    if ctypes.CDLL(None, use_errno=True).prctl(PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0) != 0:
+        sys.stderr.write(f"runner: prctl failed: {os.strerror(ctypes.get_errno())}\n")
+
+
+def kill_leftovers():
+    """Kill what is left of a run once nsjail itself is gone, and wait until it is.
+
+    When nsjail ends by itself, the run's PID namespace is already dead. When nsjail was killed (the
+    backstop below, or the kernel out of memory) it takes the run along with PR_SET_PDEATHSIG, but
+    a script can switch that off. The run's first process then becomes a child of this server, and
+    killing it kills all others in its PID namespace. Runs take turns, so any child is a leftover.
+    """
+    me, deadline = os.getpid(), time.monotonic() + 10
+    while True:
+        children = []
+        for pid in filter(str.isdigit, os.listdir("/proc")):
+            try:
+                with open(f"/proc/{pid}/stat", "rb") as fh:
+                    # The name before it may hold anything, so count from its closing bracket.
+                    if int(fh.read().rpartition(b")")[2].split()[1]) == me:
+                        children.append(int(pid))
+            except OSError:
+                pass  # It ended in the meantime.
+        waiting_for = []
+        for pid in children:
+            try:
+                os.kill(pid, signal.SIGKILL)
+                if os.waitpid(pid, os.WNOHANG)[0] == 0:
+                    waiting_for.append(pid)
+            except (ProcessLookupError, ChildProcessError):
+                pass
+        if not children:
+            return
+        if time.monotonic() > deadline:
+            sys.stderr.write(f"runner: processes of a run are still there: {waiting_for}\n")
+            return
+        if waiting_for:
+            time.sleep(0.02)
+
+
 def jail_command(job, timeout_s):
     memory = LIMITS["memory_mb"] + AS_HEADROOM_MB
     env = {
@@ -263,6 +399,11 @@ def run_job(req):
             raise Refused(413, f"input files are over {LIMITS['input_mb']} MB")
         inputs.append((path, data))
 
+    # The run needs room of its own too: matplotlib's cache, stdout and whatever it makes.
+    if shutil.disk_usage(JOBS).free < total + len(code.encode()) + MIN_FREE_MB * 1024 * 1024:
+        sys.stderr.write(f"runner: no room left in {JOBS}\n")
+        raise Refused(503, "the runner has no disk space left for this run")
+
     job = os.path.join(JOBS, uuid.uuid4().hex)
     os.makedirs(job, mode=0o700)
     try:
@@ -295,6 +436,9 @@ def run_job(req):
             except subprocess.TimeoutExpired:
                 os.killpg(proc.pid, signal.SIGKILL)
                 proc.wait()
+            finally:
+                # Before anything reads or deletes the folder: nothing may still be writing to it.
+                kill_leftovers()
         elapsed = time.monotonic() - started
         status = proc.returncode
         log = ""
@@ -327,7 +471,7 @@ def run_job(req):
             "skipped": skipped,
         }
     finally:
-        shutil.rmtree(job, ignore_errors=True)
+        remove_tree(job)
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -392,6 +536,7 @@ class Server(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
 
 
 def main():
+    adopt_orphans()
     os.makedirs(JOBS, exist_ok=True)
     try:
         os.unlink(SOCKET)
@@ -399,7 +544,7 @@ def main():
         pass
     # Leftovers of a run cut short by a restart.
     for name in os.listdir(JOBS):
-        shutil.rmtree(os.path.join(JOBS, name), ignore_errors=True)
+        remove_tree(os.path.join(JOBS, name))
     srv = Server(SOCKET, Handler)
     # The socket is on a volume only the site and the runner mount: the site's user must connect.
     os.chmod(SOCKET, 0o666)
