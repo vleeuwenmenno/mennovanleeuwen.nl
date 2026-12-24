@@ -51,7 +51,27 @@
 .artifacts.is-mobile .art-card { min-height: 40px; }
 
 .art-head-actions { display: flex; gap: 6px; margin-right: auto; }
-.art-link { margin: 0; overflow-wrap: anywhere; user-select: text; }
+
+/* The share dialog (src/apps/ArtifactShare.tsx): taller than a question, so its body
+   scrolls, and it keeps clear of the top bar and the dock, which lie over it. */
+.dlg:has(.art-share) { width: min(460px, calc(100vw / var(--ui-scale, 1) - 24px)); }
+.dlg-body:has(> .art-share) { min-height: 0; max-height: calc(100dvh / var(--ui-scale, 1) - 290px); overflow-y: auto; overscroll-behavior: contain; }
+@media (max-width: 700px), (max-height: 560px) { .dlg-body:has(> .art-share) { max-height: calc(100dvh / var(--ui-scale, 1) - 180px); } }
+.art-share { display: grid; gap: 10px; }
+.art-share p { margin: 0; }
+.art-share-kinds { display: grid; gap: 6px; }
+.art-share-kinds label { display: flex; align-items: flex-start; gap: 8px; padding: 8px 10px; border: 1px solid var(--line); cursor: pointer; }
+.art-share-kinds label.is-on { border-color: var(--accent); }
+.art-share-kinds input { flex: none; margin: 2px 0 0; accent-color: var(--accent); }
+.art-share-kinds span { display: grid; gap: 2px; }
+.art-share-kinds strong, .art-share-link > strong, .art-share-head { color: var(--fg-bright); font-weight: 600; }
+.art-share-kinds small { color: var(--fg); font-size: 12px; }
+.art-share-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 6px; }
+.art-share-actions > span { margin-right: auto; }
+.art-share-tip { padding-left: 8px; color: var(--fg); border-left: 2px solid var(--accent); }
+.art-share-link { display: grid; min-width: 0; gap: 6px; padding: 10px; border: 1px solid var(--line); }
+.art-share-link .dlg-input { min-width: 0; width: 100%; box-sizing: border-box; margin: 0; }
+@media (pointer: coarse) { .art-share .btn, .art-share .ui-select, .art-share .dlg-input { min-height: 40px; } }
 .art-frame > .art-editor { flex: 1; min-width: 0; }
 
 /* Xed's Run (src/apps/xedRun.ts): a slim bar over the frame. Back to Xed, the version, Reload, Open in Artifacts. */

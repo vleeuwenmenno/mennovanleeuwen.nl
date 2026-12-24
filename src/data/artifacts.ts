@@ -107,10 +107,17 @@ export type ArtifactFileInput = { path: string; text: string } | { path: string;
  * when Unlimited); `maxArtifacts`: the account's Artifacts limit (null when Unlimited). */
 export type ArtifactUsage = { bytes: number; used: number; limit: number | null; artifacts: number; maxArtifacts: number | null }
 
+/** What a public link shows: `version`, always one version; `latest`, the artifact's current version
+ * each time it is opened, so every new one is public at once; `choose`, that one too, with every kept
+ * version, older and future, for visitors to pick from. */
+export type ArtifactShareKind = 'version' | 'latest' | 'choose'
+
 export type ArtifactShare = {
   /** The share's own token (never a render token) */
   token: string
   artifactId: string
+  kind: ArtifactShareKind
+  /** The version it opens at; unless `kind` is 'version', the current one when this was read */
   version: number
   createdAt: number
   /** null: until removed */
@@ -136,6 +143,7 @@ export type ArtifactShare = {
 // POST   /api/artifacts/:id/rotate                   -> { ok: true }  (every render URL so far stops working)
 // GET    /api/artifacts/:id/shares                   -> { shares: ArtifactShare[] }
 // POST   /api/artifacts/:id/shares         CreateShareRequest     -> ArtifactShare   (admins only)
+// PATCH  /api/artifacts/:id/shares/:token  UpdateShareRequest     -> ArtifactShare   (admins only; the link stays the same)
 // DELETE /api/artifacts/:id/shares/:token            -> { ok: true }
 // GET    /api/artifacts/:id/saves                    -> ArtifactSaves
 // GET    /api/artifacts/:id/saves?stamps             -> { stamps }          (who wrote what, without the values)
@@ -163,5 +171,8 @@ export type UpdateArtifactRequest = { title?: string; icon?: string | null; kind
 export type NewVersionRequest = { base?: number; files?: ArtifactFileInput[]; remove?: string[]; note?: string }
 /** `url` is a path: /a/r/<token>/ (the version's index.html) */
 export type RenderResponse = { url: string; version: number }
-/** expiresIn: seconds from now, null for no expiry */
-export type CreateShareRequest = { version?: number; expiresIn: number | null }
+/** `kind` defaults to 'version', the only one that takes a `version` (default: the current one).
+ * expiresIn: seconds from now, null for no expiry */
+export type CreateShareRequest = { version?: number; kind?: ArtifactShareKind; expiresIn: number | null }
+/** What a share shows from now on */
+export type UpdateShareRequest = { kind: 'latest' | 'choose' } | { kind: 'version'; version: number }

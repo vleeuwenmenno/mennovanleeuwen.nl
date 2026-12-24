@@ -2,15 +2,35 @@
 // page on an in-process HTTP server. `node scripts/artifacts-shares.ts`. Exits 1 on any failure.
 
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
 import { createServer, type Server } from 'node:http'
 import { mkdtempSync, rmSync } from 'node:fs'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 
 const dir = mkdtempSync(join(tmpdir(), 'artifacts-shares-'))
 process.env.DATA_DIR = dir
 process.env.SESSION_SECRET = 'test-secret'
+process.env.ADMIN_GITHUB_IDS = '101,102'
+
+// A database from before shares had a kind, with a share in it.
+const OLD = { id: '00000000000000aa', token: 'o'.repeat(32), v1: '<h1>old one</h1>', v2: '<h1>old two</h1>' }
+{
+  const old = new DatabaseSync(join(dir, 'mvlos.db'))
+  old.exec(`
+    CREATE TABLE artifacts (id TEXT PRIMARY KEY, user_id INTEGER NOT NULL, title TEXT NOT NULL, icon TEXT, current_version INTEGER NOT NULL, epoch INTEGER NOT NULL DEFAULT 0, network INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL);
+    CREATE TABLE artifact_versions (artifact_id TEXT NOT NULL, version INTEGER NOT NULL, note TEXT NOT NULL, author TEXT NOT NULL, pinned INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL, PRIMARY KEY (artifact_id, version));
+    CREATE TABLE artifact_files (artifact_id TEXT NOT NULL, version INTEGER NOT NULL, path TEXT NOT NULL, hash TEXT NOT NULL, size INTEGER NOT NULL, PRIMARY KEY (artifact_id, version, path));
+    CREATE TABLE artifact_shares (token TEXT PRIMARY KEY, artifact_id TEXT NOT NULL, version INTEGER NOT NULL, created_at INTEGER NOT NULL, expires_at INTEGER);
+    INSERT INTO artifacts VALUES ('${OLD.id}', 1, 'Old', NULL, 2, 0, 0, 1, 1);
+    INSERT INTO artifact_versions VALUES ('${OLD.id}', 1, '', 'user', 0, 1), ('${OLD.id}', 2, '', 'user', 0, 2);
+    INSERT INTO artifact_shares VALUES ('${OLD.token}', '${OLD.id}', 1, 1, NULL);
+  `)
+  for (const [version, text] of [[1, OLD.v1], [2, OLD.v2]] as const) old.prepare('INSERT INTO artifact_files VALUES (?, ?, ?, ?, ?)').run(OLD.id, version, 'index.html', createHash('sha256').update(text).digest('hex'), text.length)
+  old.close()
+}
 
 const CSP =
   "default-src 'none'; style-src 'unsafe-inline'; frame-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
@@ -23,6 +43,11 @@ try {
   const { database } = await import('../server/db.ts')
   const store = await import('../server/artifactStore.ts')
   const shares = await import('../server/artifactShares.ts')
+
+  const { putBlob } = await import('../server/artifactBlobs.ts')
+  const { handleArtifactRender } = await import('../server/artifactRender.ts')
+  const db = database()
+  for (const id of [1, 2]) db.prepare('INSERT INTO users (id, github_id, login, github_token, created_at, updated_at) VALUES (?, ?, ?, ?, 1, 1)').run(id, 100 + id, `u${id}`, '')
 
   const status = (want: number) => (e: unknown) => e instanceof HttpError && e.status === want
 
@@ -64,7 +89,7 @@ try {
 
   server = createServer(async (req, res) => {
     const path = new URL(req.url ?? '/', 'http://localhost').pathname
-    if (!(await shares.handleArtifactShare(req, res, path))) res.writeHead(404).end('unhandled')
+    if (!(await handleArtifactRender(req, res, path)) && !(await shares.handleArtifactShare(req, res, path))) res.writeHead(404).end('unhandled')
   })
   await new Promise<void>((resolve) => server!.listen(0, '127.0.0.1', resolve))
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
@@ -167,6 +192,207 @@ try {
     }
     const backBody = await (await req(shared.url)).text()
     assert.equal(iframeRe.exec(backBody)?.[1], `/a/r/s-${shared.token}/`)
+  }
+
+  // ---- What a share shows: one version, always the latest, or the visitor's choice ----
+  const frameOf = async (url: string) => {
+    const res = await req(url)
+    const text = await res.text()
+    return { status: res.status, text, res, src: iframeRe.exec(text)?.[1] ?? '' }
+  }
+  const file = async (src: string, path = '') => {
+    const res = await req(src + path)
+    return res.status === 200 ? await res.text() : res.status
+  }
+  const shown = async (url: string) => file((await frameOf(url)).src)
+  const files = (n: number) => [{ path: 'index.html', text: `page ${n}` }, { path: 'app.js', text: `script ${n}` }]
+  const add = (id: string, n: number) => store.addVersion(1, id, { files: files(n), author: 'agent', note: `secret note ${n}` })
+  const make = async (title: string) => (await store.createArtifact(1, { title, files: files(1), author: 'user', note: 'secret note 1' })).id
+
+  // From before: still its one version, and it can be changed.
+  {
+    await putBlob(Buffer.from(OLD.v1))
+    await putBlob(Buffer.from(OLD.v2))
+    const [s] = shares.listShares(1, OLD.id)
+    assert.deepEqual([s.token, s.kind, s.version], [OLD.token, 'version', 1])
+    assert.equal(await shown(s.url), OLD.v1)
+    shares.updateShare(1, true, OLD.id, OLD.token, { kind: 'latest' })
+    assert.equal(await shown(s.url), OLD.v2)
+    // An older release on this database: it inserts without a kind, and reads `version`.
+    db.prepare('INSERT INTO artifact_shares (token, artifact_id, version, created_at, expires_at) VALUES (?, ?, 1, 1, NULL)').run('p'.repeat(32), OLD.id)
+    assert.equal(await shown(`/a/s/${'p'.repeat(32)}`), OLD.v1)
+    await add(OLD.id, 3)
+    const row = db.prepare('SELECT version FROM artifact_shares WHERE token = ?').get(OLD.token) as { version: number }
+    assert.equal(row.version, 3, 'an older release would show the version that was public last')
+    // …and one it added a version with, without moving `version`: the latest all the same.
+    db.prepare('UPDATE artifact_shares SET version = 1 WHERE token = ?').run(OLD.token)
+    assert.equal(await shown(`/a/s/${OLD.token}`), 'page 3')
+    // A kind from a later release shows one version only.
+    db.prepare("UPDATE artifact_shares SET kind = 'future' WHERE token = ?").run(OLD.token)
+    assert.equal(await shown(`/a/s/${OLD.token}`), OLD.v1)
+    console.log('migration: old shares stay on their version; older and later releases are safe')
+  }
+
+  const id3 = await make('Three kinds')
+  await add(id3, 2)
+  const pinned = shares.createShare(1, true, id3, { version: 1, expiresIn: null })
+  const latest = shares.createShare(1, true, id3, { kind: 'latest', expiresIn: null })
+  const choose = shares.createShare(1, true, id3, { kind: 'choose', expiresIn: null })
+  assert.deepEqual([pinned, latest, choose].map((s) => [s.kind, s.version]), [['version', 1], ['latest', 2], ['choose', 2]])
+  for (const kind of ['latest', 'choose'] as const) {
+    assert.throws(() => shares.createShare(1, true, id3, { kind, version: 1, expiresIn: null }), status(400))
+    assert.throws(() => shares.createShare(1, false, id3, { kind, expiresIn: null }), status(403))
+    assert.throws(() => shares.createShare(2, true, id3, { kind, expiresIn: null }), status(404))
+    assert.throws(() => shares.updateShare(1, false, id3, pinned.token, { kind }), status(403))
+    assert.throws(() => shares.updateShare(2, true, id3, pinned.token, { kind }), status(404))
+    assert.throws(() => shares.updateShare(1, true, OLD.id, pinned.token, { kind }), status(404))
+  }
+  assert.throws(() => shares.updateShare(1, true, id3, latest.token, { kind: 'version', version: 9 }), status(404))
+  console.log('kinds: made and changed by an admin who owns the artifact only')
+
+  // A new version in the middle of a load: the page's files stay one version, on every kind.
+  const open2 = { pinned: await frameOf(pinned.url), latest: await frameOf(latest.url), choose: await frameOf(choose.url) }
+  assert.equal(await file(open2.latest.src), 'page 2')
+  await add(id3, 3)
+  assert.deepEqual([await file(open2.pinned.src, 'app.js'), await file(open2.latest.src, 'app.js'), await file(open2.choose.src, 'app.js')], ['script 1', 'script 2', 'script 2'])
+  assert.deepEqual([await shown(pinned.url), await shown(latest.url), await shown(choose.url)], ['page 1', 'page 3', 'page 3'])
+  assert.deepEqual(shares.listShares(1, id3).map((s) => [s.kind, s.version]), [['choose', 3], ['latest', 3], ['version', 1]])
+  console.log('new version: next load shows it, an open page keeps its own files')
+
+  // The first two kinds: the page as it was, `v` ignored, nothing about versions.
+  for (const [url, page] of [[pinned.url, 'page 1'], [latest.url, 'page 3']]) {
+    const plain = await frameOf(url)
+    for (const v of ['1', '2', '99', 'x', '']) assert.equal((await frameOf(`${url}?v=${v}`)).text, plain.text, `${url}?v=${v}`)
+    assert.equal(await shown(`${url}?v=2`), page)
+    assert.equal(plain.res.headers.get('content-security-policy'), CSP)
+    assert.ok(!/<script|<select|v\d|secret|agent|Latest/i.test(plain.text.replaceAll(plain.src, '')), plain.text)
+  }
+  assert.match((await frameOf(latest.url)).src, new RegExp(`^/a/r/s-${latest.token}\\.\\d+\\.[0-9a-f]{32}/$`))
+  console.log('version and latest: ?v= does nothing, the page says nothing about versions')
+
+  // Choose: any kept version by number, the latest for anything else.
+  {
+    const first = await frameOf(choose.url)
+    const options = (text: string) => [...text.matchAll(/<option value="(\d*)"( selected)?>([^<]*)<\/option>/g)].map((m) => `${m[1]}|${m[3]}${m[2] ?? ''}`)
+    assert.deepEqual(options(first.text), ['|Latest (v3) selected', '2|v2', '1|v1'])
+    assert.ok(first.text.includes('User-made content') && !/secret|agent|created|\d{4}-\d\d/.test(first.text), 'numbers only')
+    const script = /<script>([\s\S]*?)<\/script>/.exec(first.text)![1]
+    assert.equal(first.text.match(/<script/g)!.length, 1)
+    assert.equal(first.res.headers.get('content-security-policy'), CSP.replace('style-src', `script-src 'sha256-${createHash('sha256').update(script).digest('base64')}'; style-src`))
+    const second = await frameOf(`${choose.url}?v=2`)
+    assert.deepEqual(options(second.text), ['|Latest (v3)', '2|v2 selected', '1|v1'])
+    assert.equal(await file(second.src, 'app.js'), 'script 2')
+    assert.equal(await shown(`${choose.url}?v=1`), 'page 1')
+    assert.equal(await shown(`${choose.url}?v=3`), 'page 3')
+    const line = 'That version isn’t available. This is the latest.'
+    for (const bad of ['99', '0', '-1', '02', '2.0', '1e0', 'x', '%3Cscript%3Ealert(1)', '9'.repeat(400)]) {
+      const page = await frameOf(`${choose.url}?v=${bad}`)
+      assert.ok(page.text.includes(line) && !page.text.includes('alert(1)'), bad)
+      assert.equal(await file(page.src), 'page 3', bad)
+    }
+    for (const fine of ['', '?v=', '?v=1', '?w=2']) assert.ok(!(await frameOf(choose.url + fine)).text.includes(line), fine)
+    const head2 = await req(`${choose.url}?v=2`, 'HEAD')
+    assert.equal(head2.headers.get('content-length'), String(Buffer.byteLength(second.text)))
+    console.log('choose: numbers only, ?v= checked, a missing one gives the latest and says so')
+  }
+
+  // The frame's own route: no way from a fixed or latest share to another version.
+  {
+    const one = (await frameOf(`${choose.url}?v=1`)).src
+    const [, day, mac] = one.slice('/a/r/'.length, -1).split('.')
+    for (const s of [pinned, latest]) assert.equal(await file(`/a/r/s-${s.token}.${day}.${mac}/`), 404)
+    assert.equal(await file(`/a/r/s-${latest.token}/`), 404)
+    assert.equal(await file(`/a/r/s-${choose.token}/`), 404)
+    assert.equal(await file(`/a/r/s-${choose.token}.${Number(day) + 1}.${mac}/`), 404)
+    // Once chosen, then no longer offered: closed, whatever the share became.
+    shares.updateShare(1, true, id3, choose.token, { kind: 'latest' })
+    assert.equal(await file(one), 404)
+    assert.equal(await shown(`${choose.url}?v=1`), 'page 3')
+    shares.updateShare(1, true, id3, choose.token, { kind: 'version', version: 2 })
+    assert.equal(await file(one), 404)
+    assert.equal(await shown(choose.url), 'page 2')
+    shares.updateShare(1, true, id3, choose.token, { kind: 'choose' })
+    assert.equal(await file(one), 'page 1')
+    // A page open on the version a share is then fixed to goes on.
+    const now3 = (await frameOf(latest.url)).src
+    shares.updateShare(1, true, id3, latest.token, { kind: 'version', version: 3 })
+    assert.equal(await file(now3, 'app.js'), 'script 3')
+    assert.equal(await file(open2.latest.src), 404)
+    shares.updateShare(1, true, id3, latest.token, { kind: 'latest' })
+    console.log('frame route: other versions stay closed on fixed and latest shares, also after a change of kind')
+  }
+
+  // Days later: the version on show still loads, a replaced one of a latest share does not.
+  {
+    const old = (await frameOf(latest.url)).src
+    const realNow = Date.now
+    try {
+      Date.now = () => realNow() + 5 * 86_400_000
+      assert.equal(await file(old), 'page 3')
+      await add(id3, 4)
+      assert.equal(await file(old), 404)
+      Date.now = () => realNow() + 86_400_000
+      assert.equal(await file(old), 'page 3')
+    } finally {
+      Date.now = realNow
+    }
+    console.log('open pages: the current version always, a replaced one the day after at most')
+  }
+
+  // Rotating the epoch ends every address handed out; the links go on.
+  {
+    const before = (await frameOf(latest.url)).src
+    store.rotateEpoch(1, id3)
+    assert.equal(await file(before), 404)
+    assert.equal(await shown(latest.url), 'page 4')
+    console.log('rotateEpoch: open frames stop, the links go on')
+  }
+
+  // The current version set back: that is the one the links open at.
+  store.updateArtifact(1, id3, { currentVersion: 2 })
+  assert.equal(await shown(latest.url), 'page 2')
+  assert.ok((await frameOf(choose.url)).text.includes('Latest (v2)'))
+  store.updateArtifact(1, id3, { currentVersion: 4 })
+
+  // An owner who is no admin any more publishes nothing new.
+  process.env.ADMIN_GITHUB_IDS = '102'
+  assert.deepEqual([(await req(latest.url)).status, (await req(choose.url)).status, await shown(pinned.url)], [404, 404, 'page 1'])
+  process.env.ADMIN_GITHUB_IDS = '101,102'
+  assert.equal(await shown(latest.url), 'page 4')
+  console.log('owner no longer admin: latest and choose links stop, a fixed one stays')
+
+  // Pruning keeps what a fixed share shows; the other kinds hold the current version only.
+  {
+    db.prepare("INSERT INTO user_limits (user_id, limit_id, value) VALUES (1, 'artifactVersions', 2)").run()
+    const linked = await frameOf(`${choose.url}?v=2`)
+    assert.equal(await file(linked.src), 'page 2')
+    await add(id3, 5)
+    assert.deepEqual(store.getArtifact(1, id3)!.versionList.map((v) => v.version), [5, 4, 1])
+    assert.equal(await file(linked.src), 404, 'never another version’s files')
+    const page = await frameOf(`${choose.url}?v=2`)
+    assert.ok(page.text.includes('That version isn’t available'))
+    assert.deepEqual([await file(page.src), await shown(pinned.url), await shown(latest.url)], ['page 5', 'page 1', 'page 5'])
+    db.prepare('DELETE FROM user_limits').run()
+    console.log('pruning: a fixed share’s version stays, a removed choice gives the latest')
+  }
+
+  // Expiry, removal and deleting the artifact, on every kind.
+  {
+    for (const s of [pinned, latest, choose]) {
+      const { src } = await frameOf(s.url)
+      db.prepare('UPDATE artifact_shares SET expires_at = ? WHERE token = ?').run(Date.now() - 1, s.token)
+      assert.deepEqual([(await req(s.url)).status, await file(src)], [404, 404])
+      assert.throws(() => shares.updateShare(1, true, id3, s.token, { kind: 'latest' }), status(404))
+      db.prepare('UPDATE artifact_shares SET expires_at = NULL WHERE token = ?').run(s.token)
+      assert.equal(typeof (await file(src)), 'string')
+    }
+    const { src } = await frameOf(latest.url)
+    shares.deleteShare(1, id3, latest.token)
+    assert.deepEqual([(await req(latest.url)).status, await file(src)], [404, 404])
+    const rest = await Promise.all([pinned, choose].map((s) => frameOf(s.url)))
+    await store.deleteArtifact(1, id3)
+    for (const [i, s] of [pinned, choose].entries()) assert.deepEqual([(await req(s.url)).status, await file(rest[i].src)], [404, 404])
+    console.log('expired, removed, artifact deleted: page and files 404 at once')
   }
 } finally {
   if (server) await new Promise<void>((resolve) => server!.close(() => resolve()))
