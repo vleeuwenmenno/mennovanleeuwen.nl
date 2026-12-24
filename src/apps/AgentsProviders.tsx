@@ -9,7 +9,9 @@ import type { ModelGroup } from '../data/agentModelNames'
 import { ProviderIcon } from './ProviderIcon'
 import { getOllamaPlan, getSpend } from '../data/agentSpend'
 import type { OllamaPlan, PlanUsage, Spend } from '../data/agentStats'
-import { lowCredit, OllamaUsage, PlanUsageBars, ProviderSpending } from './AgentsSpend'
+import { lowCredit } from '../data/agentUsage'
+import { noteSpend } from '../data/agentUsageLive'
+import { OllamaUsage, PlanUsageBars, ProviderSpending } from './AgentsSpend'
 
 // Settings → Agents → Providers: where the agents' models come from. Ollama Cloud, an OpenAI API
 // key, Sign in with ChatGPT, a Claude API key and each custom OpenAI-compatible API are a card each, of one shape:
@@ -48,6 +50,8 @@ type Spending = { spend: Spend | null; onSpend: (s: Spend) => void }
 export function ProvidersSettings() {
   const [spend, setSpend] = useState<Spend | null>(null)
   useEffect(() => void getSpend().then(setSpend, () => {}), [])
+  // The Agents page's account menu shows the same numbers.
+  useEffect(() => void (spend && noteSpend(spend)), [spend])
   const spending = { spend, onSpend: setSpend }
   return (
     <>

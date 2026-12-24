@@ -7,7 +7,7 @@
   border-radius: 6px;
   background: var(--bg-dark);
   max-height: 45vh;
-  overflow: auto;
+  overflow: hidden auto;
   overscroll-behavior: contain;
 }
 .agt-sub-strip.is-phone {
@@ -53,6 +53,7 @@
   align-items: center;
   gap: 8px;
   flex: 1;
+  width: 100%;
   min-width: 0;
   min-height: 40px;
   padding: 4px 10px;
@@ -91,7 +92,7 @@
 }
 .agt-sub-transcript {
   max-height: 30vh;
-  overflow: auto;
+  overflow: hidden auto;
   border-left: 2px solid var(--line);
   padding-left: 8px;
 }

@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { useBackLayer } from './backLayers'
 import { openLink, openMailto } from '../data/links'
 import { notify } from './notify'
@@ -6,10 +6,10 @@ import { toUi, uiScale } from './uiScale'
 
 export type MenuItem =
   | { separator: true }
-  | { label: string; onSelect?: () => void; disabled?: boolean; /** Looks disabled but still takes a click (a checked item that can only be turned off) */ muted?: boolean; shortcut?: string; danger?: boolean; submenu?: MenuItem[]; swatch?: string; checked?: boolean; /** A second, smaller line under the label */ hint?: string }
+  | { label: string; onSelect?: () => void; disabled?: boolean; /** Looks disabled but still takes a click (a checked item that can only be turned off) */ muted?: boolean; shortcut?: string; danger?: boolean; submenu?: MenuItem[]; swatch?: string; checked?: boolean; /** A second, smaller line under the label */ hint?: string; /** Drawn instead of the label, and read out as the item's name */ content?: ReactNode }
 
-/** `up`: the menu's bottom sits at y (a dropdown above its button); `altY`: where to flip up to when it doesn't fit below. */
-type OpenMenu = { x: number; y: number; items: MenuItem[]; up?: boolean; altY?: number } | null
+/** `up`: the menu's bottom sits at y (a dropdown above its button); `altY`: where to flip up to when it doesn't fit below; `from`: the button it was opened from with the keyboard. */
+type OpenMenu = { x: number; y: number; items: MenuItem[]; up?: boolean; altY?: number; from?: HTMLElement } | null
 
 // One menu open at a time, app-wide, so any component can open it from a contextmenu event.
 let current: OpenMenu = null
@@ -456,14 +456,28 @@ export const closeContextMenu = () => set(null)
 
 /**
  * A dropdown from a button: below it, flipping above when there is no room, or above it to
- * begin with (for buttons at the bottom of a window).
+ * begin with (for buttons at the bottom of a window). `keys`: opened with the keyboard, so the first
+ * item takes focus, and the button has it back when the menu closes.
  */
-export function openMenuAt(anchor: Element, items: MenuItem[], place: 'below' | 'above' = 'below') {
+export function openMenuAt(anchor: Element, items: MenuItem[], place: 'below' | 'above' = 'below', keys = false) {
   const r = anchor.getBoundingClientRect()
-  set(place === 'above' ? { x: r.left, y: r.top - 4, items, up: true } : { x: r.left, y: r.bottom + 4, items, altY: r.top - 4 })
+  const from = keys && anchor instanceof HTMLElement ? anchor : undefined
+  set(place === 'above' ? { x: r.left, y: r.top - 4, items, up: true, from } : { x: r.left, y: r.bottom + 4, items, altY: r.top - 4, from })
 }
 
-function MenuList({ items, x, y, altX, up, altY, onClose }: { items: MenuItem[]; x: number; y: number; altX?: number; up?: boolean; altY?: number; onClose: () => void }) {
+/** A menu opened with the keyboard: the arrows, Home and End step through it, Tab leaves it. */
+function menuKeys(e: React.KeyboardEvent<HTMLDivElement>) {
+  if (e.key === 'Tab') return (e.preventDefault(), closeContextMenu())
+  const all = [...e.currentTarget.querySelectorAll<HTMLElement>('.ctx-item:not(:disabled)')]
+  const at = all.indexOf(document.activeElement as HTMLElement)
+  const to = { ArrowDown: at + 1, ArrowUp: at - 1, Home: 0, End: -1 }[e.key]
+  if (at < 0 || to === undefined) return
+  e.preventDefault()
+  e.stopPropagation()
+  all.at(to % all.length)?.focus()
+}
+
+function MenuList({ items, x, y, altX, up, altY, keys, onClose }: { items: MenuItem[]; x: number; y: number; altX?: number; up?: boolean; altY?: number; keys?: boolean; onClose: () => void }) {
   const ref = useRef<HTMLDivElement>(null)
   const [pos, setPos] = useState<{ x: number; y: number; maxH?: number }>(() => ({ x: toUi(x), y: toUi(y) }))
   const [openSub, setOpenSub] = useState<number | null>(null)
@@ -499,7 +513,7 @@ function MenuList({ items, x, y, altX, up, altY, onClose }: { items: MenuItem[];
   // would make a nested position:fixed element position relative to the menu instead of the viewport.
   return (
     <>
-      <div ref={ref} className="ctx-menu" role="menu" style={{ left: pos.x, top: pos.y, maxHeight: pos.maxH }} onContextMenu={(e) => e.preventDefault()}>
+      <div ref={ref} className="ctx-menu" role="menu" style={{ left: pos.x, top: pos.y, maxHeight: pos.maxH }} onContextMenu={(e) => e.preventDefault()} onKeyDown={keys ? menuKeys : undefined}>
         {items.map((item, i) =>
           'separator' in item ? (
             <div key={i} className="ctx-sep" role="separator" />
@@ -524,6 +538,8 @@ function MenuList({ items, x, y, altX, up, altY, onClose }: { items: MenuItem[];
                   const r = (e.currentTarget as HTMLElement).getBoundingClientRect()
                   setSubPos({ x: r.right + 2, y: r.top - 5, altX: r.left - 2 })
                   setOpenSub(i)
+                  // From the keyboard, the submenu's first item takes focus.
+                  if (e.detail === 0) requestAnimationFrame(() => [...document.querySelectorAll('.ctx-menu')].at(-1)?.querySelector<HTMLButtonElement>('.ctx-item:not(:disabled)')?.focus())
                   return
                 }
                 onClose()
@@ -532,7 +548,9 @@ function MenuList({ items, x, y, altX, up, altY, onClose }: { items: MenuItem[];
             >
               {item.checked !== undefined && <span className="ctx-check">{item.checked ? '✓' : ''}</span>}
               {item.swatch && <span className="ctx-swatch" style={{ background: item.swatch }} />}
-              {item.hint ? (
+              {item.content ? (
+                item.content
+              ) : item.hint ? (
                 <span className="ctx-label ctx-two">
                   {item.label}
                   <small>{item.hint}</small>
@@ -582,6 +600,16 @@ export function ContextMenuHost() {
     }
   }, [menu])
 
+  useEffect(() => {
+    const from = menu?.from
+    if (!from) return
+    document.querySelector<HTMLElement>('.ctx-menu .ctx-item:not(:disabled)')?.focus()
+    return () => {
+      // Focus went with the menu, unless what was chosen has put it somewhere already.
+      if (from.isConnected && (!document.activeElement || document.activeElement === document.body)) from.focus()
+    }
+  }, [menu])
+
   if (!menu) return null
-  return <MenuList key={`${menu.x},${menu.y}`} items={menu.items} x={menu.x} y={menu.y} up={menu.up} altY={menu.altY} onClose={() => set(null)} />
+  return <MenuList key={`${menu.x},${menu.y}`} items={menu.items} x={menu.x} y={menu.y} up={menu.up} altY={menu.altY} keys={!!menu.from} onClose={() => set(null)} />
 }

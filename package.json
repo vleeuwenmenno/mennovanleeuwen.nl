@@ -127,6 +127,7 @@
     "check:agents-claude": "node scripts/agents-claude.ts",
     "check:agents-costs": "node scripts/agents-costs.ts",
     "check:agents-ollama-usage": "node scripts/agents-ollama-usage.ts",
+    "check:agents-usage-menu": "node scripts/agents-usage-menu.ts",
     "check:agents-mcp": "node scripts/agents-mcp-auth.ts && node scripts/agents-mcp.ts",
     "check:agents-plugin-allow": "node scripts/agents-plugin-allow.ts",
     "check:agents-mail": "node scripts/agents-mail-check.ts",
@@ -228,7 +229,8 @@
     "check:xed-buffers": "node scripts/xed-buffers-check.ts",
     "check:xed-agents-ui": "node scripts/xed-agents-ui.ts",
     "check:xed-run-ui": "node scripts/xed-run-ui.ts",
-    "check:agents-artifact-panel": "node scripts/agents-artifact-panel.ts"
+    "check:agents-artifact-panel": "node scripts/agents-artifact-panel.ts",
+    "check:agents-overflow": "node scripts/agents-overflow.ts"
   },
   "dependencies": {
     "figlet": "^1.12.0",

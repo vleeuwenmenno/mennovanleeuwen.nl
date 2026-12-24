@@ -3135,8 +3135,8 @@ It is the same app as the window, not a copy:
 does works there: threads, projects, the queue, approvals and permission modes, todos, subagents,
 tasks, memory, settings, sharing, the model and effort pickers, attachments and mail chips.
 - The sidebar has the app's name, Search chats, New chat, Tasks and Artifacts, then Projects and Recents
-  (pinned first), with the account at the bottom: its menu has **Settings** (where Memory and the
-  archived threads are too), light or dark theme, *Open MvL OS ↗* and sign out. On a desktop it
+  (pinned first), with the account at the bottom: its menu has what is left of each provider
+  (see *Costs* below), **Settings** (where Memory and the archived threads are too), light or dark theme, *Open MvL OS ↗* and sign out. On a desktop it
   hides (the top bar's buttons bring it back); on a phone it is a drawer behind the ☰ button, and the
   phone's Back gesture closes the drawer rather than leaving the page under it. Search changes the
   sidebar's list, not the page, so it has no address of its own. The list follows Settings → Agents
@@ -3183,6 +3183,14 @@ tasks, memory, settings, sharing, the model and effort pickers, attachments and 
 - In the window, the conversation's ⋯ menu (an expand button in its top bar while the thread is
   still new) and the sidebar's right-click menu have **Open in full page**, which opens the thread on
   screen at `/agents/<thread>` (or `/agents`) in a new tab.
+
+**Nothing in a conversation runs off sideways.** A conversation (in the window, on the Agents page,
+in the assistant, a subagent's panel and the task pages) only scrolls up and down. Text wraps, also
+an address, path or word with no place to break, in messages, steps and their notes, cards, forms,
+buttons and plans; a file's chip shortens its name. What needs its width (code blocks, tables,
+visuals) scrolls inside itself. `pnpm check:agents-overflow` opens made-up threads with all of these
+in a muted headless Chromium against its own Vite dev server (port 5284, `AGENTS_OVERFLOW_PORT` to
+change), on phones of 320, 390 and 430 px and in the window, narrow and beside an artifact.
 
 **Agents as an app of its own.** The Agents page installs separately from MvL OS, with its own
 name, icon (a chat bubble in MvL OS's colours) and window: its pages link
@@ -3701,10 +3709,23 @@ worked out: **tokens × list price**, an estimate that your provider's invoice c
   the server's `OLLAMA_API_KEY` only admins do. Another key never shows the last one's numbers. An
   Ollama of your own (`OLLAMA_URL` not on `https://ollama.com`) has no balance: it isn't asked, nothing
   shows, and the key goes nowhere else.
+- **In the account menu** of the Agents page ([`usage.tsx`](src/apps/agentsPage/usage.tsx), worded by
+  [`agentUsage.ts`](src/data/agentUsage.ts)) each connected provider has one short row at the top; a
+  tap opens Settings → Providers. ChatGPT and Ollama show a small bar per limit (or the month's
+  credit in dollars), and from 80% when the fullest one resets. A limit that has reset since the
+  numbers were read says *reset* instead of its old percentage, and numbers over an hour old, or from
+  before Ollama stopped answering, say *as of* when. A Claude or OpenAI key has no limit to show: its
+  row says *about* what credit is left when you entered a balance, else about what this month cost. A
+  small dot on the account means a limit is at 90% or more, or credit is used up or under your own
+  *Warn me under*; the account button's name says which. The numbers are asked for as the page loads,
+  when the menu opens and when a reply ends, at most once a minute, and are only in the tab's memory:
+  signing out, another account or a changed key forgets them. The Agents window has no account menu,
+  so it has no such rows.
 
 ```sh
 pnpm check:agents-costs   # Against fake models.dev, Anthropic, OpenAI and Codex: price matching, tiers, cache reads and writes, unknown prices, a list that fails or makes no sense, saved costs against later prices, the ledger (helpers, compaction, subagent, task, stopped and failed calls, each once), deletion, account isolation, credit arithmetic and the plan's headers
 pnpm check:agents-ollama-usage   # Against a stand-in ollama.com: both kinds of plan, odd and broken answers, 401, 429, redirects, timeouts, one request a minute, who may see it, a changed key and a self-hosted Ollama
+pnpm check:agents-usage-menu   # The account menu's rows and dot: the wording on its own, then headless Chromium with made-up accounts on a desktop and a phone (none, all four, long numbers, a slow and a failing Ollama, the keyboard, how often it asks)
 ```
 
 **Prompt caching.** Providers reuse the work on a prompt prefix they saw before, up to the first
@@ -5837,13 +5858,13 @@ Artifacts are small web projects (HTML, CSS, JavaScript and assets) that you or 
 
 - **Making one.** In Agents, the *Artifacts* tool group (on by default) gives the agent `artifact_list`, `artifact_read`, `artifact_create` and `artifact_update`, and, where the server has its browser set up, `artifact_view` ([Looking at artifacts](#looking-at-artifacts)). Every change is a new version, so nothing an agent does overwrites what was there. Plan mode refuses the writes; in every other mode they run without a card, since they only ever add a version within your own quota. In the app, **New** starts from a one-page template and **Import .zip** reads a zip with a root `index.html` (one wrapping folder is fine). By default agents keep something small in one `index.html` and start anything bigger, like a game, as a small `index.html` with `css/` and `js/` (plain ES modules, no build step), so a later change only touches the files concerned. An artifact that grew into one large file is not split unasked: the agent offers it, and does it when you say so. `artifact_read` gives a text file of up to 200,000 bytes whole and a larger one in parts of at most 50,000 bytes: exact lines, with which lines they are, how many there are and where to read on (`next`, with the version, so a change in between doesn't mix two versions). The agent can also ask for lines itself with `offset` and `limit`, as with `read_file`; a single line longer than a part goes on with `skip`, its characters already read. The parts in order are the file, byte for byte. A [Python run](#python-runner) (`python_run`) keeps the files its script wrote as an artifact too, or as a new version of an existing one, which is how an agent can split a large file without writing it all out again.
 - **Viewing and editing.** The viewer shows a version in a sandboxed frame, with a version picker. **Edit** (in its ≡ menu) opens a minimal editor (file list, text editing, uploads, delete) that saves a new version, with an optional note. In Agents, a finished artifact step shows a card under it with its title, version, **Open** and a menu button (≡): **Open** shows it [beside the chat](#beside-the-chat), and the menu has **Open in Artifacts** (the viewer above, as a pane of the app) and then the same actions as the viewer's menu below, from one builder ([`src/apps/artifactMenu.tsx`](src/apps/artifactMenu.tsx)). The viewer's **Back** returns to the chat it was opened from, where it was scrolled to and with what was in the message box, and so does the browser's Back or swipe, also after a reload. The sidebar's **Artifacts** button opens the gallery as a pane of the app (`/agents/artifacts`), with **← Agents** back to the thread, and Back from an artifact opened there goes to the gallery.
-- <a id="beside-the-chat"></a>**Beside the chat** ([`src/apps/AgentsArtifactPanel.tsx`](src/apps/AgentsArtifactPanel.tsx)). **Open** on a card, or a link in an answer to `/?open=artifacts&artifact=<id>`, shows the artifact in a panel on the right of the chat, which stays usable. Its bar has the title, full screen, the ≡ menu (Reload, Open in Artifacts and the actions above), Close, the version and the page's size.
+- <a id="beside-the-chat"></a>**Beside the chat** ([`src/apps/AgentsArtifactPanel.tsx`](src/apps/AgentsArtifactPanel.tsx)). **Open** on a card, or a link in an answer to `/?open=artifacts&artifact=<id>`, shows the artifact in a panel on the right of the chat, which stays usable. Its bar is one row at any width, about 48 px on a touch screen and 40 px with a mouse: the title (which gives way first), the version (`v5 ▾`), full screen, the ≡ menu (Page size, Reload, Open in Artifacts and the actions above) and Close.
   - **Width.** Drag the left edge (mouse, finger or pen), or focus it and use the arrow keys (Shift for bigger steps, Home and End for the narrowest and widest). Double click or Enter gives the usual width, half of the room. The width is remembered in this browser; the chat keeps at least 320 px and the panel 300 px.
-  - **Size.** The bar shows the page's size in CSS pixels. **Fit** fills the panel; **Phone** 390×844, **Tablet** 820×1180, **Desktop** 1440×900 and **Square** 1000×1000 (the sizes of `artifact_view`, [`src/data/viewSizes.ts`](src/data/viewSizes.ts)) give the page that viewport, scaled down where it is larger than the panel (the bar says by how much). **Rotate** swaps width and height.
+  - **Size.** From 580 px of panel, the bar also has the page's size in CSS pixels, the size picker and Rotate; on a narrower one they are in the ≡ menu, under **Page size**, with the current one marked. There, a size other than Fit shows in the bar (`Phone ×`, or the page's shape under 360 px), and a tap on it goes back to Fit. The panel's own width decides (a container query in [`AgentsArtifactPanel.css`](src/apps/AgentsArtifactPanel.css)), and the other buttons stay where they are. **Fit** fills the panel; **Phone** 390×844, **Tablet** 820×1180, **Desktop** 1440×900 and **Square** 1000×1000 (the sizes of `artifact_view`, [`src/data/viewSizes.ts`](src/data/viewSizes.ts)) give the page that viewport, scaled down where it is larger than the panel (the size says by how much). **Rotate** swaps width and height.
   - **No reloads.** Resizing, choosing a size and going full screen keep the running page: it is one element the whole time. **Full screen** fills the Agents window or page; Escape (when the keyboard is not in the artifact) or the same button brings it back.
-  - **New versions** show by themselves, with *Updated to v5* for a moment, unless you picked an older version. A different artifact never replaces the one on show by itself.
+  - **New versions** show by themselves, with *Updated to v5* over the page's corner for a moment, unless you picked an older version. A different artifact never replaces the one on show by itself.
   - **Each chat has its own** for as long as the app is open: switching chats hides it, coming back brings it again (the page starts fresh then). On the Agents page it is a step in history, so Back closes it and a reload keeps it; in the window, Back closes it too.
-  - **Phones and narrow windows** (under 620 px beside the sidebar): the panel covers the chat, with **‹ Chat** back to it; the chat keeps its place and your text.
+  - **Phones and narrow windows** (under 620 px beside the sidebar): the panel covers the chat, with **‹ Chat** back to it (only **‹** under 380 px); the chat keeps its place and your text.
 - **The viewer's bar** is one row, on phones too: Back, the version (`v2 ▾`, the system picker,
   each version with its note), the title, and a menu button (≡) with Reload, Open in new tab,
   Add to home screen ([its own page](#own-page)), Edit/Preview, **Open in Xed**, Share (admins), Install as app, Download .zip, Save to Files,
