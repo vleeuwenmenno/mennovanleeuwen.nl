@@ -425,14 +425,14 @@ export function AgentsSettings({ layout = 'tabs', onSection }: { layout?: 'sideb
         <li className="set-row">
           <span className="set-row-text">
             <strong>While it works</strong>
-            <span className="muted">What sending a message does while the agent is still busy. Queue: it is sent when the agent is done. Steer: the agent reads it at its next step and keeps working. Also on the send button itself: the arrow beside it, or a long press on a touch screen. Ctrl+Enter does the other one.</span>
+            <span className="muted">What sending does: Queue waits until it is done, Steer is read at its next step. Also on the send button: its arrow, or a long press on a touch screen. Ctrl+Enter does the other one, this once.</span>
           </span>
           <Select
             className="set-select"
             value={settings.whileWorking}
             onChange={(whileWorking) => setAgentSettings({ whileWorking })}
             aria-label="What sending does while the agent works"
-            options={WHILE_WORKING.map((w) => ({ value: w.id, label: w.label }))}
+            options={WHILE_WORKING.map((w) => ({ value: w.id, label: w.label, hint: w.hint }))}
           />
         </li>
         <li className="set-row">

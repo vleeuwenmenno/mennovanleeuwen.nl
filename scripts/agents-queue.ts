@@ -566,7 +566,9 @@ try {
     await page.send('Page.navigate', { url: `${origin}/?open=terminal` })
     await page.waitFor(`document.body.innerText.includes('Welcome to MvL OS')`, 40_000)
     await sleep(800)
-    await page.eval(`document.querySelector('[aria-label="Terminal input"]').focus()`)
+    // (Its first command is still printing until the input is there.)
+    await page.waitFor(`(() => { const i = document.querySelector('[aria-label="Terminal input"]'); i?.focus(); return !!i && document.activeElement === i })()`, 20_000)
+    await sleep(300)
     const write = async (text: string) => {
       await page.send('Input.insertText', { text })
       await sleep(150)
