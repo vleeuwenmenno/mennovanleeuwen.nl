@@ -63,6 +63,8 @@ COPY src/data/artifacts.ts src/data/artifactPaths.ts ./src/data/
 COPY src/data/limits.ts ./src/data/
 # Thinking effort levels (server/agents.ts, server/agentClaude.ts): the same resolution as the app's.
 COPY src/data/agentModelNames.ts ./src/data/
+# How much a compaction keeps, and which ones outlive a rewind (server/agentCompact.ts).
+COPY src/data/compactKeep.ts ./src/data/
 # The assistant's settings and where the answering model changes (server/agentAssistant.ts, server/shares.ts).
 COPY src/data/assistantPrefs.ts src/data/modelSwitch.ts ./src/data/
 # Bank accounts (server/bank.ts, server/agentBank.ts): the tools' names, what a thread with bank data may do unasked, retention choices.

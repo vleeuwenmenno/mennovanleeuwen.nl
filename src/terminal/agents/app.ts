@@ -104,7 +104,8 @@ import { runCommand, workdirPath } from './client'
 import { runAgentCall } from './exec'
 import { Editor } from './editor'
 import { markdown } from './markdown'
-import { assistantLines, compactLines, modelLines, editPreview, filePreview, runningLines, thinkingLines, todoLines, toolLines, userLines, waitingWords } from './render'
+import { outlivesRewind } from '../../data/compactKeep'
+import { assistantLines, clearedLines, compactLines, modelLines, editPreview, filePreview, runningLines, thinkingLines, todoLines, toolLines, userLines, waitingWords } from './render'
 import { ago, box, clipLine, count, lines as toMarkup, seg, width, wrap, type Line } from './text'
 import { shortModelName } from '../../data/agentModelNames'
 import type { CallWriting } from '../../data/agentSteps'
@@ -400,6 +401,7 @@ export class Session {
       if (change) out.push(...modelLines(change.from?.model ?? null, change.to.model, w), [])
       if (m.role === 'user') out.push(...userLines(m.content, w), [])
       else if (m.role === 'compact') out.push(...compactLines(m, w, this.verbose), [])
+      else if (m.role === 'cleared') out.push(...clearedLines(m, w), [])
       else if (m.role === 'report') out.push(...reportLines(m.content, w, m.meta), [])
       else if (m.role === 'subagent' || m.role === 'agent') out.push(...subagentLines(m, w), [])
       else if (m.role === 'assistant') {
@@ -1549,7 +1551,7 @@ export class Session {
     this.turn = { ctl, started: Date.now(), content: '', thinking: '', chars: 0, verb: compact ? 'Compacting the conversation' : VERBS[Math.floor(Math.random() * VERBS.length)] }
     // Another model goes on from what already ran (server/agents.ts retryTurn), so that stays.
     const goesOn = !!model && !!last && this.messages.some((m) => m.id > last.id && m.role === 'tool')
-    if (!compact && last && !goesOn) this.messages = this.messages.filter((m) => m.id < last.id)
+    if (!compact && last && !goesOn) this.messages = this.messages.filter((m) => m.id < last.id || outlivesRewind(m, last.id))
     this.draw()
     let dropped = false
     try {
@@ -1571,13 +1573,13 @@ export class Session {
     const mine = this.messages.filter((m) => m.role === 'user')
     if (!mine.length) return this.say('Nothing to rewind yet')
     const items = mine
-      .map((m) => ({ value: String(m.id), label: (m.content.split('\n')[0] || (m.attachments ?? []).map((a) => a.name).join(', ')).slice(0, 80), hint: `${this.messages.filter((x) => x.id > m.id && x.role !== 'compact').length} after it${this.messages.some((x) => x.id > m.id && x.role === 'compact') ? ', and a compaction' : ''}` }))
+      .map((m) => ({ value: String(m.id), label: (m.content.split('\n')[0] || (m.attachments ?? []).map((a) => a.name).join(', ')).slice(0, 80), hint: `${this.messages.filter((x) => x.id > m.id && x.role !== 'compact' && x.role !== 'cleared').length} after it${this.messages.some((x) => x.id > m.id && x.role === 'compact' && !outlivesRewind(x, m.id)) ? ', and a compaction' : ''}` }))
       .reverse()
     const picked = await this.choose('Rewind to which message? It and everything after it go', items)
     if (!picked) return
     const id = Number(picked[0])
-    const after = this.messages.filter((x) => x.id > id && x.role !== 'compact').length
-    const compactions = this.messages.filter((x) => x.id > id && x.role === 'compact').length
+    const after = this.messages.filter((x) => x.id > id && x.role !== 'compact' && x.role !== 'cleared').length
+    const compactions = this.messages.filter((x) => x.id > id && x.role === 'compact' && !outlivesRewind(x, id)).length
     const sure = await this.choose(`Remove it and the ${after} after it?${compactions ? ` A compaction after it goes too: the agent works from the messages before it again.` : ''}${this.turn ? ' The agent is stopped first.' : ''}`, [
       { value: 'yes', label: 'Yes, rewind', hint: 'it comes back into the prompt to edit' },
       { value: 'no', label: 'No' },
@@ -1593,7 +1595,7 @@ export class Session {
       const r = await rewindThread(this.thread.id, id)
       this.thread = r.thread
       this.clientCalls.select(this.thread?.id ?? null)
-      this.messages = this.messages.filter((m) => m.id < id)
+      this.messages = this.messages.filter((m) => m.id < id || outlivesRewind(m, id))
       // The screen shows the thread as it is now.
       this.resetOutput()
       this.ctx.clear()
@@ -1862,6 +1864,10 @@ export class Session {
     }
     if (m.role === 'subagent' || m.role === 'agent') {
       this.out([...subagentLines(m, w), []])
+      return
+    }
+    if (m.role === 'cleared') {
+      this.out([...clearedLines(m, w), []])
       return
     }
     if (m.role === 'compact') {
@@ -2305,7 +2311,8 @@ export class Session {
         const out: Line[] = [[seg('Context ', 'bold'), seg(`${c.model} · ${count(total)}${cap ? ` of ${count(cap)} tokens (${Math.round((total / cap) * 100)}%)` : ' tokens'}`, 'muted')]]
         if (cap) out.push([seg('█'.repeat(filled), 'accent'), seg('░'.repeat(Math.max(0, barW - filled)), 'muted')])
         for (const p of c.parts.filter((x) => x.tokens > 0)) out.push([seg(`  ${p.label.padEnd(36)}`, p.label.startsWith('Summary') ? 'accent' : undefined), seg(count(p.tokens).padStart(7), 'muted')])
-        if (c.compaction) out.push(...wrap([seg(`Compacted ${c.compaction.times === 1 ? 'once' : `${c.compaction.times} times`}, last ${c.compaction.auto ? 'by itself' : 'on request'} ${ago(c.compaction.at)} ago: the summary stands in for the ${c.compaction.hidden} messages before it (/summary shows it).`, 'muted')], w, [seg('  ')]))
+        if (c.compaction) out.push(...wrap([seg(`Compacted ${c.compaction.times === 1 ? 'once' : `${c.compaction.times} times`}, last ${c.compaction.auto ? 'by itself' : 'on request'} ${ago(c.compaction.at)} ago: the summary stands in for ${c.compaction.hidden} earlier messages${c.compaction.kept ? `, and ${c.compaction.kept} stayed word for word` : ''} (/summary shows it).`, 'muted')], w, [seg('  ')]))
+        if (c.cleared) out.push(...wrap([seg(`Old tool output cleared ${ago(c.cleared.at)} ago: ${c.cleared.results} ${c.cleared.results === 1 ? 'result' : 'results'}, ${count(c.cleared.before)} → ${count(c.cleared.after)} tokens.`, 'muted')], w, [seg('  ')]))
         out.push(...wrap([seg(c.autoCompact !== null ? `It compacts by itself at ${c.autoCompact}% of the window; /compact does it now.` : 'Compacting by itself is off (Settings → Agents); /compact does it now.', 'muted')], w, [seg('  ')]))
         this.out([...out, []])
         return true

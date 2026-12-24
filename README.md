@@ -1767,7 +1767,7 @@ In a folder on Seafile, that folder becomes the thread's work folder:
   which is then kept as it is. See *Titles keep up to date* under Agents below.
 - `/compact` summarises the thread so far to free up the model's context window, and `/compact
   keep the API details` says what the summary should keep; while the agent works it waits in the
-  queue. A rule across the screen marks the spot, `/summary` shows what was kept, and `/context`
+  queue. A rule across the screen marks the spot, `/summary` shows the summary, and `/context`
   and `/status` say when it was compacted and at what point it does so by itself. See
   *Compaction* under Agents below.
 - `/stats` prints the thread's stats for nerds (model and tool time, time to the first token and
@@ -3775,14 +3775,15 @@ saves or skill cache refreshes never invalidate the prefix mid-turn. Volatile pe
 out of `messages[0]`: `update_todos` returns the current checklist in its tool result (and open
 todos are snapshotted into the compaction summary if a thread compacts while items remain), while
 running subagents, round-budget notices and stale-todo reminders go in a single trailing transient
-app note at the end of `messages`. Saved tool outputs stay immutable across rounds and turns until
-compaction (individual tools bound their own output size on save), rather than being retroactively
-truncated. On budget-exhausted or text-only final rounds, ChatGPT, OpenAI, Claude and custom
+app note at the end of `messages`. Saved tool outputs are sent as they are across rounds and turns
+(individual tools bound their own output size on save). Old ones are only cleared in one big step
+when the context is nearly full (see *Compaction*), and their stubs are the same bytes from then on;
+`recall` joins the tools at that same moment. On budget-exhausted or text-only final rounds, ChatGPT, OpenAI, Claude and custom
 OpenAI-compatible endpoints keep the full `tools` list with `tool_choice: "none"` (falling back
 cleanly if a custom server rejects `tool_choice: "none"`), while Ollama omits `tools`. ChatGPT and
 OpenAI calls send a `prompt_cache_key` (and Codex's `session_id`) that is the thread's own. What
 still changes the prefix: an explicit mid-turn configuration change, a new day/memory between turns,
-nudge/wrap-up rounds, Ollama's thinking from the previous turn, and compaction boundaries.
+nudge/wrap-up rounds, Ollama's thinking from the previous turn, and a clear or a compaction.
 
 ```sh
 pnpm check:agents-stats   # Against fake Ollama, Codex and Custom OpenAI: per-call counts, durations, cache and reasoning tokens, tool timing, a restart, old messages, and byte-identical request prefixes across rounds and turns (including >1,500-char tool outputs, update_todos and tool_choice: "none")
@@ -3854,7 +3855,8 @@ bar and its actions are in one place (`ctx.selection` and `ctx.bulk` in
 [`src/apps/agentsSidebar/ctx.ts`](src/apps/agentsSidebar/ctx.ts)).
 
 **Past threads** lets the agent look back when you refer to an earlier conversation and the
-answer is not already in this thread or memory. The `threads` tool group is on by default,
+answer is not already in this thread or memory. (What was cleared or compacted out of this thread it
+reads back with `recall`, see *Compaction*.) The `threads` tool group is on by default,
 including for older threads; switch it off to keep a conversation from reading history or managing threads.
 `search_threads` searches your own user messages, assistant replies, compacted summaries, titles
 and old titles across projects. Archived threads are included and marked unless excluded;
@@ -5757,41 +5759,80 @@ threads, from the next message on:
 Subagents get the same rounds within their own limits (60 tool calls, 20 minutes), and background
 tasks keep the limits set on each task.
 
-**Compaction** ([`server/agents.ts`](server/agents.ts)): a long thread outgrows the model's context
-window, so it can be compacted. The thread's own model writes a structured summary of the
-conversation so far (the user's goals and requests, decisions, files and paths, the current state,
-open todos, errors and their fixes, the next step), which is saved in the thread as a boundary: a
-message with role `compact` (column `compact` holds how it came about). From then on each model
-call sends the system prompt, the summary (as a note from the app) and only the messages after the
-boundary; compacting again summarises the earlier summary with what came after it. Everything that
-is not a message reaches the model as before, in the system prompt: the todo list, plan mode and
-the permission mode, the work folder and its AGENTS.md, memory and skills. Files attached before the
-boundary are named in the note (their contents go), and a compaction in the middle of a turn keeps
-the message it was working on word for word. Ask for one with `/compact` (in the composer, with a
-suggestion as you type it, or the agents command), *Compact conversation…* in the thread's menus
-(with a box for what to keep) or *Compact now…* in the context breakdown; text after `/compact`
-steers what the summary keeps, as in Claude Code. It is sent like a message, so while a turn runs
-it waits in the queue (a `/compact` message to a thread that is answering gets 409, like any
-message), and one with nothing new since the last boundary does nothing. By itself (Settings →
-Agents → New threads → *Long threads*: on by default, at 85% of the window, 60 to 95% or off): a
-message that would take the estimate past the threshold compacts what came before it first, so the
-turn starts with the message and its files whole; within a turn, a model call past it compacts the
-turn's work so far; and a call the model refuses as too long is compacted and tried once more. The
-conversation keeps every message, with a *Conversation compacted* divider that opens to the
-summary; the context breakdown shows the summary as a part of its own, marks the threshold on its
-bar and says when the thread was last compacted. How it fits with the rest: **Retry** after a
-compaction answers the last message again, and a compaction after that message goes with it; Retry
-after a `/compact` that failed or was cut short (the thread's `interrupted` carries `compact`)
-compacts again and removes nothing. **Rewind** to a message before a boundary removes the
-compaction too, since it summarised messages that are gone, so the model gets the messages before
-it as they are again; rewinding to one after it keeps it. **Shared links** never carry a summary
-(it can hold what tools returned): they show the messages as before. **Spotlight**'s quick answers
-are threads like any other and compact the same way; the answer it shows is the agent's, never the
-summary. A **restart** keeps every boundary (they are messages); a restart in the middle of a
-`/compact` leaves the thread as it was, with Retry to compact again.
+**Compaction** ([`server/agentCompact.ts`](server/agentCompact.ts), with the calls in
+[`server/agents.ts`](server/agents.ts)): a long thread outgrows the model's context window, so room is
+made in it, in two steps. Everything stays in the thread for you to read; only what the model gets
+changes, and it can look the rest up again.
+
+1. *Old tool output is cleared.* Past the threshold, tool results over 500 characters from before the
+   recent part go to the model as a stub: `[Cleared to save room: read_file js/save.js, 40 KB.
+   recall({id: …}) shows it again.]`. Long texts in old tool calls (a script, a whole file written)
+   keep their first 200 characters and such a marker. What anyone said stays whole. Never cleared:
+   your answers to a form, the todo list, a plan's approval, skills and other instructions the agent
+   follows (`NEVER_CLEARED`). A clear is a message with role `cleared` whose `meta` says up to which
+   message it goes, shown as a quiet *Old tool output cleared · 312k → 90k*. It happens in one big step,
+   only when it frees at least 20% of the window and ends at three quarters of the threshold or lower;
+   otherwise the thread is summarised instead, since clearing breaks the prompt cache each time.
+2. *The older part is summarised.* The thread's own model writes a structured summary (your goals and
+   requests, decisions, files and paths, the current state, open todos, errors and their fixes, the
+   next step), saved as a boundary: a message with role `compact` (column `compact` holds how it came
+   about). From then on each call sends the system prompt, a note from the app with the summary, your
+   own messages from that part word for word (newest first until their share is used up, a very long one
+   clipped), the open todos and the names of files you attached, and then the latest messages exactly
+   as they were (`compact.keep` is the first of them). The part that stays begins at a turn's start
+   where that fits, else at a step of a turn, never between a call and its result. In the middle of a
+   turn that began in the older part, the message it works on is in the note. The summariser gets every
+   message with its id, so it can point to one (`#812`), tool results only as short as needed to fit
+   (older ones shorter), and how long the summary may be. Compacting again summarises the earlier
+   summary with what came after it, and your messages are carried over.
+
+**How much stays** (Settings → Agents → New threads → *Keep after compacting*, following your account):
+the summary, your messages and the recent part together take about 8% of the window (*Lean*, at most
+20k tokens), 20% (*Balanced*, the default, at most 70k) or 35% (*Keep more*, at most 150k); keeping more
+costs more with every step. The system prompt and the tools come on top. It is never more than half the
+room between those and the threshold, so a small local window ends well below the threshold too. By
+itself a summary is only made when it frees a tenth of the window, so a thread is not compacted over
+and over.
+
+**recall** ([`server/agentRecall.ts`](server/agentRecall.ts)) is offered from the first clear or
+compaction on. By `id` it gives a message, a tool result, what a call was given or a text file you
+attached, in pages of 12,000 characters; `find` looks for a text in everything said and returned
+earlier in the thread. It says what it is, when it was made and that it may have changed since. It only
+reads, so it runs without asking in every mode. It never leaves the thread or passes the last *Start
+fresh*, what it brings back is data like the original (which stays in the thread, so private stays
+private), and a shared link only says *Looked back in this thread*. A call in which the model copied a
+marker as if it were the text (into a file, say) is refused before it runs.
+
+Everything that is not a message reaches the model as before, in the system prompt: the todo list, plan
+mode and the permission mode, the work folder and its AGENTS.md, memory and skills. Ask for a compaction
+with `/compact` (in the composer, with a suggestion as you type it, or the agents command), *Compact
+conversation…* in the thread's menus (with a box for what to keep) or *Compact now…* in the context
+breakdown: that always writes a summary, and text after `/compact` steers it, as in Claude Code. It is
+sent like a message, so while a turn runs it waits in the queue (a `/compact` message to a thread that
+is answering gets 409, like any message), and one with nothing new since the last boundary does
+nothing. By itself (Settings → Agents → New threads → *Long threads*: on by default, at 85% of the
+window, 60 to 95% or off): a message that would take the estimate past the threshold has room made
+before it, so the turn starts with the message and its files whole; within a turn, room is made before a
+model call past it; and a call the model refuses as too long is summarised and tried once more. When the
+summary fails, what clearing frees is taken instead. The *Conversation compacted* divider opens to the
+summary and says what was kept; the context breakdown shows the summary as a part of its own, marks the
+threshold on its bar and says when the thread was last compacted or cleared.
+
+How it fits with the rest: **Retry** answers the last message again, and **Rewind** goes back to one of
+yours. A compaction after that message stays when it kept the message word for word, as what it
+summarised is all still there; otherwise it goes too, and the model gets the messages before it as they
+are again. A clear after it is undone. Compactions from before the kept part existed read and behave as
+they did. Retry after a `/compact` that failed or was cut short (the thread's `interrupted` carries
+`compact`) compacts again and removes nothing. **Branches** copy boundaries and clears along; each copy
+remembers the ids it had (column `was`), so what a summary points to is found in the branch. **Shared
+links** never carry a summary (it can hold what tools returned): they show the messages as before.
+**Spotlight**'s quick answers and **subagents** compact the same way; background task runs never do.
+A **restart** keeps every boundary (they are messages); one in the middle of a `/compact` leaves the
+thread as it was, with Retry to compact again. With a Claude model, a turn compacted halfway goes on
+without the thinking of its earlier steps.
 
 ```sh
-pnpm check:agents-compact   # /compact with and without instructions, what the next call gets, the threshold, a too-long refusal, /compact while a turn runs, Retry, Rewind, shares, a restart
+pnpm check:agents-compact   # /compact with and without instructions, what the next call gets, the threshold, a too-long refusal, /compact while a turn runs, Retry, Rewind, branches, shares, a restart; clearing alone, byte-identical prefixes between clears, calls and results paired for every provider, recall and what it refuses, a copied marker refused, what stays word for word per level, a second compaction, small windows, compactions from before
 ```
 
 **Pictures** you attach show as thumbnails in the message box and on your sent messages
@@ -5862,7 +5903,7 @@ deletes its links. The endpoints are `POST /api/agents/threads/:id/share` (`{kin
 expiresAt, …}` with the address from `PUBLIC_URL`), `GET /api/agents/shares` (`?thread=` for one
 thread's) and `DELETE /api/agents/shares/:token`.
 Settings → Agents (also the app's ⚙) picks the model for Quick, Deep and titles, whether titles
-keep up to date (and how often they are checked), what a new thread starts with, whether and when long threads compact by themselves, and shows the system prompt: `~/AGENTS.md`, your own from Seafile when Seafile is
+keep up to date (and how often they are checked), what a new thread starts with, whether and when long threads compact by themselves and how much stays then, and shows the system prompt: `~/AGENTS.md`, your own from Seafile when Seafile is
 home, otherwise a read-only built-in one ([`src/data/agentsPrompt.ts`](src/data/agentsPrompt.ts)).
 It is one component everywhere (the Agents window, the Agents page and Settings → Apps → Agents), and opens on an *Overview*: one card per section with a line on how it is set up (ComfyUI not connected, Ollama Cloud missing a key and failed checks are marked), and a card opens its section. The sections are grouped: **Models** (Providers, Models), **Chats** (Assistant, New threads, Sidebar, System prompt, Memory, Archived), **Tools** (Plugins, Images, Web search, Skills, Dictation), **Automation** (Tasks) and **Safety & sharing** (Permissions, Shared links, Notifications). With room they are a list on the left; on a phone or in a narrow window the groups are tabs that scroll sideways, a group's sections a list under them, and a section opens over that list with a way back.
 - **Providers**: Ollama Cloud, the OpenAI API key, Sign in with ChatGPT, the Claude (Anthropic) API key and each custom API are cards of one shape (name, a *Connected* / *Not set* / *Error* badge, one line, and Test, Edit, Remove or Sign in / Sign out), set right there (`POST /api/integrations/ollama/test`, `POST /api/integrations/claude/test` and `POST /api/agents/openai/key/test` check the key in use). The Claude and OpenAI cards also show what was spent and the credit left (the Claude card also its plan's monthly credit), and the ChatGPT and Ollama Cloud cards the plan's usage (see *Costs*). Agents with no provider yet shows these cards on its start screen. Settings → Integrations keeps its own Ollama form.
