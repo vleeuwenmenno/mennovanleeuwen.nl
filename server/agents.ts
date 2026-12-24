@@ -25,7 +25,8 @@ import type { CallWriting, ReplyDelta } from './agentCallWriting.ts'
 import { effortFor } from '../src/data/agentModelNames.ts'
 import { meter, ollamaStats, type CallStats, type ToolStats } from './agentStats.ts'
 import { withEstimate } from './agentSpend.ts'
-import { ASSISTANT_FIXED, assistantLines, assistantPrefs, assistantShown, assistantThreadId, BANK_NOTICE, isAssistant, keptFromAssistant, pageOf, setAsideBank, syncAssistantTitle } from './agentAssistant.ts'
+import { leanMessage, pageOf, type Older, type Page } from './agentWindows.ts'
+import { ASSISTANT_FIXED, assistantLines, assistantPrefs, assistantShown, assistantThreadId, BANK_NOTICE, isAssistant, keptFromAssistant, setAsideBank, syncAssistantTitle } from './agentAssistant.ts'
 import type { AnsweredBy } from '../src/data/modelSwitch.ts'
 import type { ServerResponse } from 'node:http'
 import { accounts, bindResponse, serverKey, type User } from './auth.ts'
@@ -459,8 +460,8 @@ export type TitleAlias = { title: string; until: number }
 export type Interruption = { reason: 'restart' | 'crash' | 'failed' | 'stopped'; error?: string; at: number; /** It was a compaction (/compact) that was cut short: Retry compacts again, with the same instructions */ compact?: { instructions?: string }; unreachable?: Unreachable }
 /** A turn whose model could not be reached, and the backup the window may offer to answer it with. */
 export type Unreachable = { model: string; backup?: string; /** The backup may not see this thread's bank data */ barred?: boolean }
-export type ToolCall = { name: string; arguments: Record<string, unknown> }
-export type AgentMessage = { id: number; /** What wrote a reply, from its saved stats (src/data/modelSwitch.ts) */ answeredBy?: AnsweredBy; /** 'compact': a compaction, its content the summary that stands in for everything before it; 'report': a background task's report posted into the thread (server/agentTasks.ts), which the model reads as quoted data; 'agent': in a subagent's thread, what its parent agent wrote to it (never the user's words); 'subagent': in a parent's thread, a finished subagent's overview and final answer, read as data */ role: 'user' | 'assistant' | 'tool' | 'compact' | 'report' | 'agent' | 'subagent'; content: string; /** What the app keeps about it beyond its text: a task run's block or quiet line, a subagent's overview */ meta?: MessageMeta; thinking?: string; toolCalls?: ToolCall[]; toolName?: string; attachments?: AttachmentInfo[]; /** A tool result's: why it ran without asking (a web read the automatic check cleared, an allowed site) */ checked?: string; /** A compaction's: how it came about */ compact?: Compaction; createdAt: number }
+export type ToolCall = { name: string; arguments: Record<string, unknown>; /** Its long texts are short (server/agentWindows.ts): what those were */ cut?: Record<string, { bytes: number; lines: number }> }
+export type AgentMessage = { id: number; /** What wrote a reply, from its saved stats (src/data/modelSwitch.ts) */ answeredBy?: AnsweredBy; /** 'compact': a compaction, its content the summary that stands in for everything before it; 'report': a background task's report posted into the thread (server/agentTasks.ts), which the model reads as quoted data; 'agent': in a subagent's thread, what its parent agent wrote to it (never the user's words); 'subagent': in a parent's thread, a finished subagent's overview and final answer, read as data */ role: 'user' | 'assistant' | 'tool' | 'compact' | 'report' | 'agent' | 'subagent'; content: string; /** What the app keeps about it beyond its text: a task run's block or quiet line, a subagent's overview */ meta?: MessageMeta; thinking?: string; toolCalls?: ToolCall[]; toolName?: string; attachments?: AttachmentInfo[]; /** A tool result's: why it ran without asking (a web read the automatic check cleared, an allowed site) */ checked?: string; /** A compaction's: how it came about */ compact?: Compaction; /** Its long texts are short here (server/agentWindows.ts); `words`: how many its thoughts had */ cut?: { words?: number }; createdAt: number }
 /**
  * How a compaction came about: asked for (/compact, with the user's instructions) or automatic
  * (the context passed the threshold in Settings, or the model said it was too long), how many
@@ -1071,14 +1072,26 @@ export async function createThread(user: User, body: { mode?: string; model?: st
 
 const messagesOf = (id: string) => (database().prepare('SELECT * FROM agent_messages WHERE thread_id = ? ORDER BY id').all(id) as MessageRow[]).map(toMessage)
 
-/** The thread with its messages; with `page`, only a window of a long one (server/agentAssistant.ts pageOf). */
-export function getThread(user: User, id: string, page?: { tail: number; before?: number }): { thread: Thread; messages: AgentMessage[]; pending: PendingApproval[]; more?: boolean; by?: AnsweredBy | null } {
+/** The thread with its messages; with `page`, only a window of a long one, or its long texts short (server/agentWindows.ts). */
+export function getThread(user: User, id: string, page?: Page): { thread: Thread; messages: AgentMessage[]; pending: PendingApproval[] } & Partial<Older> {
   syncAssistantTitle(user.id)
   const row = ownThread(user, id, true)
-  // Windows are for the assistant alone: other threads are read whole, whatever is asked.
-  const window = page && row.assistant ? pageOf(row.id, page.tail, page.before) : null
-  const messages = window ? (database().prepare('SELECT * FROM agent_messages WHERE thread_id = ? AND id >= ? AND id < ? ORDER BY id').all(row.id, window.from, page!.before ?? Number.MAX_SAFE_INTEGER) as MessageRow[]).map(toMessage) : messagesOf(row.id)
-  return { ...(window ? { more: window.more, by: window.by } : {}), thread: toThread(row), messages, pending: pendingOf(row.id).map(({ resolve: _, ...p }) => (p.gpt ? { ...p, gpt: { ...p.gpt, elapsed: Date.now() - p.gpt.startedAt } } : p)) }
+  // An app from before every thread had windows asks without `lean`: for it, only the assistant has them.
+  const window = page?.tail && (row.assistant || page.lean) ? pageOf(row.id, page) : null
+  const read = window ? (database().prepare('SELECT * FROM agent_messages WHERE thread_id = ? AND id >= ? AND id < ? ORDER BY id').all(row.id, window.from, page!.before ?? Number.MAX_SAFE_INTEGER) as MessageRow[]).map(toMessage) : messagesOf(row.id)
+  const pending = pendingOf(row.id)
+  // A step that waits for you shows what it would do in full.
+  const waits = new Set(pending.map((p) => p.messageId))
+  const messages = page?.lean ? read.map((m) => (waits.has(m.id) ? m : leanMessage(m))) : read
+  return { ...(window ? { more: window.more, by: window.by, turn: window.turn } : {}), thread: toThread(row), messages, pending: pending.map(({ resolve: _, ...p }) => (p.gpt ? { ...p, gpt: { ...p.gpt, elapsed: Date.now() - p.gpt.startedAt } } : p)) }
+}
+
+/** One message in full, for a window that has it short: read by whoever may read its thread (getThread). */
+export function getMessage(user: User, id: string, message: string): AgentMessage {
+  const row = ownThread(user, id, true)
+  const found = database().prepare('SELECT * FROM agent_messages WHERE id = ? AND thread_id = ?').get(Number(message), row.id) as MessageRow | undefined
+  if (!found) throw new HttpError(404, 'That message is not in this thread any more')
+  return toMessage(found)
 }
 
 /**
@@ -4437,7 +4450,7 @@ export type TurnEvent =
   /** In a parent thread: its subagents changed (started, finished, stopped) */
   | { type: 'subagents'; subagents: SubagentInfo[] }
   /** First on a follow stream: the thread as it is, with the reply being written so far (null when not running) */
-  | { type: 'snapshot'; thread: Thread; messages: AgentMessage[]; pending: PendingApproval[]; live: { content: string; thinking: string; writing?: CallWriting | null } | null; /** The server's clock, to tell how long a step has been going */ now: number; more?: boolean; by?: AnsweredBy | null }
+  | ({ type: 'snapshot'; thread: Thread; messages: AgentMessage[]; pending: PendingApproval[]; live: { content: string; thinking: string; writing?: CallWriting | null } | null; /** The server's clock, to tell how long a step has been going */ now: number } & Partial<Older>)
 
 /** How a turn ended: with an answer, with an error, or stopped. */
 type Outcome = 'answered' | 'failed' | 'stopped'
@@ -5291,15 +5304,15 @@ async function turn(user: User, thread: string, ask: Ask, ctl: AbortController, 
  * thread as it is now, the reply being written so far, then the turn's events as they happen,
  * until it ends. A thread that is not answering gets its snapshot and the end straight away.
  */
-export function followThread(res: ServerResponse, user: User, id: string, client: string | null = null, page?: { tail: number }) {
+export function followThread(res: ServerResponse, user: User, id: string, client: string | null = null, page?: Page) {
   const row = ownThread(user, id, true)
   res.writeHead(200, { 'Content-Type': 'application/x-ndjson; charset=utf-8', 'Cache-Control': 'no-store', 'X-Accel-Buffering': 'no', ...SECURITY })
   if (!bindResponse(res, user.id)) return
   attach(row.id, res, client)
   const send = (e: TurnEvent) => void (!res.writableEnded && !res.destroyed && res.write(`${JSON.stringify(e)}\n`))
-  const { thread, messages, pending: waiting, more, by } = getThread(user, row.id, page)
+  const { thread, messages, pending: waiting, ...older } = getThread(user, row.id, page)
   const live = partial.get(row.id)
-  send({ type: 'snapshot', thread, messages, pending: waiting, live: live ? { ...live } : null, now: Date.now(), ...(page ? { more, by } : {}) })
+  send({ type: 'snapshot', thread, messages, pending: waiting, live: live ? { ...live } : null, now: Date.now(), ...older })
   if (!running.has(row.id)) return void res.end()
   const follower = { send, close: () => res.end() }
   const set = followers.get(row.id) ?? new Set()
@@ -5501,7 +5514,7 @@ export async function retryTurn(res: ServerResponse, user: User, id: string, bod
 }
 
 /** A branch is an idle, exact prefix; scoped memories are shared, not copied. */
-export function branchThread(user: User, id: string, body: { messageId?: unknown }) {
+export function branchThread(user: User, id: string, body: { messageId?: unknown; /** Answer with the thread, not all its messages */ lean?: unknown }) {
   const row = ownThread(user, id, true), db = database()
   if (running.has(id)) throw new HttpError(409, 'Wait for this thread to finish before branching')
   if (!body || !Number.isSafeInteger(body.messageId) || Number(body.messageId) < 1) throw new HttpError(400, 'Choose a message to branch from')
@@ -5524,7 +5537,7 @@ export function branchThread(user: User, id: string, body: { messageId?: unknown
     setTitle(ownThread(user, branch), `${row.title} — from ${new Date(target.created_at).toISOString().slice(0, 10)}`, 'user')
     db.exec('COMMIT')
   } catch (e) { db.exec('ROLLBACK'); throw e }
-  return getThread(user, branch)
+  return getThread(user, branch, body.lean === true ? { tail: 1, lean: true } : undefined)
 }
 
 function imageActionAllowed(user: User, thread: string) {

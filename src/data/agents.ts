@@ -60,7 +60,7 @@ export type Permission = 'default' | 'auto' | 'acceptEdits' | 'plan' | 'bypass'
 export const PERMISSIONS: Permission[] = ['default', 'auto', 'acceptEdits', 'plan', 'bypass']
 /** A group of threads in the sidebar, with a memory of its own. */
 export type Project = { id: number; name: string; sort: number; createdAt: number }
-export type ToolCall = { name: string; arguments: Record<string, unknown> }
+export type ToolCall = { name: string; arguments: Record<string, unknown>; /** Its long texts are short (server/agentWindows.ts): what those were */ cut?: Record<string, { bytes: number; lines: number }> }
 /** A file sent with a message: text files as text, pictures as base64 (for models that can see). */
 /** `ref`: a picture gpt_image made, as the agent can draw from it again (gpt:<id>). */
 /**
@@ -76,7 +76,7 @@ export type AttachmentInfo = Omit<Attachment, 'text' | 'data' | 'pdf'> & { pdf?:
  * Role 'compact': a compaction, its content the summary the model gets in place of everything
  * before it (the window still shows all of it, with a divider here).
  */
-export type AgentMessage = { /** What wrote a reply (src/data/modelSwitch.ts) */ answeredBy?: AnsweredBy; id: number; role: 'user' | 'assistant' | 'tool' | 'compact' | 'report' | 'agent' | 'subagent'; content: string; thinking?: string; toolCalls?: ToolCall[]; toolName?: string; attachments?: AttachmentInfo[]; checked?: string; compact?: Compaction; meta?: MessageMeta; createdAt: number }
+export type AgentMessage = { /** What wrote a reply (src/data/modelSwitch.ts) */ answeredBy?: AnsweredBy; id: number; role: 'user' | 'assistant' | 'tool' | 'compact' | 'report' | 'agent' | 'subagent'; content: string; thinking?: string; toolCalls?: ToolCall[]; toolName?: string; attachments?: AttachmentInfo[]; checked?: string; compact?: Compaction; meta?: MessageMeta; /** Its long texts are short here (server/agentWindows.ts; the whole of it: src/data/agentWindows.ts); `words`: how many its thoughts had */ cut?: { words?: number }; createdAt: number }
 /**
  * What the app keeps about a message beyond its text (server/agents.ts): a run of a task that
  * continues this thread (one block, its transcript in the run's own thread), the one muted line its
@@ -247,7 +247,7 @@ export type TurnEvent =
   /** In a parent thread: its subagents changed */
   | { type: 'subagents'; subagents: SubagentInfo[] }
   /** First on a follow stream: the thread as it is, with the reply being written so far (null when not running) */
-  | { type: 'snapshot'; more?: boolean; by?: AnsweredBy | null; thread: Thread; messages: AgentMessage[]; pending: PendingApproval[]; live: LiveReply | null; /** The server's clock (a server from before this has none) */ now?: number }
+  | { type: 'snapshot'; more?: boolean; by?: AnsweredBy | null; turn?: Older['turn']; thread: Thread; messages: AgentMessage[]; pending: PendingApproval[]; live: LiveReply | null; /** The server's clock (a server from before this has none) */ now?: number }
 
 /** The reply a turn is writing now. */
 export type LiveReply = { content: string; thinking: string; writing?: CallWriting | null }
@@ -261,9 +261,22 @@ export function liveAfter(l: LiveReply | null, e: TurnEvent): LiveReply | null {
 
 export const listThreads = (archived: boolean) => api<Thread[]>(`/api/agents/threads${archived ? '?archived=1' : ''}`)
 export const createThread = (input: { mode: Mode; model?: string; tools?: ToolGroup[]; projectId?: number | null; quick?: boolean; workdir?: Workdir | null; permission?: Permission; skillsOff?: string[]; effort?: Effort | null }) => api<Thread>('/api/agents/threads', { method: 'POST', json: input })
-/** `page`: only the latest `tail` messages of a long thread (or those before an id), with `more` and `by`. */
-export const getThread = (id: string, page?: { tail: number; before?: number }) =>
-  api<{ thread: Thread; messages: AgentMessage[]; pending: PendingApproval[]; more?: boolean; by?: AnsweredBy | null }>(`/api/agents/threads/${id}${page ? `?tail=${page.tail}${page.before ? `&before=${page.before}` : ''}` : ''}`)
+/** What is before a window of a thread: whether there is more, what wrote the last reply there, and the last of yours (or a fresh start) there. */
+export type Older = { more: boolean; by: AnsweredBy | null; turn: 'user' | 'fresh' | null }
+/**
+ * `tail`: only the latest messages of a long thread, about that many (or those before an id, or
+ * back to at least `to`). `lean`: long texts short (what a step was given and answered, thoughts);
+ * needed for a window of any thread but the assistant.
+ */
+export type Page = { tail?: number; before?: number; to?: number; lean?: boolean }
+export type ThreadRead = { thread: Thread; messages: AgentMessage[]; pending: PendingApproval[] } & Partial<Older>
+const pageParams = (p: Page = {}) => [p.tail ? `tail=${p.tail}` : '', p.before ? `before=${p.before}` : '', p.to ? `to=${p.to}` : '', p.lean ? 'lean=1' : '']
+export const getThread = (id: string, page?: Page, signal?: AbortSignal) => {
+  const q = pageParams(page).filter(Boolean).join('&')
+  return api<ThreadRead>(`/api/agents/threads/${id}${q ? `?${q}` : ''}`, { signal })
+}
+/** One message in full. */
+export const getMessage = (thread: string, id: number, signal?: AbortSignal) => api<AgentMessage>(`/api/agents/threads/${thread}/messages/${id}`, { signal })
 export const answerForm = (id: string, callId: string, answers: Record<string, unknown> | null) =>
   api(`/api/agents/threads/${id}/answer`, { method: 'POST', json: answers ? { callId, answers } : { callId, skip: true } })
 /**
@@ -664,7 +677,7 @@ export async function watchSubagents(thread: string, onEvent: (e: TurnEvent) => 
 }
 
 /** Start an idle branch through this message, leaving the original untouched. */
-export const branchThread = (id: string, messageId: number) => api<{ thread: Thread; messages: AgentMessage[]; pending: PendingApproval[] }>(`/api/agents/threads/${id}/branch`, { method: 'POST', json: { messageId } })
+export const branchThread = (id: string, messageId: number) => api<ThreadRead>(`/api/agents/threads/${id}/branch`, { method: 'POST', json: { messageId, lean: true } })
 export async function generateAnother(id: string, imageId: string, onEvent: (e: TurnEvent) => void, signal: AbortSignal) {
   const res = await fetch(`/api/agents/threads/${id}/images/${imageId}/again`, { method: 'POST', credentials: 'same-origin', signal })
   await readEvents(res, onEvent)
@@ -712,8 +725,8 @@ export const isDropped = (e: unknown) => e instanceof TypeError || (e as Error)?
  * Joins a turn this window did not start (opened again while it runs, or another tab): a snapshot
  * with the reply written so far, then its events live. Resolves when the turn ends.
  */
-export async function followThread(id: string, onEvent: (e: TurnEvent) => void, signal: AbortSignal, opts: { terminal?: boolean; exec?: boolean; tail?: number } = {}) {
-  const q = [opts.terminal ? 'client=terminal' : opts.exec ? 'client=exec' : '', opts.tail ? `tail=${opts.tail}` : ''].filter(Boolean).join('&')
+export async function followThread(id: string, onEvent: (e: TurnEvent) => void, signal: AbortSignal, opts: { terminal?: boolean; exec?: boolean; page?: Page } = {}) {
+  const q = [opts.terminal ? 'client=terminal' : opts.exec ? 'client=exec' : '', ...pageParams(opts.page)].filter(Boolean).join('&')
   await readEvents(await fetch(`/api/agents/threads/${id}/follow${q ? `?${q}` : ''}`, { credentials: 'same-origin', signal }), onEvent)
 }
 
@@ -933,7 +946,7 @@ export function toolLabel(call: ToolCall, result?: string): string {
     case 'save_generated_image':
       return `${a.overwrite === true ? 'Save/replace' : 'Save'} generated PNG ${s('path')} in ${s('library')}`
     case 'seafile_write':
-      return `${a.overwrite === true ? 'Replace' : 'Write'} ${s('path')} in ${s('library')} (${size(new TextEncoder().encode(s('content')).length)})`
+      return `${a.overwrite === true ? 'Replace' : 'Write'} ${s('path')} in ${s('library')} (${size(call.cut?.content?.bytes ?? new TextEncoder().encode(s('content')).length)})`
     case 'seafile_rename':
       return `Rename ${s('path')} in ${s('library')} to ${s('name')}`
     case 'seafile_move':
@@ -943,7 +956,7 @@ export function toolLabel(call: ToolCall, result?: string): string {
     case 'read_file':
       return `Read ${s('path')}${a.offset ? ` from line ${String(a.offset)}` : ''}`
     case 'write_file':
-      return `Write ${s('path')} (${s('content').split('\n').length} lines)`
+      return `Write ${s('path')} (${call.cut?.content?.lines ?? s('content').split('\n').length} lines)`
     case 'edit_file':
       return `Edit ${s('path')}`
     case 'multi_edit':
