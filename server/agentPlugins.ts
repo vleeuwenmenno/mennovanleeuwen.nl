@@ -7,6 +7,7 @@ import { EgressError } from './egress.ts'
 import { cookies, HttpError, json, publicOrigin, readJson, redirect, setCookie } from './http.ts'
 import { callTool, HttpConnection, listTools, McpAuthRequired, resultParts, resultText, StdioConnection, type McpAuth, type McpConnection, type McpImage, type McpTool } from './mcp.ts'
 import { authorizeUrl, clientFor, clientMetadata, discover, exchangeCode, OAuthError, pkce, refreshTokens, type OAuthClient, type OAuthConfig, type Tokens } from './mcpAuth.ts'
+import { alwaysAsks, argsDelete, trustOffer } from './agentPluginTrust.ts'
 import { withoutPrivateRequest } from './privateRequest.ts'
 import { onShutdown } from './shutdown.ts'
 import { removeAutoTerms, seedAutoTerms } from './dictationTerms.ts'
@@ -68,6 +69,7 @@ type Row = {
   last_error: string | null
   learn_tool: string | null
   learned_at: number | null
+  bank_trust: string | null
   created_at: number
   updated_at: number
 }
@@ -94,6 +96,8 @@ export type PluginView = {
   /** Dictation learns names from this tool's results (learnNames), or null. */
   learnTool: string | null
   learnedAt: number | null
+  /** Trusted with bank data: since when, how many of its tools run without a card there, how many ask, and which are new or changed since */
+  bankTrust: { since: number; run: number; ask: number; review: string[] } | null
   createdAt: number
   updatedAt: number
 }
@@ -333,6 +337,9 @@ export async function connectPlugin(user: User, id: string, fresh = true): Promi
     if (genOf(id) !== gen) return viewOf(user, mustRow(user.id, id))
     row = mustRow(user.id, id)
     const s = secretsOf(row)
+    // Another server answers at this address (it gives another name): what the user trusted was the other one.
+    const trust = trustOf(row)
+    if (trust && trust.server !== (init.serverInfo?.name ? String(init.serverInfo.name).slice(0, 100) : null)) update(user.id, id, { bank_trust: null })
     update(user.id, id, { status: 'connected', last_error: null, transport: conn.transport, tools: toolsJson(tools), server_info: JSON.stringify({ ...(init.serverInfo?.name ? { name: String(init.serverInfo.name).slice(0, 100) } : {}), ...((init.serverInfo as { title?: unknown } | undefined)?.title ? { title: String((init.serverInfo as { title?: unknown }).title).slice(0, 100) } : {}), ...(init.serverInfo?.version ? { version: String(init.serverInfo.version).slice(0, 50) } : {}), protocol: init.protocolVersion }), auth: s.tokens ? 'oauth' : s.header ? 'header' : row.stdio ? null : 'none' })
     if (conn instanceof HttpConnection) {
       conn.listen = true
@@ -433,14 +440,15 @@ export function pluginDecision(permission: string, tool: Pick<PluginTool, 'readO
 // one thread (kept in memory, like mail reads: a restart ends it), or always, in every thread
 // (table agent_plugin_grants). Both are tied to a fingerprint of what was approved, so a tool whose
 // server address or command, description, schema or annotations changed asks again. Neither reaches
-// background tasks (they are offered no plugin tools), and neither lifts Plan or the bank guard.
+// background tasks (they are offered no plugin tools), and neither lifts Plan or the bank guard. What
+// lifts the bank guard, for one plugin, is "Trust with bank data" further down.
 
 /** The same value with every object's keys in order, so that only a real change changes the fingerprint. */
 const sorted = (v: unknown): unknown => (Array.isArray(v) ? v.map(sorted) : v && typeof v === 'object' ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, sorted((v as Record<string, unknown>)[k])])) : v)
 
 /** What a tool of a plugin is now, hashed; null when the plugin no longer has it. */
-function fingerprintOf(row: Row, tool: string): string | null {
-  const tools = toolsOf(row).filter((t) => t.name === tool)
+function fingerprintOf(row: Row, tool: string, all = toolsOf(row)): string | null {
+  const tools = all.filter((t) => t.name === tool)
   if (!tools.length) return null
   const spec = stdioOf(row)
   const where = spec ? { command: spec.command, args: spec.args, cwd: spec.cwd ?? null } : { url: row.url }
@@ -513,13 +521,123 @@ export function dropThreadPluginGrants(thread: string) {
 type AlwaysRow = { plugin_id: string; tool: string; fingerprint: string; created_at: number }
 const alwaysRows = (userId: number) => database().prepare('SELECT plugin_id, tool, fingerprint, created_at FROM agent_plugin_grants WHERE user_id = ? ORDER BY created_at, plugin_id, tool').all(userId) as AlwaysRow[]
 
+// --- Trust with bank data -------------------------------------------------------------------------
+//
+// In a thread that has read bank data every plugin call with arguments asks, reads too, and the grants
+// above do not count (server/agentBank.ts bankGuards). The user can lift that for one plugin
+// (agent_plugins.bank_trust, off by default): they go through its tools and say which run without a card
+// there, each kept with the fingerprint of what they saw, like a grant. From then on that list alone
+// decides for this plugin in such a thread: a tool that is not on it (new), that changed, that they left
+// on ask, or whose name or arguments say it deletes, asks. Everything else is as it was: Plan refuses
+// changes, subagents and background tasks get nothing from it, and in threads without bank data only
+// the grants above count. Another address, header or server, or signing out, ends it. It is set by one
+// route, for the account whose session asks, with `confirmed: true`: no tool, card, synced setting or
+// other change to a plugin reaches it.
+
+type BankTrust = { since: number; /** What the server called itself then */ server: string | null; tools: { tool: string; fingerprint: string; run: boolean }[] }
+function trustOf(row: Pick<Row, 'bank_trust'>): BankTrust | null {
+  if (!row.bank_trust) return null
+  try {
+    const t = JSON.parse(row.bank_trust) as BankTrust
+    return Array.isArray(t.tools) ? t : null
+  } catch {
+    return null
+  }
+}
+
+/** On the row in the chat of a call that ran without its card because of this. */
+export const TRUSTED_NOTE = 'Allowed: trusted with bank data'
+/** What the user's trust says of a call in a thread with bank data (`why`: why it asks, for the card); null: the plugin is not trusted, so the bank guard decides. */
+export function bankTrustOf(userId: number, entry: Pick<PluginTool, 'pluginId' | 'tool' | 'server'>, args: Record<string, unknown>): { run: boolean; why: string } | null {
+  const row = rowOf(userId, entry.pluginId)
+  const trust = row && trustOf(row)
+  if (!row || !trust) return null
+  const ask = (why: string) => ({ run: false, why: `You trust ${entry.server} with bank data, but ${why}` })
+  if (neverTrusted(entry, args)) return ask('deleting always asks you first.')
+  const said = trust.tools.find((t) => t.tool === entry.tool)
+  if (!said) return ask('this tool is new since then, so it asks you first.')
+  if (said.fingerprint !== fingerprintOf(row, entry.tool)) return ask('this tool changed since then, so it asks you first.')
+  return said.run ? { run: true, why: '' } : ask('you left this tool on asking first.')
+}
+/** A call that asks in a thread with bank data whatever is trusted: it deletes, by its name or its arguments. */
+export const neverTrusted = (entry: Pick<PluginTool, 'tool'>, args: Record<string, unknown>) => alwaysAsks({ name: entry.tool }) || argsDelete(args)
+
+export type TrustTool = { name: string; title?: string; description: string; fingerprint: string; run: boolean; locked: boolean; why: string; /** Was not there, or was something else, when the user last chose */ news?: 'new' | 'changed' }
+/** Every tool of a plugin with what it would do in a thread with bank data: as chosen, or as offered when nothing was. */
+export function bankTrustOffer(user: User, id: string): { tools: TrustTool[] } {
+  const row = mustRow(user.id, id)
+  const trust = trustOf(row)
+  const all = toolsOf(row)
+  const chosen = new Map(trust?.tools.map((t) => [t.tool, t]))
+  return {
+    tools: namesOf(all).map((name) => {
+      // Listed more than once under one name: the one that asks counts.
+      const same = all.filter((t) => t.name === name)
+      const offers = same.map((t) => trustOffer(t, readOnlyOf(t)))
+      const offer = offers.find((o) => !o.run) ?? offers[0]
+      const fingerprint = fingerprintOf(row, name, all)!
+      const was = chosen.get(name)
+      const news = trust && !was ? ('new' as const) : was && was.fingerprint !== fingerprint ? ('changed' as const) : undefined
+      return { name, ...(same[0].title ? { title: same[0].title } : {}), description: (same[0].description ?? '').slice(0, 300), fingerprint, ...offer, run: offer.locked || news ? false : was ? was.run : offer.run, ...(news ? { news } : {}) }
+    }),
+  }
+}
+const namesOf = (tools: McpTool[]) => [...new Set(tools.map((t) => t.name))]
+
+/** Switches the trust on, or changes it: the tools as the user saw them, each with whether it runs. */
+export function trustWithBank(user: User, id: string, body: { confirmed?: unknown; tools?: unknown }): PluginView {
+  const row = mustRow(user.id, id)
+  if (row.stdio) assertStdio(user)
+  if (body.confirmed !== true) throw new HttpError(400, 'Trusting a plugin with bank data has to be confirmed')
+  if (!row.enabled || row.status !== 'connected') throw new HttpError(409, 'Connect the plugin first')
+  if (!Array.isArray(body.tools)) throw new HttpError(400, 'Say what each tool may do')
+  const all = toolsOf(row)
+  const tools = new Map<string, BankTrust['tools'][number]>()
+  for (const t of body.tools as ({ name?: unknown; fingerprint?: unknown; run?: unknown } | null)[]) {
+    if (typeof t?.name !== 'string' || typeof t.fingerprint !== 'string' || typeof t.run !== 'boolean' || tools.has(t.name)) throw new HttpError(400, 'Say what each tool may do')
+    // What the user says yes to is what they were shown.
+    if (fingerprintOf(row, t.name, all) !== t.fingerprint) throw new HttpError(409, 'The server changed its tools meanwhile: look through them again')
+    if (t.run && alwaysAsks({ name: t.name })) throw new HttpError(400, `${t.name} deletes, so it always asks`)
+    tools.set(t.name, { tool: t.name, fingerprint: t.fingerprint, run: t.run })
+  }
+  let server: string | null = null
+  try {
+    server = row.server_info ? ((JSON.parse(row.server_info) as { name?: string }).name ?? null) : null
+  } catch {
+    /* none */
+  }
+  update(user.id, id, { bank_trust: JSON.stringify({ since: Date.now(), server, tools: [...tools.values()] } satisfies BankTrust) })
+  return viewOf(user, mustRow(user.id, id))
+}
+export function endBankTrust(user: User, id: string): PluginView {
+  mustRow(user.id, id)
+  update(user.id, id, { bank_trust: null })
+  return viewOf(user, mustRow(user.id, id))
+}
+function trustView(row: Row): PluginView['bankTrust'] {
+  const trust = trustOf(row)
+  if (!trust) return null
+  const all = toolsOf(row)
+  const names = namesOf(all)
+  const chosen = new Map(trust.tools.map((t) => [t.tool, t]))
+  const review = names.filter((n) => chosen.get(n)?.fingerprint !== fingerprintOf(row, n, all))
+  const run = names.filter((n) => chosen.get(n)?.run && !alwaysAsks({ name: n }) && !review.includes(n)).length
+  return { since: trust.since, run, ask: names.length - run, review }
+}
+
 export type PluginGrants = {
+  /** The plugins trusted with bank data */
+  bank: { pluginId: string; server: string; since: number; run: number }[]
   always: { pluginId: string; server: string; tool: string; since: number; changed: boolean }[]
   timed: (ThreadPluginGrant & { threadId: string; thread: string })[]
 }
 /** Everything the account allowed (Settings → Agents → Permissions). Names only: no address, header or environment. */
 export function pluginGrants(user: User): PluginGrants {
   return {
+    bank: (database().prepare('SELECT * FROM agent_plugins WHERE user_id = ? AND bank_trust IS NOT NULL ORDER BY created_at, id').all(user.id) as Row[]).flatMap((row) => {
+      const t = trustView(row)
+      return t ? [{ pluginId: row.id, server: row.name, since: t.since, run: t.run }] : []
+    }),
     always: alwaysRows(user.id).flatMap((g) => {
       const row = rowOf(user.id, g.plugin_id)
       return row ? [{ pluginId: g.plugin_id, server: row.name, tool: g.tool, since: g.created_at, changed: fingerprintOf(row, g.tool) !== g.fingerprint }] : []
@@ -532,10 +650,13 @@ export function pluginGrants(user: User): PluginGrants {
   }
 }
 
-/** Ends one tool's grants (always, and timed in every thread), or with no tool named, all of them. */
+/** Ends one tool's grants (always, and timed in every thread), or with no tool named, all of them and every trust with bank data. */
 export function revokePluginGrants(user: User, only: { pluginId: string; tool: string } | null): PluginGrants {
   if (only) database().prepare('DELETE FROM agent_plugin_grants WHERE user_id = ? AND plugin_id = ? AND tool = ?').run(user.id, only.pluginId, only.tool)
-  else database().prepare('DELETE FROM agent_plugin_grants WHERE user_id = ?').run(user.id)
+  else {
+    database().prepare('DELETE FROM agent_plugin_grants WHERE user_id = ?').run(user.id)
+    database().prepare('UPDATE agent_plugins SET bank_trust = NULL WHERE user_id = ?').run(user.id)
+  }
   for (const [key, g] of timed) if (g.user === user.id && (!only || (g.pluginId === only.pluginId && g.tool === only.tool))) timed.delete(key)
   return pluginGrants(user)
 }
@@ -581,7 +702,7 @@ export function pluginSummary(user: User, entry: PluginTool, args: Record<string
     rows: [
       ['Server', `${entry.server} (${where})`],
       ['Tool', entry.tool],
-      ['Kind', entry.destructive ? 'Can delete or overwrite things, the server says' : 'Can change things (not marked read-only)'],
+      ['Kind', entry.readOnly ? 'Only reads, the server says' : entry.destructive ? 'Can delete or overwrite things, the server says' : 'Can change things (not marked read-only)'],
     ],
     body,
   }
@@ -735,6 +856,7 @@ function viewOf(user: User, row: Row): PluginView {
     lastError: row.last_error,
     learnTool: row.learn_tool ?? null,
     learnedAt: row.learned_at ?? null,
+    bankTrust: trustView(row),
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   }
@@ -866,7 +988,7 @@ export async function changePlugin(user: User, id: string, body: ChangeBody): Pr
     const url = cleanUrl(user, body.url)
     if (url !== row.url) {
       // Another server: nothing of the old one's sign-in or session goes with it.
-      Object.assign(fields, { url, transport: null, tools: null, scopes: null, auth: null, server_info: null, status: 'new' })
+      Object.assign(fields, { url, transport: null, tools: null, scopes: null, auth: null, server_info: null, status: 'new', bank_trust: null })
       const s = secretsOf(row)
       fields.secrets = sealSecrets(s.header ? { header: s.header } : {})
       reconnect = true
@@ -879,6 +1001,8 @@ export async function changePlugin(user: User, id: string, body: ChangeBody): Pr
       if (header) s.header = header
       else delete s.header
       fields.secrets = sealSecrets(s)
+      // Other credentials can be another account there: to be trusted anew.
+      fields.bank_trust = null
       reconnect = true
     }
   }
@@ -923,7 +1047,7 @@ export function signOutPlugin(user: User, id: string): PluginView {
   mustRow(user.id, id)
   void drop(id)
   editSecrets(user.id, id, (s) => ({ ...(s.header ? { header: s.header } : {}), ...(s.env ? { env: s.env } : {}) }))
-  update(user.id, id, { status: 'new', auth: null, scopes: null })
+  update(user.id, id, { status: 'new', auth: null, scopes: null, bank_trust: null })
   return viewOf(user, mustRow(user.id, id))
 }
 
@@ -1048,7 +1172,7 @@ export async function handlePluginsApi(req: IncomingMessage, res: ServerResponse
     return json(res, 200, revokePluginGrants(user, pluginId === null ? null : { pluginId, tool: tool! })), true
   }
   if (path === '/api/agents/plugins/calls' && read) return json(res, 200, { calls: pluginCalls(requireUser(req), null, Number(url.searchParams.get('limit') ?? 50)) }), true
-  const m = /^\/api\/agents\/plugins\/([^/]+)(?:\/(connect|calls|signout|oauth\/start))?$/.exec(path)
+  const m = /^\/api\/agents\/plugins\/([^/]+)(?:\/(connect|calls|signout|bank-trust|oauth\/start))?$/.exec(path)
   if (!m) return false
   const user = requireUser(req)
   const id = decodeURIComponent(m[1])
@@ -1059,6 +1183,12 @@ export async function handlePluginsApi(req: IncomingMessage, res: ServerResponse
   if (!sub && method === 'DELETE') return await removePlugin(user, id), json(res, 200, { ok: true }), true
   if (sub === 'connect' && method === 'POST') return json(res, 200, await connectPlugin(user, id)), true
   if (sub === 'signout' && method === 'POST') return json(res, 200, signOutPlugin(user, id)), true
+  if (sub === 'bank-trust') {
+    if (read) return json(res, 200, bankTrustOffer(user, id)), true
+    if (method === 'PUT') return json(res, 200, trustWithBank(user, id, await readJson(req, 512 * 1024))), true
+    if (method === 'DELETE') return json(res, 200, endBankTrust(user, id)), true
+    return false
+  }
   if (sub === 'calls' && read) return json(res, 200, { calls: pluginCalls(user, id, Number(url.searchParams.get('limit') ?? 20)) }), true
   if (sub === 'oauth/start' && read) return await startPluginOAuth(req, res, user, id), true
   return false

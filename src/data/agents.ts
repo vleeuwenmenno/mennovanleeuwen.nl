@@ -122,7 +122,7 @@ export const TOOL_GROUPS: { id: ToolGroup; name: string; detail: string; seafile
   { id: 'terminal', name: 'Terminal', detail: 'Run msh commands and scripts in the work folder, from this app or the agents command' },
   { id: 'artifacts', name: 'Artifacts', detail: 'Build small web pages, games, charts and 3D scenes that run in a sandbox, in the Artifacts app' },
   { id: 'python', name: 'Python', detail: 'Write and run Python scripts in a sandbox with no network, to make PDFs, Word and Excel files, charts and data; the files land in the Artifacts app', python: true },
-  { id: 'plugins', name: 'Plugins', detail: 'Tools from the MCP servers you connected in Settings → Agents → Plugins; anything not marked read-only asks you first, every time' },
+  { id: 'plugins', name: 'Plugins', detail: 'Tools from the MCP servers you connected in Settings → Agents → Plugins; anything not marked read-only asks you first, unless you allowed it' },
 ]
 /** How the Tools menu files the groups: one submenu each. Every group in TOOL_GROUPS is in exactly one. */
 export const TOOL_CATEGORIES: { name: string; groups: ToolGroup[] }[] = [
@@ -208,7 +208,7 @@ export type Question = {
 export type Form = { title: string; intro?: string; questions: Question[]; submit?: string }
 
 /** What a change does, worked out by the server where the call alone doesn't say (a calendar change): a headline and label/value rows. */
-export type CallSummary = { image?: { name: string; url: string; size: number }; title: string; rows: [string, string][]; /** A text shown whole: the body of an email that would go out */ body?: string; /** create_task, update_task: the task as the server checked it, for the card's editor */ spec?: unknown; /** A plugin call whose tool can be allowed for a while or always from this card */ plugin?: { server: string; tool: string; destructive: boolean } }
+export type CallSummary = { image?: { name: string; url: string; size: number }; title: string; rows: [string, string][]; /** A text shown whole: the body of an email that would go out */ body?: string; /** create_task, update_task: the task as the server checked it, for the card's editor */ spec?: unknown; /** A plugin call whose tool can be allowed for a while or always from this card */ plugin?: { server: string; tool: string; destructive: boolean }; /** A plugin call that asks because of the bank data in the thread: the plugin the user could trust with that (Settings → Agents → Plugins) */ trust?: string }
 /** Something the agent waits on: a change to allow, or a form to answer; which reply asked and which call. `check`: what Auto's check said about a web read it would not clear. */
 export type PendingApproval = { callId: string; messageId: number; index: number; kind: 'approval' | 'question' | 'client' | 'image'; /** A subagent's card, shown (and answered) in its parent's thread */ child?: { id: string; name: string }; width?: number; height?: number; /** An image job's latest progress */ progress?: ImageProgress; /** A gpt_image picture being drawn */ gpt?: GptDrawing; form?: Form; call?: ToolCall; summary?: CallSummary; check?: string; grant?: ClientGrant }
 /**

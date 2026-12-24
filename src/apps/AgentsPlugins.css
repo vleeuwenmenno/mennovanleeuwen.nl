@@ -32,6 +32,25 @@
 .plg-call-status.is-warn { color: var(--yellow); }
 .plg-call-status.is-bad { color: var(--red); }
 .plg-call-error { flex-basis: 100%; overflow-wrap: anywhere; }
+/* "Trust with bank data" (src/apps/AgentsPluginTrust.tsx): the row, and the tools to go through in its question. */
+.plg-trust-row { align-items: flex-start; }
+.plg-trust-row .set-row-text { white-space: normal; }
+.plg-trust-row .set-row-text > * { white-space: normal; overflow: visible; }
+.plg-trust-row .btn { margin-top: 6px; }
+.dlg:has(.plg-trust) { width: min(560px, calc(calc(100vw / var(--ui-scale, 1)) - 24px)); }
+.dlg-body:has(> .plg-trust) { min-height: 0; max-height: calc(calc(100dvh / var(--ui-scale, 1)) - 150px); overflow-y: auto; overscroll-behavior: contain; }
+.plg-trust-facts { display: grid; gap: 6px; margin: 0; padding-left: 18px; color: var(--fg); }
+.plg-trust-count { display: flex; justify-content: space-between; gap: 8px; margin: 12px 0 4px; }
+.plg-trust-count strong { color: var(--fg-bright); }
+.plg-trust-tools { list-style: none; margin: 0; padding: 0; border: 1px solid var(--line); }
+.plg-trust-tools > li + li { border-top: 1px solid var(--line); }
+.plg-trust-tools label { display: flex; align-items: center; gap: 10px; min-height: 40px; padding: 6px 10px; box-sizing: border-box; cursor: pointer; }
+.plg-trust-tools label:has(:disabled) { cursor: default; }
+.plg-trust-tools .set-toggle:disabled { opacity: 0.4; }
+.plg-trust-text { flex: 1; min-width: 0; }
+.plg-trust-text code { color: var(--fg-bright); overflow-wrap: anywhere; }
+.plg-trust-text > .muted { display: block; font-size: 12px; }
+.plg-trust-says { flex: none; font-size: 12px; color: var(--fg); }
 @media (max-width: 560px) {
   .plg-facts > div { grid-template-columns: 1fr; gap: 0; }
 }

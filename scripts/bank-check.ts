@@ -476,6 +476,24 @@ try {
   await me('PATCH', `/api/agents/threads/${withGroup.id}`, { permission: 'auto' })
   const writeOk = await run(withGroup.id, [[{ name: 'savings__write_note', arguments: { text: 'paid' } }]], true)
   check("a plugin's change goes through once the user says yes", writeOk.cards.length === 1 && mcp.calls.at(-1)?.name === 'write_note')
+  // The plugin trusted with bank data: it alone, for what the user picked.
+  const pluginId = (await me('GET', '/api/agents/plugins')).data.plugins[0].id as string
+  const echo: Call = { name: 'savings__echo', arguments: { text: SECRET_TEXT } }
+  const pointed = await run(withGroup.id, [[echo]], false)
+  check('a card for a plugin that is not trusted says where that is', pointed.cards[0]?.summary?.trust === 'savings' && (await me('GET', `/api/agents/plugins/${pluginId}`)).data.bankTrust === null)
+  const picks = (await me('GET', `/api/agents/plugins/${pluginId}/bank-trust`)).data.tools as J[]
+  check('it can be trusted, by its own account only', (await other('PUT', `/api/agents/plugins/${pluginId}/bank-trust`, { confirmed: true, tools: picks })).status === 404 && (await me('PUT', `/api/agents/plugins/${pluginId}/bank-trust`, { confirmed: true, tools: picks })).status === 200)
+  const c0 = mcp.calls.length
+  const easy = await run(withGroup.id, [[echo, { name: 'savings__write_note', arguments: { text: SECRET_TEXT } }]], false)
+  check('trusted: a read and a change run in a thread that read the bank, and say why', easy.cards.length === 0 && mcp.calls.length === c0 + 2 && easy.notes.filter((n) => n === 'Allowed: trusted with bank data').length === 2)
+  await run(withGroup.id, [[{ name: 'load_tools', arguments: { names: ['savings__wipe'] } }]], false)
+  const wiped = await run(withGroup.id, [[{ name: 'savings__wipe', arguments: {} }]], false)
+  check('trusted: wiping still asks', wiped.cards.length === 1 && !wiped.cards[0].summary.trust && mcp.calls.length === c0 + 2)
+  await me('PATCH', `/api/agents/threads/${withGroup.id}`, { permission: 'bypass' })
+  for (const c of [...outs.filter((o) => !o.name.startsWith('savings__')), { name: 'web_fetch', arguments: { url: EVIL } }]) check(`trusted: ${c.name} still asks`, (await run(withGroup.id, [[c]], false)).cards.length === 1)
+  await me('PATCH', `/api/agents/threads/${withGroup.id}`, { permission: 'auto' })
+  await me('DELETE', `/api/agents/plugins/${pluginId}/bank-trust`)
+  check('off again: it asks', (await run(withGroup.id, [[echo]], false)).cards.length === 1)
   const share = await me('POST', `/api/agents/threads/${withGroup.id}/share`, { kind: 'thread', expires: '1h' })
   check('sharing says what is in it first', share.status === 409 && /bank data/.test(share.data.error) && (await me('POST', `/api/agents/threads/${withGroup.id}/share`, { kind: 'thread', expires: '1h', bank: true })).status === 200)
   const elsewhere = await make({ model: CLOUD, tools: ['threads'] })

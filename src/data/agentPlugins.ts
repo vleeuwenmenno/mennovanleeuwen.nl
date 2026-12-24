@@ -26,6 +26,8 @@ export type Plugin = {
   /** The tool dictation learns names from (Settings → Agents → Dictation's vocabulary), or null */
   learnTool?: string | null
   learnedAt?: number | null
+  /** Trusted with bank data (src/apps/AgentsPluginTrust.tsx): how many tools run without a card in a thread with bank data, how many ask, and which are new or changed since */
+  bankTrust: { since: number; run: number; ask: number; review: string[] } | null
   createdAt: number
   updatedAt: number
 }
@@ -43,11 +45,18 @@ export const removePlugin = (id: string) => api<{ ok: true }>(one(id), { method:
 export const connectPlugin = (id: string) => api<Plugin>(`${one(id)}/connect`, { method: 'POST', json: {} })
 export const signOutPlugin = (id: string) => api<Plugin>(`${one(id)}/signout`, { method: 'POST', json: {} })
 export const pluginCalls = (id: string) => api<{ calls: PluginCall[] }>(`${one(id)}/calls`).then((r) => r.calls)
+/** A tool as the "Trust with bank data" question shows it: what it would do, why, and whether that can be changed. */
+export type TrustTool = { name: string; title?: string; description: string; fingerprint: string; run: boolean; locked: boolean; why: string; news?: 'new' | 'changed' }
+export const bankTrustOffer = (id: string) => api<{ tools: TrustTool[] }>(`${one(id)}/bank-trust`)
+export const trustWithBank = (id: string, tools: { name: string; fingerprint: string; run: boolean }[]) => api<Plugin>(`${one(id)}/bank-trust`, { method: 'PUT', json: { confirmed: true, tools } })
+export const endBankTrust = (id: string) => api<Plugin>(`${one(id)}/bank-trust`, { method: 'DELETE' })
 /** Where Connect goes for a server's sign-in page (a browser navigation, not a fetch). */
 export const pluginSignInUrl = (id: string) => `${one(id)}/oauth/start`
 
 /** What the account allowed to run without asking: tools for good, and tools for a while in a thread. */
 export type PluginGrants = {
+  /** Plugins trusted with bank data, with how many of their tools run on it */
+  bank: { pluginId: string; server: string; since: number; run: number }[]
   always: { pluginId: string; server: string; tool: string; since: number; changed: boolean }[]
   timed: { pluginId: string; server: string; tool: string; until: number; threadId: string; thread: string }[]
 }

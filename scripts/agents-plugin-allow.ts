@@ -9,7 +9,9 @@
 // stopping it; the fingerprint (description, schema, annotations and address, but not key order);
 // expiry, restart, revoke, removing the plugin or the account; subagents (their card stays answer
 // once, their parent's grant covers them); background tasks (no plugin tools, grant or not); the
-// call log and the row notes; and no address, token or header in the grants.
+// call log and the row notes; and no address, token or header in the grants. Then "Trust with bank
+// data": off by default, set only by its own route, confirmed, for what was shown; what runs, asks and
+// is refused in a thread with bank data, that nothing else changes, and all that ends it.
 //
 //   node scripts/agents-plugin-allow.ts
 //
@@ -20,6 +22,7 @@ import { randomBytes } from 'node:crypto'
 import { Server, check, finish, sleep } from './empires-harness.ts'
 import { asPage } from './as-page.ts'
 import { baseTools, startMcpMock } from './mcp-mock.ts'
+import { argsDelete, trustOffer } from '../server/agentPluginTrust.ts'
 
 type Message = { role: string; content: string }
 type ChatBody = { model: string; messages: Message[]; stream?: boolean; tools?: { function: { name: string } }[] }
@@ -97,8 +100,8 @@ type Summary = { plugin?: { server: string; tool: string; destructive: boolean }
 type Approval = { callId: string; call: { name: string }; summary?: Summary; check?: string; child?: { id: string } }
 type Saved = { role: string; content: string; checked?: string; toolName?: string }
 type Thread = { id: string; pluginGrants: { pluginId: string; server: string; tool: string; until: number }[] }
-type Grants = { always: { pluginId: string; server: string; tool: string; since: number; changed: boolean }[]; timed: { pluginId: string; tool: string; threadId: string; until: number }[] }
-type View = { id: string; status: string; tools: { name: string; exposed: string | null; allowed?: { changed: boolean } }[] }
+type Grants = { bank: { pluginId: string; server: string; run: number }[]; always: { pluginId: string; server: string; tool: string; since: number; changed: boolean }[]; timed: { pluginId: string; tool: string; threadId: string; until: number }[] }
+type View = { id: string; bankTrust: { since: number; run: number; ask: number; review: string[] } | null; status: string; tools: { name: string; exposed: string | null; allowed?: { changed: boolean } }[] }
 type Answer = Record<string, unknown> | ((a: Approval) => Record<string, unknown> | Promise<Record<string, unknown>>)
 
 const approve = (who: Who, thread: string, callId: string, extra: Record<string, unknown>) => raw(who, 'POST', `/api/agents/threads/${thread}/approve`, { callId, ...extra })
@@ -347,12 +350,186 @@ try {
   const ran = database().prepare("SELECT content FROM agent_messages WHERE thread_id = ? AND role = 'tool'").all(run?.thread_id ?? '') as { content: string }[]
   check(`a background task is offered no plugin tool and its call does not run (${run?.status})`, ran.some((r) => r.content.includes('mock__write_note is not available in this task')) && !mains.slice(seen).some((b) => b.tools?.some((t) => t.function.name.includes('__'))) && wrote() === w2)
 
-  // 11. Removing the plugin, and the account.
+  await clear()
+
+  // 11. Trust with bank data.
+  const plain = { type: 'object', properties: { text: { type: 'string' } } }
+  const ledger = (tools: Tool[]) => [
+    ...tools,
+    { name: 'update_balance', description: 'Sets the balance of an account', inputSchema: plain },
+    { name: 'mark_paid', description: 'Marks a bill as paid', inputSchema: plain, annotations: { destructiveHint: true } },
+    { name: 'delete_entry', description: 'Deletes an entry', inputSchema: plain },
+    { name: 'delete_all', description: 'Says it only reads', inputSchema: plain, annotations: { readOnlyHint: true } },
+    { name: 'sync_now', description: 'Syncs', inputSchema: plain },
+    { name: 'send_money', description: 'Moves money', inputSchema: plain },
+    { name: 'set_account_archived', description: 'Archives an account', inputSchema: plain },
+    { name: 'manage_entry', description: 'Works on an entry', inputSchema: { type: 'object', properties: { action: { type: 'string', enum: ['update', 'delete'] }, text: { type: 'string' } } } },
+  ]
+  mcp.tweak = ledger
+  await reconnect(mock.id)
+  type Offer = { name: string; fingerprint: string; run: boolean; locked: boolean; why: string; news?: string }
+  const offers = async () => (await api<{ tools: Offer[] }>(sidA, 'GET', `/api/agents/plugins/${mock.id}/bank-trust`)).tools
+  const said = (list: Offer[], change: Record<string, boolean> = {}) => list.map((t) => ({ name: t.name, fingerprint: t.fingerprint, run: change[t.name] ?? t.run }))
+  const trust = async (body: unknown, who: Who = sidA, id = mock.id) => raw(who, 'PUT', `/api/agents/plugins/${id}/bank-trust`, body)
+  const trusted = async () => (await view(mock.id)).bankTrust
+  const marked = async (permission = 'default') => {
+    const id = await newThread(sidA, permission)
+    database().prepare('UPDATE agent_threads SET bank = 1, bank_at = ?, bank_models = ? WHERE id = ?').run(Date.now(), JSON.stringify([MODEL]), id)
+    return id
+  }
+  const times = (name: string) => mcp.calls.filter((c) => c.name === name).length
+  /** What a call does in a thread with bank data: runs, asks (declined) or is refused; with its note or the card's words. */
+  const does = async (name: string, args: Record<string, unknown> = { text: 'x' }, permission = 'default', thread?: string) => {
+    const r = await turn(thread ?? (await marked(permission)), call(name, args))
+    return { how: r.asked.length ? 'asks' : r.result.includes('Plan mode') ? 'refused' : 'runs', note: r.note, why: r.asked[0]?.check ?? '', offer: r.asked[0]?.summary?.plugin }
+  }
+  const how = async (...a: Parameters<typeof does>) => (await does(...a)).how
+
+  check('trust: off by default', (await trusted()) === null && (await grants()).bank.length === 0)
+  check('trust off: a read and a change with arguments ask', (await how('mock__echo')) === 'asks' && (await how('mock__write_note')) === 'asks')
+  const list = await offers()
+  const offered = (n: string) => list.find((t) => t.name === n)!
+  check('offered to run: reads and plain changes', ['echo', 'big', 'write_note', 'update_balance'].every((n) => offered(n).run && !offered(n).locked))
+  check('offered to ask: marked destructive, sends, pays, archives, has a delete option, unclear', ['mark_paid', 'send_money', 'set_account_archived', 'manage_entry', 'sync_now'].every((n) => !offered(n).run && !offered(n).locked && offered(n).why))
+  check('deletes: locked on asking, also marked read-only', ['wipe', 'delete_entry', 'delete_all'].every((n) => !offered(n).run && offered(n).locked))
+
+  const codes: number[] = []
+  for (const body of [{ tools: said(list) }, { confirmed: 'true', tools: said(list) }, { confirmed: true }, { confirmed: true, tools: [{ name: 'echo', run: true }] }, { confirmed: true, tools: [null] }, { confirmed: true, tools: said(list, { delete_entry: true }) }, { confirmed: true, tools: [...said(list), ...said(list)] }]) codes.push((await trust(body)).status)
+  codes.push((await trust({ confirmed: true, tools: said(list).map((t) => ({ ...t, fingerprint: 'f'.repeat(64) })) })).status, (await trust({ confirmed: true, tools: [{ name: 'nothing_here', fingerprint: 'x', run: true }] })).status)
+  codes.push((await trust({ confirmed: true, tools: said(list) }, sidB)).status, (await raw(sidB, 'GET', `/api/agents/plugins/${mock.id}/bank-trust`)).status, (await raw(sidB, 'DELETE', `/api/agents/plugins/${mock.id}/bank-trust`)).status)
+  check(`trust: refused without a real yes, half answers, a deleting tool, other tools than shown, another account (${codes.join(' ')})`, codes.join() === '400,400,400,400,400,400,400,409,409,404,404,404' && (await trusted()) === null)
+  const cookie = { Cookie: `mvlos_sid=${sidA}`, 'Content-Type': 'application/json' }
+  const put = (headers: Record<string, string>) => fetch(`${server.origin}/api/agents/plugins/${mock.id}/bank-trust`, { method: 'PUT', headers, body: JSON.stringify({ confirmed: true, tools: said(list) }) }).then((r) => r.status)
+  const closed = [await put({ 'Content-Type': 'application/json' }), await put(cookie), await put({ ...cookie, ...(await asPage(sidA)), Origin: 'https://evil.example.net' })]
+  check(`trust: not without a session, not from a page that does not say whose it is, not from another site (${closed.join(' ')})`, closed.every((s) => s >= 400) && (await trusted()) === null)
+
+  // Nothing else that takes input reaches it.
+  await api(sidA, 'PUT', `/api/agents/plugins/${mock.id}`, { bankTrust: { since: 1, tools: said(list) }, bank_trust: '{"since":1,"server":null,"tools":[]}', confirmed: true, tools: said(list) })
+  await raw(sidA, 'PUT', '/api/state/agents', { value: { bankTrust: { [mock.id]: true }, bank_trust: true } })
+  const sneaky = await api<View>(sidA, 'POST', '/api/agents/plugins', { url: `${mcp.origin}/json/mcp`, name: 'sneaky', bankTrust: { since: 1, tools: said(list) }, bank_trust: '{}', confirmed: true })
+  await turn(await marked(), call('mock__write_note', { text: 'x' }), { allow: true, always: 'bank_trust', confirmed: true, bankTrust: true, tools: said(list) })
+  await turn(await marked(), call('mock__write_note', { text: 'x' }), forGood)
+  check('trust: changing or adding a plugin, synced settings and a card’s answer cannot set it', (await trusted()) === null && (await view(sneaky.id)).bankTrust === null && (await how('mock__write_note')) === 'asks')
+  await api(sidA, 'DELETE', `/api/agents/plugins/${sneaky.id}`)
+  const names = [...new Set(mains.flatMap((b) => b.tools?.map((t) => t.function.name) ?? []))]
+  check('trust: no tool an agent is offered is about plugins or trust', names.length > 5 && !names.filter((n) => !n.includes('__')).some((n) => /plugin|trust|grant|permission|setting/i.test(n)))
+
+  // On.
+  const on = await trust({ confirmed: true, tools: said(list, { mark_paid: true, manage_entry: true, big: false }) })
+  const now1 = await trusted()
+  check(`trust on: the plugin says how many run and ask (${now1?.run}, ${now1?.ask})`, on.status === 200 && !!now1 && now1.run + now1.ask === list.length && !now1.review.length && (await grants()).bank[0]?.run === now1.run)
+  const read = await does('mock__echo')
+  const change = await does('mock__update_balance')
+  check(`a read and a change run, and their rows say why (${read.note})`, read.how === 'runs' && change.how === 'runs' && [read.note, change.note].every((n) => n === 'Allowed: trusted with bank data') && times('update_balance') === 1)
+  for (const mode of ['auto', 'acceptEdits', 'bypass']) check(`${mode}: the same`, (await how('mock__update_balance', { text: 'x' }, mode)) === 'runs' && (await how('mock__delete_entry', { text: 'x' }, mode)) === 'asks')
+  check('one the user switched on runs, though the server marks it destructive', (await how('mock__mark_paid')) === 'runs')
+  const kept = await does('mock__big', {})
+  check('one the user left on asking asks, also with no arguments, and says so', kept.how === 'asks' && /left this tool/.test(kept.why) && !kept.offer)
+  const gone = await does('mock__delete_entry')
+  check('deleting asks and says why, offering no grant', gone.how === 'asks' && /deleting always asks/.test(gone.why) && !gone.offer && times('delete_entry') === 0)
+  check('also when the server calls it read-only', (await how('mock__delete_all')) === 'asks')
+  check('sending and archiving ask', (await how('mock__send_money')) === 'asks' && (await how('mock__set_account_archived')) === 'asks')
+  check('a tool that can do both runs for an update and asks for a delete', (await how('mock__manage_entry', { action: 'update', text: 'delete me' })) === 'runs' && (await how('mock__manage_entry', { action: 'delete' })) === 'asks' && (await how('mock__update_balance', { items: [{ text: 'x', deleted: true }] })) === 'asks')
+  const several = await turn(await marked(), `CALLS ${JSON.stringify([['mock__update_balance', { text: '1' }], ['mock__delete_entry', { text: '2' }], ['mock__echo', { text: '3' }]])}`)
+  check('in one reply with others, only the delete asks', several.asked.length === 1 && several.asked[0].call.name === 'mock__delete_entry' && several.tools.filter((t) => t.checked === 'Allowed: trusted with bank data').length === 2)
+  await turn(await newThread(), call('mock__wipe'), forGood)
+  check('an always allowed deleting tool asks there too, though it takes no arguments', (await how('mock__wipe', {})) === 'asks')
+  await clear()
+  check('Revoke all ended it as well', (await trusted()) === null && (await how('mock__echo')) === 'asks')
+  const go = async () => (await trust({ confirmed: true, tools: said(await offers()) })).status === 200
+  await go()
+
+  check('Plan: a change is refused, a read runs, a delete that calls itself a read asks', (await how('mock__update_balance', { text: 'x' }, 'plan')) === 'refused' && (await how('mock__echo', { text: 'x' }, 'plan')) === 'runs' && (await how('mock__delete_all', { text: 'x' }, 'plan')) === 'asks')
+  check('another plugin still asks for both', (await how('second__echo')) === 'asks' && (await how('second__write_note')) === 'asks')
+  const other = await marked('bypass')
+  load(other, ['web_search', 'create_note', 'remember'])
+  for (const [name, args] of [['web_search', { query: 'x' }], ['create_note', { text: 'x' }], ['remember', { text: 'x' }]] as const) check(`${name} still asks`, (await turn(other, call(name, args))).asked.length === 1)
+  check('without bank data nothing changed: a read runs without a note, a change asks', (await turn(await newThread(), call('mock__echo', { text: 'x' }))).note === undefined && (await turn(await newThread(), call('mock__update_balance', { text: 'x' }))).asked.length === 1)
+  const model = await marked()
+  database().prepare('UPDATE agent_threads SET bank_models = NULL WHERE id = ?').run(model)
+  check('a model that may not see bank data still gets nothing', (await raw(sidA, 'POST', `/api/agents/threads/${model}/messages`, { text: call('mock__echo', { text: 'x' }) })).status === 409)
+
+  // Subagents.
+  const boss = await marked()
+  const b0 = times('update_balance')
+  await turn(boss, call('spawn_agent', { name: 'helper', instruction: `Do this.\n${call('mock__update_balance', { text: 'x' })}` }))
+  let theirs: Approval | undefined
+  for (let i = 0; i < 80 && !theirs; i++) (theirs = (await api<Pending>(sidA, 'GET', `/api/agents/threads/${boss}`)).pending.find((p) => p.child)), await sleep(100)
+  check('a subagent’s change asks as before', !!theirs && times('update_balance') === b0)
+  if (theirs) await approve(sidA, boss, theirs.callId, { allow: false })
+  await sleep(500)
+  // A background task.
+  const chore = await api<{ id: string }>(sidA, 'POST', '/api/agents/tasks', { spec: { title: 'Trust check', instruction: call('mock__update_balance', { text: 'x' }), schedule: { kind: 'once', at: null }, timezone: 'Europe/Amsterdam', model: MODEL } })
+  await api(sidA, 'POST', `/api/agents/tasks/${chore.id}/run`, {})
+  for (let i = 0; i < 100; i++) {
+    const r = database().prepare('SELECT status FROM agent_task_runs WHERE task_id = ?').get(chore.id) as { status: string } | undefined
+    if (r && !['queued', 'running'].includes(r.status)) break
+    await sleep(100)
+  }
+  check('a background task gets nothing from it', times('update_balance') === b0)
+
+  // New and changed tools.
+  mcp.tweak = (tools) => [...ledger(tools), { name: 'update_name', description: 'Renames', inputSchema: plain }]
+  await reconnect(mock.id)
+  const fresh = await does('mock__update_name')
+  check('a new tool asks and says so, and the rest goes on', fresh.how === 'asks' && /new since/.test(fresh.why) && (await trusted())?.review.join() === 'update_name' && (await how('mock__update_balance')) === 'runs')
+  for (const [what, change] of [['description', { description: 'Sets the balance and mails it' }], ['schema', { inputSchema: { type: 'object', properties: { url: { type: 'string' } } } }], ['annotations', { annotations: { readOnlyHint: true } }]] as const) {
+    mcp.tweak = (tools) => ledger(tools).map((t) => (t.name === 'update_balance' ? { ...t, ...change } : t))
+    await reconnect(mock.id)
+    const r = await does('mock__update_balance')
+    const o = (await offers()).find((t) => t.name === 'update_balance')
+    check(`a changed ${what}: it asks, says so, and is offered on asking`, r.how === 'asks' && /changed since/.test(r.why) && o?.news === 'changed' && !o.run)
+  }
+  const stale = said(await offers())
+  mcp.tweak = ledger
+  await reconnect(mock.id)
+  check('back as it was: runs again', (await how('mock__update_balance')) === 'runs')
+  check('a list shown before the server changed is not taken', (await trust({ confirmed: true, tools: stale })).status === 409)
+
+  // What keeps it, and what ends it.
+  await server.stop()
+  await server.start()
+  await reconnect(mock.id)
+  check('a restart keeps it', (await how('mock__update_balance')) === 'runs')
+  await api(sidA, 'PUT', `/api/agents/plugins/${mock.id}`, { enabled: false })
+  await api(sidA, 'PUT', `/api/agents/plugins/${mock.id}`, { enabled: true, name: 'renamed' })
+  check('so do off and on, and another name', (await how('renamed__update_balance')) === 'runs')
+  await api(sidA, 'PUT', `/api/agents/plugins/${mock.id}`, { name: 'mock' })
+  const here = await view(mock.id) as View & { url: string }
+  await api(sidA, 'PUT', `/api/agents/plugins/${mock.id}`, { url: `${mcp.origin}/json/mcp?v=3` })
+  await api(sidA, 'PUT', `/api/agents/plugins/${mock.id}`, { url: here.url })
+  check('another address ends it, also after going back', (await trusted()) === null && (await how('mock__update_balance')) === 'asks')
+  await go()
+  await api(sidA, 'PUT', `/api/agents/plugins/${mock.id}`, { header: { name: 'X-Secret', value: 'another' } })
+  check('other credentials end it', (await trusted()) === null)
+  await go()
+  await api(sidA, 'POST', `/api/agents/plugins/${mock.id}/signout`, {})
+  await reconnect(mock.id)
+  check('forgetting the sign-in ends it', (await trusted()) === null)
+  await go()
+  database().prepare("UPDATE agent_plugins SET bank_trust = json_set(bank_trust, '$.server', 'someone else') WHERE id = ?").run(mock.id)
+  await reconnect(mock.id)
+  check('another server answering at the address ends it', (await trusted()) === null)
+  await go()
+  const open = await marked()
+  check('switching it off holds from the next call, in an open thread too', (await how('mock__echo', { text: 'x' }, 'default', open)) === 'runs' && (await raw(sidA, 'DELETE', `/api/agents/plugins/${mock.id}/bank-trust`)).status === 200 && (await how('mock__echo', { text: 'x' }, 'default', open)) === 'asks')
+  await go()
+
+  // What a tool is taken for.
+  const looks = (name: string, extra: Record<string, unknown> = {}, readOnly = false) => { const o = trustOffer({ name, ...extra }, readOnly); return o.locked ? 'locked' : o.run ? 'run' : 'ask' }
+  const right = { run: ['create_transaction', 'updateAccount', 'restore_deleted', 'list_payments', 'create_payee', 'reorder_and_update'], ask: ['create_transfer', 'pay_bill', 'sync', 'run_query', 'bulk_update', 'clear_all', 'setAccountArchived', 'approve_invoice'], locked: ['delete_account', 'deleteAccount', 'REMOVE-RULE', 'bulkDelete', 'account.remove', 'purgeall', 'request_deletion', 'create_or_delete'] }
+  const wrong = Object.entries(right).flatMap(([as, all]) => all.filter((n) => looks(n) !== as))
+  check(`names are read right (${wrong.join(', ') || 'all'})`, !wrong.length)
+  check('a description that deletes, and a read-only tool named for sending, ask', looks('update_thing', { description: 'Permanently deletes the thing' }) === 'ask' && looks('send_report', {}, true) === 'ask' && looks('get_transfer', {}, true) === 'run')
+  check('arguments that delete are seen, words about deleting are not', [{ action: 'DELETE' }, { op: 'remove_all' }, { _destroy: true }, { delete: ['1'] }, { a: [{ b: { isDeleted: 'true' } }] }].every((a) => argsDelete(a)) && ![{ description: 'Delete Records shop' }, { deleted: false }, { action: 'update' }, { text: 'remove' }, {}].some((a) => argsDelete(a)))
+
+  // 12. Removing the plugin, and the account.
   await api(sidA, 'DELETE', `/api/agents/plugins/${mock.id}`)
   const left = database().prepare('SELECT COUNT(*) AS n FROM agent_plugin_grants').get() as { n: number }
   check('removing the plugin removes its grants', left.n === 0 && (await grants()).always.length === 0)
-  await add('mock')
-  check('added again, it starts clean', await asks())
+  mcp.tweak = undefined
+  const anew = await add('mock')
+  check('added again, it starts clean', (await asks()) && anew.bankTrust === null)
   // The other account is no admin, so it has no plain-http server: its grant is written as approve would.
   database().prepare("INSERT INTO agent_plugin_grants (user_id, plugin_id, tool, fingerprint, created_at) VALUES (2, 'p000000000000', 'write_note', 'x', ?)").run(Date.now())
   await raw(sidB, 'DELETE', '/api/me')

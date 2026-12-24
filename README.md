@@ -4332,7 +4332,8 @@ the plugin).
   settings say *Changed since you allowed it* (the order of keys in the schema doesn't count).
   Removing the plugin or the account removes its grants; a plugin added again starts clean. Neither
   kind lifts anything else: Plan refuses, and with bank data in the thread a call with arguments
-  still asks (its card then doesn't offer to allow the tool). Subagent cards are answered once, and
+  still asks (its card then doesn't offer to allow the tool), unless you trust the plugin with that
+  (next). Subagent cards are answered once, and
   the parent thread's grants cover its subagents. Background tasks are offered no plugin tools at
   all, so no grant reaches them. **Settings → Agents → Permissions → Plugin tools** lists what is
   allowed (always, and for a while by thread) with *Revoke*, and *Revoke all* when there are
@@ -4340,6 +4341,37 @@ the plugin).
   open threads too (`GET`/`DELETE /api/agents/plugin-grants`, `DELETE
   /api/agents/threads/:id/plugin-grants`). In the terminal, the card offers *this thread for 15 min*
   and *always*, the latter with a second yes.
+- *Trust with bank data*: a switch per plugin, off by default, on the plugin in Settings → Agents →
+  Plugins (shown once a bank is connected). In a thread that has read bank data every plugin call with
+  arguments asks, reads too; with this on, the tools you pick run there without a card, so an agent
+  can bring a budget app up to date with your payments in one go. Switching it on asks first: what
+  will run, that what the agent fills in (bank data too) goes to that server, that the text in a bank
+  entry is written by others and could mislead the agent into a wrong change before you see it, and
+  that deleting still asks. It lists every tool with the reason it is offered as it is, and a switch.
+  What a server says about its own tools is not taken on trust
+  ([`server/agentPluginTrust.ts`](server/agentPluginTrust.ts)): offered to run are reads and tools whose
+  name is a plain add or update; offered to ask are those the server marks destructive, whose name says
+  pay, transfer, send, archive, close, clear, bulk and the like, that have an option to delete, or that
+  are unclear. You can change each one, except that a tool named for deleting always asks, also when
+  the server calls it read-only, and so does a call of any other tool whose arguments say delete
+  (`{"action": "delete"}`, `{"deleted": true}`). Each choice is kept with the same fingerprint as an
+  always grant: a new tool, or one that changed, asks and says so on its card, and the plugin's row
+  counts them until you go through the list again (*Choose tools…*). A call that ran this way says
+  *Allowed: trusted with bank data* on its row in the chat and is in the plugin's call log.
+  It holds only in threads with bank data and only for that plugin. In other threads the rules above
+  are as they were (allow a tool for a while or always on its card), so saying yes to this never
+  changes what runs elsewhere; and in a thread with bank data an *always* grant doesn't let a tool of
+  a trusted plugin run that you left on asking. Plan still refuses changes, subagents and background
+  tasks get nothing from it, and which models may see bank data is a separate setting. Changing the
+  plugin's address or header, forgetting its sign-in, another server answering at the address (by the
+  name it gives), or removing the plugin ends it; signing in again after an expired sign-in, turning
+  the plugin off and on, or renaming it does not. Only the plugin's own settings set it
+  (`GET`/`PUT`/`DELETE /api/agents/plugins/:id/bank-trust`; the `PUT` wants `confirmed: true` and the
+  fingerprints of the tools as shown, and answers 409 when the server changed them meanwhile): no
+  tool, approval card, synced setting or other change to a plugin can. Settings → Agents →
+  Permissions lists it too, and *Revoke all* ends it. The names, and so the choices, are the server's
+  own: one that lies about what a tool does, or changes what it does without changing how it
+  describes it, is not caught. Trust only a server you would hand your statements to.
 - *Pictures in results* (a screenshot from Playwright's MCP server, say): an `image` part is
   kept when its bytes really are a PNG, JPEG, WebP or GIF (the type is read from the first bytes,
   not taken from what the server says; SVG and anything else is never kept), at most 4 MB each,
@@ -4373,7 +4405,7 @@ the plugin).
   again after a crash with a growing wait.
 
 ```sh
-pnpm check:agents-plugin-allow  # allowing a plugin tool for a while or always: scope, confirmation, fingerprint, revoke, bank data, subagents, background tasks
+pnpm check:agents-plugin-allow  # allowing a plugin tool for a while or always: scope, confirmation, fingerprint, revoke, bank data, subagents, background tasks; and trusting a plugin with bank data: what runs, asks and ends it
 pnpm check:agents-mcp     # OAuth (discovery, path insertion, PKCE, CIMD vs DCR, scopes, encryption at rest, refresh ahead of expiry and after a 401, failed refresh, one refresh at a time, nothing sent to the LAN for a public server), then end to end: Streamable HTTP (JSON, SSE, sessions), list_changed, HTTP+SSE fallback, header and OAuth servers, stdio and its flag, names, results (pictures in them: kept, shown, seen by a vision model, words for one that can't see, private to the owner), approvals in every mode, the call log, names learned for dictation (tool choice, once a day, tombstones, removal), isolation between accounts, and the unchanged tool list without plugins
 ```
 
@@ -6607,7 +6639,9 @@ check do not count), notes, memory, artifacts, Python, pictures, new threads, Se
 changes, and plugin calls with any arguments, also read-only ones
 ([`src/data/bankRules.ts`](src/data/bankRules.ts) lists what may run; a new tool asks until it is added).
 Pictures from other sites in an answer wait for a click. A plugin's changes ask as they always do, and
-a tool you allowed for a while or always asks too when the call has arguments.
+a tool you allowed for a while or always asks too when the call has arguments. The one way around this is
+a plugin you trust with bank data (off by default; see *Trust with bank data* under Plugins): the tools
+you picked of that plugin run without a card, deleting still asks, and everything else here stays as it is.
 Sharing such a thread warns first. Its push messages, and a task's notification or email, only say that
 there is something to read.
 
