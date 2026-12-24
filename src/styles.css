@@ -7089,24 +7089,68 @@ button.fm-dd-row:hover {
   inset: 0;
   z-index: 9800;
   display: grid;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
   place-items: center;
+  /* A dialog is as large as what is left inside this: clear of the status bar, the notch and the home indicator. */
+  --dlg-gap: 16px;
+  --dlg-gap-y: var(--dlg-gap);
+  padding: calc(var(--sat) + var(--dlg-gap-y)) calc(env(safe-area-inset-right, 0px) / var(--ui-scale, 1) + var(--dlg-gap)) calc(var(--sab) + var(--dlg-gap-y)) calc(env(safe-area-inset-left, 0px) / var(--ui-scale, 1) + var(--dlg-gap));
   background: rgba(0, 0, 0, 0.35);
   animation: dlg-fade 0.12s ease-out;
 }
+/* On the desktop the top bar and the dock lie over it: the same room above and below keeps a dialog in the middle. */
+.desktop > .dlg-modal {
+  --dlg-gap-y: 92px;
+}
+/* A phone, upright or on its side, has no room to spare for them: the dialog goes over both. */
+@media (max-width: 719px), (max-height: 560px) {
+  .dlg-modal,
+  .desktop > .dlg-modal {
+    --dlg-gap-y: 8px;
+    z-index: 110000;
+  }
+}
+/* With the keyboard open (src/os/viewport.ts), the part of the screen above it. */
+:root.keyboard-open .dlg-modal {
+  --dlg-gap-y: 8px;
+  z-index: 110000;
+  top: var(--vvt, 0px);
+  bottom: auto;
+  height: var(--vvh, 100%);
+  padding-bottom: 8px;
+}
 .dlg {
-  width: min(420px, calc(calc(100vw / var(--ui-scale, 1)) - 32px));
-  display: grid;
+  --dlg-pad: 18px;
+  width: min(420px, 100%);
+  max-height: 100%;
+  display: flex;
+  flex-direction: column;
   gap: 10px;
-  padding: 18px;
+  padding: var(--dlg-pad);
   border: 1px solid var(--line-strong);
   background: var(--bg);
   box-shadow: 0 20px 50px -14px rgba(0, 0, 0, 0.6);
   font-size: 13px;
   animation: dlg-pop 0.14s ease-out;
 }
+.dlg > * {
+  flex: none;
+}
 .dlg-title {
   font-size: 14px;
   color: var(--fg-bright);
+  overflow-wrap: break-word;
+}
+/* What a tall dialog scrolls; its title and buttons stay. It reaches the dialog's sides, so the
+   scrollbar lies in the margin and not over the content. */
+.dlg > .dlg-body {
+  flex: 0 1 auto;
+  min-height: 0;
+  margin: -2px calc(-1 * var(--dlg-pad));
+  padding: 2px var(--dlg-pad);
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+  overflow-wrap: break-word;
 }
 .dlg-body {
   font-size: 12.5px;
@@ -7124,6 +7168,15 @@ button.fm-dd-row:hover {
 .dlg-actions .dlg-first {
   margin-right: auto;
 }
+@media (pointer: coarse) {
+  .dlg-actions .btn,
+  .dlg-input {
+    min-height: 40px;
+  }
+  .dlg-actions .btn {
+    padding-inline: 14px;
+  }
+}
 .btn.btn-danger {
   color: #fff;
   border-color: var(--red);
@@ -7133,7 +7186,7 @@ button.fm-dd-row:hover {
   filter: brightness(1.1);
 }
 .fp {
-  width: min(460px, calc(calc(100vw / var(--ui-scale, 1)) - 32px));
+  width: min(460px, 100%);
 }
 .fp-bar {
   display: flex;
@@ -7153,6 +7206,10 @@ button.fm-dd-row:hover {
 .fp-crumbs button {
   padding: 0 2px;
   color: var(--accent);
+}
+.dlg > .fp-list {
+  flex: 0 1 240px;
+  min-height: 0;
 }
 .fp-list {
   height: 240px;

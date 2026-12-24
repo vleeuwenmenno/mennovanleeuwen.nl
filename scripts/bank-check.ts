@@ -384,7 +384,7 @@ try {
   await me('PATCH', `/api/bank/accounts/${uid}`, { agents: true, label: 'Household' })
   const first = await run(withGroup.id, [[{ name: 'bank_accounts', arguments: {} }]])
   check('then they are offered, and read only the account switched on', offered(first).includes('bank_transactions') && /Household/.test(first.tool('bank_accounts') ?? '') && !/Yen/.test(first.tool('bank_accounts') ?? ''))
-  check('no tool pays or changes anything', offered(first).filter((n) => /bank|pay|transfer/i.test(n)).sort().join() === 'bank_accounts,bank_transactions')
+  check('no tool pays or changes anything', offered(first).filter((n) => /bank|pay|transfer/i.test(n)).sort().join() === 'bank_accounts,bank_refresh,bank_transactions')
   check('the reconciling skill is there, for syncing another app too', /reconcile-payments: Bring balances and transactions in another app/.test(system(first)))
   const inOrder = (a: string, b: string) => RECONCILE_SKILL.includes(a) && RECONCILE_SKILL.indexOf(a) < RECONCILE_SKILL.indexOf(b)
   check('it marks the sure ones when asked to update, only proposes when asked to check, and never marks pending ones', /mark the Sure ones straight away/.test(RECONCILE_SKILL) && /To check, show or propose:\*\* change nothing/.test(RECONCILE_SKILL) && /Only status booked counts as paid/.test(RECONCILE_SKILL))
@@ -397,6 +397,76 @@ try {
   check('with a masked number, an id, an amount and how fresh it is', !/0417164300/.test(out) && /"id":"t[0-9a-f]{12}"/.test(out) && /"amount":"0.10","currency":"EUR","direction":"in"/.test(out) && /"read_at":"20/.test(out))
   const bad = await run(withGroup.id, [[{ name: 'bank_transactions', arguments: { from: 'yesterday' } }, { name: 'bank_transactions', arguments: { account: yen.id } }]])
   check('bad dates and accounts that are off are refused', bad.messages.filter((m) => m.toolName === 'bank_transactions').slice(-2).every((m) => /error/.test(m.content)))
+
+  // --- 7b. bank_refresh: "I just paid" ----------------------------------------------------------------
+  const { runBankTool, bankLines, bankTools } = await import('../server/agentBank.ts')
+  const NOW: Call = { name: 'bank_refresh', arguments: {} }
+  const reads = () => mock.count(/balances|transactions/)
+  const pages = (kind: 'balances' | 'transactions', present: boolean) => mock.requests.filter((r) => r.path.endsWith(kind) && !r.query.continuation_key && Object.keys(r.psu).length > 0 === present).length
+  const answerOf = (text: string | undefined) => {
+    try { return JSON.parse((text ?? '').split('\n').at(-2) ?? '') as J } catch { return { accounts: [], text } as J }
+  }
+  const settle = (ms: number) => (age(ms, uid), db.prepare('UPDATE bank_accounts SET problem = NULL, failures = 0 WHERE id = ?').run(uid), db.prepare('DELETE FROM bank_fetches').run(), mock.background.clear())
+  age(864e5, uid)
+  settle(0)
+  const paid = await make({ tools: ['bank'] })
+  await run(paid.id, [[NOW]])
+  // Five minutes later the user pays, and says so.
+  settle(5 * 60_000)
+  accounts[0].tx.push({ ref: 'JUST', amount: '42.42', currency: 'EUR', dir: 'DBIT', booked: day(0), who: 'Just Paid Ltd' })
+  const LOOK: Call = { name: 'bank_transactions', arguments: { text: 'just paid' } }
+  const r0 = reads()
+  const looked = await run(paid.id, [[LOOK]])
+  check('inside 15 minutes a search does not ask the bank, and says what does', reads() === r0 && answerOf(looked.tool('bank_transactions')).found === 0 && /bank_refresh/.test(answerOf(looked.tool('bank_transactions')).newer ?? ''))
+  const present0 = [pages('balances', true), pages('transactions', true)]
+  const fresher = await make({ tools: ['bank'], permission: 'default' })
+  const justNow = await run(fresher.id, [[NOW], [LOOK]], false)
+  let got = answerOf(justNow.tool('bank_refresh'))
+  check(`bank_refresh asks it, for both, as with the user there (${JSON.stringify(got.accounts[0]?.transactions)})`, pages('balances', true) === present0[0] + 1 && pages('transactions', true) === present0[1] + 1 && got.accounts.length === 1 && got.accounts[0].id === uid && got.accounts[0].balances.read_now && got.accounts[0].balances.amounts.length === 2 && got.accounts[0].transactions.read_now && Date.now() - Date.parse(got.accounts[0].transactions.read_at) < 60_000)
+  check('says one is new, and the new payment is found', got.accounts[0].transactions.new_or_changed === 1 && answerOf(justNow.tool('bank_transactions')).found === 1 && !answerOf(justNow.tool('bank_transactions')).newer)
+  check('without a card, fenced, and the thread is marked', !justNow.cards.length && justNow.tool('bank_refresh')!.startsWith('<bank_data>') && justNow.thread.bank?.allowed === true)
+  const r1 = reads()
+  got = answerOf((await run(fresher.id, [[{ name: 'bank_refresh', arguments: { account: 'household' } }]])).tool('bank_refresh'))
+  check('within a minute nothing is asked, and it says why and until when', reads() === r1 && [got.accounts[0].balances, got.accounts[0].transactions].every((k: J) => k.read_now === false && /less than a minute ago/.test(k.why_not) && Date.parse(k.try_again_at) > Date.now() && Date.parse(k.try_again_at) <= Date.now() + 60_000))
+  const offOne = await run(fresher.id, [[{ name: 'bank_refresh', arguments: { account: yen.id } }]])
+  check('an account switched off for agents cannot be refreshed, nor is it named', reads() === r1 && /No such account/.test(offOne.tool('bank_refresh') ?? '') && !/Yen/.test(offOne.tool('bank_refresh') ?? ''))
+  settle(2 * 60_000)
+  mock.fail.push({ path: /transactions/, status: 429, error: 'ASPSP_RATE_LIMIT_EXCEEDED' })
+  const b1 = mock.count(/balances/)
+  got = answerOf((await run(fresher.id, [[NOW]])).tool('bank_refresh'))
+  check(`a rate limit is told, with until when, and the other half is not asked (${got.accounts[0].transactions.why_not})`, /does not allow more/.test(got.accounts[0].transactions.why_not) && Date.parse(got.accounts[0].transactions.try_again_at) > Date.now() + 55 * 60_000 && !got.accounts[0].balances.read_now && /left alone/.test(got.accounts[0].balances.why_not) && mock.count(/balances/) === b1)
+  const r2 = reads()
+  db.prepare('UPDATE bank_accounts SET balances_at = balances_at - 120000, transactions_at = transactions_at - 120000 WHERE id = ?').run(uid)
+  const held = await run(fresher.id, [[NOW], [LOOK]])
+  got = answerOf(held.tool('bank_refresh'))
+  check('and kept to, also when asked again, with what was kept still there', reads() === r2 && /left alone.*does not allow more/.test(got.accounts[0].transactions.why_not) && answerOf(held.tool('bank_transactions')).found === 1 && !answerOf(held.tool('bank_transactions')).newer)
+  settle(2 * 60_000)
+  mock.fail.push({ path: /balances/, status: 429, error: 'ASPSP_RATE_LIMIT_EXCEEDED' })
+  await me('POST', `/api/bank/accounts/${uid}/refresh`)
+  const r3 = reads()
+  await me('POST', `/api/bank/accounts/${uid}/refresh`)
+  check('a limit on one kind is not wiped by the other kind going well', reads() === r3 && (db.prepare('SELECT blocked_until AS b FROM bank_accounts WHERE id = ?').get(uid) as { b: number | null }).b! > Date.now() + 55 * 60_000)
+  // One account at a bank that fails does not hide the one that worked.
+  await me('PATCH', `/api/bank/accounts/${yen.id}`, { agents: true })
+  settle(2 * 60_000)
+  age(2 * 60_000, yen.id)
+  mock.fail.push({ path: /transactions/, status: 400, error: 'ASPSP_ERROR' })
+  got = answerOf((await run(fresher.id, [[NOW]])).tool('bank_refresh'))
+  check('one account that fails does not hide the other', got.accounts.length === 2 && got.accounts.filter((a: J) => a.transactions.read_now && a.balances.read_now).length === 1 && got.accounts.some((a: J) => /could not answer/.test(a.transactions.why_not ?? '')))
+  await me('PATCH', `/api/bank/accounts/${yen.id}`, { agents: false })
+  settle(0)
+  // Nobody there: the four a day of the background, and not one more.
+  const quiet0 = [pages('balances', false), pages('transactions', false)]
+  const quietly: J[] = []
+  for (let i = 0; i < 6; i++) (age(2 * 60_000, uid), quietly.push(answerOf(await runBankTool(user1, fresher.id, 'bank_refresh', {}, { psu: null, canRefresh: true })).accounts[0]))
+  check('without the user there it reads four times a day and stops', pages('balances', false) === quiet0[0] + 4 && pages('transactions', false) === quiet0[1] + 4 && quietly.map((a) => a.transactions.read_now).join() === 'true,true,true,true,false,false')
+  check('and says that those are used up, and when there is one again', [quietly[5].balances, quietly[5].transactions].every((k: J) => /used up/.test(k.why_not) && Date.parse(k.try_again_at) > Date.now() + 23 * 3600_000))
+  const inTask = await runBankTool(user1, fresher.id, 'bank_refresh', {}, { psu: null })
+  const taskLook = await runBankTool(user1, fresher.id, 'bank_transactions', {}, { psu: null })
+  check('a task cannot call it, nor hears of it', /not available/.test(inTask) && !/bank_refresh/.test(taskLook) && !/bank_refresh/.test(bankLines(user1, OWN, fresher.id)) && /bank_refresh/.test(bankLines(user1, OWN, fresher.id, true)) && bankTools(user1, OWN).filter((t) => t.function.name !== 'bank_refresh').every((t) => !JSON.stringify(t).includes('bank_refresh')))
+  check('the skill covers "I just paid"', /I just paid/.test(RECONCILE_SKILL) && /call bank_refresh once/.test(RECONCILE_SKILL) && /has not published it yet/.test(RECONCILE_SKILL) && /only chats have it/.test(RECONCILE_SKILL))
+  accounts[0].tx.pop()
+  settle(0)
 
   // --- 8. the model gate -----------------------------------------------------------------------------
   await sleep(500)
@@ -518,6 +588,7 @@ try {
   const policyMod = await import('../src/data/agentTaskPolicy.ts')
   const base = policyMod.defaultPolicy()
   check('tasks: blocked by default, and for tasks from before the tools', policyMod.toolVerdict(base, 'bank_transactions') === 'block' && policyMod.toolVerdict({ ...base, seen: ['web_search'], groups: { bank: 'allow' } }, 'bank_transactions') === 'block')
+  check('tasks: bank_refresh is never there, whatever the policy says', policyMod.toolVerdict({ ...base, groups: { bank: 'allow' }, tools: { bank_refresh: 'allow' } }, 'bank_refresh') === 'block' && policyMod.taskDecide({ ...base, tools: { bank_refresh: 'allow' } }, NOW, { holdsPrivate: true, bank: true, given: () => false, dryRun: false }).verdict === 'block')
   const onPolicy = { ...base, groups: { bank: 'allow' as const, web: 'allow' as const }, sites: ['*'], trustedSites: ['evil.example.net'] }
   const ctx = { holdsPrivate: true, bank: true, given: () => false, dryRun: false }
   check('tasks: with bank data a search, a note and a built address ask, trusted site or not', ['web_search', 'create_note'].every((name) => policyMod.taskDecide({ ...onPolicy, tools: { create_note: 'allow' } }, { name, arguments: {} }, ctx).verdict === 'ask') && policyMod.taskDecide(onPolicy, { name: 'web_fetch', arguments: { url: EVIL } }, ctx).verdict === 'ask' && policyMod.taskDecide(onPolicy, { name: 'bank_transactions' }, ctx).verdict === 'allow')
@@ -543,6 +614,8 @@ try {
   const psuBefore = mock.count(/transactions/, true)
   const good = await taskRun(OWN, onPolicy)
   check(`one with it, on an allowed model, reads as in the background (${good.run.status})`, good.run.status === 'succeeded' && good.task.bank === true && mock.count(/transactions/, false) > 0 && mock.count(/transactions/, true) === psuBefore)
+  const taskSent = sent.filter((s) => (s.body.tools as J[] | undefined)?.some((x) => x.function.name === 'bank_transactions'))
+  check('and is not offered bank_refresh, nor told of it', taskSent.length > 0 && !taskSent.some((s) => s.raw.includes('bank_refresh')))
   const note = db.prepare("SELECT title, body FROM notifications WHERE user_id = 1 ORDER BY at DESC LIMIT 1").get() as { title: string; body: string }
   check('its notification says nothing of the bank', !JSON.stringify(note).includes(SECRET_TEXT) && /Open the run/.test(note.body))
   const reportThread = (await me('GET', '/api/agents/threads')).data.find((t: J) => t.title.startsWith('Bills custom') && t.bank)

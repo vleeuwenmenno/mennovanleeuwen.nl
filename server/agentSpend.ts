@@ -5,17 +5,22 @@ import { HttpError, json, readJson } from './http.ts'
 import { costUsd, priceOf } from './agentPrices.ts'
 import { withoutPrivateRequest } from './privateRequest.ts'
 import type { CallStats } from './agentStats.ts'
-import type { PlanUsage, PlanWindow, ProviderSpend, Spend, SpendProvider } from '../src/data/agentStats.ts'
+import { coveredSince, nextRenewal, outsideUse, periodStart, spentBefore, type IncludedPlan, type LedgerDay } from './includedCredit.ts'
+import type { IncludedCredit, PlanUsage, PlanWindow, ProviderSpend, Spend, SpendProvider } from '../src/data/agentStats.ts'
 
 // Money, for the Agents app: what each call to a paid provider cost (tokens times the price then,
 // server/agentPrices.ts), a ledger of it per account that outlives threads, the balance an account
 // says it has with a provider, and the ChatGPT plan's usage windows. Neither Anthropic nor OpenAI
 // tells what is left of a prepaid balance, so "credit left" is the entered balance less what was
-// spent here since. Everything is the account's own; nothing of it is shown to anyone else.
+// spent here since; the monthly API credit of a Claude plan (server/includedCredit.ts), which the
+// account also enters itself, pays before that balance does. Everything is the account's own; nothing
+// of it is shown to anyone else.
 //
 //   GET    /api/agents/spend
 //   PUT    /api/agents/spend/credit/<anthropic|openai>  { balance?: number, low?: number | null }
 //   DELETE /api/agents/spend/credit/<anthropic|openai>
+//   PUT    /api/agents/spend/included  { amount?: number, renews?: 1-31, used?: number }   (Anthropic only)
+//   DELETE /api/agents/spend/included
 //
 // Ollama Cloud's plan has a request of its own (server/agentOllamaUsage.ts), so it can't hold these up.
 
@@ -51,8 +56,8 @@ export function withEstimate(s: CallStats | null): CallStats | null {
 }
 
 type Totals = { total: number; unpriced: number; today: number; month: number; since: string | null }
-function totals(user: Pick<User, 'id'>, provider: SpendProvider): Totals {
-  const day = utcDay(Date.now())
+function totals(user: Pick<User, 'id'>, provider: SpendProvider, now: number): Totals {
+  const day = utcDay(now)
   return database()
     .prepare(
       `SELECT COALESCE(SUM(micro), 0) AS total, COALESCE(SUM(unpriced), 0) AS unpriced,
@@ -69,21 +74,50 @@ const creditRow = (user: Pick<User, 'id'>, provider: SpendProvider) => database(
 
 const dollars = (micro: number) => micro / 1e6
 
-function providerSpend(user: User, provider: SpendProvider): ProviderSpend {
-  const t = totals(user, provider)
+/** The included monthly credit as set over time, oldest first; the last one counts now unless it ended. */
+const plansOf = (user: Pick<User, 'id'>, provider: SpendProvider) =>
+  database().prepare('SELECT from_day AS "from", amount, renews, outside, ended FROM agent_included WHERE user_id = ? AND provider = ? ORDER BY from_day').all(user.id, provider) as IncludedPlan[]
+const current = (plans: IncludedPlan[]) => (plans.at(-1)?.ended === null ? plans.at(-1)! : null)
+const ledgerOf = (user: Pick<User, 'id'>, provider: SpendProvider) =>
+  database().prepare('SELECT day, SUM(micro) AS micro, SUM(unpriced) AS unpriced FROM agent_spend WHERE user_id = ? AND provider = ? GROUP BY day ORDER BY day').all(user.id, provider) as (LedgerDay & { unpriced: number })[]
+
+/** Whether the account has a Claude plan's monthly credit set (for /api/me). */
+export const hasIncluded = (user: Pick<User, 'id'>) => !!current(plansOf(user, 'anthropic'))
+
+/** This period: how much of the included credit is used, and when it renews. */
+function includedView(plan: IncludedPlan, ledger: ReturnType<typeof ledgerOf>, total: number, today: string): IncludedCredit {
+  const start = periodStart(today, plan.renews)
+  const own = total - spentBefore(ledger, start)
+  return {
+    amount: dollars(plan.amount),
+    renews: plan.renews,
+    used: dollars(Math.max(0, own + (start === plan.from ? plan.outside : 0))),
+    unpriced: ledger.reduce((n, d) => (d.day >= start ? n + d.unpriced : n), 0),
+    renewsAt: Date.parse(nextRenewal(start, plan.renews)),
+  }
+}
+
+function providerSpend(user: Pick<User, 'id'>, provider: SpendProvider, now: number): ProviderSpend {
+  const t = totals(user, provider, now)
   const c = creditRow(user, provider)
+  const plans = plansOf(user, provider)
+  const ledger = plans.length ? ledgerOf(user, provider) : []
+  const plan = current(plans)
+  // The purchased balance pays only for what the included credit didn't.
+  const covered = c && plans.length ? coveredSince(plans, ledger, c.spent, utcDay(now)) : 0
   return {
     today: dollars(t.today),
     month: dollars(t.month),
     total: dollars(t.total),
     since: t.since,
     unpriced: t.unpriced,
-    credit: c ? { balance: dollars(c.balance), left: dollars(c.balance - (t.total - c.spent)), unpriced: t.unpriced - c.unpriced, at: c.at, low: c.low === null ? null : dollars(c.low) } : null,
+    credit: c ? { balance: dollars(c.balance), left: dollars(c.balance - (t.total - c.spent - covered)), unpriced: t.unpriced - c.unpriced, at: c.at, low: c.low === null ? null : dollars(c.low) } : null,
+    included: plan ? includedView(plan, ledger, t.total, utcDay(now)) : null,
   }
 }
 
-export function spendView(user: User): Spend {
-  return { anthropic: providerSpend(user, 'anthropic'), openai: providerSpend(user, 'openai'), chatgpt: planUsage(user) }
+export function spendView(user: Pick<User, 'id'>, now = Date.now()): Spend {
+  return { anthropic: providerSpend(user, 'anthropic', now), openai: providerSpend(user, 'openai', now), chatgpt: planUsage(user) }
 }
 
 /** An amount of dollars as entered, in millionths. */
@@ -93,24 +127,79 @@ function amount(v: unknown, what: string): number {
 }
 
 /** A new balance counts from this moment; the warning amount alone leaves the count as it is. */
-function setCredit(user: User, provider: SpendProvider, body: { balance?: unknown; low?: unknown }) {
+export function setCredit(user: Pick<User, 'id'>, provider: SpendProvider, body: { balance?: unknown; low?: unknown }, now = Date.now()) {
   const have = creditRow(user, provider)
   const balance = body.balance === undefined || body.balance === null ? null : amount(body.balance, 'The balance')
   const low = body.low === undefined ? (have?.low ?? null) : body.low === null ? null : amount(body.low, 'The warning amount')
   if (balance === null && !have) throw new HttpError(400, 'Enter the balance first')
-  const t = totals(user, provider)
+  const t = totals(user, provider, now)
   database()
     .prepare('INSERT INTO agent_credit (user_id, provider, balance, spent, unpriced, low, at) VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT (user_id, provider) DO UPDATE SET balance = excluded.balance, spent = excluded.spent, unpriced = excluded.unpriced, low = excluded.low, at = excluded.at')
-    .run(user.id, provider, balance ?? have!.balance, balance === null ? have!.spent : t.total, balance === null ? have!.unpriced : t.unpriced, low, balance === null ? have!.at : Date.now())
+    .run(user.id, provider, balance ?? have!.balance, balance === null ? have!.spent : t.total, balance === null ? have!.unpriced : t.unpriced, low, balance === null ? have!.at : now)
+}
+
+/**
+ * The included monthly credit, from the period we are in on: what was spent in it before now counts
+ * too, unless `used` says how much is gone, which holds until it renews. Periods before keep what
+ * was set for them.
+ */
+export function setIncluded(user: Pick<User, 'id'>, body: { amount?: unknown; renews?: unknown; used?: unknown }, now = Date.now()) {
+  const provider = 'anthropic'
+  const plans = plansOf(user, provider)
+  const have = current(plans)
+  const given = (v: unknown) => v !== undefined && v !== null
+  if (!have && !(given(body.amount) && given(body.renews))) throw new HttpError(400, 'Enter the monthly credit and the day it renews')
+  const size = given(body.amount) ? amount(body.amount, 'The monthly credit') : have!.amount
+  if (!size) throw new HttpError(400, 'The monthly credit is more than 0 dollars')
+  const renews = given(body.renews) ? body.renews : have!.renews
+  if (typeof renews !== 'number' || !Number.isInteger(renews) || renews < 1 || renews > 31) throw new HttpError(400, 'The renewal day is a day of the month, from 1 to 31')
+  const used = given(body.used) ? amount(body.used, 'What is already used') : null
+  if (used !== null && used > size) throw new HttpError(400, 'What is already used can’t be more than the monthly credit')
+  const today = utcDay(now)
+  const ledger = ledgerOf(user, provider)
+  const total = totals(user, provider, now).total
+  const ownSince = (day: string) => total - spentBefore(ledger, day)
+  const start = periodStart(today, renews)
+  let outside = 0
+  if (used !== null) outside = outsideUse(used, size, ownSince(start))
+  // An amount entered earlier in this period still holds; with another renewal day, as it stands now.
+  else if (have?.outside && have.from === periodStart(today, have.renews)) outside = have.from === start ? have.outside : outsideUse(ownSince(have.from) + have.outside, size, ownSince(start))
+  const db = database()
+  db.exec('SAVEPOINT included')
+  try {
+    db.prepare('DELETE FROM agent_included WHERE user_id = ? AND provider = ? AND from_day >= ?').run(user.id, provider, start)
+    db.prepare('INSERT INTO agent_included (user_id, provider, from_day, amount, renews, outside) VALUES (?, ?, ?, ?, ?, ?)').run(user.id, provider, start, size, renews, outside)
+    db.exec('RELEASE included')
+  } catch (e) {
+    db.exec('ROLLBACK TO included; RELEASE included')
+    throw e
+  }
+}
+
+/** Turned off: from now on the purchased balance pays for everything, and what was included stays so. */
+export function endIncluded(user: Pick<User, 'id'>, now = Date.now()) {
+  database().prepare("UPDATE agent_included SET ended = ? WHERE user_id = ? AND provider = 'anthropic' AND ended IS NULL").run(totals(user, 'anthropic', now).total, user.id)
+  forgetEnded(user, 'anthropic')
+}
+
+/** Without a balance to count for, or after it was cleared, what has ended says nothing any more. */
+function forgetEnded(user: Pick<User, 'id'>, provider: SpendProvider) {
+  if (!creditRow(user, provider) && !current(plansOf(user, provider))) database().prepare('DELETE FROM agent_included WHERE user_id = ? AND provider = ?').run(user.id, provider)
 }
 
 export async function handleSpendApi(req: IncomingMessage, res: ServerResponse, path: string, method: string, user: User): Promise<boolean> {
   if (path === '/api/agents/spend' && (method === 'GET' || method === 'HEAD')) return json(res, 200, spendView(user)), true
+  if (path === '/api/agents/spend/included') {
+    if (method === 'PUT') return setIncluded(user, (await readJson<Record<string, unknown> | null>(req, 512)) ?? {}), json(res, 200, spendView(user)), true
+    if (method === 'DELETE') return endIncluded(user), json(res, 200, spendView(user)), true
+    return false
+  }
   const provider = /^\/api\/agents\/spend\/credit\/(\w+)$/.exec(path)?.[1]
   if (!isPaid(provider)) return false
   if (method === 'PUT') return setCredit(user, provider, (await readJson<{ balance?: unknown; low?: unknown } | null>(req, 512)) ?? {}), json(res, 200, spendView(user)), true
   if (method === 'DELETE') {
     database().prepare('DELETE FROM agent_credit WHERE user_id = ? AND provider = ?').run(user.id, provider)
+    forgetEnded(user, provider)
     return json(res, 200, spendView(user)), true
   }
   return false
@@ -156,7 +245,7 @@ export function forgetPlanUsage(userId: number) {
   database().prepare('DELETE FROM agent_plan_usage WHERE user_id = ?').run(userId)
 }
 
-function planUsage(user: User): PlanUsage | null {
+function planUsage(user: Pick<User, 'id'>): PlanUsage | null {
   const row = database().prepare('SELECT data, at FROM agent_plan_usage WHERE user_id = ?').get(user.id) as { data: string; at: number } | undefined
   if (!row) return null
   try {

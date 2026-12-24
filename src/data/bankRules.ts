@@ -2,7 +2,7 @@
 // No DOM or Node APIs here.
 
 /** The agents' bank tools: they only read. There is no tool, route or request here that pays anything. */
-export const BANK_TOOLS: ReadonlySet<string> = new Set(['bank_accounts', 'bank_transactions'])
+export const BANK_TOOLS: ReadonlySet<string> = new Set(['bank_accounts', 'bank_transactions', 'bank_refresh'])
 
 /**
  * What may run without asking in a thread (or a task's run) that has read bank data: tools that only

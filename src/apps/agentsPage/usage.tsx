@@ -26,7 +26,7 @@ export function useUsageRefresh(running: string[]) {
 export function useUsageAlert(): { text: string; out: boolean } | null {
   const usage = useUsage()
   const rows = usageRows(connectedOf(useAccount()), usage).filter((r) => r.alert)
-  return rows.length ? { text: rows.map((r) => r.alert).join('. '), out: rows.some((r) => r.tone === 'out' || r.bars.some((b) => b.tone === 'out')) } : null
+  return rows.length ? { text: rows.map((r) => r.alert).join('. '), out: rows.some((r) => !r.goesOn && (r.tone === 'out' || r.bars.some((b) => b.tone === 'out'))) } : null
 }
 
 /** The menu's block, a row per provider connected as it opens; empty without any. Asks for fresh numbers, which land in the open menu. */

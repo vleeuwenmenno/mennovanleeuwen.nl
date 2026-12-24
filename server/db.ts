@@ -843,6 +843,18 @@ export function database(): DatabaseSync {
     at INTEGER NOT NULL,
     PRIMARY KEY (user_id, provider)
   )`)
+  // The monthly API credit the account says its Claude plan includes (server/includedCredit.ts), a row
+  // from the first day of the period it was set or changed in; `ended` is set when it was turned off.
+  db.exec(`CREATE TABLE IF NOT EXISTS agent_included (
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    provider TEXT NOT NULL,
+    from_day TEXT NOT NULL,
+    amount INTEGER NOT NULL,
+    renews INTEGER NOT NULL,
+    outside INTEGER NOT NULL DEFAULT 0,
+    ended INTEGER,
+    PRIMARY KEY (user_id, provider, from_day)
+  )`)
   // The ChatGPT plan's usage windows, as its backend last gave them with a reply.
   db.exec(`CREATE TABLE IF NOT EXISTS agent_plan_usage (
     user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
