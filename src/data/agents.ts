@@ -112,7 +112,7 @@ export const TOOL_GROUPS: { id: ToolGroup; name: string; detail: string; seafile
   { id: 'notes', name: 'Notes', detail: 'Search and make notes; changing or deleting one asks you first' },
   { id: 'calendar', name: 'Calendar', detail: 'Look through your calendars; adding, changing or deleting an event asks you first', calendar: true },
   { id: 'mail', name: 'Mail', detail: 'Search, read, draft, send and file email in your linked accounts; drafts, sends and changes ask you first every time; searches and reads too, unless you allow them (15 minutes in a thread, or always)', mail: true },
-  { id: 'bank', name: 'Bank accounts', detail: 'Look at balances and search transactions of the accounts you switched on for agents, read only; off unless you turn it on, and only for models you allowed', bank: true },
+  { id: 'bank', name: 'Bank accounts', detail: 'Look at balances, search transactions and ask the bank for the newest, for the accounts you switched on for agents, read only; off unless you turn it on, and only for models you allowed', bank: true },
   { id: 'code', name: 'Code hosts', detail: 'Repositories, issues and pull requests' },
   { id: 'seafile', name: 'Seafile', detail: 'Find and read files', seafile: true },
   { id: 'seafile_write', name: 'Seafile changes', detail: 'Folders, writing, renaming, moving, deleting; asks you first', seafile: true },
@@ -810,6 +810,7 @@ export function toolLabel(call: ToolCall, result?: string): string {
     case 'search_threads': return `Searched past threads for “${s('query')}”`
     case 'bank_accounts': return 'Looked at bank accounts'
     case 'bank_transactions': return s('text') ? `Searched bank transactions for “${s('text').slice(0, 80)}”` : 'Looked at bank transactions'
+    case 'bank_refresh': return 'Refreshed bank data'
     case 'artifact_list': return 'Listed the artifacts'
     case 'artifact_read': return s('path') ? artifactReadLabel(s('path'), a.offset, result) : 'Looked at an artifact'
     case 'artifact_create': return `Made the artifact “${s('title') || 'Untitled'}”`
@@ -996,7 +997,7 @@ export function toolLabel(call: ToolCall, result?: string): string {
 /** The first word of a label above, as said of a step still under way. */
 const NOW: Record<string, string> = {
   Searched: 'Searching', Looked: 'Looking', Listed: 'Listing', Read: 'Reading', Ran: 'Running', Found: 'Finding', Checked: 'Checking', Made: 'Making', Make: 'Making',
-  Started: 'Starting', Stopped: 'Stopping', Renamed: 'Renaming', Rename: 'Renaming', Archived: 'Archiving', Restored: 'Restoring', Pinned: 'Pinning', Unpinned: 'Unpinning',
+  Refreshed: 'Refreshing', Started: 'Starting', Stopped: 'Stopping', Renamed: 'Renaming', Rename: 'Renaming', Archived: 'Archiving', Restored: 'Restoring', Pinned: 'Pinning', Unpinned: 'Unpinning',
   Deleted: 'Deleting', Delete: 'Deleting', Moved: 'Moving', Move: 'Moving', Copy: 'Copying', Saved: 'Saving', Save: 'Saving', Updated: 'Updating', Changed: 'Changing', Change: 'Changing',
   Write: 'Writing', Replace: 'Replacing', Edit: 'Editing', Add: 'Adding', Link: 'Linking', Unlink: 'Unlinking', Render: 'Rendering',
 }

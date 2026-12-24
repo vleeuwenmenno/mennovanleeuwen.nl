@@ -388,13 +388,24 @@ function mayAsk(r: AccountRow, kind: Kind, present: boolean, force: boolean, now
   return { at: now, why: null }
 }
 
+/** The user's headers, when they are there and have all that the bank requires. */
+const usablePsu = (c: ConnectionRow, asking: Asking) => (asking.psu && coversPsu(asking.psu, JSON.parse(c.psu_headers) as string[]) ? asking.psu : null)
+
+/** When a Refresh of one kind could reach the bank at the earliest, all limits together; in the past means now. */
+export function askableAt(user: Pick<User, 'id'>, account: string, kind: Kind, asking: Asking): number {
+  const row = accountOf(user, account)
+  const now = Date.now()
+  const times = usablePsu(connectionOf(user, row.connection_id), asking) ? [] : backgroundTimes(row.id, kind, now)
+  return Math.max(row.blocked_until ?? 0, (fetchedAt(row, kind) ?? -AGE.asked) + AGE.asked, times.length >= BACKGROUND_A_DAY ? times[times.length - BACKGROUND_A_DAY] + DAY : 0)
+}
+
 const flights = new Map<string, ReturnType<typeof sharedProviderJob<void>>>()
 
 /**
  * Brings one kind of an account's data up to date when it is old enough and the bank may be asked;
- * otherwise leaves the cache as it is. Throws when the bank was asked and that failed.
+ * otherwise leaves the cache as it is and answers why. Throws when the bank was asked and that failed.
  */
-export async function refresh(user: Pick<User, 'id'>, account: string, kind: Kind, asking: Asking): Promise<void> {
+export async function refresh(user: Pick<User, 'id'>, account: string, kind: Kind, asking: Asking): Promise<'fresh' | 'blocked' | 'budget' | null> {
   const row = accountOf(user, account)
   const c = connectionOf(user, row.connection_id)
   const now = Date.now()
@@ -403,16 +414,16 @@ export async function refresh(user: Pick<User, 'id'>, account: string, kind: Kin
     if (status !== c.status) database().prepare('UPDATE bank_connections SET status = ? WHERE id = ?').run(status, c.id)
     throw new EbError(409, status === 'expired' ? 'expired' : 'revoked', '', `The consent for ${c.bank} is over: renew it in Settings → Integrations → Bank accounts`)
   }
-  const required = JSON.parse(c.psu_headers) as string[]
-  const psu = asking.psu && coversPsu(asking.psu, required) ? asking.psu : null
-  if (mayAsk(row, kind, !!psu, !!asking.force, now).why) return
+  const psu = usablePsu(c, asking)
+  const { why } = mayAsk(row, kind, !!psu, !!asking.force, now)
+  if (why) return why
   const key = `${row.id}:${kind}`
   const going = flights.get(key)
-  if (going && !going.signal.aborted) return going.join()
+  if (going && !going.signal.aborted) return going.join().then(() => null)
   const job = sharedProviderJob(assertVersion(user.id, versionOf(user.id)), subscribe(user.id), () => fetchKind(user, row, c, kind, psu))
   flights.set(key, job)
   void job.value.catch(() => {}).finally(() => { if (flights.get(key) === job) flights.delete(key) })
-  return job.join()
+  return job.join().then(() => null)
 }
 
 async function fetchKind(user: Pick<User, 'id'>, row: AccountRow, c: ConnectionRow, kind: Kind, psu: PsuHeaders | null) {
@@ -435,7 +446,8 @@ async function fetchKind(user: Pick<User, 'id'>, row: AccountRow, c: ConnectionR
       if (!(psu && e instanceof EbError && e.problem === 'psu') || backgroundTimes(row.id, kind, Date.now()).length >= BACKGROUND_A_DAY) throw e
       await ask(null)
     }
-    db.prepare('UPDATE bank_accounts SET problem = NULL, failures = 0, blocked_until = NULL WHERE id = ?').run(row.id)
+    // A wait in the future came from the account's other kind while this one was under way: that one stays.
+    db.prepare('UPDATE bank_accounts SET problem = NULL, failures = 0, blocked_until = NULL WHERE id = ? AND (blocked_until IS NULL OR blocked_until <= ?)').run(row.id, Date.now())
   } catch (e) {
     if (!(e instanceof EbError)) throw e
     if (e.problem === 'expired' || e.problem === 'revoked') db.prepare('UPDATE bank_connections SET status = ? WHERE id = ?').run(e.problem, c.id)

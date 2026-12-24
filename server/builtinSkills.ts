@@ -18,6 +18,11 @@ description: Bring balances and transactions in another app (a finance app, a bu
 Two jobs: matching bills with payments (next), and bringing another app up to date with the bank (at the
 end). Do the one that was asked, or both.
 
+**Newest data.** When the user says something just happened ("I just paid X"), or read_at is too old for the
+question, call bank_refresh once before searching (only chats have it; without it, use what is kept and say
+how old it is). If it was read just now and the payment is not there, the bank has not published it yet: it can
+show up as pending, or later. Say that, leave the item open, and do not refresh again or call the data old.
+
 ## Matching bills with payments
 
 The order matters. Reading the list first means you only look up what is needed at the bank.
@@ -34,7 +39,7 @@ The order matters. Reading the list first means you only look up what is needed 
 4. **Another currency:** \`original\` is the amount as it was charged; compare that first. Without it a payment in
    another currency can only be close: say it was converted, and never call it sure.
 5. **Only status booked counts as paid.** A pending payment can still disappear: list it as unsure.
-   If the transactions were read long ago (read_at), or reading them failed, say so.
+   If the transactions were read long ago (read_at) and there is nothing newer, or reading them failed, say so.
 
 Then show the result as a table, grouped:
 

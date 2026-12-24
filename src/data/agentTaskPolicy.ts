@@ -118,6 +118,7 @@ export const TASK_TOOLS: Record<string, TaskTool> = {
   save_image_profile: { group: 'images', class: 'lasting', label: 'Save an image profile', default: 'block', unavailable: NO_IMAGES },
   bank_accounts: { group: 'bank', class: 'private', label: 'Look at your bank accounts and balances', default: 'block', untrusted: true },
   bank_transactions: { group: 'bank', class: 'private', label: 'Search your bank transactions', default: 'block', untrusted: true },
+  bank_refresh: { group: 'bank', class: 'private', label: 'Ask the bank for the newest data', default: 'block', untrusted: true, unavailable: 'Not in task runs: a run reads the bank by itself when what is kept is old, within what banks allow while you are away' },
   read_file: { group: 'files', class: 'private', label: `Read a file in the work folder${NO_FOLDER_NOTE}`, default: 'block' },
   list_dir: { group: 'files', class: 'private', label: `List a folder in the work folder${NO_FOLDER_NOTE}`, default: 'block' },
   glob: { group: 'files', class: 'private', label: `Find files in the work folder${NO_FOLDER_NOTE}`, default: 'block' },
