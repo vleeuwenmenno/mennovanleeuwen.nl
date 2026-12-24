@@ -122,6 +122,37 @@ try {
     check('and its request held the result', paid.asked.at(-1)!.results === 1 && after.messages.at(-1)!.content === 'backup says hello')
   }
 
+  // --- Continue: the same model, from where it stopped -----------------------------------------------
+  {
+    await local.start()
+    forget()
+    const thread = await newThread({ tools: ['web'] })
+    const cutAfterSearch = () => (local.after = (ask) => { if (ask.lastUser.startsWith('SEARCH') && !ask.results) (local.after = null, void local.stop()) })
+    const went = async (body: J) => events(await call('POST', `/api/agents/threads/${thread}/retry`, body))
+    const searches = () => search.searched.length
+    const from = searches()
+    cutAfterSearch()
+    await say(thread, 'SEARCH please')
+    const cut = await read(thread)
+    await local.start()
+    forget()
+    await went({ continue: true })
+    const on = await read(thread)
+    check('Continue: what it did stays, and is not done again', searches() === from + 1 && cut.messages.every((m) => on.messages.some((x) => x.id === m.id)) && on.messages.filter((m) => m.role === 'user').length === 1, on.messages.map((m) => m.role))
+    check('…and it answers with that in front of it', on.messages.at(-1)!.content === 'local says hello' && on.messages.at(-1)!.role === 'assistant' && !on.thread.interrupted && on.thread.model === LOCAL)
+    await went({})
+    const over = await read(thread)
+    check('Start over: the message is answered anew', searches() === from + 2 && !over.messages.some((m) => m.role === 'tool' && on.messages.some((x) => x.id === m.id && x.createdAt === m.createdAt)) && over.messages.filter((m) => m.role === 'user').length === 1)
+    await local.stop()
+    const plain = await newThread()
+    await say(plain, 'hello')
+    await local.start()
+    forget()
+    await events(await call('POST', `/api/agents/threads/${plain}/retry`, { continue: true }))
+    const p = await read(plain)
+    check('Continue with no step to go on from: a plain retry', p.messages.map((m) => m.role).join() === 'user,assistant' && !p.thread.interrupted, p.messages.map((m) => m.role))
+  }
+
   // --- what counts, and what does not ----------------------------------------------------------------
   {
     await local.start()

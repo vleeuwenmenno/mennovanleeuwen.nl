@@ -5777,8 +5777,9 @@ const removeFrom = (thread: string, from: number): number => {
  * the same files, is answered again with the thread's model, mode and tools, streamed like a new
  * message. Queued messages run after it, as after any answer. A /compact that failed or was cut
  * short is compacted again instead.
+ * `continue` (a turn cut short after some steps): nothing goes, and it carries on from what is saved.
  */
-export async function retryTurn(res: ServerResponse, user: User, id: string, body: { model?: unknown; client?: { terminal?: unknown; exec?: unknown; timeZone?: unknown } }) {
+export async function retryTurn(res: ServerResponse, user: User, id: string, body: { model?: unknown; continue?: unknown; client?: { terminal?: unknown; exec?: unknown; timeZone?: unknown } }) {
   const row = ownThread(user, id)
   if (running.has(row.id)) throw new HttpError(409, 'This thread is still answering')
   // A /compact that failed or was cut short: compacting again is what is retried, and nothing goes.
@@ -5799,8 +5800,9 @@ export async function retryTurn(res: ServerResponse, user: User, id: string, bod
   const zone = zoneFor(body.client?.timeZone)
   const chosen = backupPrefs(user.id)
   const override = model ? { model, ...(model === chosen.model && chosen.effort ? { effort: chosen.effort } : {}) } : {}
-  // Another model goes on from the rounds already saved, when there are any: what ran is not run again.
-  const resume = !!model && !!database().prepare("SELECT 1 FROM agent_messages WHERE thread_id = ? AND id > ? AND role = 'tool' LIMIT 1").get(row.id, last!.id)
+  // Continue, and another model, go on from the rounds already saved, when there are any: what ran is not run again.
+  const goesOn = !!model || (body.continue === true && !cut?.compact && !again && !upscale && !inpaint)
+  const resume = goesOn && !!database().prepare("SELECT 1 FROM agent_messages WHERE thread_id = ? AND id > ? AND role = 'tool' LIMIT 1").get(row.id, last!.id)
   const ask: Ask = cut?.compact ? { text: `/compact ${cut.compact.instructions ?? ''}`.trim(), files: [], zone } : resume ? { text: '', files: [], zone, resume, ...override } : { text: last!.content, files: filesOf(row.id, last!.id), zone, again, upscale, inpaint, ...override }
   res.writeHead(200, { 'Content-Type': 'application/x-ndjson; charset=utf-8', 'Cache-Control': 'no-store', 'X-Accel-Buffering': 'no', ...SECURITY })
   // Commit point: only a session that is still good deletes the old reply and asks again.

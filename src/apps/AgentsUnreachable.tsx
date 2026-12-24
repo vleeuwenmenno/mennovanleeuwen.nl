@@ -8,7 +8,7 @@ import { ModelPicker } from './AgentsModelPicker'
 // or another model for this once. Nothing is switched unless you press it, and the thread keeps its
 // model either way.
 
-export function UnreachableCut({ what, error, models, onRetry }: { what: { model: string; backup?: string; barred?: boolean }; error?: string; models: ModelInfo[]; /** With a model: that one, this turn only */ onRetry: (model?: string) => void }) {
+export function UnreachableCut({ what, error, models, goesOn, onRetry }: { /** It carries on after the turn's last step */ goesOn: boolean; what: { model: string; backup?: string; barred?: boolean }; error?: string; models: ModelInfo[]; /** With a model: that one, this turn only */ onRetry: (model?: string) => void }) {
   const [picking, setPicking] = useState(false)
   const other = useRef<HTMLButtonElement>(null)
   const name = (raw: string) => {
@@ -22,8 +22,8 @@ export function UnreachableCut({ what, error, models, onRetry }: { what: { model
         {error && <span className="muted copyable"> {error}</span>}
       </p>
       <div className="agt-unreach-actions">
-        <button type="button" className="btn btn-small" onClick={() => onRetry()} title="Try the same model again">
-          ↻ Retry
+        <button type="button" className="btn btn-small" onClick={() => onRetry()} title={goesOn ? 'Try the same model again, after the last step; everything it did stays' : 'Try the same model again'}>
+          {goesOn ? 'Continue' : '↻ Retry'}
         </button>
         {what.backup && (
           <button type="button" className="btn btn-small btn-primary" onClick={() => onRetry(what.backup)} title={`This turn only: the thread stays on ${name(what.model)}`}>
