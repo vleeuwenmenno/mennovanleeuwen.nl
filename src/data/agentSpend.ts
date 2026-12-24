@@ -11,3 +11,6 @@ export const getSpend = () => api<Spend>('/api/agents/spend')
 export const getOllamaPlan = () => api<OllamaPlan>('/api/agents/spend/ollama')
 export const setCredit = (provider: SpendProvider, patch: { balance?: number; low?: number | null }) => api<Spend>(`/api/agents/spend/credit/${provider}`, { method: 'PUT', json: patch })
 export const clearCredit = (provider: SpendProvider) => api<Spend>(`/api/agents/spend/credit/${provider}`, { method: 'DELETE' })
+/** The monthly API credit of the account's Claude plan; without `used`, an amount entered earlier this period stays. */
+export const setIncluded = (plan: { amount: number; renews: number; used?: number }) => api<Spend>('/api/agents/spend/included', { method: 'PUT', json: plan })
+export const clearIncluded = () => api<Spend>('/api/agents/spend/included', { method: 'DELETE' })

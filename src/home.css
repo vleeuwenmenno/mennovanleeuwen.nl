@@ -1790,6 +1790,20 @@
 .agt-spend-form {
   margin-top: 8px;
 }
+.agt-spend-bar {
+  align-self: center;
+  flex: 0 1 160px;
+  min-width: 60px;
+}
+.agt-spend-picks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.agt-spend-picks [aria-pressed='true'] {
+  border-color: var(--accent);
+  color: var(--accent);
+}
 .agt-plan {
   list-style: none;
   margin: 0;

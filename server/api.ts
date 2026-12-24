@@ -25,7 +25,7 @@ import { storageReport } from './quota.ts'
 import { assertSeafileLink, bindSeafileRequest, withSeafileLink } from './seafile.ts'
 import { handleOpenAIApi } from './agentOpenAI.ts'
 import { claudeSource, handleClaudeApi } from './agentClaude.ts'
-import { handleSpendApi } from './agentSpend.ts'
+import { handleSpendApi, hasIncluded } from './agentSpend.ts'
 import { customOpenAICount, handleCustomOpenAIApi } from './agentCustomOpenAI.ts'
 import { finishPluginOAuth, handlePluginsApi, serveClientMetadata } from './agentPlugins.ts'
 import { handleTranscribeApi } from './agentTranscribe.ts'
@@ -150,7 +150,7 @@ export async function handleApi(req: IncomingMessage, res: ServerResponse): Prom
         googleEnabled: googleEnabled(),
         google: user ? googleAccount(user) : null,
         caldav: user ? listCaldav(user) : [],
-        integrations: { updown: user ? updownSource(user) : null, ollama: user ? ollamaSource(user) : null, openai: user ? chatProviderReady(user, 'chatgpt') || chatProviderReady(user, 'openai') : false, chatgpt: !!user && chatProviderReady(user, 'chatgpt'), openaiKey: !!user && chatProviderReady(user, 'openai'), claude: user ? claudeSource(user) : null, customOpenAI: user ? customOpenAICount(user) : 0, bank: user ? bankLinked(user) : false },
+        integrations: { updown: user ? updownSource(user) : null, ollama: user ? ollamaSource(user) : null, openai: user ? chatProviderReady(user, 'chatgpt') || chatProviderReady(user, 'openai') : false, chatgpt: !!user && chatProviderReady(user, 'chatgpt'), openaiKey: !!user && chatProviderReady(user, 'openai'), claude: user ? claudeSource(user) : null, claudeCredit: !!user && hasIncluded(user), customOpenAI: user ? customOpenAICount(user) : 0, bank: user ? bankLinked(user) : false },
         seafile: user ? seafileInfo(user) : null,
       }, mergeHeaders(fix.length ? { 'Set-Cookie': fix } : {}, cachePurge(req)))
       return true

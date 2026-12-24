@@ -10,6 +10,8 @@
 //   - the ledger: replies, titles, suggestions, compaction, a subagent, a background task, stopped,
 //     refused, failed and broken-off calls, each once; it outlives threads and goes with the account
 //   - one account never sees another's; credit left after an entered balance
+//   - a Claude plan's monthly credit: when it renews, that it pays before the purchased balance in
+//     each period, an entered used amount, changing it, turning it off, an older database
 //   - the ChatGPT plan's usage from response headers
 //
 //   node scripts/agents-costs.ts
@@ -250,6 +252,140 @@ try {
   // The server starts with no list of its own.
   database().prepare("DELETE FROM app_settings WHERE key = 'model_prices'").run()
 
+  // --- a Claude plan's monthly credit, on made-up days -------------------------------------------------
+  {
+    const { periodStart, nextRenewal } = await import('../server/includedCredit.ts')
+    const { spendView, setCredit, setIncluded, endIncluded, hasIncluded } = await import('../server/agentSpend.ts')
+    const from = (day: string, n: number, k = 6) => {
+      const out = [periodStart(day, n)]
+      while (out.length < k) out.push(nextRenewal(out.at(-1)!, n))
+      return out.join(' ')
+    }
+    check('day 31 is the last day of shorter months, and the 31st again after', from('2026-12-31', 31) === '2026-12-31 2027-01-31 2027-02-28 2027-03-31 2027-04-30 2027-05-31')
+    check('a leap year has 29 February', from('2028-01-31', 30, 3) === '2028-01-30 2028-02-29 2028-03-30')
+    check('the period before the renewal day goes back a month, over the year too', periodStart('2027-01-14', 15) === '2026-12-15' && periodStart('2027-01-15', 15) === '2027-01-15' && periodStart('2027-02-27', 31) === '2027-01-31' && periodStart('2027-02-28', 31) === '2027-02-28' && periodStart('2027-03-30', 31) === '2027-02-28' && nextRenewal('2026-12-15', 15) === '2027-01-15')
+
+    let id = 100
+    /** An account of its own, with what it spends and does on given days. */
+    const someone = () => {
+      const user = { id: ++id }
+      database().prepare('INSERT INTO users (id, github_id, login, github_token, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)').run(user.id, user.id, `credit-${user.id}`, encrypt('none'), now, now)
+      const at = (day: string) => Date.parse(`${day}T13:00:00Z`)
+      const view = (day: string) => spendView(user, at(day)).anthropic
+      return {
+        user,
+        spends: (day: string, usd: number) => void database().prepare("INSERT INTO agent_spend (user_id, provider, model, day, micro, calls) VALUES (?, 'anthropic', 'made-up', ?, ?, 1) ON CONFLICT DO UPDATE SET micro = micro + excluded.micro, calls = calls + 1").run(user.id, day, Math.round(usd * 1e6)),
+        balance: (day: string, balance: number, low: number | null = null) => setCredit(user, 'anthropic', { balance, low }, at(day)),
+        plan: (day: string, body: { amount?: number; renews?: number; used?: number }) => setIncluded(user, body, at(day)),
+        off: (day: string) => endIncluded(user, at(day)),
+        view,
+        /** "used of amount, purchased left" */
+        says: (day: string) => {
+          const { included: i, credit: c } = view(day)
+          const n = (x: number) => String(Math.round(x * 1e4) / 1e4)
+          return `${i ? `${n(i.used)} of ${n(i.amount)}` : 'none'}, ${c ? n(c.left) : 'none'}`
+        },
+      }
+    }
+    const is = (what: string, got: string, want: string) => check(`${what} (${got})`, got === want)
+
+    const a = someone()
+    a.spends('2026-11-14', 7)
+    a.spends('2026-11-20', 5)
+    a.spends('2026-12-24', 3)
+    check('nothing set: no monthly credit', a.view('2026-12-24').included === null && !hasIncluded(a.user))
+    a.plan('2026-12-24', { amount: 100, renews: 15 })
+    is('set mid-day, mid-period: what was spent since the last renewal counts', a.says('2026-12-24'), '3 of 100, none')
+    check('it renews on the 15th, in the new year', a.view('2026-12-24').included!.renewsAt === Date.UTC(2027, 0, 15) && hasIncluded(a.user))
+    a.spends('2026-12-24', 2)
+    is('and what is spent later that day', a.says('2026-12-24'), '5 of 100, none')
+    is('the last day of the period still has it', a.says('2027-01-14'), '5 of 100, none')
+    is('and the renewal day starts at nothing', a.says('2027-01-15'), '0 of 100, none')
+
+    const b = someone()
+    b.spends('2026-12-20', 8)
+    b.plan('2026-12-24', { amount: 100, renews: 15, used: 40 })
+    is('an entered used amount counts instead of what was spent before', b.says('2026-12-24'), '40 of 100, none')
+    b.spends('2026-12-24', 10)
+    is('and from that moment on', b.says('2026-12-24'), '50 of 100, none')
+    b.plan('2026-12-25', { amount: 200 })
+    is('another amount keeps it', b.says('2026-12-25'), '50 of 200, none')
+    b.plan('2026-12-25', { renews: 22 })
+    is('another renewal day too', b.says('2026-12-25'), '50 of 200, none')
+    b.spends('2027-01-22', 1)
+    is('it is gone at the renewal', b.says('2027-01-22'), '1 of 200, none')
+    b.plan('2027-01-23', { amount: 100 })
+    is('and a change later does not bring it back', b.says('2027-01-23'), '1 of 100, none')
+    b.plan('2027-01-23', { used: 0 })
+    is('less than was counted can be entered as well', b.says('2027-01-23'), '0 of 100, none')
+
+    const c = someone()
+    c.spends('2026-12-01', 50)
+    c.balance('2026-12-10', 20)
+    c.spends('2026-12-11', 4)
+    is('only a balance: all of it comes off, as ever', c.says('2026-12-12'), 'none, 16')
+    c.spends('2026-12-16', 6)
+    is('also in the next month', c.says('2026-12-17'), 'none, 10')
+    c.plan('2026-12-17', { amount: 10, renews: 15 })
+    is('the monthly credit set after the balance: this period is included, the days before stay paid', c.says('2026-12-17'), '6 of 10, 16')
+    c.spends('2026-12-18', 7)
+    is('beyond it the balance pays, for the rest only', c.says('2026-12-18'), '13 of 10, 13')
+    c.spends('2027-01-15', 9)
+    is('the next period is included again', c.says('2027-01-15'), '9 of 10, 13')
+    c.spends('2027-02-14', 2)
+    is('up to its last day', c.says('2027-02-14'), '11 of 10, 12')
+    c.spends('2027-02-20', 1)
+    c.spends('2027-05-20', 12.5)
+    is('periods with little or nothing spent save nothing up', c.says('2027-05-20'), '12.5 of 10, 9.5')
+    c.plan('2027-05-21', { amount: 12 })
+    is('more credit counts for this period, not for those before', c.says('2027-05-21'), '12.5 of 12, 11.5')
+    c.spends('2027-06-16', 3)
+    c.off('2027-06-16')
+    is('turned off mid-day: what was included stays so', c.says('2027-06-16'), 'none, 11.5')
+    c.spends('2027-06-16', 1)
+    is('and what comes after is the balance’s', c.says('2027-06-17'), 'none, 10.5')
+    c.spends('2027-08-01', 1)
+    is('also months later', c.says('2027-08-01'), 'none, 9.5')
+    c.plan('2027-08-02', { amount: 12, renews: 15 })
+    is('turned on again: from this period on', c.says('2027-08-02'), '1 of 12, 10.5')
+    c.off('2027-08-02')
+    c.plan('2027-08-02', { amount: 12, renews: 15 })
+    is('off and on again counts nothing twice', c.says('2027-08-02'), '1 of 12, 10.5')
+    c.balance('2027-08-02', 30)
+    c.spends('2027-08-03', 12)
+    is('a new balance starts from now; the period goes on', c.says('2027-08-03'), '13 of 12, 29')
+
+    const d = someone()
+    d.plan('2026-12-15', { amount: 10, renews: 15 })
+    d.spends('2026-12-16', 14)
+    d.balance('2026-12-16', 20)
+    is('a balance entered after the monthly credit ran out is whole', d.says('2026-12-16'), '14 of 10, 20')
+    d.spends('2026-12-17', 1)
+    is('and pays from there', d.says('2026-12-17'), '15 of 10, 19')
+    d.plan('2026-12-17', { used: 10 })
+    is('"all used" keeps what was spent beyond it', d.says('2026-12-17'), '15 of 10, 19')
+
+    const e = someone()
+    e.balance('2026-12-15', 20)
+    e.plan('2026-12-15', { amount: 10, renews: 15, used: 9 })
+    e.spends('2026-12-16', 3)
+    is('used elsewhere: what is left of the credit pays first', e.says('2026-12-16'), '12 of 10, 18')
+    e.spends('2027-01-16', 10)
+    is('all of it after the renewal', e.says('2027-01-16'), '10 of 10, 18')
+
+    const bad = (body: Record<string, unknown>) => {
+      try {
+        setIncluded(a.user, body)
+        return false
+      } catch (err) {
+        return (err as { status?: number }).status === 400
+      }
+    }
+    check('amounts and days are checked', [{ amount: 0 }, { amount: -5 }, { amount: '100' }, { amount: 2e6 }, { renews: 0 }, { renews: 32 }, { renews: 1.5 }, { renews: '15' }, { used: 101 }, { used: -1 }].every(bad))
+    database().prepare('DELETE FROM users WHERE id > 100').run()
+    check('it goes with the account', !database().prepare('SELECT 1 FROM agent_included').get())
+  }
+
   // --- calls ------------------------------------------------------------------------------------------
   await server.start()
   await api('PUT', '/api/integrations/claude', { key: KEYS.one })
@@ -396,10 +532,34 @@ try {
   await api('DELETE', '/api/agents/spend/credit/anthropic')
   check('cleared', (await spend()).anthropic.credit === null && (await spend()).anthropic.total > 0)
 
+  // --- a Claude plan's monthly credit, over the API -----------------------------------------------------
+  const plus = (body: unknown, user = 1) => callAs(user, 'PUT', '/api/agents/spend/included', body)
+  check('it needs an amount and a day; both are checked', (await plus({})).status === 400 && (await plus({ amount: 100 })).status === 400 && (await plus({ amount: 100, renews: 40 })).status === 400 && (await plus({ amount: 100, renews: 1, used: 200 })).status === 400 && (await plus(null)).status === 400)
+  const has = async (user = 1) => (await apiAs<{ integrations: { claudeCredit?: boolean } }>(user, 'GET', '/api/me')).integrations.claudeCredit
+  await put({ balance: 10 })
+  const set = (await (await plus({ amount: 100, renews: new Date().getUTCDate(), used: 99.99 })).json()) as Spend
+  check('set, only for Anthropic and only one’s own', set.anthropic.included?.used === 99.99 && set.openai.included === null && (await spend(2)).anthropic.included === null && (await has()) === true && (await has(2)) === false)
+  await say(a, 'SCENARIO text')
+  await say(mystery, 'SCENARIO text')
+  await settles('the monthly credit')
+  view = (await spend()).anthropic
+  check(`a call that goes over it is paid by both (${view.included!.used}, ${view.credit!.left})`, near(view.included!.used, 99.99 + 0.0207) && near(view.credit!.left, 10 - 0.0107) && view.included!.unpriced > 0)
+  await apiAs(2, 'DELETE', '/api/agents/spend/included')
+  check('removing is one’s own only', !!(await spend()).anthropic.included)
+  await api('DELETE', '/api/agents/spend/included')
+  view = (await spend()).anthropic
+  check('removed; the balance stays as it was', view.included === null && near(view.credit!.left, 10 - 0.0107) && (await has()) === false)
+  await api('DELETE', '/api/agents/spend/credit/anthropic')
+  check('and nothing of it is kept once the balance goes too', !database().prepare('SELECT 1 FROM agent_included').get())
+  check('signed out, nothing', (await fetch(`${server.origin}/api/agents/spend/included`, { method: 'DELETE', headers: { 'X-MvL-Account': 'visitor' } })).status === 401)
+
   // --- saved costs, old calls, deletion ----------------------------------------------------------------
   const total = (await spend()).anthropic.total
   const was = (await stats(a)).turns[0].calls[0].stats!.cost
   await server.stop()
+  // A database from before the monthly credit: the table is made as the server starts, the rest stays.
+  database().prepare("INSERT INTO agent_credit (user_id, provider, balance, spent, unpriced, low, at) VALUES (1, 'anthropic', 20000000, 0, 0, 5000000, 1)").run()
+  database().exec('DROP TABLE agent_included')
   const doubled = { anthropic: { 'claude-test-1': { input: 20, output: 200, cache_read: 2, cache_write: 40 } }, openai: {} }
   database().prepare("UPDATE app_settings SET value = ? WHERE key = 'model_prices'").run(JSON.stringify({ at: Date.now(), prices: doubled }))
   // A call saved before costs were kept: stats, but no cost.
@@ -407,6 +567,9 @@ try {
   database().prepare("INSERT INTO agent_messages (thread_id, role, content, stats, created_at) VALUES (?, 'assistant', 'old', ?, ?)").run(dated, JSON.stringify({ provider: 'anthropic', model: MODEL, input: 1000, cached: 700, output: 150, ms: 5 }), Date.now())
   const fetched = priceRequests.length
   await server.start()
+  view = (await spend()).anthropic
+  check('an older database keeps its balance and gets the new table', view.included === null && near(view.credit!.left, 20 - view.total) && view.credit!.low === 5 && (await plus({ amount: 100, renews: 1 })).ok)
+  await api('DELETE', '/api/agents/spend/included')
   check('a saved cost does not change with the price', (await stats(a)).turns[0].calls[0].stats!.cost === was)
   s = await lastStats(dated)
   check(`an older call is estimated at today’s price, and marked (${s.cost})`, s.estimated === true && near(s.cost, (300 * 20 + 700 * 2 + 150 * 200) / 1e6) && /· ≈\$0\.037$/.test(callLine({ kind: 'reply', stats: s })) && costText(threadSummary(await stats(dated)).cost)!.startsWith('≈'))

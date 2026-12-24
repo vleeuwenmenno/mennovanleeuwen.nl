@@ -7,6 +7,8 @@
 //     no numbers, old numbers, one provider failing while the others answer
 //   - the menu with none, all four and long numbers, on a desktop and a phone: nothing is wider or
 //     moves when the numbers arrive, rows go to Settings → Providers, the keyboard works
+//   - a Claude plan's monthly credit: its bar, tones and alert, with and without purchased credit; on
+//     the provider card, setting, changing and removing it, on a desktop and a phone
 //   - a slow and a failing Ollama; one question a minute; again after a reply ends; the account's dot;
 //     the server's own Ollama key, which only admins see
 //
@@ -67,6 +69,32 @@ const H = 3600_000
   check('used up, with or without one', [0, -2].every((left) => claude(paid(3, { left })).tone === 'out' && claude(paid(3, { left })).note === 'credit used up'))
   check('an OpenAI key gets the same line', row('openai', { spend: spend({ openai: paid(1, { left: 7 }) }) }).note === 'about $7.00 left' && lowCredit(spend({ openai: paid(1, { left: 0 }) }), 'openai'))
 
+  // A Claude plan's monthly credit, with (`c`) or without a purchased balance.
+  const renewsAt = Date.UTC(2027, 0, 15)
+  const day = Date.UTC(2026, 11, 24, 12)
+  const on = { ...none, claude: true }
+  const plus = (used: number, c: Parameters<typeof paid>[1] = null, at = day, amount = 100) => usageRows(on, { ...NO_NUMBERS, spend: spend({ anthropic: { ...paid(3, c), included: { amount, renews: 15, used, unpriced: 0, renewsAt } } }) }, at)[0]
+  const renews = `renews ${new Date(renewsAt).toLocaleDateString(undefined, { day: 'numeric', month: 'short', timeZone: 'UTC' })}`
+  const short = (x: UsageRow) => `${x.note}|${x.bars.map((b) => `${b.label} ${b.text} ${b.tone}`).join()}`
+  check('monthly credit: a bar with the dollars', short(plus(12)) === '|month $12 of $100 normal' && !plus(12).alert && plus(12).kind === 'plan' && plus(12).spoken === `Claude: Monthly credit about $12 of $100 used, ${renews}`, plus(12))
+  check('cents when there are any, never rounded up', plus(12.4).bars[0].text === '$12.40 of $100' && plus(99.999).bars[0].text === '$99.99 of $100' && plus(0.29).bars[0].text === '$0.29 of $100' && plus(0).bars[0].text === '$0 of $100')
+  check('from 80% when it renews, from 90% attention', plus(79).note === '' && short(plus(80)) === `${renews}|month $80 of $100 normal` && !plus(89).alert && short(plus(92)) === `${renews}|month $92 of $100 high` && plus(92).alert === 'Claude: monthly credit 92 percent used', plus(92))
+  check('used up, nothing purchased', short(plus(103)) === `${renews}|month $100 of $100 out` && plus(103).alert === 'Claude: monthly credit used up' && !plus(103).goesOn && plus(103).bars[0].used === 100, plus(103))
+  check('renewed since the numbers were read: no old amount, no alarm', plus(103, null, renewsAt).bars[0].text === 'reset' && !plus(103, null, renewsAt).alert)
+  const calmly = plus(12, { left: 0, low: 5 })
+  check('purchased credit gone, monthly credit left: nothing wrong', short(calmly) === '|month $12 of $100 normal' && !calmly.alert && calmly.spoken.endsWith('; purchased credit used up'), calmly)
+  const paysOn = plus(100, { left: 20 })
+  check('used up with purchased credit left: says what, and not that all is used up', paysOn.note === 'about $20.00 extra left' && paysOn.tone === 'normal' && paysOn.goesOn === true && paysOn.alert === 'Claude: monthly credit used up, about $20.00 purchased credit left', paysOn)
+  const nearly = plus(100, { left: 3, low: 5 })
+  check('and when that is low', nearly.note === 'about $3.00 left' && nearly.tone === 'high' && nearly.alert!.includes('purchased credit low'), nearly)
+  check('both used up', plus(100, { left: -0.5 }).alert === 'Claude: credit used up' && !plus(100, { left: 0 }).goesOn && plus(100, { left: 0 }).note === renews)
+  const both = plus(97, { left: 1, low: 5 })
+  check('the warning looks at both together', !plus(50, { left: 3, low: 5 }).alert && both.note === 'about $4.00 left' && both.tone === 'high' && both.alert === 'Claude: monthly credit 97 percent used, credit low, about $4.00 left in all', both)
+  const cardLow = (used: number, c: Parameters<typeof paid>[1] = null) => lowCredit(spend({ anthropic: { ...paid(3, c), included: { amount: 100, renews: 15, used, unpriced: 0, renewsAt } } }), 'anthropic', day)
+  check('the card’s warning follows', !cardLow(89) && cardLow(90) && !cardLow(100, { left: 20, low: 5 }) && cardLow(100, { left: 4, low: 5 }) && cardLow(100, { left: 0 }) && !cardLow(10, { left: 0, low: 5 }))
+  check('known to be set before the numbers are: the row has its height', usageRows({ ...on, claudeCredit: true }, NO_NUMBERS, day).map((x) => x.kind + x.note).join() === 'plan…' && usageRows({ ...on, claudeCredit: true }, { ...NO_NUMBERS, spendFailed: true }, day)[0].note === 'not available')
+  check('its renewal is a next reset', nextReset({ ...NO_NUMBERS, spend: spend({ anthropic: { ...paid(1), included: { amount: 100, renews: 15, used: 1, unpriced: 0, renewsAt } } }) }, day) === renewsAt)
+
   const ollama = (usage: PlanUsage | null, more: Partial<UsageNumbers> = {}) => row('ollama', { ollama: { usage }, ...more })
   const credit = (used: number, of: number, purchased?: number) => ollama({ at: now, windows: [{ name: 'Monthly credit', used: Math.min(100, (used / of) * 100), minutes: null, resetAt: now + 400 * H, credit: { used, of } }], ...(purchased ? { purchased } : {}) })
   check('Ollama: session and week', ollama(plan([{ name: 'Session limit', used: 25, minutes: null, resetAt: now + H }, { name: 'Weekly limit', used: 60, minutes: null, resetAt: now + 9 * H }])).bars.map((b) => `${b.label} ${b.text}`).join() === 'session 25%,week 60%')
@@ -121,7 +149,7 @@ await new Promise<void>((r) => fake.listen(0, '127.0.0.1', r))
 
 // --- accounts, one per situation ----------------------------------------------------------------------
 const db = database()
-type Paid = { month: number; left?: number; low?: number }
+type Paid = { month: number; left?: number; low?: number; /** The plan's monthly credit, renewing today */ plan?: number }
 type Setup = { ollama?: string; claude?: Paid; openai?: Paid; chatgpt?: PlanWindow[]; custom?: boolean }
 const accounts = new Map<string, { id: number; login: string; sid: string }>()
 function account(login: string, s: Setup) {
@@ -136,6 +164,7 @@ function account(login: string, s: Setup) {
     if (!p) continue
     secret(name, value)
     db.prepare('INSERT INTO agent_spend (user_id, provider, model, day, micro, calls) VALUES (?, ?, ?, ?, ?, 1)').run(id, provider, 'made-up', new Date(now).toISOString().slice(0, 10), Math.round(p.month * 1e6))
+    if (p.plan) db.prepare('INSERT INTO agent_included (user_id, provider, from_day, amount, renews) VALUES (?, ?, ?, ?, ?)').run(id, provider, new Date(now).toISOString().slice(0, 10), p.plan * 1e6, new Date(now).getUTCDate())
     if (p.left !== undefined) db.prepare('INSERT INTO agent_credit (user_id, provider, balance, spent, unpriced, low, at) VALUES (?, ?, ?, ?, 0, ?, ?)').run(id, provider, Math.round((p.left + p.month) * 1e6), 0, p.low === undefined ? null : Math.round(p.low * 1e6), now)
   }
   if (s.chatgpt) {
@@ -151,6 +180,12 @@ account('demo-high', { ollama: 'month', claude: { month: 16.2, left: 3.8, low: 5
 account('demo-long', { ollama: 'long', claude: { month: 123_456.78 }, openai: { month: 5, left: 987_654.32 }, chatgpt: [win(97, 300, -H), win(83, 10_080, 90 * H)] })
 account('demo-slow', { ollama: 'slow', claude: { month: 1.5 } })
 account('demo-error', { ollama: 'broken', claude: { month: 1.5 }, chatgpt: [] })
+account('demo-plan', { claude: { month: 12, plan: 100 } })
+account('demo-plan-high', { claude: { month: 185.5, plan: 200 } })
+account('demo-plan-out', { claude: { month: 100, plan: 100 } })
+account('demo-plan-extra', { claude: { month: 105, plan: 100, left: 20, low: 5 } })
+account('demo-card-desktop', { claude: { month: 12 } })
+account('demo-card-phone', { claude: { month: 12, left: 8 } })
 // A provider to use the page with, but none that has a limit or credit to show.
 account('demo-none', { custom: true })
 
@@ -296,6 +331,81 @@ try {
         await shot(light, `${kind}-light-${who.slice(5)}`)
         await light.close()
       }
+
+    // A Claude plan's monthly credit. The purchased 125 less the 5 spent beyond the monthly 100.
+    const planned = async (who: string, row: RegExp, dotted: string | null, label: RegExp) => {
+      const page = await open(who, kind)
+      await settle(page)
+      const d = await dot(page)
+      await menu(page, kind)
+      const seen = await look(page)
+      check(`${kind}: ${who}`, row.test(seen.rows.join(' | ')) && !seen.cut.length && seen.onScreen && seen.width === plain.width && seen.heights.every((x) => (kind === 'phone' ? x >= 40 && x <= 44 : x >= 28 && x <= 36)) && (dotted === null ? d.dot === null : d.dot?.trim() === dotted) && label.test(d.label), [seen, d])
+      await shot(page, `${kind}-dark-${who.slice(5)}`)
+      await page.close()
+    }
+    await planned('demo-plan', /^Claude month \$12 of \$100$/, null, /settings$/)
+    await planned('demo-plan-high', /^Claude renews .+ month \$185\.50 of \$200$/, 'agp-account-dot', /Claude: monthly credit 93 percent used$/)
+    await planned('demo-plan-out', /^Claude renews .+ month \$100 of \$100$/, 'agp-account-dot is-out', /Claude: monthly credit used up$/)
+    await planned('demo-plan-extra', /^Claude about \$120 extra left month \$100 of \$100$/, 'agp-account-dot', /Claude: monthly credit used up, about \$120 purchased credit left$/)
+
+    // On the provider card: set, change and remove it.
+    const card = await open(`demo-card-${kind}`, kind)
+    await settle(card)
+    await menu(card, kind)
+    await press(card, '.ctx-item:nth-child(1)', kind)
+    await card.waitFor(`[...document.querySelectorAll('.agt-spend button')].length > 0`, 10_000)
+    const CARD = `[...document.querySelectorAll('.agt-prov')].find((e) => e.innerText.includes('Claude (Anthropic)'))`
+    const text = () => card.eval<string>(`${CARD}.querySelector('.agt-spend').innerText.replace(/\\s+/g, ' ')`)
+    const tap = async (label: string, where = CARD) => {
+      await card.waitFor(`[...${where}.querySelectorAll('button')].some((b) => b.textContent.trim() === ${JSON.stringify(label)} && !b.disabled)`, 5000)
+      await card.eval(`(() => { document.querySelector('[data-tap]')?.removeAttribute('data-tap'); const b = [...${where}.querySelectorAll('button')].find((b) => b.textContent.trim() === ${JSON.stringify(label)}); b.dataset.tap = ''; b.scrollIntoView({ block: 'center' }) })()`)
+      await sleep(150)
+      await press(card, '[data-tap]', kind)
+      await sleep(150)
+    }
+    const type = async (label: string, value: string) => {
+      await card.eval(`(() => { const i = [...${CARD}.querySelectorAll('form label')].find((l) => l.innerText.startsWith(${JSON.stringify(label)})).querySelector('input'); i.focus(); i.select() })()`)
+      await card.send('Input.insertText', { text: value })
+    }
+    const fits = () => card.eval<boolean>(`(() => { const c = ${CARD}, w = c.getBoundingClientRect(); return document.documentElement.scrollWidth <= innerWidth && [...c.querySelectorAll('*')].every((e) => { const r = e.getBoundingClientRect(); return !r.width || (r.right <= w.right + 1 && r.left >= w.left - 1) }) })()`)
+    const today = String(new Date(now).getUTCDate())
+    await tap('Monthly credit from my Claude plan…')
+    check(`${kind}: the form says to link it, with the article`, await card.eval(`(() => { const f = ${CARD}.querySelector('form'); return f.getAttribute('aria-label') === 'Monthly credit from my Claude plan' && f.innerText.includes('Link organization') && f.innerText.includes('Only spending in MvL OS is counted') && f.querySelector('a').href === 'https://support.claude.com/en/articles/17154008-monthly-api-credits-for-max-ultra-and-team-plans' })()`))
+    await tap('Ultra $200')
+    await tap('Max $100')
+    check(`${kind}: a quick pick fills the amount`, await card.eval(`${CARD}.querySelector('form input').value === '100' && [...${CARD}.querySelectorAll('.agt-spend-picks button')].map((b) => b.getAttribute('aria-pressed')).join() === 'true,false'`))
+    await type('Day of the month', '32')
+    await tap('Save')
+    check(`${kind}: day 32 is not accepted`, await card.eval(`!!${CARD}.querySelector('form input:invalid')`))
+    await type('Day of the month', today)
+    await card.eval(`${CARD}.querySelector('form').scrollIntoView({ block: 'center' })`)
+    check(`${kind}: the form fits`, await fits())
+    check(`${kind}: its buttons are as big as the card’s own`, await card.eval(`[...${CARD}.querySelectorAll('.agt-spend button')].every((b) => b.offsetHeight >= ${CARD}.querySelector('.agt-prov-actions button').offsetHeight)`))
+    await shot(card, `${kind}-card-form`)
+    await tap('Save')
+    const saved = await reaches(card, `!${CARD}.querySelector('form') && ${CARD}.innerText.includes('$12 of $100 used')`)
+    check(`${kind}: saved: used, renewal and that it is an estimate`, saved && /estimate · renews .*20\d\d/.test(await text()) && (kind === 'desktop' || (await text()).includes('Purchased credit $20.00')), await text())
+    check(`${kind}: the bar reads out`, await card.eval(`(() => { const m = ${CARD}.querySelector('[role=meter]'); return m.getAttribute('aria-label') === 'Monthly credit used' && m.getAttribute('aria-valuenow') === '12' && m.getAttribute('aria-valuetext') === 'about $12 of $100' && m.offsetWidth >= 60 })()`))
+    check(`${kind}: the card fits`, await fits())
+    await shot(card, `${kind}-card-set`)
+    check(`${kind}: the menu’s numbers follow at once`, await card.eval(`${LIVE}.then((m) => m.getUsage().spend.anthropic.included.amount === 100)`))
+    await tap('Edit monthly credit')
+    check(`${kind}: editing starts from what was set`, (await card.eval(`[...${CARD}.querySelectorAll('form input')].map((i) => i.value).join()`)) === `100,${today},`)
+    await type('Credit a month', '150')
+    await type('Already used', '150')
+    await tap('Save')
+    await reaches(card, `!${CARD}.querySelector('form')`)
+    check(`${kind}: an own amount, all used`, (await text()).includes('$150 of $150 used') && (await text()).includes(kind === 'phone' ? 'Used up: purchased credit pays until then' : 'Used up: without purchased credit, requests stop until then'), await text())
+    await shot(card, `${kind}-card-used-up`)
+    await tap('Remove monthly credit')
+    await card.waitFor(`document.body.innerText.includes('Remove the monthly credit?')`, 5000)
+    await sleep(300)
+    await tap('Remove', `[...document.querySelectorAll('[role=dialog], [role=alertdialog]')].find((d) => d.innerText.includes('Remove the monthly credit?'))`)
+    await reaches(card, `!${CARD}.innerText.includes('$150')`)
+    check(`${kind}: removed`, !(await text()).includes('of $150') && (await text()).includes('Monthly credit from my Claude plan…') && (kind === 'desktop' || (await text()).includes('Credit left $20.00')), await text())
+    check(`${kind}: OpenAI has no such thing`, await card.eval(`[...document.querySelectorAll('.agt-prov')].filter((e) => e.innerText.includes('Monthly credit from my')).length === 1`))
+    check(`${kind}: no errors on the card`, !card.errors.length, card.errors)
+    await card.close()
 
     // A slow Ollama: the menu is there at once with the rest, and nothing moves when it answers.
     slowly = []

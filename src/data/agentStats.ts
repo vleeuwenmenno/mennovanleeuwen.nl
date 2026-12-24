@@ -40,10 +40,18 @@ export type ProviderSpend = {
   /** The first UTC day anything was recorded (YYYY-MM-DD), or null */
   since: string | null
   unpriced: number
+  /** The balance the account entered, and what the spending since left of it */
   credit: { balance: number; left: number; unpriced: number; at: number; low: number | null } | null
+  /** The monthly API credit of a Claude plan, as the account set it: it pays before `credit` does */
+  included?: IncludedCredit | null
 }
-/** `used` in percent. `name`: what to call it when its length doesn't say; `credit`: a limit in dollars. */
-export type PlanWindow = { used: number; minutes: number | null; resetAt: number | null; name?: string; credit?: { used: number; of: number } }
+/** `used`: this period, by estimate; it can be over `amount`. `renews`: the day of the month; `renewsAt`: the start of that UTC day. */
+export type IncludedCredit = { amount: number; renews: number; used: number; unpriced: number; renewsAt: number }
+/**
+ * `used` in percent. `name`: what to call it when its length doesn't say; `credit`: a limit in dollars;
+ * `estimate`: worked out here, so in fewer digits, and its reset is a UTC day rather than a time.
+ */
+export type PlanWindow = { used: number; minutes: number | null; resetAt: number | null; name?: string; credit?: { used: number; of: number }; estimate?: boolean }
 /** `purchased`: dollars left of credit bought on top of the plan. */
 export type PlanUsage = { at: number; windows: PlanWindow[]; purchased?: number }
 /** Ollama Cloud's, asked apart from the rest (GET /api/agents/spend/ollama); `error` when Ollama didn't say. */
