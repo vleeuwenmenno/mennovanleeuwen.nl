@@ -475,6 +475,10 @@
 :root.is-agents-page .agt-home :is(.btn, input, textarea, .amp-select) {
   border-radius: 12px;
 }
+:root.is-agents-page .agt-home .agt-answer,
+:root.is-agents-page .agt-home .agt-answer :is(h1, h2, h3, h4, table) {
+  font-family: inherit;
+}
 :root.is-agents-page .agt-home .set-toggle,
 :root.is-agents-page .agt-home .set-toggle::after {
   border-radius: 99px;
