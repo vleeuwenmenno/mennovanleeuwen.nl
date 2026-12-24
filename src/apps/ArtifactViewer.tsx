@@ -41,12 +41,15 @@ export function useArtifactRender(id: string | null, version: number | null) {
   return { render, again: () => setTick((n) => n + 1) }
 }
 
-/** A compact "v2 ▾": the select itself lies over it, so touch and keys get the system picker. */
-export function VersionPicker({ d, version, onPick }: { d: ArtifactDetail; version: number; onPick: (v: number) => void }) {
+/** A compact "v2 ▾" (with `status`, "v2 · latest ▾"): the select itself lies over it, so touch and keys get the system picker. */
+export function VersionPicker({ d, version, status, onPick }: { d: ArtifactDetail; version: number; status?: boolean; onPick: (v: number) => void }) {
   const versions = [...d.versionList].sort((a, b) => b.version - a.version)
   return (
-    <label className="art-version" title={`Version ${version}${version === d.currentVersion ? ' (current)' : ''}`}>
-      <span aria-hidden>v{version}</span>
+    <label className={`art-version${status && version !== d.currentVersion ? ' is-older' : ''}`} title={`Version ${version}${version === d.currentVersion ? ' (current)' : ''}`}>
+      <span aria-hidden>
+        v{version}
+        {status && <span className="art-status">{version === d.currentVersion ? ' · latest' : ' · older'}</span>}
+      </span>
       <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
         <path d="M6 9l6 6 6-6" />
       </svg>

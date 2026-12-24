@@ -11,6 +11,7 @@ import { useAccount } from '../os/account'
 import { tell } from '../os/Dialogs'
 import { newArtifact } from './newArtifact'
 import { ArtifactsEditor } from './ArtifactsEditor'
+import { AutoHideBar, BackIcon, FullIcon, OpenIcon, ReloadIcon, useFullWindow } from './ArtifactBar'
 import { useArtifactRender, VersionPicker, ViewerFrame } from './ArtifactViewer'
 import { useIsMobile } from '../os/useIsMobile'
 import { useWM, type WinState } from '../os/wm'
@@ -46,14 +47,20 @@ export function Artifacts({ win, onBack, returnTo }: { win: WinState; /** When s
   const [editing, setEditing] = useState(false)
   const importRef = useRef<HTMLInputElement>(null)
 
-  // An installed artifact's own window (a launcher's `installed` prop) shows only its frame. Otherwise
-  // the open artifact is ours; win.props.artifact only asks to open one (it is not written back).
+  // An installed artifact's own window (a launcher's `installed` prop) shows only its frame, with a
+  // bar over it that hides itself (ArtifactBar.tsx). Otherwise the open artifact is ours;
+  // win.props.artifact only asks to open one (it is not written back).
   const installedId = win.props.installed ?? null
   // Xed's Run (src/apps/xedRun.ts) opens that same window with `run`: a slim bar over the frame, and
   // `version` for an older version (until a newer one is made: then it follows, as it always does).
   const runMode = installedId !== null && win.props.run === '1'
   const asked = installedId !== null && win.props.version ? Number(win.props.version) || null : null
   const pin = useRef<number | null>(asked)
+  // An older version picked in that window's bar: it stays through new versions, and is kept nowhere
+  // but here, so opening the window again always shows the latest.
+  const chosen = useRef<number | null>(null)
+  const { full, toggle: toggleFull } = useFullWindow(win)
+  const stage = useRef<HTMLDivElement>(null)
   const [openId, setOpenId] = useState<string | null>(installedId ?? win.props.artifact ?? null)
   useEffect(() => {
     setOpenId(installedId ?? win.props.artifact ?? null)
@@ -103,7 +110,8 @@ export function Artifacts({ win, onBack, returnTo }: { win: WinState; /** When s
       (d) => {
         if (!alive) return
         setDetail({ detail: d, loading: false, error: '' })
-        setVersion(installedId !== null && pin.current !== null && d.versionList.some((v) => v.version === pin.current) ? pin.current : d.currentVersion)
+        const older = installedId !== null ? (chosen.current ?? pin.current) : null
+        setVersion(older !== null && d.versionList.some((v) => v.version === older) ? older : d.currentVersion)
         noteArtifactVersion(d.id, d.currentVersion, d)
       },
       (e) => {
@@ -124,7 +132,13 @@ export function Artifacts({ win, onBack, returnTo }: { win: WinState; /** When s
       const now = live.current
       if (c.id !== now.openId || now.editing || c.version <= now.current) return
       pin.current = null
-      setDetailTick((n) => n + 1)
+      if (chosen.current === null) return setDetailTick((n) => n + 1)
+      // An older version picked by hand keeps running; only the list and what is the latest change.
+      void getArtifact(c.id).then(
+        // Back at the latest in the meantime: then this one is it.
+        (d) => (chosen.current === null ? setDetailTick((n) => n + 1) : setDetail((s) => (s.detail?.id === d.id && d.currentVersion > s.detail.currentVersion ? { ...s, detail: d } : s))),
+        () => {},
+      )
     })
     return () => void off()
   }, [])
@@ -136,6 +150,7 @@ export function Artifacts({ win, onBack, returnTo }: { win: WinState; /** When s
     if (installedId === null || win.props.t === lastT.current) return
     lastT.current = win.props.t
     pin.current = asked
+    chosen.current = null
     setRunTick((n) => n + 1)
     setDetailTick((n) => n + 1)
   }, [installedId, win.props.t, asked])
@@ -158,6 +173,29 @@ export function Artifacts({ win, onBack, returnTo }: { win: WinState; /** When s
     if (render.url) setFrameTick((n) => n + 1)
     else again()
   }
+
+  /** The keyboard goes to the artifact; with `fresh`, to the frame about to replace the one there now. */
+  const focusFrame = (fresh = false) => {
+    const find = () => stage.current?.querySelector('iframe') ?? null
+    const old = find()
+    if (!fresh) return old?.focus()
+    if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
+    let tries = 50
+    const t = setInterval(() => {
+      const now = find()
+      if ((!now || now === old) && --tries) return
+      clearInterval(t)
+      // Unless something else has taken it in the meantime.
+      if (now !== old && document.activeElement === document.body) now?.focus()
+    }, 100)
+  }
+  // Going full screen, or back, is to use the artifact.
+  const wasFull = useRef(full)
+  useEffect(() => {
+    if (wasFull.current !== full && wm.focusedPid === win.pid) focusFrame()
+    wasFull.current = full
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [full])
 
   const make = async () => {
     const made = await newArtifact()
@@ -203,11 +241,109 @@ export function Artifacts({ win, onBack, returnTo }: { win: WinState; /** When s
 
   if (installedId !== null && openId !== null) {
     const d = detail.detail
-    if (!d)
-      return (
-        <div className={`${rootClass} art-app`}>
-          {detail.error ? (
-            /not found|404/i.test(detail.error) ? (
+    const shown = version ?? d?.currentVersion ?? 0
+    const older = !!d && shown !== d.currentVersion
+    const xed = runMode && win.props.xed ? wm.windows.find((w) => w.pid === Number(win.props.xed) && w.app === 'zed') : undefined
+    const pick = (v: number) => {
+      const latest = v === d?.currentVersion
+      chosen.current = latest ? null : v
+      if (latest) pin.current = null
+      setVersion(v)
+      setFrameTick(0)
+    }
+    // Xed's Run keeps its bar above the frame; full screen has the same bar as any installed artifact.
+    const slim = runMode && !full
+    const title = d?.title ?? win.props.title ?? 'Artifact'
+    // One set of buttons for both bars. An .art-label goes when there is no room for it.
+    const backToXed = xed && (
+      <button type="button" className="art-btn art-bar-btn art-back" onClick={() => wm.focus(xed.pid)} aria-label="Back to Xed" title="Back to Xed">
+        <BackIcon />
+        <span>Xed</span>
+      </button>
+    )
+    const toLatest = older && (
+      <button
+        type="button"
+        className="art-btn art-bar-btn art-latest"
+        title={`Back to the latest version, v${d.currentVersion}`}
+        onClick={() => {
+          focusFrame(true)
+          pick(d.currentVersion)
+        }}
+      >
+        Latest
+      </button>
+    )
+    const buttons = (
+      <>
+        <button
+          type="button"
+          className="art-btn art-bar-btn"
+          aria-label="Reload"
+          title="Reload"
+          onClick={() => {
+            focusFrame(true)
+            reload()
+          }}
+        >
+          <ReloadIcon />
+          <span className="art-label">Reload</span>
+        </button>
+        <button type="button" className="art-btn art-bar-btn" onClick={toggleFull} aria-label={full ? 'Leave full screen' : 'Full screen'} title={full ? 'Leave full screen (Esc)' : 'Full screen: only the artifact'}>
+          <FullIcon on={full} />
+          <span className="art-label">{full ? 'Leave full screen' : 'Full screen'}</span>
+        </button>
+        <button type="button" className="art-btn art-bar-btn art-open" onClick={() => wm.open('artifacts', { artifact: openId, t: String(Date.now()) })} aria-label="Open in Artifacts" title="Open in Artifacts: versions, share, edit">
+          <OpenIcon />
+          <span className="art-label">Open in Artifacts</span>
+        </button>
+      </>
+    )
+    return (
+      // Full screen is this element filling the page (Artifacts.css): the frame stays where it is.
+      <div className={`${rootClass} art-app${full ? ' is-full' : ''}`} {...(full ? { 'data-no-mod-drag': '' } : {})}>
+        {slim && d && (
+          <div className="art-bar art-run-bar" role="toolbar" aria-label="Run">
+            {backToXed}
+            <span className="art-run-version" title={older ? `Version ${shown}, an older one (the current is v${d.currentVersion})` : `Version ${shown}, the current one: saving in Xed shows the new version here`}>
+              v{shown}
+              {older ? ' · older' : ''}
+            </span>
+            {toLatest}
+            {/* The title is the window's (with the version): none here, to keep the bar slim. */}
+            <span className="art-run-space" />
+            {buttons}
+          </div>
+        )}
+        <div className="art-stage" ref={stage}>
+          {!slim && (
+            <AutoHideBar ready={!!d} full={full} marked={older}>
+              {backToXed}
+              <span className="art-title" title={title}>
+                {title}
+              </span>
+              {d && (
+                <VersionPicker
+                  d={d}
+                  version={shown}
+                  status
+                  onPick={(v) => {
+                    // With the keyboard the picker keeps the focus: the arrow keys go through the versions.
+                    if (!document.activeElement?.matches(':focus-visible')) focusFrame(true)
+                    pick(v)
+                  }}
+                />
+              )}
+              {toLatest}
+              {buttons}
+            </AutoHideBar>
+          )}
+          <div className="art-frame">
+            {d ? (
+              <ViewerFrame d={d} render={render} tick={`${frameTick}:${runTick}`} onRetry={again} />
+            ) : !detail.error ? (
+              <div className="art-frame-state muted">Loading…</div>
+            ) : /not found|404/i.test(detail.error) ? (
               <div className="art-frame-state">
                 <p className="muted">This artifact was deleted.</p>
                 <button type="button" className="art-btn" onClick={() => wm.open('artifacts')}>
@@ -223,45 +359,8 @@ export function Artifacts({ win, onBack, returnTo }: { win: WinState; /** When s
                   Retry
                 </button>
               </div>
-            )
-          ) : (
-            <div className="art-frame-state muted">Loading…</div>
-          )}
-        </div>
-      )
-    const shown = version ?? d.currentVersion
-    const xed = runMode && win.props.xed ? wm.windows.find((w) => w.pid === Number(win.props.xed) && w.app === 'zed') : undefined
-    return (
-      <div className={`${rootClass} art-app`}>
-        {runMode && (
-          <div className="art-bar art-run-bar" role="toolbar" aria-label="Run">
-            {xed && (
-              <button type="button" className="art-btn art-bar-btn" onClick={() => wm.focus(xed.pid)} aria-label="Back to Xed" title="Back to Xed">
-                <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
-                  <path d="M15 18l-6-6 6-6" />
-                </svg>
-                <span>Xed</span>
-              </button>
             )}
-            <span className="art-run-version" title={shown === d.currentVersion ? `Version ${shown}, the current one: saving in Xed shows the new version here` : `Version ${shown}, an older one (the current is v${d.currentVersion})`}>
-              v{shown}
-              {shown !== d.currentVersion ? ' · older' : ''}
-            </span>
-            {/* The title is the window's (with the version): none here, to keep the bar slim. */}
-            <span className="art-run-space" />
-            <button type="button" className="art-btn art-bar-btn" onClick={reload} aria-label="Reload" title="Reload">
-              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
-                <path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7" />
-              </svg>
-              {!mobile && <span>Reload</span>}
-            </button>
-            <button type="button" className="art-btn art-bar-btn" onClick={() => wm.open('artifacts', { artifact: d.id, t: String(Date.now()) })} title="Open in Artifacts: versions, share, edit">
-              {mobile ? 'Artifacts' : 'Open in Artifacts'}
-            </button>
           </div>
-        )}
-        <div className="art-frame">
-          <ViewerFrame d={d} render={render} tick={`${frameTick}:${runTick}`} onRetry={again} />
         </div>
       </div>
     )
