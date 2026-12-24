@@ -8,7 +8,7 @@ import { AppCacheRows } from '../os/AppCacheRows'
 import { leaveLabel } from './agentsTarget'
 import { isOff, NOTIFY_SOURCES, useNotifyPrefs } from '../os/notifyPrefs'
 import { PluginsSettings } from './AgentsPlugins'
-import { getPluginGrants, listPlugins, PLUGIN_GRANTS_EVENT, pluginGrantsChanged, revokePluginGrants, revokeThreadPluginGrant, type PluginGrants } from '../data/agentPlugins'
+import { endBankTrust, getPluginGrants, listPlugins, PLUGIN_GRANTS_EVENT, pluginGrantsChanged, revokePluginGrants, revokeThreadPluginGrant, type PluginGrants } from '../data/agentPlugins'
 import { getOpenAIImages } from '../data/openaiImages'
 import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from 'react'
 import { AGENTS_MD } from '../data/agentsPrompt'
@@ -96,7 +96,7 @@ const SECTIONS: { id: SectionId; label: string; blurb: string; icon: ReactNode }
   { id: 'images', label: 'Images', blurb: 'Pictures and diagram icons from OpenAI (its key or sign-in is in Providers), and image generation with your own ComfyUI server.', icon: icon(<><rect x="3" y="3" width="18" height="18" /><path d="M3 17l6-6 4 4 3-3 5 5" /></>) },
   { id: 'search', label: 'Web search', blurb: 'Where the agent searches the web. Reading pages always goes through Ollama.', icon: icon(<><circle cx="11" cy="11" r="6" /><path d="M20 20l-4.5-4.5" /></>) },
   { id: 'skills', label: 'Skills', blurb: 'Instructions for kinds of tasks, in SKILL.md folders: the agent reads one when a task matches it, or you start one with /name. Skills can also be always on, per project, or turned on by rules.', icon: icon(<path d="M12 3l2.5 5.5L20 9l-4 4 1 6-5-3-5 3 1-6-4-4 5.5-.5z" />) },
-  { id: 'plugins', label: 'Plugins', blurb: 'MCP servers you connect: their tools become available to your agents in threads with the Plugins tool group on. Anything a server does not mark read-only asks you first, every time.', icon: icon(<path d="M9 3v5M15 3v5M6 8h12v4a6 6 0 0 1-12 0zM12 18v3" />) },
+  { id: 'plugins', label: 'Plugins', blurb: 'MCP servers you connect: their tools become available to your agents in threads with the Plugins tool group on. Anything a server does not mark read-only asks you first, unless you allowed it.', icon: icon(<path d="M9 3v5M15 3v5M6 8h12v4a6 6 0 0 1-12 0zM12 18v3" />) },
   { id: 'bank', label: 'Bank accounts', blurb: 'Your own bank accounts, read only, through Enable Banking: connect them, choose which ones agents may see, and which models.', icon: icon(<path d="M3 10l9-6 9 6M5 10v8M10 10v8M14 10v8M19 10v8M3 20h18" />) },
   { id: 'dictation', label: 'Dictation', blurb: 'Speaking into the message box: the language, where it is written down, and your vocabulary of names and words it should get right.', icon: icon(<><path d="M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3z" /><path d="M5 11a7 7 0 0 0 14 0M12 18v3" /></>) },
   { id: 'prompt', label: 'System prompt', blurb: 'The instructions every thread starts with, from ~/AGENTS.md.', icon: icon(<path d="M6 3h9l4 4v14H6zM14 3v5h5M9 13h7M9 17h5" />) },
@@ -919,16 +919,29 @@ function PluginPermissions() {
     setError(null)
     p.catch((e: Error) => setError(e.message))
   }
-  const count = grants ? grants.always.length + grants.timed.length : 0
+  const count = grants ? grants.bank.length + grants.always.length + grants.timed.length : 0
   const day = (t: number) => new Date(t).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })
   const revokeAll = async () => {
-    if (!(await ask({ title: 'Revoke all plugin tools?', body: `All ${count} will ask you again before they run.`, confirm: 'Revoke all', danger: true }))) return
+    if (!(await ask({ title: 'Revoke all plugin tools?', body: 'Everything in this list will ask you again before it runs.', confirm: 'Revoke all', danger: true }))) return
     run(revokePluginGrants())
   }
   return (
     <>
       <h4 className="set-subhead">Plugin tools</h4>
       <ul className="set-list">
+        {grants?.bank.map((g) => (
+          <li key={g.pluginId} className="set-row">
+            <span className="set-row-text">
+              <strong>{g.server}: trusted with bank data</strong>
+              <span className="muted">
+                {g.run} {g.run === 1 ? 'tool runs' : 'tools run'} without asking in threads with bank data, since {day(g.since)} · see its page in Plugins
+              </span>
+            </span>
+            <button className="btn btn-small" onClick={() => run(endBankTrust(g.pluginId).then(pluginGrantsChanged))} aria-label={`Stop trusting ${g.server} with bank data`}>
+              Revoke
+            </button>
+          </li>
+        ))}
         {grants?.always.map((g) => (
           <li key={`${g.pluginId}/${g.tool}`} className="set-row">
             <span className="set-row-text">
@@ -971,7 +984,7 @@ function PluginPermissions() {
         </div>
       )}
       {error && <p className="t-red copyable">{error}</p>}
-      <p className="muted set-help">An always allowed tool runs without asking in every thread, with any arguments, until you revoke it or the server changes it. Plan mode and bank data in a thread still stop it. Background tasks can’t use plugins.</p>
+      <p className="muted set-help">An always allowed tool runs without asking in every thread, with any arguments, until you revoke it or the server changes it. Plan mode still stops it. So does bank data in a thread, unless you trust the plugin with that (on its page in Plugins). Background tasks can’t use plugins.</p>
     </>
   )
 }

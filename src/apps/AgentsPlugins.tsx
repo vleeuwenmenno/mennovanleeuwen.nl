@@ -5,6 +5,7 @@ import { SecretInput } from '../os/SecretInput'
 import { Select } from '../os/Select'
 import { useAccount } from '../os/account'
 import { revokePluginGrants, addPlugin, changePlugin, connectPlugin, listPlugins, pluginCalls, pluginSignInUrl, removePlugin, signOutPlugin, type Plugin, type PluginCall, type PluginStatus } from '../data/agentPlugins'
+import { BankTrustRow } from './AgentsPluginTrust'
 import './AgentsPlugins.css'
 
 // Settings → Agents → Plugins: the MCP servers this account added (server/agentPlugins.ts). Each
@@ -156,6 +157,12 @@ export function PluginsSettings() {
       if (tool) setNotice(`${p.name}: names learned for dictation (${settingsWhere('Dictation')})`)
     })
 
+  const trust = (p: Plugin, work: () => Promise<Plugin | null>) =>
+    void run(`trust:${p.id}`, async () => {
+      const next = await work()
+      if (next) replace(next)
+    })
+
   const toggle = (p: Plugin, on: boolean) => void run(`toggle:${p.id}`, async () => replace(await changePlugin(p.id, { enabled: on })))
 
   const remove = async (p: Plugin) => {
@@ -191,7 +198,7 @@ export function PluginsSettings() {
         <>
           <ul className="set-list plg-list">
             {plugins.map((p) => (
-              <PluginRow key={p.id} plugin={p} open={open === p.id} onOpen={(o) => setOpen(o ? p.id : null)} busy={busy} connect={() => connect(p)} toggle={(on) => toggle(p, on)} remove={() => void remove(p)} forget={() => void forget(p)} saveHeader={(n, v, c) => void saveHeader(p, n, v, c)} learnFrom={(tool) => learnFrom(p, tool)} revoke={(tool) => void revokePluginGrants({ pluginId: p.id, tool }).then(() => load(), (e: Error) => setError(e.message))} />
+              <PluginRow key={p.id} plugin={p} open={open === p.id} onOpen={(o) => setOpen(o ? p.id : null)} busy={busy} connect={() => connect(p)} toggle={(on) => toggle(p, on)} remove={() => void remove(p)} forget={() => void forget(p)} saveHeader={(n, v, c) => void saveHeader(p, n, v, c)} learnFrom={(tool) => learnFrom(p, tool)} bank={!!account.integrations.bank} trust={(work) => trust(p, work)} revoke={(tool) => void revokePluginGrants({ pluginId: p.id, tool }).then(() => load(), (e: Error) => setError(e.message))} />
             ))}
             {!plugins.length && !form && (
               <li className="set-row">
@@ -276,7 +283,7 @@ export function PluginsSettings() {
           {notice && <p className="muted set-help" role="status">{notice}</p>}
           {error && <p className="t-red copyable" role="alert">{error}</p>}
           <p className="muted set-help">
-            Tools come to a thread while its Plugins tool group is on. Tools the server marks read-only run without asking; every other call asks you first, in every permission mode (Bypass too). Headers and sign-in tokens are stored encrypted on the server and never sent back to the browser, nor to any other site.
+            Tools come to a thread while its Plugins tool group is on. Tools the server marks read-only run without asking; every other call asks you first, in every permission mode (Bypass too), unless you allowed that tool. Headers and sign-in tokens are stored encrypted on the server and never sent back to the browser, nor to any other site.
             {account.user?.admin ? ' As an admin, you can add private and LAN addresses.' : ' Only public https addresses can be added.'}
           </p>
         </>
@@ -285,7 +292,7 @@ export function PluginsSettings() {
   )
 }
 
-function PluginRow({ plugin: p, open, onOpen, busy, connect, toggle, remove, forget, saveHeader, learnFrom, revoke }: { revoke: (tool: string) => void; plugin: Plugin; open: boolean; onOpen: (open: boolean) => void; busy: string | null; connect: () => void; toggle: (on: boolean) => void; remove: () => void; forget: () => void; saveHeader: (name: string, value: string, clear: boolean) => void; learnFrom: (tool: string | null) => void }) {
+function PluginRow({ plugin: p, open, onOpen, busy, connect, toggle, remove, forget, saveHeader, learnFrom, bank, trust, revoke }: { /** A bank is connected */ bank: boolean; trust: (work: () => Promise<Plugin | null>) => void; revoke: (tool: string) => void; plugin: Plugin; open: boolean; onOpen: (open: boolean) => void; busy: string | null; connect: () => void; toggle: (on: boolean) => void; remove: () => void; forget: () => void; saveHeader: (name: string, value: string, clear: boolean) => void; learnFrom: (tool: string | null) => void }) {
   const status = STATUS[p.status]
   const [calls, setCalls] = useState<PluginCall[] | null>(null)
   const [header, setHeader] = useState<{ name: string; value: string } | null>(null)
@@ -398,6 +405,7 @@ function PluginRow({ plugin: p, open, onOpen, busy, connect, toggle, remove, for
               </div>
             </form>
           )}
+          {(bank || p.bankTrust) && <BankTrustRow plugin={p} busy={!!busy} run={trust} />}
           {(learnable.length > 0 || p.learnTool) && (
             <div className="set-row plg-learn">
               <span className="set-row-text">
