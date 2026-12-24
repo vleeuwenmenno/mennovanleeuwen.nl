@@ -237,6 +237,14 @@
 .agt-home .agt-home-head {
   flex: none;
 }
+/* It only goes up and down, whatever is in it, as the conversation does. */
+.agt-home .ash-body {
+  overflow: hidden auto;
+  overflow-wrap: anywhere;
+}
+.agt-home .ash-body :is(dt, dd, li, strong, span) {
+  min-width: 0;
+}
 /* The dialog itself has the focus when it opens: its title says so, not a ring around it all. */
 .agt-home:focus-visible {
   outline: 0;
@@ -310,6 +318,9 @@
   grid-row: 1;
 }
 .agt-sub-panel {
+  padding: 4px 10px 8px;
+}
+.agt-home .agt-sub-panel {
   padding: 8px 14px 12px;
 }
 .agt-sub-meta {
@@ -324,10 +335,6 @@
   overflow: hidden auto;
   border-left: 2px solid var(--line);
   padding-left: 8px;
-}
-.agt-sub-transcript {
-  min-width: 0;
-  overflow-wrap: anywhere;
 }
 .agt-sub-say {
   display: flex;
