@@ -24,9 +24,14 @@ import type { Note } from '../data/noteModel'
 // Each value is kept in this tab's account space (src/os/accountSpace.ts): another account's tab
 // never reads it, and this tab writes and sends nothing once the browser is signed in as someone
 // else (accountGuard). An answer from the server that arrives after that is dropped.
+//
+// Closing with a save still out: the last save goes out on top of the same version as the one out,
+// and would be refused if that one gets there first. So it also names that one (`after`), and the
+// server then puts it in that save's place (server/state.ts). Nothing about it is kept here.
 
 type Meta<T> = { value: T; /** server version this value is based on */ base: number; /** changed since */ dirty: boolean }
-type Remote = { value: unknown; updatedAt: number }
+/** `amended`: a page's closing save took the place of its own previous one, under the same version. */
+type Remote = { value: unknown; updatedAt: number; amended?: boolean }
 
 /** A successful whole-account read, including keys absent from the account. Unlike onSynced,
  * this does not require a key to have a server version. Consumers can atomically migrate keys
@@ -64,6 +69,8 @@ type Internal = Synced<unknown> & {
   reconcile?: (remote: Remote | undefined) => void
   meta: () => Meta<unknown>
   adopt: (r: Remote, dirty?: boolean, notify?: boolean) => void
+  /** Takes the server's value for the version this tab already has (Remote.amended). */
+  amend: (value: unknown) => void
   pushed: (updatedAt: number, sent: unknown) => void
   /** Whether the value is the server's copy at its base, as far as this tab knows. */
   sameAsServer: () => boolean
@@ -283,6 +290,7 @@ export function synced<T>(
     ...(key === 'notes' ? { verify: () => { if (noteReadError) throw new Error('Widget note storage unavailable; reload to retry') } } : {}),
     meta: () => meta,
     adopt(r, dirty = false, notify = true) {
+      outId.delete(key)
       const before = meta, previousKnown = known
       meta = { value: normalize(r.value), base: r.updatedAt, dirty }
       if (!dirty) known = { base: r.updatedAt, json: JSON.stringify(meta.value) }
@@ -290,6 +298,16 @@ export function synced<T>(
       emit()
       if (notify) remoteListeners.forEach((l) => l(meta.value))
       emitSynced()
+    },
+    amend(value) {
+      const next = normalize(value), json = JSON.stringify(next)
+      if (json === JSON.stringify(meta.value)) return
+      // Shown, not stored: another tab may have stored a newer value this one hasn't heard of yet.
+      // Every tab and page load gets it from its own pull.
+      meta = { ...meta, value: next }
+      known = { base: meta.base, json }
+      emit()
+      remoteListeners.forEach((l) => l(meta.value))
     },
     pushed(updatedAt, sent) {
       const before = meta, previousKnown = known
@@ -308,6 +326,7 @@ export function synced<T>(
       emitSynced()
     },
     reset() {
+      outId.delete(key)
       known = null
       meta = { value: fallback, base: 0, dirty: false }
       if (opts.serialize) serialized(() => accountStorage.remove(storageKey(key)))
@@ -327,6 +346,7 @@ export function synced<T>(
     window.addEventListener('storage', (e) => {
       if (e.key !== accountKey(storageKey(key)) || frozen()) return
       const receive = () => {
+        outId.delete(key)
         const before = meta.value
         let incomingStage = false
         const incoming = readMeta(key, fallback, undefined, opts.normalize, !!opts.serialize, () => { incomingStage = true }, noteFailure)
@@ -382,7 +402,7 @@ export function syncedNotes(): Synced<Note[]> {
       // server key must schedule its upload, without requiring a new visible edit first.
       void replica.flush().then(() => { if (replica.get().dirty) schedulePush('notes') }, reportSyncFailure)
     },
-    adopt: remote => replica.receive(remote), pushed: (updatedAt, value) => replica.receive({ value, updatedAt }),
+    adopt: remote => replica.receive(remote), amend: () => {}, pushed: (updatedAt, value) => replica.receive({ value, updatedAt }),
     sameAsServer: () => !replica.get().dirty, clean: () => {}, reset: replica.reset,
     normalize: value => value,
   }
@@ -448,6 +468,9 @@ const MAX_BACKOFF = 60_000
 type Pace = { sent: number[]; level: number; last: number; errors: number }
 const paces = new Map<string, Pace>()
 const inFlight = new Set<string>()
+/** The write id of the save out for a key, as long as the value here is that save's own or edited
+ * from it: gone once a value from elsewhere (the server, another tab) replaced it. */
+const outId = new Map<string, string>()
 /** Keys with a save asked for here that hasn't gone through yet (pagehide sends them). */
 const pending = new Set<string>()
 const paceOf = (key: string) => {
@@ -474,6 +497,9 @@ function counted(key: string, now = Date.now()) {
   p.last = now
   if (p.level > 0 || p.sent.length > BURST) p.level = Math.min(p.level + 1, 16)
 }
+
+/** A new id for a save. (randomUUID is missing on plain http, as on a phone in development.) */
+const newWriteId = () => crypto.randomUUID?.() ?? `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`
 
 /** For scripts/widgets-sync-check.ts: the pacing above, with a clock of its own. */
 export const syncPacing = {
@@ -518,9 +544,11 @@ async function push(key: string) {
   const pace = paceOf(key)
   counted(key)
   inFlight.add(key)
+  const writeId = newWriteId()
+  outId.set(key, writeId)
   setStatus({ state: 'syncing', at: status.at })
   try {
-    const r = await api<Remote & { conflict?: boolean }>(`/api/state/${encodeURIComponent(key)}`, { method: 'PUT', json: { value, base } })
+    const r = await api<Remote & { conflict?: boolean }>(`/api/state/${encodeURIComponent(key)}`, { method: 'PUT', json: { value, base, writeId } })
     // The browser was signed in as someone else while the request was out: not this tab's answer.
     if (frozen() || !accountGuard()) return
     pace.errors = 0
@@ -533,6 +561,7 @@ async function push(key: string) {
     setStatus({ state: 'error', at: status.at, error: (e as Error).message })
   } finally {
     inFlight.delete(key)
+    outId.delete(key)
     // Still unsaved (changed while it was out, or the save failed): saved next, unless something
     // already asked for that. A failed one waits (backoff, by its errors).
     if (!s.meta().dirty) pending.delete(key)
@@ -561,6 +590,7 @@ function reconcile(s: Internal, remote: Remote | undefined) {
       if (differs) schedulePush(s.key, 0)
     } else s.adopt(remote)
   } else if (local.dirty) schedulePush(s.key, 0)
+  else if (remote.amended && remote.updatedAt === local.base) s.amend(remote.value)
 }
 
 /** Loads every synced key from the server and reconciles it with the local copy. */
@@ -609,7 +639,7 @@ export function startSync() {
     if (document.visibilityState === 'visible' && Date.now() - lastPull > 25_000) void pullAll()
   }, 30_000)
   // Leaving: send pending saves right away.
-  window.addEventListener('pagehide', () => {
+  window.addEventListener('pagehide', (e) => {
     if (getAccount().status !== 'user' || frozen() || !accountGuard()) return
     // Every save asked for and not through yet, with or without a timer (one waiting for a save
     // still out has none). The timers go: a save coming back after this must not take one still
@@ -625,7 +655,11 @@ export function startSync() {
       const send = () => {
         if (frozen() || !accountGuard()) return
         const { value, base } = s.meta()
-        fetch(`/api/state/${encodeURIComponent(key)}`, { method: 'PUT', keepalive: true, credentials: 'same-origin', headers: { 'Content-Type': 'application/json', 'X-MvL-Account': TAB_ACCOUNT }, body: JSON.stringify({ value, base }) }).catch(() => {})
+        // In place of the save still out, if that one gets there first. Not from a page that may
+        // come back (the back/forward cache): it goes on from what its saves answer. Nor from a
+        // store that merges: it keeps the refused change and merges it in on the next load.
+        const after = (e as PageTransitionEvent).persisted || s.merge || s.reconcile ? undefined : outId.get(key)
+        fetch(`/api/state/${encodeURIComponent(key)}`, { method: 'PUT', keepalive: true, credentials: 'same-origin', headers: { 'Content-Type': 'application/json', 'X-MvL-Account': TAB_ACCOUNT }, body: JSON.stringify({ value, base, after }) }).catch(() => {})
       }
       if (s.flush) void s.flush().then(send, reportSyncFailure)
       else send()

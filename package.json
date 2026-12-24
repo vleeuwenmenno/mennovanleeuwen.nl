@@ -187,6 +187,7 @@
     "check:notebook-mobile": "node scripts/notebook-mobile-check.ts",
     "check:edge-swipe": "node scripts/edge-swipe-check.ts",
     "check:widget-stacking": "node scripts/widget-stacking-e2e.ts",
+    "check:sync-model": "node scripts/sync-model-check.ts",
     "check:sync-loop": "node scripts/sync-loop-e2e.ts",
     "check:agents-favourites": "node scripts/agents-favourites-e2e.ts",
     "check:agents-unread-sync": "node scripts/agents-unread-sync-e2e.ts",

@@ -2180,8 +2180,14 @@ after it was made; setting the same value again, or undoing a change before it w
 nothing. Merging another tab's copy only counts as unsaved for what that copy brought that this
 tab didn't have (its "unsaved" mark is often this tab's own earlier write). A store has one save
 out at a time; a change made meanwhile goes out after it, whether it worked or not, and closing
-the page sends it too. A store that has saved more than 10 times in 20 seconds waits before each
-next save, twice as long each time up to a minute, until it has been quiet for longer than that
+the page sends it too. If that closing save arrives second, it takes the place of the one that was
+still out, under the same version number, and only while that is still the newest version: so it
+never undoes a change made elsewhere, and other saves are accepted or refused as if it hadn't
+come. (Every save carries a random id, kept in `state.write_id`, by which the server can tell.
+Stores that merge don't need it.) `pnpm check:sync-model` runs the real client and server through
+thousands of random orders of saves, closes, reloads, tabs and devices to check this. A store that
+has saved more than 10 times in 20 seconds waits before each next save, twice as long each time up
+to a minute, until it has been quiet for longer than that
 wait, so no conflict or merge between tabs and devices can keep the server busy. A failed save
 is tried again, also waiting twice as long each time, up to a minute. `pnpm check:widgets-sync` covers this in memory, and `pnpm check:sync-loop`
 (`scripts/sync-loop-e2e.ts`, port 5289 unless `PORT` is set) counts the saves of idle tabs and
