@@ -1,4 +1,4 @@
-import type { ArtifactAppIcon, ArtifactDetail } from './artifacts'
+import { artifactGlyph, type ArtifactAppIcon, type ArtifactDetail } from './artifacts'
 import { api } from '../os/account'
 
 // The installed page's icon (server/artifactApp.ts): drawn here from the artifact's icon, whatever
@@ -34,7 +34,7 @@ async function draw(d: ArtifactDetail): Promise<string> {
     g.fillText(text, SIZE / 2, SIZE * 0.53)
     return canvas.toDataURL('image/png')
   }
-  const fallback = d.icon && !/^icon:|\.\w+$/.test(d.icon) ? d.icon : '◈'
+  const fallback = artifactGlyph(d.icon)
   if (!d.iconUrl) return glyph(fallback)
   try {
     const img = await picture(d.iconUrl)

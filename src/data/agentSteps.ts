@@ -68,7 +68,11 @@ export type PythonAnswer = {
   stdout: string
   stderr: string
   output_cut?: boolean
-  files: { path: string; size: number }[]
+  /** Without artifact_id every file it made; with one, only what changed. No status in older results */
+  files: { path: string; size: number; status?: 'new' | 'changed' }[]
+  /** With artifact_id: the files deleted, and how many stayed as they were */
+  removed?: string[]
+  unchanged?: number
   artifact?: { id: string; version: number; title: string }
   skipped?: string[]
   note?: string
@@ -82,7 +86,7 @@ export function pythonAnswer(parsed: unknown): PythonAnswer | null {
   return typeof r.stdout === 'string' && typeof r.stderr === 'string' && Array.isArray(r.files) ? (r as PythonAnswer) : null
 }
 
-const files = (r: PythonAnswer) => (r.files.length ? `${r.files.length} ${r.files.length === 1 ? 'file' : 'files'}` : '')
+const files = (r: PythonAnswer) => [r.files.length ? `${r.files.length} ${r.files.length === 1 ? 'file' : 'files'}` : '', r.removed?.length ? `${r.removed.length} removed` : ''].filter(Boolean).join(' · ')
 
 /** Why a run failed, in plain words; '' for one that went well. */
 export function pythonFailure(r: PythonAnswer): string {

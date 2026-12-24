@@ -6,7 +6,7 @@ import type { User } from './auth.ts'
 import { onUserGone } from './db.ts'
 import { HttpError } from './http.ts'
 import { brokeOff, networkError, retryAfterMs, unreachableStatus, unreachableText } from './agentUnreachable.ts'
-import { openaiChatAccess as access } from './agentOpenAI.ts'
+import { CODEX_VERSION, openaiChatAccess as access } from './agentOpenAI.ts'
 import { meter, responsesStats, type CallStats } from './agentStats.ts'
 import { callWriting, type ReplyDelta } from './agentCallWriting.ts'
 import { claudeReady } from './agentClaude.ts'
@@ -43,9 +43,6 @@ export type Effort = (typeof EFFORTS)[number]
 export const isEffort = (v: unknown): v is Effort => typeof v === 'string' && (EFFORTS as readonly string[]).includes(v)
 
 export type ProviderModel = { name: string; thinking: boolean; vision: boolean; contextLength: number | null; provider: ChatProvider; providerLabel?: string; label?: string; efforts?: Effort[]; defaultEffort?: Effort }
-
-/** The Codex client version the model list is asked for (the same one the User-Agent names). */
-const CLIENT_VERSION = '0.154.0'
 
 /** What the Codex backend's model list gives per model (CLIProxyAPI's codex_client_models.json). */
 type CodexModel = { slug?: string; display_name?: string; visibility?: string; context_window?: number; supported_reasoning_levels?: { effort?: string }[]; default_reasoning_level?: string; input_modalities?: string[]; priority?: number }
@@ -109,7 +106,7 @@ export async function openaiModels(user: User): Promise<ProviderModel[]> {
   const [chatgpt, api] = await Promise.all([
     access.signedIn(user)
       ? cached(`chatgpt:${user.id}`, async () => {
-          const res = await codexFetch(user, `/models?client_version=${CLIENT_VERSION}`, 'GET', undefined, AbortSignal.timeout(10_000), 'application/json')
+          const res = await codexFetch(user, `/models?client_version=${CODEX_VERSION}`, 'GET', undefined, AbortSignal.timeout(10_000), 'application/json')
           if (!res.ok) {
             await res.body?.cancel()
             if (res.status === 404 || res.status === 405) return CODEX_FALLBACK

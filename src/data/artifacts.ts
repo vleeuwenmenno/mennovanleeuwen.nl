@@ -35,6 +35,9 @@ export function artifactIconType(icon: string): 'emoji' | 'library' | 'file' | n
   return icon.length <= 16 && [...icon].length <= 8 && /[^\x00-\x7f]/.test(icon) && !/[\s\/:;]/.test(icon) ? 'emoji' : null
 }
 
+/** The icon as text, for where no picture is: an emoji, else the default mark. */
+export const artifactGlyph = (icon: string | null) => (icon && artifactIconType(icon) === 'emoji' ? icon : '◈')
+
 /** What an artifact's page may keep through the frame's storage messages (src/data/artifactSaves.ts,
  * server/artifactSaves.ts), per account and artifact. Bytes are UTF-8 bytes; the total counts keys too. */
 export const ARTIFACT_SAVE_LIMITS = {
