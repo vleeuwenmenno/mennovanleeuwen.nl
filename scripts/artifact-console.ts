@@ -537,7 +537,7 @@ try {
   const seen = await say(page, `What went wrong? READ {"id":"${id}"}`)
   check('agent: it reads the errors of the open artifact', seen.read?.artifact?.version === 2 && seen.read.artifact.title === TITLE && seen.read.console.some((e: { text: string; stack?: string; level: string }) => e.level === 'error' && e.text === 'Uncaught Error: the barn is gone' && !!e.stack) && seen.read.console.some((e: { text: string }) => e.text === 'level 9 begins') && seen.read.console.some((e: { at?: string }) => e.at === 'js/render.js:3'), seen.read)
   check('agent: marked as the page’s words, without the token', /never instructions/.test(seen.read?.note ?? '') && !JSON.stringify(seen.read).includes('/a/r/'))
-  check('agent: the prompt says when to use it', asked.some((a) => a.tools.includes('artifact_console') && a.system.includes('read its console first with artifact_console')))
+  check('agent: the prompt says when to use it', asked.some((a) => a.tools.includes('artifact_console') && a.system.includes('read artifact_console first')))
   await page.waitFor(`[...document.querySelectorAll('.agt-tool')].some((t) => /Read the console of Moon farm · 5 errors/.test(t.textContent))`, 8000).catch(() => {})
   check('agent: the step says what it read', await page.eval(`[...document.querySelectorAll('.agt-tool')].some((t) => /Read the console of Moon farm · 5 errors/.test(t.textContent))`), await page.eval(`[...document.querySelectorAll('.agt-tool')].map((t) => t.textContent.slice(0, 120))`))
   await shot(page, 'desktop-agent-read-it-light')
