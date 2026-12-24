@@ -1,0 +1,159 @@
+/* The search in Settings and in the Agents settings (SettingsSearch.tsx), and the mark on the
+   setting it went to (revealSetting.ts). */
+.sfind-box {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+.sfind-box svg {
+  position: absolute;
+  left: 9px;
+  color: var(--muted);
+  pointer-events: none;
+}
+.sfind-box input {
+  width: 100%;
+  min-width: 0;
+  min-height: 30px;
+  padding: 5px 30px 5px 29px;
+  border: 1px solid var(--line-strong);
+  background: var(--bg-dark);
+  color: var(--fg-bright);
+  font: inherit;
+  outline: 0;
+}
+.sfind-box input:focus {
+  border-color: var(--accent);
+}
+.sfind-clear {
+  position: absolute;
+  right: 0;
+  width: 30px;
+  height: 100%;
+  color: var(--muted);
+  font-size: 17px;
+  line-height: 1;
+}
+.sfind-clear:hover {
+  color: var(--fg-bright);
+}
+.sfind {
+  min-width: 0;
+}
+.sfind-head {
+  padding: 8px 10px 4px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+}
+.sfind-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  padding: 7px 10px;
+  border: 1px solid transparent;
+  cursor: pointer;
+}
+.sfind-item.is-on {
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  border-color: color-mix(in srgb, var(--accent) 45%, transparent);
+}
+.sfind-text {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  gap: 1px;
+  align-self: center;
+}
+.sfind-text > * {
+  overflow-wrap: anywhere;
+}
+.sfind-text strong {
+  color: var(--fg-bright);
+}
+.sfind-path {
+  color: var(--accent);
+  font-size: 11.5px;
+}
+.sfind-snippet {
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.4;
+}
+.sfind mark {
+  background: color-mix(in srgb, var(--accent) 30%, transparent);
+  color: inherit;
+  font-weight: inherit;
+}
+.sfind-snippet mark {
+  color: var(--fg-bright);
+}
+.sfind-note {
+  margin: 0;
+  padding: 8px 10px;
+  font-size: 12px;
+}
+.sfind-note:empty {
+  display: none;
+}
+/* The setting it went to: a ring and a tint that fade. */
+[data-found] {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  animation: sfind-found 2.6s ease-out both;
+}
+.set-list > [data-found] {
+  outline-offset: -2px;
+}
+@keyframes sfind-found {
+  0%,
+  60% {
+    outline-color: var(--accent);
+    background-color: color-mix(in srgb, var(--accent) 18%, transparent);
+  }
+  100% {
+    outline-color: transparent;
+  }
+}
+[tabindex='-1']:focus:is(.set-row, .agt-prov, .set-section, .set-subhead, .set-main, .set-body, .agt-set-body, h4) {
+  outline-style: none;
+}
+[data-found][tabindex='-1']:focus {
+  outline-style: solid;
+}
+@media (prefers-reduced-motion: reduce) {
+  [data-found] {
+    animation: none;
+  }
+}
+@media (pointer: coarse) {
+  /* 16px: less makes iOS zoom into the field. */
+  .sfind-box input {
+    min-height: 44px;
+    font-size: 16px;
+  }
+  .sfind-clear {
+    width: 44px;
+  }
+  .sfind-box input {
+    padding-right: 44px;
+  }
+  .sfind-item {
+    min-height: 44px;
+  }
+}
+.sfind-icon {
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  align-self: center;
+  color: var(--accent);
+}
+/* In the narrow sidebar two lines of a description are enough. */
+.set-side .sfind-snippet {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}

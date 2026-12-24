@@ -1,5 +1,6 @@
 import { avoidWidgetOverlap } from '../os/widgetLayoutPrefs'
 import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react'
+import { flushSync } from 'react-dom'
 import { isShown, setCalendarHidden, setCalendarShown, useAllCalendars, useCalendarChoice, useCalendarList, useHiddenCalendars } from '../data/calendar'
 import { useTasks } from '../data/tasks'
 import { BIRTHDAY_COLOR, BIRTHDAYS } from './calendar/birthdays'
@@ -51,7 +52,10 @@ import { pullAll } from '../os/synced'
 import { ACCENTS, DARK_THEMES, LIGHT_THEMES, setAccent, setMode, setTheme, themeLabel, useTheme, type Mode } from '../os/theme'
 import { ReleaseStatus } from '../os/TopbarWidgets'
 import { useWM, type AppId, type WinState } from '../os/wm'
-import { AgentsSettings } from './AgentsSettings'
+import { AgentsSettings, agentsSectionPage, agentsSettingPath, showAgentsSection, type SectionId } from './AgentsSettings'
+import { searchPages, SettingsSearchBox, SettingsSearchResults, useSettingsSearch } from './SettingsSearch'
+import { revealSetting } from './revealSetting'
+import type { Setting } from '../data/settingsSearch'
 import { AgentsCustomOpenAISettings } from './AgentsCustomOpenAISettings'
 import { BankSettings } from './bank/BankSettings'
 import { StudioSettings } from './StudioSettings'
@@ -1052,6 +1056,7 @@ function Integrations({ sub, t, bank }: { sub?: string; t?: string; bank?: strin
   const [open, setOpen] = useState<IntegrationId | null>(null)
   useEffect(() => {
     if (sub === 'updown' || sub === 'ollama' || sub === 'customOpenAI' || sub === 'seafile' || sub === 'onlyoffice' || sub === 'contacts' || sub === 'mail' || sub === 'immich' || sub === 'calendars' || sub === 'bank') setOpen(sub)
+    else if (sub === 'list') setOpen(null)
   }, [sub, t])
   const { libraries } = useLibraries()
   const { accounts: mailAccounts } = useMailAccounts()
@@ -1148,7 +1153,7 @@ function Integrations({ sub, t, bank }: { sub?: string; t?: string; bank?: strin
         <button className="set-up" onClick={() => setOpen(null)}>
           ‹ Integrations
         </button>
-        <div className="set-detail-head">
+        <div className="set-detail-head" data-sub={current.id}>
           {current.icon}
           <strong>{current.name}</strong>
           {current.on && <span className="set-badge">Connected</span>}
@@ -2323,6 +2328,11 @@ const GROUPS: Group[] = [
 ]
 const ACCOUNT_PANE: Pane = { id: 'account', label: 'Account', hue: 'var(--accent)', icon: null, keywords: 'account github sign in sign out profile', blurb: '', render: () => <Account /> }
 const PANES: Pane[] = [ACCOUNT_PANE, ...GROUPS.flatMap((g) => g.panes)]
+/** The services in Integrations by name, for where a found setting is. */
+const INTEGRATION: Record<string, string> = { updown: 'updown.io', ollama: 'Ollama Cloud', customOpenAI: 'OpenAI-compatible APIs', seafile: 'Seafile', onlyoffice: 'OnlyOffice', mail: 'Mail', immich: 'Immich', calendars: 'Calendars', contacts: 'Contacts', bank: 'Bank accounts' }
+/** Where a setting found by the search is, in words: "Agents › New threads › Long jobs". */
+const settingPath = (s: Setting) => [PANES.find((p) => p.id === s.pane)?.label, ...(s.section ? [agentsSettingPath(s)] : [s.sub && INTEGRATION[s.sub], s.group])].filter(Boolean).join(' › ')
+const everySetting = () => true
 const isPane = (id: string | undefined): id is PaneId => !!id && PANES.some((p) => p.id === id)
 
 // The pane last looked at, for the next time Settings opens without asking for one.
@@ -2333,11 +2343,13 @@ export function Settings({ win }: { win: WinState }) {
   const [pane, setPane] = useState<PaneId>(() => (isPane(win.props.section) ? win.props.section : lastPane))
   // Narrow windows show the sidebar or a pane, not both; this says which.
   const [showPane, setShowPane] = useState(isPane(win.props.section))
-  const [query, setQuery] = useState('')
+  /** The part of a pane the search went to, until a pane is opened another way */
+  const [asked, setAsked] = useState<{ pane: PaneId; sub?: string; t: string } | null>(null)
   const content = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
     if (!isPane(win.props.section)) return
+    setAsked(null)
     setPane(win.props.section)
     setShowPane(true)
   }, [win.props.section, win.props.t])
@@ -2350,40 +2362,73 @@ export function Settings({ win }: { win: WinState }) {
     setPane(id)
     setShowPane(true)
   }
-  const q = query.trim().toLowerCase()
   // Visitors only see what works without an account; the user's panes would just say "sign in".
   const signedIn = useLikelySignedIn()
   const admin = !!account.user?.admin
   const alerts = useAlerts()
   const badges = alerts.reduce<Partial<Record<string, number>>>((m, a) => (a.pane ? { ...m, [a.pane]: (m[a.pane] ?? 0) + 1 } : m), {})
   const groups = useMemo((): Group[] => {
-    const mine = GROUPS.map((g) => ({ ...g, panes: g.panes.filter((p) => (signedIn || !p.account) && (admin || !p.admin)) })).filter((g) => g.panes.length)
-    // Searching lists what matches in one plain list, without the groups' headings.
-    return q ? [{ panes: mine.flatMap((g) => g.panes).filter((p) => `${p.label} ${p.keywords}`.toLowerCase().includes(q)) }] : mine
-  }, [q, signedIn, admin])
-  const asked = PANES.find((p) => p.id === pane)!
-  const current = (asked.account && !signedIn) || (asked.admin && !admin) ? ACCOUNT_PANE : asked
+    return GROUPS.map((g) => ({ ...g, panes: g.panes.filter((p) => (signedIn || !p.account) && (admin || !p.admin)) })).filter((g) => g.panes.length)
+  }, [signedIn, admin])
+  const wanted = PANES.find((p) => p.id === pane)!
+  const current = (wanted.account && !signedIn) || (wanted.admin && !admin) ? ACCOUNT_PANE : wanted
   const u = account.user
 
+  // The search: single settings, with the panes that match by name above them and by subject below.
+  const root = useRef<HTMLDivElement>(null)
+  const panes = useMemo(() => [ACCOUNT_PANE, ...groups.flatMap((g) => g.panes)], [groups])
+  const pickSetting = (s: Setting) => {
+    const id = s.pane as PaneId
+    if (s.section) showAgentsSection(s.section as SectionId)
+    setAsked({ pane: id, sub: s.sub ?? (id === 'integrations' ? 'list' : undefined), t: String(Date.now()) })
+    go(id)
+    revealSetting(() => {
+      const page = root.current?.querySelector<HTMLElement>(`.set-body[data-pane="${id}"]`) ?? null
+      if (s.section) return agentsSectionPage(page, s.section)
+      const open = page?.querySelector<HTMLElement>('.set-detail-head[data-sub]')?.dataset.sub
+      return id === 'integrations' && open !== s.sub ? null : page
+    }, s)
+  }
+  const search = useSettingsSearch({
+    mine: everySetting,
+    path: settingPath,
+    pick: pickSetting,
+    around: (q) => {
+      const found = searchPages(q, panes)
+      const results = (list: typeof found.named) =>
+        list.map(({ page: p, ranges }) => ({ key: `pane-${p.id}`, title: p.label, ranges, pick: () => (setAsked(null), go(p.id)), icon: p.app ? <AppIcon app={p.app} size={22} tone /> : <span className="set-tile" style={{ ['--hue' as string]: p.hue }}>{p.icon}</span> }))
+      return { before: { label: 'Panes', results: results(found.named) }, after: { label: 'Panes about it', results: results(found.about) } }
+    },
+  })
+  const q = search.typed
+  // Ctrl+F arrives from the desktop as mvlos:find (Shell.tsx): back to the list when a pane covers it.
+  useEffect(() => {
+    const onFind = (e: Event) => {
+      if ((e as CustomEvent<{ pid: number }>).detail?.pid !== win.pid) return
+      if (!search.input.current?.getClientRects().length) flushSync(() => setShowPane(false))
+      search.input.current?.focus()
+      search.input.current?.select()
+    }
+    window.addEventListener('mvlos:find', onFind)
+    return () => window.removeEventListener('mvlos:find', onFind)
+  }, [win.pid, search.input])
+
   return (
-    <div className={`settings ${showPane ? 'is-pane' : ''}`}>
+    <div ref={root} className={`settings ${showPane ? 'is-pane' : ''}`}>
       <nav className="set-side" aria-label="Settings">
-        <input
-          className="set-search"
-          type="search"
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-          onKeyDown={(e) => e.key === 'Enter' && groups[0]?.panes[0] && go(groups[0].panes[0].id)}
-          placeholder="Search"
-          aria-label="Search settings"
-        />
-        <button className={`set-profile ${current.id === 'account' ? 'is-on' : ''}`} onClick={() => go('account')}>
-          {u?.avatar ? <img src={u.avatar} alt="" /> : <span className="set-profile-blank">{u ? u.login[0].toUpperCase() : '?'}</span>}
-          <span className="set-profile-text">
-            <strong>{u ? (u.name ?? u.login) : 'Guest'}</strong>
-            <span className="muted">{u ? `@${u.login} · GitHub` : 'This browser only'}</span>
-          </span>
-        </button>
+        <div className="set-find">
+          <SettingsSearchBox search={search} label="Search settings" placeholder="Search settings" />
+        </div>
+        <SettingsSearchResults search={search} label="Settings found" />
+        {!q && (
+          <button className={`set-profile ${current.id === 'account' ? 'is-on' : ''}`} onClick={() => go('account')}>
+            {u?.avatar ? <img src={u.avatar} alt="" /> : <span className="set-profile-blank">{u ? u.login[0].toUpperCase() : '?'}</span>}
+            <span className="set-profile-text">
+              <strong>{u ? (u.name ?? u.login) : 'Guest'}</strong>
+              <span className="muted">{u ? `@${u.login} · GitHub` : 'This browser only'}</span>
+            </span>
+          </button>
+        )}
         {/* What needs you, as macOS lists "Finish setting up" under your name (src/os/alerts.ts). */}
         {!q && alerts.length > 0 && (
           <ul className="set-alerts">
@@ -2402,7 +2447,7 @@ export function Settings({ win }: { win: WinState }) {
             ))}
           </ul>
         )}
-        {groups.map((g, i) => (
+        {!q && groups.map((g, i) => (
           <ul key={i} className="set-nav" aria-label={g.title}>
             {g.title && (
               <li className="set-nav-head" aria-hidden>
@@ -2411,7 +2456,7 @@ export function Settings({ win }: { win: WinState }) {
             )}
             {g.panes.map((p) => (
               <li key={p.id}>
-                <button className={current.id === p.id ? 'is-on' : ''} onClick={() => go(p.id)} aria-current={current.id === p.id ? 'page' : undefined}>
+                <button className={current.id === p.id ? 'is-on' : ''} onClick={() => (setAsked(null), go(p.id))} aria-current={current.id === p.id ? 'page' : undefined}>
                   {p.app ? (
                     <AppIcon app={p.app} size={22} tone />
                   ) : (
@@ -2430,7 +2475,6 @@ export function Settings({ win }: { win: WinState }) {
             ))}
           </ul>
         ))}
-        {q && !groups[0].panes.length && <p className="muted set-noresult">Nothing matches “{query.trim()}”.</p>}
       </nav>
       <div className="set-main" ref={content}>
         <header className="set-head">
@@ -2440,7 +2484,7 @@ export function Settings({ win }: { win: WinState }) {
           <h2>{current.label}</h2>
           {current.blurb && <p className="muted">{current.blurb}</p>}
         </header>
-        <div className="set-body">{current.render({ sub: win.props.section === current.id ? win.props.sub : undefined, t: win.props.t, bank: win.props.section === current.id ? win.props.bank : undefined })}</div>
+        <div className="set-body" data-pane={current.id}>{current.render({ sub: asked?.pane === current.id ? asked.sub : win.props.section === current.id ? win.props.sub : undefined, t: asked?.t ?? win.props.t, bank: win.props.section === current.id ? win.props.bank : undefined })}</div>
       </div>
     </div>
   )

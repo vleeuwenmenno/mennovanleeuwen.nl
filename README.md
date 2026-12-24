@@ -490,7 +490,7 @@ delivers the key still quits. A context menu or Spotlight closes first, and an o
 the window. **Ctrl+F** is that window's own search when the app has one, instead of the browser's
 find: Files filters names in the open folder, PDF finds in the document, Agents focuses the thread
 search (the memory search on that view; a folded sidebar opens, and a narrow window shows the
-list), and Terminal searches the front tab's scrollback. A program that has the terminal's keys,
+list), Settings focuses its search, and Terminal searches the front tab's scrollback. A program that has the terminal's keys,
 such as nano, still receives Ctrl+F. Other apps keep the browser's find.
 
 The top bar itself ([`src/os/TopBar.tsx`](src/os/TopBar.tsx), [`src/os/topbarPrefs.ts`](src/os/topbarPrefs.ts))
@@ -1997,6 +1997,27 @@ Settings: the account on top of a sidebar, then one pane each for appearance (mo
 accent), the dock, launchers, Spotlight, windows, links, notifications, go links, code hosts and
 integrations; then, under an **Apps** heading, one pane per app with settings of its own, with the
 app's dock icon ([`src/apps/AppSettings.tsx`](src/apps/AppSettings.tsx)); then sync, users and about.
+
+**Finding a setting.** The box at the top of Settings searches every single setting of every pane, the
+Agents ones included: its name, its description, its choices (*Very long*, *Steer*) and other words
+people would type for it (*tool budget*, *font*, *dark*). Every word has to match, in any order; case and
+accents don't matter, and when nothing matches a small typo is allowed. Each result has its place
+(*Agents › New threads › Long jobs*) and the words that matched, marked; panes that match by name come
+first, and those that are only about it last. Picking one opens the pane at that setting, unfolds what
+it is in, scrolls to it, marks it for a moment and focuses its control (a row with only a button gets
+the focus itself, so Enter doesn't press it). Arrows and Enter go through the results, Esc clears them, and `/`
+or Ctrl+F goes to the box. The Agents settings have the same box of their own (`/` there; Ctrl+F stays the
+thread or memory search), in Settings, the Agents window and the Agents page. A setting this account
+doesn't have (only for admins, or for something that isn't linked) isn't in the results, and one that
+isn't on screen just now lands on what it belongs to. The matching is
+[`src/data/settingsSearch.ts`](src/data/settingsSearch.ts), the box and the list
+[`src/apps/SettingsSearch.tsx`](src/apps/SettingsSearch.tsx), and going there
+[`src/apps/revealSetting.ts`](src/apps/revealSetting.ts), which finds a setting by the title on
+screen. What there is to find is written down in [`src/data/settingsIndex.ts`](src/data/settingsIndex.ts), loaded only once the
+box is used: **a new or renamed setting is added there too**. `pnpm check:settings-search` opens
+every pane and section as an admin, a plain account and a visitor, and fails on a setting on screen that
+the index doesn't have and on an entry that is nowhere.
+
 Every account is linked in **Integrations**, one row each with a green dot and a line about what is
 linked: calendars (Google Calendar and CalDAV, for Calendar and Tasks), contacts (CardDAV), Mail,
 Immich, Seafile, OnlyOffice, bank accounts, Ollama Cloud and updown.io. The Apps panes keep only what is about the
@@ -5925,7 +5946,7 @@ thread's) and `DELETE /api/agents/shares/:token`.
 Settings → Agents (also the app's ⚙) picks the model for Quick, Deep and titles, whether titles
 keep up to date (and how often they are checked), what a new thread starts with, whether and when long threads compact by themselves and how much stays then, and shows the system prompt: `~/AGENTS.md`, your own from Seafile when Seafile is
 home, otherwise a read-only built-in one ([`src/data/agentsPrompt.ts`](src/data/agentsPrompt.ts)).
-It is one component everywhere (the Agents window, the Agents page and Settings → Apps → Agents), and opens on an *Overview*: one card per section with a line on how it is set up (ComfyUI not connected, Ollama Cloud missing a key and failed checks are marked), and a card opens its section. The sections are grouped: **Models** (Providers, Models), **Chats** (Assistant, New threads, Sidebar, System prompt, Memory, Archived), **Tools** (Plugins, Images, Web search, Skills, Dictation), **Automation** (Tasks) and **Safety & sharing** (Permissions, Shared links, Notifications). With room they are a list on the left; on a phone or in a narrow window the groups are tabs that scroll sideways, a group's sections a list under them, and a section opens over that list with a way back.
+It is one component everywhere (the Agents window, the Agents page and Settings → Apps → Agents), and opens on an *Overview*: one card per section with a line on how it is set up (ComfyUI not connected, Ollama Cloud missing a key and failed checks are marked), and a card opens its section. The sections are grouped: **Models** (Providers, Models), **Chats** (Assistant, New threads, Sidebar, System prompt, Memory, Archived), **Tools** (Plugins, Images, Web search, Skills, Dictation), **Automation** (Tasks) and **Safety & sharing** (Permissions, Shared links, Notifications). With room they are a list on the left; on a phone or in a narrow window the groups are tabs that scroll sideways, a group's sections a list under them, and a section opens over that list with a way back. The search at its top finds any single setting in every section and goes to it (see *Finding a setting* under *Notes, launchers and sign-in*).
 - **Providers**: Ollama Cloud, the OpenAI API key, Sign in with ChatGPT, the Claude (Anthropic) API key and each custom API are cards of one shape (name, a *Connected* / *Not set* / *Error* badge, one line, and Test, Edit, Remove or Sign in / Sign out), set right there (`POST /api/integrations/ollama/test`, `POST /api/integrations/claude/test` and `POST /api/agents/openai/key/test` check the key in use). The Claude and OpenAI cards also show what was spent and the credit left (the Claude card also its plan's monthly credit), and the ChatGPT and Ollama Cloud cards the plan's usage (see *Costs*). Agents with no provider yet shows these cards on its start screen. Settings → Integrations keeps its own Ollama form.
 - **Bank accounts**: connecting your bank, which accounts and models agents may use (see *Bank accounts*).
 - **Models**: the model and the thinking effort for Quick, Deep research, thread titles and the safety check, and which models the pickers show (see *Models, makers and thinking effort*).

@@ -927,7 +927,7 @@ export function Shell() {
       } else if (e.code === 'KeyF') {
         const pid = wm.focusedPid
         const app = wm.windows.find((w) => w.pid === pid)?.app
-        if (pid === null || (app !== 'files' && app !== 'pdf' && app !== 'agents' && app !== 'terminal')) return
+        if (pid === null || (app !== 'files' && app !== 'pdf' && app !== 'agents' && app !== 'terminal' && app !== 'settings')) return
         e.preventDefault()
         e.stopPropagation()
         window.dispatchEvent(new CustomEvent('mvlos:find', { detail: { pid } }))

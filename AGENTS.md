@@ -20,6 +20,7 @@ same change.
 - **Settings that follow the account** across devices use `synced()` (`src/os/synced.ts`). Per-browser preferences use `localPref`/`flagPref` (`src/os/localPref.ts`).
 - **Browser storage** can be blocked or empty, so code must keep working without it.
 - **OS settings** live in `src/apps/Settings.tsx`. App settings go in its Apps group, with search keywords, and can also have their own panel in the app.
+  - Add every new or renamed setting, the Agents ones too, to the search index in `src/data/settingsIndex.ts` (title as on screen, description, choices, synonyms); `pnpm check:settings-search` fails when one is missing.
 - **Colours** come from the Omarchy theme palettes via CSS variables. Never hard-code colours, so light and dark themes and accents keep working.
 - **Touch and phones:** every feature must work with touch and on a phone-sized screen (see "Touch screens" in README.md). Use the existing helpers (`useIsMobile`, the coarse-pointer checks) rather than new detection.
 - **Keyboard:** Alt+1…9 switches workspaces. Don't bind it in apps or games.
