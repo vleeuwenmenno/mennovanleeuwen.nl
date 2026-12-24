@@ -670,6 +670,12 @@ export function database(): DatabaseSync {
     last_output TEXT,
     error TEXT
   )`)
+  // `dismissed`: finished and put away by the user (or by their next message): no longer in the card
+  // above the message box. Those from before it existed are.
+  if (!cols('agent_subagents').includes('dismissed')) {
+    db.exec('ALTER TABLE agent_subagents ADD COLUMN dismissed INTEGER')
+    db.exec("UPDATE agent_subagents SET dismissed = 1 WHERE status != 'running'")
+  }
   db.exec('CREATE INDEX IF NOT EXISTS agent_subagents_parent ON agent_subagents (parent_thread, created_at)')
   db.exec(`CREATE TABLE IF NOT EXISTS agent_inbox (
     id INTEGER PRIMARY KEY,

@@ -3,7 +3,7 @@ import { useMemo, useState, type ReactNode } from 'react'
 import type { Thread } from '../../data/agents'
 import { Icon, Scramble, shortWhen, titlePending } from './bits'
 import type { SideCtx } from './ctx'
-import { needsAttention, STATUS_LABEL, statusOf, useSidebarModel } from './model'
+import { needsAttention, STATUS_LABEL, statusOf, useSidebarModel, working } from './model'
 import { ArtifactsIcon, GroupHeader, HideButton, List, ProjectsSection, SearchBox, TaskBadge, ThreadRow, ThreadsSection } from './shared'
 
 // Focus: made to see what needs you. Chips filter the list (All, Running, Unread, Needs a look when
@@ -43,7 +43,7 @@ export function FocusSidebar({ ctx }: { ctx: SideCtx }) {
   // A chip that went away (the last thread stopped needing a look, a project was deleted) is All again.
   const active: Filter = (typeof filter === 'number' && !chipProjects.some((p) => p.id === filter)) ? 'all' : filter
   const test = useMemo<((t: Thread) => boolean) | undefined>(
-    () => (active === 'all' ? undefined : active === 'running' ? (t) => t.running : active === 'unread' ? ctx.isUnread : active === 'attention' ? needsAttention : (t) => t.projectId === active),
+    () => (active === 'all' ? undefined : active === 'running' ? working : active === 'unread' ? ctx.isUnread : active === 'attention' ? needsAttention : (t) => t.projectId === active),
     [active, ctx.isUnread],
   )
   const model = useSidebarModel(ctx, { filter: test, flat: active !== 'all' })
@@ -63,7 +63,7 @@ export function FocusSidebar({ ctx }: { ctx: SideCtx }) {
             <Icon name="pin" size={11} />
           </span>
         )}
-        <span className="agt-item-when">{t.running ? 'answering' : status === 'attention' ? 'stopped' : shortWhen(t.updatedAt)}</span>
+        <span className="agt-item-when">{working(t) ? 'answering' : status === 'attention' ? 'stopped' : shortWhen(t.updatedAt)}</span>
       </ThreadRow>
     )
   }
@@ -107,7 +107,7 @@ export function FocusSidebar({ ctx }: { ctx: SideCtx }) {
             row={row}
             showCount
             badge={(_, list) => {
-              const n = list.filter((t) => t.running).length
+              const n = list.filter(working).length
               return n ? <span className="agt-fx-live-count" title={`${n} running`}>{n}</span> : null
             }}
           />

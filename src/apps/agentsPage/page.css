@@ -618,6 +618,12 @@
 .agp.is-phone .agp-conv .agt-toolbar:has(.agt-perm, .agt-chip-bank) .agp-share {
   display: none;
 }
+/* So it is beside the subagents' button on the smallest ones. */
+@media (max-width: 374px) {
+  .agp.is-phone .agp-conv .agt-toolbar:has(.agt-sub-btn) .agp-share {
+    display: none;
+  }
+}
 .agp-conv .agp-share.agt-chip {
   flex: none;
   max-width: none;

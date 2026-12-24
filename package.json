@@ -98,6 +98,7 @@
     "check:agents-backup": "node scripts/agents-backup.ts",
     "check:agents-checkin": "node scripts/agents-checkin.ts",
     "check:agents-subagents": "node scripts/agents-subagents.ts",
+    "check:agents-subagents-ui": "node scripts/agents-subagents-ui.ts",
     "check:agents-thread-tools": "node scripts/agents-thread-tools.ts",
     "check:agents-tool-categories": "node scripts/agents-tool-categories.ts",
     "check:agents-deferred-tools": "node scripts/agents-deferred-tools.ts",

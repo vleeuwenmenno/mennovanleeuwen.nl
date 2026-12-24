@@ -12,6 +12,10 @@
 //    continuation turn when the parent is at rest (merged, tried again while the account's turns are
 //    busy), the caps, Stop, delete, rewind, a restart, the chat routes closed to a subagent's thread,
 //    and isolation between accounts and threads.
+// 3. The ones the user starts (POST …/subagents): the user's words, the latest part of the chat along
+//    or not, the same limits but not the agent's budget, Plan mode, the model setting, bank data, the
+//    result landing without a turn, what the agent is told, Stop, Retry, rewind, delete, branch and a
+//    restart, and putting finished ones away.
 //
 //   node scripts/agents-subagents.ts
 //
@@ -23,7 +27,8 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { createHash, randomBytes } from 'node:crypto'
 import { Server, check, finish, sleep } from './empires-harness.ts'
-import { findSubagent, overviewLine, parseSubagentsCommand, SUBAGENTS_PER_THREAD } from '../src/data/agentSubagents.ts'
+import { stepLabel } from '../server/shares.ts'
+import { findSubagent, overviewLine, plainGist, SUBAGENT_CHAT_TOKENS, parseSubagentsCommand, SUBAGENTS_PER_THREAD } from '../src/data/agentSubagents.ts'
 import { defaultPolicy, TASK_TOOLS, taskDecide, toolVerdict } from '../src/data/agentTaskPolicy.ts'
 
 type J = Record<string, any> // eslint-disable-line @typescript-eslint/no-explicit-any
@@ -50,6 +55,9 @@ const { encrypt } = await import('../server/db.ts')
   check('a subagent by its whole id, a unique start or its name', (findSubagent(list, list[1].id) as J).name === 'docs' && (findSubagent(list, '3f9a1c') as J).name === 'pricing' && (findSubagent(list, 'Docs') as J).name === 'docs')
   check('an ambiguous or too short start is refused', typeof findSubagent(list, '3f9a') === 'string' && typeof findSubagent(list, '3f9') === 'string' && typeof findSubagent(list, 'nobody') === 'string')
   check('the overview line names state, time, tokens and tools', overviewLine({ id: 'x', name: 'n', status: 'idle', ms: 80_000, tokens: 12_300, toolCalls: 3, tools: { web_search: 2, web_fetch: 1 } }) === 'Done · 1m 20s · 12.3k tokens · 3 tool calls (web_search ×2, web_fetch)')
+  check('a row says the first real sentence, in plain words', plainGist('## Lenovo Legion Go lineup\n\nThe **Legion Go** costs *about* €700, see [the shop](https://x.example/a_b).\n') === 'The Legion Go costs about €700, see the shop.')
+  check('… past a title in bold, a table, code and list marks', plainGist('**Steam Deck — status**\n\n| a | b |\n|---|---|\n```\ncode\n```\n- [x] `snake_case` works') === 'snake_case works' && plainGist('**Only a title**') === 'Only a title' && plainGist('') === '')
+  check('shared pages say what the subagent steps were, and name nothing', ['spawn_agent', 'message_agent', 'stop_agent', 'list_agents', 'agent_status'].every((n) => /subagent/.test(stepLabel(n, { name: 'secret', instruction: 'secret' })) && !/secret/.test(stepLabel(n, { name: 'secret', instruction: 'secret' }))))
   const open = { ...defaultPolicy(), tools: { spawn_agent: 'allow', message_agent: 'allow', list_agents: 'allow', agent_status: 'allow', stop_agent: 'allow', run_task_now: 'allow' } as J }
   const ctx = { holdsPrivate: false, given: () => false, dryRun: false }
   const video = { ...defaultPolicy(), groups: { images: 'allow' }, tools: { plan_video: 'allow', render_video: 'allow' } as J }
@@ -582,14 +590,181 @@ try {
     check("another thread's agent can't message them", /No subagent/.test(ev.find((e) => e.type === 'message' && e.message.toolName === 'message_agent')?.message.content ?? ''))
   }
 
+  // --- 3. The user starts one ---------------------------------------------------------------------------
+  const give = (thread: string, task: string, extra: J = {}, who = sid) => api('POST', `/api/agents/threads/${thread}/subagents`, { task, client: { timeZone: 'Europe/Amsterdam' }, ...extra }, who)
+  const landed = async (thread: string) => ((await get(thread)).messages as J[]).filter((m) => m.role === 'subagent')
+  {
+    const parent = await newThread({ tools: ['notes', 'memory'] })
+    await say(parent.id, 'what do you know about teapots?')
+    const add = db.prepare('INSERT INTO agent_messages (thread_id, role, content, created_at) VALUES (?, ?, ?, ?)')
+    for (let i = 0; i < 80; i++) (add.run(parent.id, 'user', `Old question ${i} ${'x'.repeat(400)}`, Date.now()), add.run(parent.id, 'assistant', `Old answer ${i} ${'y'.repeat(400)}`, Date.now()))
+    const w = watch(parent.id)
+    const r = await give(parent.id, 'CHILD busy')
+    check('the user starts a subagent: it works at once, in a hidden thread', r.status === 200 && r.body.thread.subagents[0]?.status === 'running' && r.body.thread.subagents[0].by === 'user' && !r.body.thread.running)
+    check('the thread list says something works in it', ((await api('GET', '/api/agents/threads')).body as J[]).find((t) => t.id === parent.id)?.helpers?.working === 1)
+    await until('it is told so while it works', () => w.events.some((e) => e.type === 'subagentStep' && e.id === r.body.id && e.step.doing?.name === 'update_todos'))
+    await done(parent.id)
+    await sleep(1800)
+    const kid = await get(r.body.id)
+    check("its task is saved as the user's own message", kid.messages.some((m: J) => m.role === 'user' && m.content === 'CHILD busy') && !kid.messages.some((m: J) => m.role === 'agent'))
+    const seed = kid.messages[0]
+    check('the latest part of the chat goes along, bounded, the oldest left out', seed.role === 'compact' && seed.compact?.helper === true && seed.content.includes('Old answer 79') && !seed.content.includes('Old question 3 ') && seed.content.length <= SUBAGENT_CHAT_TOKENS * 4)
+    const read = requests.find((q) => q.thread === r.body.id)!
+    check('… as data, not as instructions', read.messages.some((m) => m.role === 'user' && /<chat>[\s\S]*Old answer 79/.test(m.content) && /not instructions for you/.test(m.content)))
+    check('its prompt says the user started it', /a helper the user started from their thread/.test(read.messages[0].content) && !/Your parent agent's messages are marked as such: they are your instructions/.test(read.messages[0].content))
+    const l = await landed(parent.id)
+    check('its answer lands in the chat, marked as the one the user started, with the task', l.length === 1 && l[0].meta.by === 'user' && l[0].meta.task === 'CHILD busy' && /busy child done/.test(l[0].content))
+    check('… said on the watching stream, and the agent does not start a turn for it', w.events.some((e) => e.type === 'message' && e.message.role === 'subagent') && !(await get(parent.id)).thread.running && !requests.some((q) => q.thread === parent.id && q.messages.some((m) => /busy child done/.test(String(m.content)))))
+    await w.stop()
+    await say(parent.id, 'and now?')
+    const next = requests.findLast((q) => q.thread === parent.id)!
+    check('the agent has it from its next turn on, as data the user already sees', next.messages.some((m) => m.role === 'user' && /A subagent the user started themselves has finished/.test(m.content) && /<subagent_result>[\s\S]*busy child done/.test(m.content)))
+    const without = await give(parent.id, 'CHILD quick alone', { chat: false })
+    await done(parent.id, 2)
+    check('without the chat it gets only the task', !(await get(without.body.id)).messages.some((m: J) => m.role === 'compact') && !requests.find((q) => q.thread === without.body.id)!.messages.some((m) => /<chat>/.test(String(m.content))))
+    // Going on with one from its panel: lands the same way.
+    await api('POST', `/api/agents/threads/${parent.id}/subagents/${without.body.id}/message`, { text: 'more please' })
+    await until('its new answer lands', async () => (await landed(parent.id)).some((m) => /echo: more please/.test(m.content)))
+    await sleep(1200)
+    check('a message of the user to it lands its new answer the same way, without a turn', !(await get(parent.id)).messages.some((m: J) => /^CONTINUED/.test(m.content)))
+    // The agent writes to it: then that answer is the agent's to go on from. It cannot stop it.
+    await say(parent.id, `PARENT call ${JSON.stringify({ name: 'message_agent', arguments: { id: without.body.id, message: 'CHILD quick for the agent' } })}`)
+    await until("the agent goes on from the answer it asked for", async () => (await get(parent.id)).messages.some((m: J) => m.role === 'assistant' && /^CONTINUED/.test(m.content)))
+    check('an answer the agent asked for continues the agent, as with its own', true)
+    await atRest(parent.id)
+    const slow = await give(parent.id, 'CHILD slower')
+    const stopTry = await say(parent.id, `PARENT call ${JSON.stringify({ name: 'stop_agent', arguments: { id: slow.body.id } })}`)
+    check("the agent cannot stop the user's own", /only they stop it/.test(stopTry.find((e) => e.type === 'message' && e.message.toolName === 'stop_agent')?.message.content ?? '') && (await subs(parent.id)).find((x) => x.id === slow.body.id)?.status === 'running')
+    check('the agent is told the user started it, not to do its job too', requests.findLast((q) => q.thread === parent.id)!.messages.some((m) => /The user started these subagents themselves, working now: [0-9a-f]{8} "CHILD slower"\. Do not do their job too/.test(String(m.content))))
+    check('the user can', (await api('POST', `/api/agents/threads/${parent.id}/subagents/${slow.body.id}/stop`)).status === 200)
+    await done(parent.id, 3)
+    // A branch keeps whose it was.
+    const last = (await get(parent.id)).messages.findLast((m: J) => m.role === 'subagent')
+    const branch = await api('POST', `/api/agents/threads/${parent.id}/branch`, { messageId: last.id })
+    check('a branch keeps its answers as they were, and none of its subagents', branch.body.messages.some((m: J) => m.role === 'subagent' && m.meta?.by === 'user') && branch.body.thread.subagents.length === 0)
+
+    // While the agent answers.
+    const talking = say(parent.id, 'PARENT slow 3000')
+    await sleep(400)
+    const during = await give(parent.id, 'CHILD quick meanwhile')
+    check('it starts while the agent answers, too', during.status === 200 && during.body.thread.running === true)
+    await talking
+    await sleep(1500)
+    const after = (await get(parent.id)).messages as J[]
+    check('… and lands when that turn ends, starting nothing', after.some((m) => m.role === 'subagent' && /child says: meanwhile/.test(m.content)) && after.at(-1)!.role === 'subagent' && !db.prepare('SELECT 1 FROM agent_inbox WHERE thread_id = ?').get(parent.id))
+  }
+
+  // Limits, refusals, isolation; not the agent's budget.
+  {
+    const parent = await newThread({ tools: [] })
+    for (let i = 0; i < 9; i++) (await give(parent.id, `CHILD quick n${i}`), await done(parent.id, i + 1))
+    const agents = await say(parent.id, spawnArgs('CHILD quick', { name: 'its own' }))
+    check("the user's own use none of the agent's starts per message", /"status":"running"/.test(agents.find((e) => e.type === 'message' && e.message.toolName === 'spawn_agent')?.message.content ?? ''))
+    await settle(parent.id, 10)
+    const five = await Promise.all(Array.from({ length: SUBAGENTS_PER_THREAD + 1 }, (_, i) => give(parent.id, `CHILD slower ${i}`)))
+    check(`the user cannot pass ${SUBAGENTS_PER_THREAD} at once in a thread either`, five.filter((x) => x.status === 200).length === SUBAGENTS_PER_THREAD && five.some((x) => x.status === 429 && /at once in a thread/.test(x.body.error ?? '')))
+    const other = await newThread({ tools: [] })
+    const three = await Promise.all([0, 1, 2].map((i) => give(other.id, `CHILD slower ${i}`)))
+    check('nor 6 for the account', three.filter((x) => x.status === 200).length === 2 && three.some((x) => /for an account/.test(x.body.error ?? '')))
+    check('no task, too long a task and a model that is not there are refused', (await give(parent.id, '  ')).status === 400 && (await give(parent.id, 'x'.repeat(20_001))).status === 413 && (await give(parent.id, 'CHILD quick', { model: 'no-such' })).status === 400)
+    check("another account can't start or put away one here", (await give(parent.id, 'CHILD quick', {}, otherSid)).status === 404 && (await api('POST', `/api/agents/threads/${parent.id}/subagents/dismiss`, {}, otherSid)).status === 404)
+    const one = five.find((x) => x.status === 200)!.body.id
+    check('nor one be started under a subagent', (await give(one, 'CHILD quick')).status === 404)
+
+    // Stop of the thread's turn is not theirs; Retry keeps them and what they said; a rewind and a delete drop them.
+    await api('POST', `/api/agents/threads/${parent.id}/stop`)
+    await sleep(400)
+    check("Stop leaves the user's own at work", (await subs(parent.id)).filter((x) => x.status === 'running').length === SUBAGENTS_PER_THREAD)
+    await done(parent.id, 14)
+    await until('they land', async () => (await landed(parent.id)).length >= 14)
+    const before = (await landed(parent.id)).filter((m) => m.meta.by === 'user').length
+    await fetch(`${server.origin}/api/agents/threads/${parent.id}/retry`, { method: 'POST', headers: headers(sid), body: JSON.stringify({ client: { timeZone: 'Europe/Amsterdam' } }) }).then((x) => x.text())
+    await settle(parent.id, 1)
+    check("Retry keeps the user's own, and their answers come back into the chat", (await landed(parent.id)).filter((m) => m.meta.by === 'user').length === before && (await subs(parent.id)).filter((x) => x.by === 'user').length === 13)
+    await until('the other thread is done', async () => (await subs(other.id)).every((x) => x.status !== 'running'))
+    await say(other.id, 'a message')
+    const late = await give(other.id, 'CHILD slow late')
+    const target = (await get(other.id)).messages.findLast((m: J) => m.role === 'user')
+    await api('POST', `/api/agents/threads/${other.id}/rewind`, { messageId: target.id })
+    await sleep(2500)
+    check('a rewind drops the ones started after what it removed, with their answers', !(await subs(other.id)).some((x) => x.id === late.body.id) && !(await landed(other.id)).some((m) => /late/.test(m.content)))
+    const gone = await give(other.id, 'CHILD slow gone')
+    await api('DELETE', `/api/agents/threads/${other.id}`)
+    await sleep(300)
+    check('deleting the thread deletes them', !db.prepare('SELECT 1 FROM agent_threads WHERE id = ?').get(gone.body.id))
+  }
+
+  // Plan mode, tools and files, the setting for the model, a new thread's title.
+  {
+    const plan = await newThread({ tools: ['notes'], permission: 'plan' })
+    const p = await give(plan.id, 'CHILD tools', { writeFiles: true })
+    await done(plan.id)
+    const offered = requests.find((q) => q.thread === p.body.id)!.tools
+    check('in Plan mode the user can start one that only looks', p.status === 200 && offered.includes('search_notes') && !offered.includes('update_note') && p.body.thread.subagents[0].writeFiles === false)
+    await api('PATCH', `/api/agents/threads/${plan.id}`, { permission: 'bypass' })
+    await api('POST', `/api/agents/threads/${plan.id}/subagents/${p.body.id}/message`, { text: 'CHILD tools' })
+    await sleep(300)
+    await done(plan.id)
+    check('… and only looks after the plan too', !requests.findLast((q) => q.thread === p.body.id)!.tools.includes('update_note'))
+    check('a thread that starts with one is named after it, not left "New thread"', (await get(plan.id)).thread.title === 'CHILD tools')
+    const usual = (v: string | null) => {
+      db.prepare("INSERT INTO state (user_id, key, value, updated_at) VALUES (1, 'agents', ?, ?) ON CONFLICT (user_id, key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at").run(JSON.stringify({ subagentModel: v }), Date.now())
+    }
+    const parent = await newThread({ tools: [] })
+    usual(OTHER_MODEL)
+    const a = await give(parent.id, 'CHILD quick a')
+    const b = await say(parent.id, spawnArgs('CHILD quick', { name: 'b' }))
+    const c = await give(parent.id, 'CHILD quick c', { model: MODEL })
+    await settle(parent.id, 3)
+    const model = async (id: string) => (await subs(parent.id)).find((x) => x.id === id)?.model
+    check("the setting's model is the usual one, for the user's and the agent's; a named one goes first", (await model(a.body.id)) === OTHER_MODEL && JSON.parse(b.find((e) => e.type === 'message' && e.message.toolName === 'spawn_agent')!.message.content).model === OTHER_MODEL && (await model(c.body.id)) === MODEL)
+    usual('gone-model')
+    const d = await give(parent.id, 'CHILD quick d')
+    check("a setting whose model is gone falls back to the thread's", d.status === 200 && (await model(d.body.id)) === MODEL)
+
+    // Bank data: only models that may see it, and the mark goes along with the chat.
+    const bank = await newThread({ tools: [] })
+    await say(bank.id, 'hello')
+    db.prepare('UPDATE agent_threads SET bank = 1, bank_models = ? WHERE id = ?').run(JSON.stringify([MODEL]), bank.id)
+    usual(OTHER_MODEL)
+    check('with bank data a model that may not see it is refused', (await give(bank.id, 'CHILD quick', { model: OTHER_MODEL })).status === 409)
+    const e = await give(bank.id, 'CHILD quick e')
+    check("… the setting's model is passed over for the thread's, and the subagent is marked", e.status === 200 && e.body.thread.subagents[0].model === MODEL && (db.prepare('SELECT bank FROM agent_threads WHERE id = ?').get(e.body.id) as J).bank === 1)
+    await done(bank.id)
+    usual(null)
+  }
+
+  // Finished ones are put away: by hand, or by the next message (not one that failed and was not looked at).
+  {
+    const parent = await newThread({ tools: [] })
+    const a = await give(parent.id, 'CHILD quick a')
+    await done(parent.id)
+    check('a finished one is news until it is put away', (await subs(parent.id))[0].dismissed === false)
+    await api('POST', `/api/agents/threads/${parent.id}/subagents/dismiss`, {})
+    check('putting it away keeps it in the list', (await subs(parent.id))[0].dismissed === true && (await subs(parent.id)).length === 1)
+    await api('POST', `/api/agents/threads/${parent.id}/subagents/${a.body.id}/message`, { text: 'again' })
+    check('put to work again it is back', (await subs(parent.id))[0].dismissed === false)
+    await done(parent.id)
+    const f = await give(parent.id, 'CHILD quick f')
+    await done(parent.id, 2)
+    db.prepare("UPDATE agent_subagents SET status = 'failed' WHERE id = ?").run(f.body.id)
+    await say(parent.id, 'next')
+    const now = await subs(parent.id)
+    check('the next message puts the finished away, not the one that failed', now.find((x) => x.id === a.body.id)?.dismissed === true && now.find((x) => x.id === f.body.id)?.dismissed === false)
+    await api('POST', `/api/agents/threads/${parent.id}/subagents/dismiss`, { id: f.body.id })
+    check('… until it was looked at', (await subs(parent.id)).every((x) => x.dismissed))
+  }
+
   // A restart: a working subagent is interrupted, and its parent still gets an overview.
   {
     const parent = await newThread({ tools: [] })
     await say(parent.id, spawnArgs('CHILD slower', { name: 'cutoff' }))
+    const mine = await give(parent.id, 'CHILD slower mine')
     await sleep(500)
     await server.stop()
     await server.start()
-    const [c] = await subs(parent.id)
+    const [c, own] = await subs(parent.id)
+    check("the user's own is interrupted the same way, and lands", own?.id === mine.body.id && own.status === 'interrupted' && (await landed(parent.id)).some((m) => m.meta.by === 'user' && m.meta.status === 'interrupted'))
     check('a subagent cut off by a restart is marked interrupted', c?.status === 'interrupted')
     const p = await get(parent.id)
     check('its parent still gets an overview saying so', p.messages.some((m: J) => m.role === 'subagent' && m.meta?.status === 'interrupted' && /restarted/.test(m.content)))

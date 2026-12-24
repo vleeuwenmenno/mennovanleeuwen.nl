@@ -34,7 +34,7 @@ const sign = (thinking: string) => createHash('sha256').update(thinking).digest(
 // "Slow" writes until `release`, "Fail" fails once released. Then it says what it heard since.
 
 type Said = { role: 'user' | 'assistant' | 'tool'; text: string }
-type Step = { search?: string[]; todos?: boolean; fetch?: string; write?: string; slow?: boolean; fail?: boolean }
+type Step = { child?: boolean; spawn?: boolean; search?: string[]; todos?: boolean; fetch?: string; write?: string; slow?: boolean; fail?: boolean }
 let gate: (() => void)[] = []
 let open = false
 /** What hangs goes on, now and until `hold`. */
@@ -44,7 +44,11 @@ const once = () => gate.splice(0).forEach((f) => f())
 const wait = () => (open ? Promise.resolve() : new Promise<void>((r) => gate.push(r)))
 const hanging = () => gate.length
 
-const KNOWN = /^(Work \d|Twice|Slow|Fail|Visit|Todo)/
+/** A subagent ("Child …") writes until `childDone`. */
+let children: (() => void)[] = []
+const childDone = () => children.splice(0).forEach((f) => f())
+
+const KNOWN = /^(Child|Spawn|Work \d|Twice|Slow|Fail|Visit|Todo)/
 function mind(said: Said[]): Step {
   const from = said.findLastIndex((m) => m.role === 'user' && KNOWN.test(m.text))
   const [word, n] = (said[from]?.text ?? '').split(/\s+/)
@@ -52,6 +56,9 @@ function mind(said: Said[]): Step {
   const heard = said.slice(from + 1).filter((m) => m.role === 'user').map((m) => m.text)
   const url = heard.join(' ').match(/https:\/\/\S+/)?.[0]
   if (word === 'Work' && done < Number(n)) return { search: [`lanterns ${done + 1}`] }
+  if (word === 'Child') return { write: 'CHILD ANSWER', child: true }
+  if (word === 'Spawn' && !done) return { spawn: true }
+  if (word === 'Spawn' && done < 3) return { search: ['after spawning'] }
   if (word === 'Todo' && !done) return { todos: true }
   if (word === 'Todo' && !heard.length) return { write: 'Half done', slow: true }
   if (word === 'Twice' && !done) return { search: ['one', 'two'] }
@@ -61,7 +68,8 @@ function mind(said: Said[]): Step {
   if (word === 'Fail') return done ? { fail: true } : { search: ['first'] }
   return { write, slow: word === 'Slow' && !heard.length }
 }
-const isNote = (t: string) => t.startsWith('(A note from the app')
+const isNote = (t: string) => t.startsWith('(A note from the app') && !t.includes('<from_parent_agent>')
+const unwrapped = (t: string) => t.replace(/^[\s\S]*<from_parent_agent>\n/, '')
 
 // --- Ollama ---------------------------------------------------------------------------------------------
 
@@ -96,13 +104,15 @@ const ollama = createServer((req, res) => {
     const last = messages.at(-1)!
     const note = last.role === 'user' && isNote(last.content) ? last.content : ''
     asked.push({ model: body.model, raw: note ? messages.slice(0, -1) : messages, note, ...(refused ? { refused } : {}) })
-    const step = mind(messages.filter((m) => !(m.role === 'user' && isNote(m.content))).map((m) => ({ role: m.role as Said['role'], text: m.content })))
+    const step = mind(messages.filter((m) => !(m.role === 'user' && isNote(m.content))).map((m) => ({ role: m.role as Said['role'], text: unwrapped(m.content) })))
     line({ thinking: `Thought ${asked.length}. ` })
     if (step.fail) return res.write(`${JSON.stringify({ error: 'It broke' })}\n`), void res.end()
     if (step.search) line({ tool_calls: step.search.map((query) => ({ function: { name: 'web_search', arguments: { query } } })) })
+    else if (step.spawn) line({ tool_calls: [{ function: { name: 'spawn_agent', arguments: { name: 'helper', instruction: 'Child of the agent' } } }] })
     else if (step.todos) line({ tool_calls: [{ function: { name: 'update_todos', arguments: { todos: [{ text: 'Hang the lamps', status: 'active' }] } } }] })
     else if (step.fetch) line({ tool_calls: [{ function: { name: 'web_fetch', arguments: { url: step.fetch } } }] })
     else {
+      if (step.child) await new Promise<void>((r) => children.push(r))
       if (step.slow) line({ content: 'Writing… ' }), await wait()
       line({ content: step.write })
     }
@@ -153,6 +163,7 @@ const anthropic = createServer((req, res) => {
     block({ type: 'thinking', thinking: '', signature: '' }, { type: 'thinking_delta', thinking }, { type: 'signature_delta', signature: sign(thinking) })
     for (const query of step.search ?? []) block({ type: 'tool_use', id: `toolu_${index}`, name: 'web_search', input: {} }, { type: 'input_json_delta', partial_json: JSON.stringify({ query }) })
     if (step.write) {
+      if (step.child) await new Promise<void>((r) => children.push(r))
       if (step.slow) block({ type: 'text', text: '' }, { type: 'text_delta', text: 'Writing… ' }), await wait()
       block({ type: 'text', text: '' }, { type: 'text_delta', text: step.write })
     }
@@ -192,6 +203,7 @@ const openai = createServer((req, res) => {
     const event = (e: Record<string, unknown>) => res.write(`event: ${e.type}\ndata: ${JSON.stringify(e)}\n\n`)
     for (const [k, query] of (step.search ?? []).entries()) event({ type: 'response.output_item.done', output_index: k, item: { type: 'function_call', call_id: `c${k}`, name: 'web_search', arguments: JSON.stringify({ query }) } })
     if (step.write) {
+      if (step.child) await new Promise<void>((r) => children.push(r))
       if (step.slow) event({ type: 'response.output_text.delta', delta: 'Writing… ' }), await wait()
       event({ type: 'response.output_text.delta', delta: step.write })
     }
@@ -229,7 +241,7 @@ await api('PUT', '/state/agents', { value: { replySuggestions: false, titleRefre
 await api('PUT', '/integrations/claude', { key: 'sk-ant-check' })
 await api('PUT', '/agents/openai/key', { key: 'sk-check' })
 
-const newThread = async (model: string) => (await api<{ id: string }>('POST', '/agents/threads', { mode: 'quick', tools: ['web'], model })).id
+const newThread = async (model: string, tools = ['web']) => (await api<{ id: string }>('POST', '/agents/threads', { mode: 'quick', tools, model })).id
 const at = (id: string, rest = '') => `/agents/threads/${id}${rest}`
 const get = (id: string) => api('GET', at(id))
 /** Asks and reads the stream to its end; the events so far are in `events`. */
@@ -269,6 +281,7 @@ async function part(name: string, run: () => Promise<void>) {
   asked.length = 0
   await run().catch((e) => check(`${name}: it ran through`, false, String((e as Error).stack ?? e).slice(0, 500)))
   release()
+  childDone()
 }
 
 try {
@@ -336,6 +349,46 @@ try {
     await t.done
     const got = await get(id)
     check('it is answered before the plan is tidied', yours(got.messages) === 'Todo | one more' && /one more/.test(JSON.stringify(asked[2]?.raw)) && !asked[2].note.includes('You have answered'), [yours(got.messages), asked.map((a) => a.note.slice(0, 120))])
+  })
+
+  type Sub = { id: string; status: string; dismissed: number | null }
+  const subs = (id: string) => db.prepare('SELECT id, status, dismissed FROM agent_subagents WHERE parent_thread = ?').all(id) as Sub[]
+  for (const model of ['local', 'anthropic/claude-check-9', 'openai/gpt-5.2'])
+    await part(`your own subagent finishes in the same round, on ${model}`, async () => {
+      const id = await newThread(model)
+      const t = ask(id, 'Work 2')
+      await waitFor('the search', () => hanging() === 1)
+      await api('POST', at(id, '/subagents'), { task: 'Child of yours' })
+      await waitFor('the subagent works', () => children.length === 1)
+      await queue(id, 'also this', 'steer')
+      childDone()
+      await waitFor('it is done', () => subs(id)[0]?.status === 'idle')
+      release()
+      await t.done
+      const got = await get(id)
+      check('its result comes after the tool result, then what you said, each once', roles(got.messages) === 'user assistant tool subagent steer assistant tool assistant', roles(got.messages))
+      check('in an order the model takes, with both in it', !asked.some((a) => a.refused) && asked.some((a) => ((j) => j.includes('CHILD ANSWER') && j.includes('also this'))(JSON.stringify(a.raw))), asked.map((a) => a.refused ?? 'ok'))
+      check('the finished one leaves the card, as after any message of yours', !!subs(id)[0].dismissed, subs(id))
+    })
+  await part("the agent's subagent works on", async () => {
+    const id = await newThread('local', ['web', 'subagents'])
+    const t = ask(id, 'Spawn')
+    await waitFor('both work', () => hanging() === 1 && children.length === 1)
+    await queue(id, 'keep going', 'steer')
+    once()
+    await waitFor('it was read', async () => (await get(id)).messages.some((m) => m.meta?.kind === 'steer') && hanging() === 1)
+    check('steering leaves it at work', subs(id)[0]?.status === 'running' && !subs(id)[0].dismissed, subs(id))
+    childDone()
+    await waitFor('it is done', () => subs(id)[0].status === 'idle')
+    release()
+    await t.done
+    await rest(id)
+    const got = await get(id)
+    check('its result is read once, after what you said', roles(got.messages) === 'user assistant tool assistant tool steer assistant tool subagent assistant', roles(got.messages))
+    await ask(id, '', '/retry', {}).done
+    await rest(id)
+    const again = await get(id)
+    check('Retry from there keeps it and its result', subs(id).length === 1 && again.messages.filter((m) => m.role === 'subagent').length === 1 && yours(again.messages) === 'Spawn | keep going' && !asked.some((a) => a.refused), [roles(again.messages), subs(id)])
   })
 
   /** A turn at its first search, with one queued and one to steer with. */

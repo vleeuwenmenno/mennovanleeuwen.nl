@@ -6,7 +6,7 @@ import { openMenuAt } from '../../os/ContextMenu'
 import { toggleMode, useTheme } from '../../os/theme'
 import { Icon, Scramble, titlePending } from '../agentsSidebar/bits'
 import type { SideCtx } from '../agentsSidebar/ctx'
-import { useSidebarModel } from '../agentsSidebar/model'
+import { useSidebarModel, working } from '../agentsSidebar/model'
 import { AgentsSidebar } from '../agentsSidebar'
 import { useAgentSettings } from '../../data/agents'
 import { ArtifactsIcon, GroupHeader, List, ProjectsSection, SearchBox, TaskBadge, ThreadRow, ThreadsSection } from '../agentsSidebar/shared'
@@ -127,8 +127,8 @@ function PageSidebar({ ctx, phone, onClose }: { ctx: SideCtx; phone: boolean; on
       <span className="agp-item-title">
         <Scramble text={t.title} pending={titlePending(t)} />
       </span>
-      {t.running && <span className="agp-running" aria-label="Answering" title="Answering" />}
-      {!t.running && ctx.isUnread(t) && <span className="agp-unread" aria-label="New answer" title="New answer" />}
+      {working(t) && <span className="agp-running" aria-label={t.running ? 'Answering' : 'Subagents working'} title={t.running ? 'Answering' : 'Subagents working'} />}
+      {!working(t) && ctx.isUnread(t) && <span className="agp-unread" aria-label="New answer" title="New answer" />}
       {t.pinned && (
         <span className="agt-pin" title="Pinned" aria-label="Pinned">
           <Icon name="pin" size={11} />

@@ -4,7 +4,7 @@ import { modelName } from '../../data/agentModelNames'
 import { Icon, Scramble, titlePending } from './bits'
 import type { SideCtx } from './ctx'
 import { GroupHeader, HideButton, List, ProjectsSection, SearchBox, SideFoot, StudioLink, ThreadRow, ThreadsSection } from './shared'
-import { longWhen, statusOf, useSidebarModel, type Status } from './model'
+import { longWhen, statusOf, useSidebarModel, type Status, working } from './model'
 
 // Detailed: two lines per thread. The title comes first and wraps to a second line when there is
 // room; under it, small and muted, the project (or the model) and when. A bar on the left and a
@@ -50,7 +50,7 @@ export function DetailedSidebar({ ctx }: { ctx: SideCtx }) {
               </span>
             </span>
             {label && <span className={`agt-dx-badge is-${status}`}>{label}</span>}
-            <span className="agt-item-when">{t.running ? '' : longWhen(t.updatedAt)}</span>
+            <span className="agt-item-when">{working(t) ? '' : longWhen(t.updatedAt)}</span>
           </span>
         </span>
       </ThreadRow>
