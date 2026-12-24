@@ -44,6 +44,8 @@
 
 .art-con-body { position: relative; display: flex; flex: 1; min-height: 0; }
 .art-con-list { flex: 1; min-width: 0; margin: 0; padding: 0 0 4px; overflow: hidden auto; overscroll-behavior: contain; list-style: none; font-family: var(--mono); font-size: 12px; user-select: text; -webkit-user-select: text; }
+/* The browser keeps what you read in place only when you scrolled up to it. */
+.art-con-list:not(.is-behind) { overflow-anchor: none; }
 .art-con-list:focus-visible { outline: 1px solid var(--accent); outline-offset: -1px; }
 .art-con-row { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 12px; padding: 3px 10px; border-bottom: 1px solid color-mix(in srgb, var(--line) 60%, transparent); border-left: 3px solid transparent; }
 .art-con-row.is-warn { border-left-color: var(--yellow); background: color-mix(in srgb, var(--yellow) 9%, transparent); }

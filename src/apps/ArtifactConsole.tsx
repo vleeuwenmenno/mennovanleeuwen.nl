@@ -209,14 +209,25 @@ function Panel({ log, about, onAdd, onGrab, onClose, side, onSide }: PanelProps)
   // At the bottom it stays there; scrolled up, what you are reading stays put.
   const list = useRef<HTMLUListElement>(null)
   const stick = useRef(true)
+  /** Where it was last put, to tell a scroll whose event is still to come. */
+  const put = useRef(0)
   const [behind, setBehind] = useState(false)
   const toEnd = () => {
     stick.current = true
     setBehind(false)
-    if (list.current) list.current.scrollTop = list.current.scrollHeight
+    const el = list.current
+    if (!el) return
+    el.scrollTop = el.scrollHeight
+    put.current = el.scrollTop
   }
   useLayoutEffect(() => {
-    if (stick.current) toEnd()
+    const el = list.current
+    if (!stick.current || !el) return
+    // Scrolled up just before these entries came: that counts, or a page that logs a lot wins every time.
+    if (el.scrollTop < put.current - 1 && el.scrollHeight - el.clientHeight - el.scrollTop > 8) {
+      stick.current = false
+      setBehind(true)
+    } else toEnd()
   }, [shown])
   useEffect(() => {
     const el = list.current
@@ -269,7 +280,7 @@ function Panel({ log, about, onAdd, onGrab, onClose, side, onSide }: PanelProps)
         <input type="search" value={find} onChange={(e) => setFind(e.target.value)} placeholder="Filter" aria-label="Filter the console" autoCapitalize="off" autoCorrect="off" autoComplete="off" spellCheck={false} enterKeyHint="search" />
       </div>
       <div className="art-con-body">
-        <ul ref={list} className="art-con-list" onScroll={onScroll} role="log" aria-live="off" aria-label="Console entries" tabIndex={0}>
+        <ul ref={list} className={`art-con-list${behind ? ' is-behind' : ''}`} onScroll={onScroll} role="log" aria-live="off" aria-label="Console entries" tabIndex={0}>
           {shown.map((e) => (
             <Row key={e.id} e={e} hand={about ? handOne : null} toChat={!!onAdd} />
           ))}
