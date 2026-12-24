@@ -659,6 +659,13 @@ try {
         await shot(page, `phone-${width}-${how.toLowerCase()}-menu`)
         await (how === 'Queue' ? tap(page, ITEM('Steer')) : key(page, 'Escape'))
       }
+      await tap(page, SEND)
+      await until(async () => (await labels(page)).length === 1)
+      await page.eval(`document.querySelector('.agt-scroll').scrollTo(0, 1e6)`)
+      await sleep(300)
+      const row_ = await page.eval<{ fits: boolean; acts: string }>(`(() => { const q = document.querySelector('[data-queued]'); const r = q.getBoundingClientRect(); return { fits: r.left >= 0 && r.right <= innerWidth && q.scrollWidth <= q.clientWidth + 1, acts: [...q.querySelectorAll('button')].map((b) => b.textContent.trim()).join() } })()`)
+      check(`${name}: so does its bubble, with what can be done with it`, row_.fits && row_.acts === 'Edit,Queue,Send now,Remove', row_)
+      await shot(page, `phone-${width}-bubble`)
       letGo()
     })
 
