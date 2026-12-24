@@ -73,6 +73,8 @@ import {
   releaseQueued,
   removeQueued,
   sendQueuedNow,
+  steerQueued,
+  type WhileWorking,
   type QueuedMessage,
   isDropped,
   retryTurn,
@@ -183,6 +185,7 @@ import { landsOnAssistant, useAssistant } from './useAssistant'
 import { shareArrived } from './agentsPage/share'
 import { ModelDivider, PendingModelDivider } from './AgentsModelDivider'
 import { QueuedMessages } from './AgentsQueued'
+import { otherWay, WHILE_WORKING, WorkingSendButton } from './AgentsSendButton'
 import { latestTop, queuedBelow } from './agentsFollow'
 import { ASSISTANT_FRESH, useAssistantPrefs, bankWarning } from '../data/assistant'
 import { forgetWindow, keepWindow, lastWindow, mergeWindow, OLDER_PAGE, OPEN_PAGE, TURN_PAGE, WHOLE_LEAN, wholeMessage, type LastWindow } from '../data/agentWindows'
@@ -1170,6 +1173,7 @@ export function Conversation({ embedded, id, draftProject, projects, listThread,
   // Where reading a big file is (a PDF's pages, then its page pictures), beside "Reading 1…".
   const [readingNote, setReadingNote] = useState<string | null>(null)
   const settingsNow = useAgentSettings()
+  const whileWorking = settingsNow.whileWorking
   const [draftTools, setDraftTools] = useState<ToolGroup[]>(settingsNow.tools)
   const account = useAccount()
   const { accounts: mailAccounts } = useMailAccounts()
@@ -1483,8 +1487,8 @@ export function Conversation({ embedded, id, draftProject, projects, listThread,
     setDropped(false)
     const u = unsent.current
     unsent.current = null
-    // (A part of a long turn can have none of yours: then it did get there.)
-    const last = [...msgs].reverse().find((m) => m.role === 'user')
+    // (A part of a long turn can have none of yours: then it did get there. One it read halfway came later.)
+    const last = [...msgs].reverse().find((m) => m.role === 'user' && m.meta?.kind !== 'steer')
     // Stopped before it was saved: it waits in the queue.
     if (u && (last ? last.content !== u.sent : !msgs.length) && !t.queue.some((q) => q.text === u.sent)) {
       setText((t) => t || u.text)
@@ -1862,7 +1866,8 @@ export function Conversation({ embedded, id, draftProject, projects, listThread,
   // Pressed Send while the thread was still opening: it is not sent, and says so.
   const [early, setEarly] = useState(false)
   useEffect(() => { if (!opening) setEarly(false) }, [opening])
-  const send = async (asked?: string) => {
+  /** `how`: what it does while the agent works, when not as the button says. */
+  const send = async (asked?: string, how: WhileWorking | 'now' = whileWorking) => {
     // Not known yet what is in this thread, or whether it is answering.
     if (opening) return setEarly(true)
     const typed = (asked ?? text).trim()
@@ -1885,18 +1890,19 @@ export function Conversation({ embedded, id, draftProject, projects, listThread,
     if (editingQ && asked === undefined) return saveEdit(message, attached)
     // /compact summarises the thread so far: a thread not made yet has nothing to summarise.
     if (isCompact(message) && !attached.length && !hasConversation) return setError('There is nothing to compact yet: /compact summarises the conversation so far')
-    // While it works, a message waits in the queue; while it waits on you (changes to allow, a
-    // plan, a form), it answers all of that instead.
+    // While it works, a message waits in the queue, or for the agent's next step; while it waits on
+    // you (changes to allow, a plan, a form), it answers all of that instead.
     if (!(await mayRunWithBank())) return
     if (answering && thread && asked === undefined) {
       queueing.current = true
       setError(null)
       try {
         const since = performance.now()
-        const r = waiting ? await overrideTurn(thread.id, message, attached) : await queueMessage(thread.id, message, attached)
-        const added = r.thread.queue.at(-1)
-        if (added && attached.length) queuedFiles.current.set(added.id, attached)
+        const r = waiting ? await overrideTurn(thread.id, message, attached) : await queueMessage(thread.id, message, attached, how)
+        const added = 'item' in r && r.item ? r.item : r.thread.queue.at(-1)?.id
+        if (added && attached.length) queuedFiles.current.set(added, attached)
         queueChanged(r, since)
+        if (how === 'now' && !waiting) expectWord(since)
         setText('')
         setFiles([])
         dropDraft(thread.id)
@@ -2216,6 +2222,12 @@ export function Conversation({ embedded, id, draftProject, projects, listThread,
   }
   const silence = useRef(0)
   useEffect(() => () => clearTimeout(silence.current), [id])
+  // The stream says what was sent now within moments. One that stays silent died without a word (a
+  // phone that slept): let go, and the turn is joined afresh.
+  const expectWord = (since: number) => {
+    clearTimeout(silence.current)
+    silence.current = window.setTimeout(() => queueTold.current < since && (abort.current?.abort(), setRejoin((n) => n + 1)), 4000)
+  }
   const sendNow = async (q: QueuedMessage) => {
     if (!thread) return
     // The one being edited goes as it is in the box now.
@@ -2225,13 +2237,15 @@ export function Conversation({ embedded, id, draftProject, projects, listThread,
       (r) => {
         queueChanged(r, since)
         onChanged()
-        // The stream says so within moments. One that stays silent died without a word (a phone that
-        // slept): let go, and the turn is joined afresh.
-        clearTimeout(silence.current)
-        silence.current = window.setTimeout(() => queueTold.current < since && (abort.current?.abort(), setRejoin((n) => n + 1)), 4000)
+        expectWord(since)
       },
       (e: Error) => setError(e.message),
     )
+  }
+  const steerQueue = (q: QueuedMessage, steer: boolean) => {
+    if (!thread) return
+    const since = performance.now()
+    steerQueued(thread.id, q.id, steer).then((r) => queueChanged(r, since), (e: Error) => setError(e.message))
   }
   const removeQueue = (q: QueuedMessage) => {
     if (!thread) return
@@ -2403,7 +2417,7 @@ export function Conversation({ embedded, id, draftProject, projects, listThread,
           { separator: true as const },
         ]),
         ...(answering ? [{ label: 'Stop', onSelect: stop }] : []),
-        { label: editingQ ? 'Save queued message' : waiting ? 'Send instead' : answering ? 'Queue' : 'Send', shortcut: 'Enter', disabled: (!text.trim() && !files.length) || reading > 0, onSelect: () => void send() },
+        { label: editingQ ? 'Save queued message' : waiting ? 'Send instead' : answering ? WHILE_WORKING.find((w) => w.id === whileWorking)!.label : 'Send', shortcut: 'Enter', disabled: (!text.trim() && !files.length) || reading > 0, onSelect: () => void send() },
       ]),
     )
   }
@@ -2911,7 +2925,7 @@ export function Conversation({ embedded, id, draftProject, projects, listThread,
           </div>
         )}
         {pendingNext && <PendingModelDivider next={pendingNext.next} current={pendingNext.current} answering={answering} subagents={!!thread?.tools.length && !!thread.subagents?.length} models={models} />}
-        {thread && <QueuedMessages queue={queue} sending={thread.sending ?? null} answering={answering} editing={editingQ?.id ?? null} localFiles={queuedFiles.current} onEdit={(q) => void startEdit(q)} onSend={(q) => void sendNow(q)} onRemove={removeQueue} />}
+        {thread && <QueuedMessages queue={queue} sending={thread.sending ?? null} answering={answering} editing={editingQ?.id ?? null} localFiles={queuedFiles.current} onEdit={(q) => void startEdit(q)} onSend={(q) => void sendNow(q)} onRemove={removeQueue} onSteer={steerQueue} />}
         {!opening && openError && <NotRefreshed error={openError} onRetry={tryAgain} />}
         {error && <p className="agt-error t-red copyable">{error}</p>}
         {(scrolledUp || queueBelow) && (
@@ -3015,8 +3029,10 @@ export function Conversation({ embedded, id, draftProject, projects, listThread,
               }
               if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
                 e.preventDefault()
-                // Ctrl+Enter always sends, also from inside a code block.
-                if (e.ctrlKey || e.metaKey || !codeBlockEnter(e.currentTarget)) void send()
+                // Ctrl+Enter always sends, also from inside a code block; elsewhere, while the agent works,
+                // it does what the send button does not say (steer for queue, or the other way round).
+                const always = e.ctrlKey || e.metaKey
+                if (always || !codeBlockEnter(e.currentTarget)) void send(undefined, always && !inCodeBlock(e.currentTarget) ? otherWay(whileWorking) : whileWorking)
               }
             }}
             onPaste={(e) => {
@@ -3034,7 +3050,7 @@ export function Conversation({ embedded, id, draftProject, projects, listThread,
               }
             }}
             onContextMenu={composerMenu}
-            placeholder={dictation.state === 'starting' ? 'Opening the microphone…' : dictation.state === 'recording' ? (dictation.kind === 'browser' ? 'Listening…' : dictation.latched ? 'Recording… tap the mic to finish' : 'Recording… let go to finish') : dictation.state === 'transcribing' ? 'Writing it down…' : suggestion ? `Suggested reply: “${suggestion}”${touch ? '' : ' — Tab to complete, or type your own'}` : editingQ ? 'The queued message' : waiting ? 'Tell it what to do instead…' : answering ? 'Queue a message for when it is done…' : mode === 'deep' ? 'What should it research?' : 'Ask anything'}
+            placeholder={dictation.state === 'starting' ? 'Opening the microphone…' : dictation.state === 'recording' ? (dictation.kind === 'browser' ? 'Listening…' : dictation.latched ? 'Recording… tap the mic to finish' : 'Recording… let go to finish') : dictation.state === 'transcribing' ? 'Writing it down…' : suggestion ? `Suggested reply: “${suggestion}”${touch ? '' : ' — Tab to complete, or type your own'}` : editingQ ? 'The queued message' : waiting ? 'Tell it what to do instead…' : answering ? whileWorking === 'steer' ? 'Steer it: read at its next step…' : 'Queue a message for when it is done…' : mode === 'deep' ? 'What should it research?' : 'Ask anything'}
             rows={1}
             aria-label="Message"
           />
@@ -3137,9 +3153,7 @@ export function Conversation({ embedded, id, draftProject, projects, listThread,
               </button>
             ) : (
               (text.trim() || files.length > 0) && (
-                <button className="agt-send has-label" disabled={reading > 0} title="Queue (Enter): sent when it is done">
-                  <Icon name="send" size={14} /> Queue
-                </button>
+                <WorkingSendButton how={whileWorking} touch={touch} disabled={reading > 0} onHow={(how) => setAgentSettings({ whileWorking: how })} onNow={() => void send(undefined, 'now')} />
               )
             )}
           </div>
@@ -3189,6 +3203,8 @@ function Messages({ newFrom, switches, models, onOpenThread, days, threadId, mes
   let last: number | null = null
   for (const m of messages) {
     if (m.role === 'user') {
+      // (One it read halfway: what it wrote before that was no answer yet.)
+      if (m.meta?.kind === 'steer') continue
       if (last !== null) answers.add(last)
       last = null
     } else if (m.role === 'assistant' && m.content.trim()) last = m.id
@@ -3426,17 +3442,18 @@ function LiveReply({ live, writing, waiting }: { live: Live; writing: WritingNow
   )
 }
 
+const FENCE = /^\s*```/
+/** Whether the caret is inside a code block that was opened above it. */
+const inCodeBlock = (el: HTMLTextAreaElement) => el.value.slice(0, el.selectionStart).split('\n').slice(0, -1).filter((l) => FENCE.test(l)).length % 2 === 1
 /**
  * Enter in the message box while writing a code block: on a line that opens one (``` or ```lang)
  * it adds the closing ``` and puts the cursor between the two; inside a block it is a new line.
  * Answers false when Enter should send. Typed with insertText, so Ctrl+Z takes it back.
  */
 function codeBlockEnter(el: HTMLTextAreaElement): boolean {
-  const FENCE = /^\s*```/
   const pos = el.selectionStart
-  const before = el.value.slice(0, pos).split('\n')
-  const line = before.pop() ?? ''
-  const open = before.filter((l) => FENCE.test(l)).length % 2 === 1
+  const line = el.value.slice(0, pos).split('\n').at(-1)!
+  const open = inCodeBlock(el)
   const insert = (text: string, cursorBack = 0) => {
     if (!document.execCommand('insertText', false, text)) el.setRangeText(text, el.selectionStart, el.selectionEnd, 'end')
     if (cursorBack) el.setSelectionRange(el.selectionStart - cursorBack, el.selectionStart - cursorBack)

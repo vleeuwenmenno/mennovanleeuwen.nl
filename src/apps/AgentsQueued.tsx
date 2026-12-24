@@ -1,5 +1,5 @@
 import './AgentsQueued.css'
-import type { Attachment, QueuedMessage } from '../data/agents'
+import { isCompact, type Attachment, type QueuedMessage } from '../data/agents'
 import { openContextMenu } from '../os/ContextMenu'
 import { MarkdownPreview } from '../data/markdown/MarkdownPreview'
 import { ACTION } from './AgentsActions'
@@ -7,7 +7,8 @@ import { AttachedFiles, memoryPicture } from './AgentsImages'
 
 // Messages waiting to be sent, in the conversation where they will be: at its end, after the answer
 // being written, as your own bubbles drawn not sent yet. Each can be edited (in the message box,
-// while the queue waits), sent now or removed. One that is on its way (off the queue, not yet saved:
+// while the queue waits), sent now or removed. One to steer with is read by the agent at its next step
+// instead (server/agentSteer.ts); each can be switched to the other while it works. One that is on its way (off the queue, not yet saved:
 // `sending`) looks like any message of yours, in the same place, until the saved one takes over.
 
 type Props = {
@@ -22,6 +23,8 @@ type Props = {
   onEdit: (q: QueuedMessage) => void
   onSend: (q: QueuedMessage) => void
   onRemove: (q: QueuedMessage) => void
+  /** Read at the agent's next step (true), or sent when it is done. */
+  onSteer: (q: QueuedMessage, steer: boolean) => void
 }
 
 function Bubble({ q, localFiles }: { q: QueuedMessage; localFiles: Props['localFiles'] }) {
@@ -37,9 +40,10 @@ function Bubble({ q, localFiles }: { q: QueuedMessage; localFiles: Props['localF
   )
 }
 
-export function QueuedMessages({ queue, sending, answering, editing, localFiles, onEdit, onSend, onRemove }: Props) {
+export function QueuedMessages({ queue, sending, answering, editing, localFiles, onEdit, onSend, onRemove, onSteer }: Props) {
   if (!queue.length && !sending) return null
   const n = queue.length
+  const later = queue.filter((q) => !q.steer)
   const sendTitle = answering ? 'Stop the agent and send this now, ahead of the rest' : 'Send this now'
   return (
     <div className="agt-queued" data-answering={answering || undefined}>
@@ -59,8 +63,13 @@ export function QueuedMessages({ queue, sending, answering, editing, localFiles,
         </div>
       )}
       {n > 0 && (
-        <ol className="agt-queued-list" aria-label={answering ? `Queued, sent one by one when it is done (${n})` : `Waiting to be sent (${n})`}>
+        <ol className="agt-queued-list" aria-label={answering ? `Waiting for the agent (${n})` : `Waiting to be sent (${n})`}>
           {queue.map((q, i) => {
+            // (/compact is nothing to read: it waits.)
+            const canSwitch = answering && !isCompact(q.text)
+            const switchTo = q.steer ? 'Queue instead' : 'Steer instead'
+            const switchHint = q.steer ? 'Send it when the agent is done' : 'The agent reads it at its next step, and keeps working'
+            const place = later.indexOf(q) + 1
             const mine = editing === q.id
             const state = mine ? 'editing' : q.editing ? 'editing elsewhere' : ''
             return (
@@ -68,11 +77,13 @@ export function QueuedMessages({ queue, sending, answering, editing, localFiles,
                 <div
                   className={`agt-user-wrap agt-queued-msg ${mine ? 'is-editing' : ''}`}
                   data-queued={q.id}
+                  data-steer={q.steer || undefined}
                   onContextMenu={(e) => {
                     if (e.shiftKey) return
                     e.stopPropagation()
                     openContextMenu(e, [
                       { label: 'Edit', disabled: !!editing, onSelect: () => onEdit(q) },
+                      ...(canSwitch ? [{ label: switchTo, hint: switchHint, onSelect: () => onSteer(q, !q.steer) }] : []),
                       { label: 'Send now', hint: sendTitle, onSelect: () => onSend(q) },
                       { label: 'Copy', disabled: !q.text, onSelect: () => void navigator.clipboard?.writeText(q.text).catch(() => {}) },
                       { separator: true },
@@ -86,6 +97,11 @@ export function QueuedMessages({ queue, sending, answering, editing, localFiles,
                       <button type="button" className={ACTION} onClick={() => onEdit(q)} disabled={!!editing} title="Edit it in the message box (↑ in an empty box edits the last one)">
                         Edit
                       </button>
+                      {canSwitch && (
+                        <button type="button" className={ACTION} onClick={() => onSteer(q, !q.steer)} title={switchHint} aria-label={`${switchTo}: ${switchHint}`}>
+                          {q.steer ? 'Queue' : 'Steer'}
+                        </button>
+                      )}
                       <button type="button" className={ACTION} onClick={() => onSend(q)} title={sendTitle}>
                         Send now
                       </button>
@@ -94,7 +110,7 @@ export function QueuedMessages({ queue, sending, answering, editing, localFiles,
                       </button>
                     </div>
                     <span className="agt-queued-label">
-                      Queued{n > 1 ? ` · ${i + 1} of ${n}` : ''}
+                      {q.steer ? 'Steering · read at its next step' : `Queued${later.length > 1 ? ` · ${place} of ${later.length}` : ''}`}
                       {state && <span className="agt-queued-state"> · {state}</span>}
                     </span>
                   </div>

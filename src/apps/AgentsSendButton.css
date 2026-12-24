@@ -1,0 +1,59 @@
+/* Send while the agent works (AgentsSendButton.tsx): the word and its chevron as one button. */
+.agt-working-send {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+  -webkit-touch-callout: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.agt-box-bar .agt-working-send:not(.is-touch) > .agt-send.has-label {
+  padding-right: 6px;
+  border-top-right-radius: 0;
+  border-bottom-right-radius: 0;
+}
+
+.agt-box-bar .agt-working-send > .agt-send.agt-working-choose {
+  width: 24px;
+  margin-left: 0;
+  padding-right: 3px;
+  border-left: 1px solid color-mix(in srgb, var(--on-accent) 30%, transparent);
+  border-top-left-radius: 0;
+  border-bottom-left-radius: 0;
+}
+
+.agt-working-send > .agt-send:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--accent) 86%, var(--fg-bright));
+}
+
+.agt-working-send .agt-send:focus-visible {
+  outline: 2px solid var(--fg-bright);
+  outline-offset: 1px;
+}
+
+/* The chevron in a finger's button only hints: a long press opens the choice. */
+.agt-working-send.is-touch .agt-send.has-label {
+  gap: 4px;
+  padding: 0 10px;
+}
+
+.agt-working-send.is-touch .agt-send svg:last-child {
+  opacity: 0.75;
+}
+
+/* On a touch screen, the way there for a screen reader or a keyboard: seen only when it has focus. */
+.agt-working-choose.is-reader:not(:focus-visible) {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+/* The narrowest phones: the word says it, and the model keeps some of its name. */
+@media (max-width: 340px) {
+  .agt-working-send.is-touch .agt-send svg:first-child {
+    display: none;
+  }
+}

@@ -6,10 +6,10 @@ import { toUi, uiScale } from './uiScale'
 
 export type MenuItem =
   | { separator: true }
-  | { label: string; onSelect?: () => void; disabled?: boolean; /** Looks disabled but still takes a click (a checked item that can only be turned off) */ muted?: boolean; shortcut?: string; danger?: boolean; submenu?: MenuItem[]; swatch?: string; checked?: boolean; /** A second, smaller line under the label */ hint?: string; /** Drawn instead of the label, and read out as the item's name */ content?: ReactNode }
+  | { label: string; onSelect?: () => void; disabled?: boolean; /** Looks disabled but still takes a click (a checked item that can only be turned off) */ muted?: boolean; shortcut?: string; danger?: boolean; submenu?: MenuItem[]; swatch?: string; checked?: boolean; /** One of a few to choose between (`checked` says which): read out as such */ radio?: boolean; /** A second, smaller line under the label */ hint?: string; /** Drawn instead of the label, and read out as the item's name */ content?: ReactNode }
 
-/** `up`: the menu's bottom sits at y (a dropdown above its button); `altY`: where to flip up to when it doesn't fit below; `from`: the button it was opened from with the keyboard. */
-type OpenMenu = { x: number; y: number; items: MenuItem[]; up?: boolean; altY?: number; from?: HTMLElement } | null
+/** `up`: the menu's bottom sits at y (a dropdown above its button); `altY`: where to flip up to when it doesn't fit below; `from`: the button it was opened from with the keyboard; `end`: its right edge sits at x; `keepFocus`: using it leaves the focus (and a phone's keyboard) where it is. */
+type OpenMenu = { x: number; y: number; items: MenuItem[]; up?: boolean; altY?: number; from?: HTMLElement; end?: boolean; keepFocus?: boolean } | null
 
 // One menu open at a time, app-wide, so any component can open it from a contextmenu event.
 let current: OpenMenu = null
@@ -386,8 +386,9 @@ export function installTouchContextMenu() {
     opts,
   )
 
-  // The page (or a list in it) scrolling under the finger means it was a swipe.
-  window.addEventListener('scroll', () => cancelTouchMenu(), opts)
+  // The page (or a list in it) scrolling under the finger means it was a swipe. Something else that
+  // scrolls meanwhile (a conversation following its answer, beside the pressed button) says nothing.
+  window.addEventListener('scroll', (e) => (!(e.target instanceof Node) || !press || e.target.contains(press.target)) && cancelTouchMenu(), opts)
 
   window.addEventListener(
     'click',
@@ -457,12 +458,14 @@ export const closeContextMenu = () => set(null)
 /**
  * A dropdown from a button: below it, flipping above when there is no room, or above it to
  * begin with (for buttons at the bottom of a window). `keys`: opened with the keyboard, so the first
- * item takes focus, and the button has it back when the menu closes.
+ * item takes focus, and the button has it back when the menu closes. `end`: lined up with the
+ * button's right edge; `keepFocus`: a click or tap in it leaves the focus in the field it was in.
  */
-export function openMenuAt(anchor: Element, items: MenuItem[], place: 'below' | 'above' = 'below', keys = false) {
+export function openMenuAt(anchor: Element, items: MenuItem[], place: 'below' | 'above' = 'below', keys = false, o: { end?: boolean; keepFocus?: boolean } = {}) {
   const r = anchor.getBoundingClientRect()
   const from = keys && anchor instanceof HTMLElement ? anchor : undefined
-  set(place === 'above' ? { x: r.left, y: r.top - 4, items, up: true, from } : { x: r.left, y: r.bottom + 4, items, altY: r.top - 4, from })
+  const x = o.end ? r.right : r.left
+  set(place === 'above' ? { x, y: r.top - 4, items, up: true, from, ...o } : { x, y: r.bottom + 4, items, altY: r.top - 4, from, ...o })
 }
 
 /** A menu opened with the keyboard: the arrows, Home and End step through it, Tab leaves it. */
@@ -477,7 +480,7 @@ function menuKeys(e: React.KeyboardEvent<HTMLDivElement>) {
   all.at(to % all.length)?.focus()
 }
 
-function MenuList({ items, x, y, altX, up, altY, keys, onClose }: { items: MenuItem[]; x: number; y: number; altX?: number; up?: boolean; altY?: number; keys?: boolean; onClose: () => void }) {
+function MenuList({ items, x, y, altX, up, altY, keys, end, keepFocus, onClose }: { items: MenuItem[]; x: number; y: number; altX?: number; up?: boolean; altY?: number; keys?: boolean; end?: boolean; keepFocus?: boolean; onClose: () => void }) {
   const ref = useRef<HTMLDivElement>(null)
   const [pos, setPos] = useState<{ x: number; y: number; maxH?: number }>(() => ({ x: toUi(x), y: toUi(y) }))
   const [openSub, setOpenSub] = useState<number | null>(null)
@@ -502,25 +505,26 @@ function MenuList({ items, x, y, altX, up, altY, keys, onClose }: { items: MenuI
     // would measure it short and let it run off the bottom.
     const width = el.offsetWidth * s
     const h = Math.min((el.scrollHeight + (el.offsetHeight - el.clientHeight)) * s, maxH)
-    const nx = x + width > left + vw - 8 ? Math.max(left + 8, (altX ?? x) - width) : x
+    const nx = end ? Math.max(left + 8, Math.min(x, left + vw - 8) - width) : x + width > left + vw - 8 ? Math.max(left + 8, (altX ?? x) - width) : x
     let ny = up ? y - h : y
     if (ny < top + 8) ny = top + 8
     else if (ny + h > top + vh - 8) ny = altY !== undefined && altY - h >= top + 8 ? altY - h : Math.max(top + 8, top + vh - h - 8)
     setPos({ x: nx / s, y: ny / s, maxH: maxH / s })
-  }, [x, y, altX, up, altY])
+  }, [x, y, altX, up, altY, end])
 
   // The submenu is a sibling, not a child: the menu's entry animation uses a transform, which
   // would make a nested position:fixed element position relative to the menu instead of the viewport.
   return (
     <>
-      <div ref={ref} className="ctx-menu" role="menu" style={{ left: pos.x, top: pos.y, maxHeight: pos.maxH }} onContextMenu={(e) => e.preventDefault()} onKeyDown={keys ? menuKeys : undefined}>
+      <div ref={ref} className="ctx-menu" role="menu" style={{ left: pos.x, top: pos.y, maxHeight: pos.maxH }} onContextMenu={(e) => e.preventDefault()} onMouseDown={keepFocus ? (e) => e.preventDefault() : undefined} onKeyDown={keys ? menuKeys : undefined}>
         {items.map((item, i) =>
           'separator' in item ? (
             <div key={i} className="ctx-sep" role="separator" />
           ) : (
             <button
               key={i}
-              role="menuitem"
+              role={item.radio ? 'menuitemradio' : 'menuitem'}
+              aria-checked={item.radio ? !!item.checked : undefined}
               className={`ctx-item ${item.danger ? 'is-danger' : ''} ${item.muted ? 'is-muted' : ''} ${openSub === i ? 'is-open' : ''}`}
               disabled={item.disabled}
               onPointerEnter={(e) => {
@@ -586,6 +590,12 @@ export function ContextMenuHost() {
     const close = (e: Event) => {
       if (e.type === 'keydown' && (e as KeyboardEvent).key !== 'Escape') return
       if (e.type === 'pointerdown' && (e.target as HTMLElement).closest('.ctx-menu')) return
+      // The tap that closes it leaves the focus where it is too, unless it is on another field.
+      if (e.type === 'pointerdown' && menu.keepFocus && !(e.target as HTMLElement).closest('input, textarea, [contenteditable="true"]')) {
+        const keep = (m: Event) => m.preventDefault()
+        window.addEventListener('mousedown', keep, { capture: true, once: true })
+        setTimeout(() => window.removeEventListener('mousedown', keep, true), 600)
+      }
       set(null)
     }
     window.addEventListener('pointerdown', close, true)
@@ -611,5 +621,5 @@ export function ContextMenuHost() {
   }, [menu])
 
   if (!menu) return null
-  return <MenuList key={`${menu.x},${menu.y}`} items={menu.items} x={menu.x} y={menu.y} up={menu.up} altY={menu.altY} keys={!!menu.from} onClose={() => set(null)} />
+  return <MenuList key={`${menu.x},${menu.y}`} items={menu.items} x={menu.x} y={menu.y} up={menu.up} altY={menu.altY} keys={!!menu.from} end={menu.end} keepFocus={menu.keepFocus} onClose={() => set(null)} />
 }
