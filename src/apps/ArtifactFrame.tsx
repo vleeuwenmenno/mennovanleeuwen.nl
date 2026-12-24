@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { ARTIFACT_SANDBOX } from '../data/artifacts'
+import { consoleUrl, type ConsoleLog } from '../data/artifactConsole'
 import { createSaveStore, frameMessage, httpSaves, type SaveStore } from '../data/artifactSaves'
 import { accountGuard, accountStorage, TAB_ACCOUNT, TAB_UID } from '../os/accountSpace'
 import { choose } from '../os/Dialogs'
@@ -133,9 +134,13 @@ type Props = {
   /** The class of what stands in for the frame while its data loads */
   stateClass: string
   loading?: 'lazy'
+  /** Hears the page's console (ArtifactConsole.tsx): the same one for as long as the frame is there */
+  log?: ConsoleLog
+  /** The version on show, for `log` */
+  version?: number
 }
 
-export function ArtifactFrame({ artifactId, src, title, className, stateClass, loading }: Props) {
+export function ArtifactFrame({ artifactId, src, title, className, stateClass, loading, log, version = 0 }: Props) {
   const frame = useRef<HTMLIFrameElement>(null)
   const store = useRef<SaveStore | null>(null)
   const [state, setState] = useState<'loading' | 'ready' | 'failed'>('loading')
@@ -162,21 +167,25 @@ export function ArtifactFrame({ artifactId, src, title, className, stateClass, l
       setState('loading')
       setRound((n) => n + 1)
     }
-    const onMessage = (e: MessageEvent) =>
+    const onMessage = (e: MessageEvent) => {
       frameMessage(e, frame.current?.contentWindow, store.current, (message) => (e.source as Window).postMessage(message, '*'))
+      log?.message(e, frame.current?.contentWindow)
+    }
     window.addEventListener('message', onMessage)
+    log?.connect({ version, send: (message) => frame.current?.contentWindow?.postMessage(message, '*') })
     if (!cleared.has(artifactId)) cleared.set(artifactId, new Set())
     cleared.get(artifactId)!.add(restart)
     return () => {
       alive = false
       window.removeEventListener('message', onMessage)
+      log?.connect(null)
       cleared.get(artifactId)?.delete(restart)
       void saves.flush()
     }
-  }, [artifactId, round, unsaved])
+  }, [artifactId, round, unsaved, log, version])
 
   if (state === 'ready')
-    return <iframe key={round} ref={frame} className={className} src={src} sandbox={ARTIFACT_SANDBOX} allow="" referrerPolicy="no-referrer" title={title} loading={loading} />
+    return <iframe key={round} ref={frame} className={className} src={log ? consoleUrl(src) : src} sandbox={ARTIFACT_SANDBOX} allow="" referrerPolicy="no-referrer" title={title} loading={loading} />
   if (state === 'loading') return <div className={stateClass}>Loading saved data…</div>
   return (
     <div className={stateClass}>

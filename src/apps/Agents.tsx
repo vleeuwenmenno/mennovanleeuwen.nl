@@ -684,6 +684,8 @@ function AgentsApp({ win, page }: { win: WinState; page: boolean }) {
   const [panelCovering, setPanelCovering] = useState(false)
   const panelCovers = !!panelId && panelCovering
   const openPanel = (id: string) => setPanels((p) => ({ ...p, [panelKey]: id }))
+  // The panel's console puts the page's errors in the open chat's message box (Conversation sets it).
+  const attachText = useRef<AttachText | null>(null)
   const closePanel = () => setPanels(({ [panelKey]: _, ...rest }) => rest)
   useEdgeSwipe(root, { pid: null, enabled: page && phone && !panelCovers, open: drawer, onOpen: () => setDrawer(true), onClose: () => setDrawer(false) })
   useSideDrawer(win.pid, { enabled: !page && narrow && !panelCovers, open: pane === 'list' && main.kind === 'thread', onOpen: () => (setMain({ kind: 'thread' }), setPane('list')) })
@@ -1000,6 +1002,7 @@ function AgentsApp({ win, page }: { win: WinState; page: boolean }) {
           onOpenRun={(focus) => (setMain({ kind: 'tasks', focus }), setPane('chat'))}
           onOpenArtifact={openPanel}
           onOpenArtifactFull={openInArtifacts}
+          attachText={attachText}
           onOpenThread={(id) => (open(id), refresh())}
           onFullPage={page ? undefined : openFullPage}
           page={pageChrome}
@@ -1015,7 +1018,7 @@ function AgentsApp({ win, page }: { win: WinState; page: boolean }) {
       <Artifacts win={{ ...win, props: main.focus ? { artifact: main.focus, t: String(artifactsT) } : {} }} returnTo={from ? backToChat : undefined} onBack={() => (setMain({ kind: 'thread' }), setPane('list'), page && phone && setDrawer(true))} />
     ) : null
   const panel = panelId && (
-    <AgentsArtifactPanel key={`${panelKey}:${panelId}`} id={panelId} root={root} phone={phone} onClose={closePanel} onCover={setPanelCovering} onOpenInArtifacts={openInArtifacts} />
+    <AgentsArtifactPanel key={`${panelKey}:${panelId}`} id={panelId} root={root} phone={phone} onClose={closePanel} onCover={setPanelCovering} onOpenInArtifacts={openInArtifacts} onAddToMessage={(text) => (attachText.current ? attachText.current(text, 'Console errors', 'Artifact console') : 'The chat is not open')} />
   )
   if (page)
     return (
@@ -1104,6 +1107,8 @@ export type EmbeddedConversation = {
   onCallDone: () => void
   onState: (thread: Thread | null, answering: boolean) => void
 }
+/** Adds text to the message box as a file, never sending it; says why when it can't. */
+export type AttachText = (text: string, name: string, source: string) => string | null
 type ConversationProps = {
   embedded?: EmbeddedConversation
   id: string | null
@@ -1126,6 +1131,8 @@ type ConversationProps = {
   onOpenArtifact?: (id: string) => void
   /** Opens it in the Artifacts tab instead */
   onOpenArtifactFull?: (id: string) => void
+  /** Set to what adds a file to this conversation's message box, while it is there */
+  attachText?: React.RefObject<AttachText | null>
   /** Where the chat was scrolled to when it was left for an artifact, should it have to load again */
   restore?: ChatScroll
   /** Opens another thread (a subagent's work, branched) */
@@ -1136,7 +1143,7 @@ type ConversationProps = {
   page?: PageChrome
 }
 
-export function Conversation({ embedded, id, draftProject, projects, listThread, ask, onAsked, onBack, onCreated, onChanged, onArchive, onDelete, onOpenRun, onOpenArtifact, onOpenArtifactFull, restore, onOpenThread, onFullPage, page }: ConversationProps) {
+export function Conversation({ embedded, id, draftProject, projects, listThread, ask, onAsked, onBack, onCreated, onChanged, onArchive, onDelete, onOpenRun, onOpenArtifact, onOpenArtifactFull, attachText, restore, onOpenThread, onFullPage, page }: ConversationProps) {
   const wm = useWM()
   // A thread opened earlier this session shows as it was left, at once, and is read again. Until
   // the first of either, the list's copy says which thread this is: its title, model and tools.
@@ -1303,6 +1310,22 @@ export function Conversation({ embedded, id, draftProject, projects, listThread,
     })
     input.current?.focus()
   }, [embedded?.attachment])
+  useEffect(() => {
+    if (!attachText) return
+    const add: AttachText = (text, name, source) => {
+      const now = latestFiles.current
+      if (now.length >= 10) return 'Remove an attachment first (10 at most)'
+      const n = now.filter((f) => f.source === source).length
+      // Kept here too: two in a row can come before the next render.
+      latestFiles.current = [...now, { ...textAttachment(text, n ? `${name} ${n + 1}.txt` : `${name}.txt`), source }]
+      setFiles(latestFiles.current)
+      return null
+    }
+    attachText.current = add
+    return () => {
+      if (attachText.current === add) attachText.current = null
+    }
+  }, [attachText])
 
   // A thread created by the first message keeps streaming into this view: don't reload it then.
   const streamed = useRef<string | null>(null)

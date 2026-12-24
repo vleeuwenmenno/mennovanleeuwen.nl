@@ -3,6 +3,7 @@
 // frame with what stands in for it.
 
 import { useEffect, useState } from 'react'
+import type { ConsoleLog } from '../data/artifactConsole'
 import type { ArtifactDetail } from '../data/artifacts'
 import { renderUrl } from '../data/artifactsClient'
 import { ArtifactFrame } from './ArtifactFrame'
@@ -66,9 +67,9 @@ export function VersionPicker({ d, version, status, onPick }: { d: ArtifactDetai
   )
 }
 
-/** The artifact's frame, or why it isn't there yet. A new `tick` loads the page again. */
-export function ViewerFrame({ d, render, tick, onRetry }: { d: ArtifactDetail; render: ArtifactRender; tick: string; onRetry: () => void }) {
-  if (render.url) return <ArtifactFrame key={`${render.url}:${tick}`} artifactId={d.id} src={render.url} title={d.title} stateClass="art-frame-state muted" />
+/** The artifact's frame, or why it isn't there yet. A new `tick` loads the page again. `log` hears its console. */
+export function ViewerFrame({ d, render, tick, onRetry, log }: { d: ArtifactDetail; render: ArtifactRender; tick: string; onRetry: () => void; log?: ConsoleLog }) {
+  if (render.url) return <ArtifactFrame key={`${render.url}:${tick}`} artifactId={d.id} src={render.url} title={d.title} stateClass="art-frame-state muted" log={log} version={render.version} />
   if (render.error)
     return (
       <div className="art-frame-state">

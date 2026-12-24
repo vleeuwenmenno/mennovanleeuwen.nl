@@ -106,10 +106,15 @@
 @container (max-width: 429px) {
   .art-auto-bar .art-back span,
   .art-auto-bar:has(.art-latest) .art-open { display: none; }
+  /* Xed's Run has the console's button as well. */
+  .art-run-bar:has(.art-latest) :is(.art-open, .art-back span),
+  .art-auto-bar:has(.art-con-toggle) .art-open { display: none; }
 }
 @container (max-width: 339px) {
   .art-open,
-  .art-auto-bar .art-status { display: none; }
+  .art-auto-bar .art-status,
+  .art-run-bar:has(.art-latest):has(.art-back) [aria-label='Full screen'] { display: none; }
+  .art-run-space { margin-inline: -6px; }
 }
 
 /* An installed artifact's window (src/apps/ArtifactBar.tsx): the frame, and over its top one line
