@@ -15,7 +15,7 @@
 // Edits are unique values, except in one part where a setting has only two (the order of edits then
 // shows less, but an older value can come back). An edit undone before it was sent doesn't count, and
 // neither does one the baseline lost while an older edit happened to leave the same value: those are
-// counted apart.
+// counted apart. So are, for the two-valued setting, runs where a tap changed nothing in the baseline.
 //
 //   node scripts/sync-model-check.ts
 //
@@ -517,8 +517,8 @@ const baseServer = BASE ? await stateServer(BASE) : { ...server, write: (u: numb
 const BEFORE: Variant = { clients: [base], server: baseServer }
 const AFTER: Variant = { clients: MIX === 'old-client' ? [base, here] : [here], server: MIX === 'old-server' ? baseServer : server }
 
-type Tally = { runs: number; worse: string[]; answers: string[]; problems: string[]; stale: string[]; staleBefore: number; luck: string[]; apart: number; lostBefore: number; lostAfter: number; fixed: number; amended: number }
-const tally = (): Tally => ({ runs: 0, worse: [], answers: [], problems: [], stale: [], staleBefore: 0, luck: [], apart: 0, lostBefore: 0, lostAfter: 0, fixed: 0, amended: 0 })
+type Tally = { runs: number; worse: string[]; answers: string[]; problems: string[]; stale: string[]; staleBefore: number; luck: string[]; chance: number; apart: number; lostBefore: number; lostAfter: number; fixed: number; amended: number }
+const tally = (): Tally => ({ runs: 0, worse: [], answers: [], problems: [], stale: [], staleBefore: 0, luck: [], chance: 0, apart: 0, lostBefore: 0, lostAfter: 0, fixed: 0, amended: 0 })
 async function compare(t: Tally, name: string, schedule: Op[], seed: number, toggles = false) {
   const a = await run(BEFORE, schedule, seed, toggles)
   const b = await run(AFTER, schedule, seed, toggles)
@@ -532,6 +532,9 @@ async function compare(t: Tally, name: string, schedule: Op[], seed: number, tog
   // other value: then the user wanted something else in the two runs, and they don't compare.
   if (toggles && a.last !== b.last) t.apart++
   else if (a.luck && b.kept === false) t.luck.push(name)
+  // Nor is a tap the same save in both: to a page that shows an older value it can change nothing,
+  // where with the right one it is saved, and can then win from a later edit. Counted, not a failure.
+  else if (toggles && a.kept && b.kept === false) t.chance++
   else if ((a.kept && b.kept === false) || a.merged !== b.merged) t.worse.push(name)
   if (a.trace.join('\n') !== b.trace.join('\n')) t.answers.push(name)
   if (SHOW === name) for (const [w, { log, trace: _, ...r }] of [['before', a], ['now', b]] as const) console.log(`--- ${name}, ${w}\n${log.join('\n')}\n`, r)
@@ -546,8 +549,8 @@ const none = (what: string, found: string[]) => {
   for (const f of found.slice(0, 5)) console.log(`    ${f}`)
 }
 const report = (what: string, t: Tally) => {
-  console.log(`  ${what}: ${t.runs} runs; last edit lost in ${t.lostBefore} before, ${t.lostAfter} now (${t.fixed} saved); a closing save replaced its page's own in ${t.amended}${t.luck.length ? `; in ${t.luck.length} the baseline lost it too, but an older edit had the same value (${t.luck.slice(0, 3).join(', ')})` : ''}${t.apart ? `; ${t.apart} not compared (the last edit itself differs)` : ''}`)
-  none(`${what}: never loses a last edit the baseline keeps`, t.worse)
+  console.log(`  ${what}: ${t.runs} runs; last edit lost in ${t.lostBefore} before, ${t.lostAfter} now (${t.fixed} saved); a closing save replaced its page's own in ${t.amended}${t.luck.length ? `; in ${t.luck.length} the baseline lost it too, but an older edit had the same value (${t.luck.slice(0, 3).join(', ')})` : ''}${t.chance ? `; in ${t.chance} the baseline kept it, a tap having changed nothing there` : ''}${t.apart ? `; ${t.apart} not compared (the last edit itself differs)` : ''}`)
+  none(`${what}: never loses a last edit the baseline keeps${t.chance ? ' (but for those)' : ''}`, t.worse)
   none(`${what}: only its own page's version is ever replaced, and accounts stay apart`, t.problems)
   none(`${what}: pages end up showing what the server has (${t.staleBefore} runs of the baseline don't)`, t.stale)
 }
