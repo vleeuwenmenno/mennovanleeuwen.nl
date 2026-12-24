@@ -36,11 +36,21 @@ type PresetId = (typeof PRESETS)[number]['id']
 const clamp = (n: number, min: number, max: number) => Math.min(Math.max(n, min), Math.max(min, max))
 const SIDEBAR = ':scope > .agt-side, :scope > .agt-rail, :scope > .agp-side'
 
-const Icon = ({ d }: { d: string }) => (
-  <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+const Icon = ({ d, size = 16 }: { d: string; size?: number }) => (
+  <svg viewBox="0 0 24 24" width={size} height={size} fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
     <path d={d} />
   </svg>
 )
+
+/** A page of this shape, to scale. */
+const PageShape = ({ w, h }: { w: number; h: number }) => {
+  const k = 18 / Math.max(w, h)
+  return (
+    <svg className="agt-artpanel-shape" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden>
+      <rect x={12 - (w * k) / 2} y={12 - (h * k) / 2} width={w * k} height={h * k} rx="1.5" />
+    </svg>
+  )
+}
 
 type Props = {
   id: string
@@ -237,10 +247,28 @@ export function AgentsArtifactPanel({ id, root, phone, onClose, onOpenInArtifact
   const named = preset === 'fit' ? null : VIEW_SIZES[preset]
   const size = named ? (turned ? { w: named.height, h: named.width } : { w: named.width, h: named.height }) : stage
   const scale = named && size.w && stage.w ? Math.min(1, stage.w / size.w, stage.h / size.h) : 1
+  const presetName = PRESETS.find((p) => p.id === preset)!.name
+  const canTurn = !!named && named.width !== named.height
   const sizeText = `${size.w} × ${size.h}${scale < 1 ? ` · ${Math.floor(scale * 100)}%` : ''}`
 
+  // Picked in the menu or left through the chip, what had focus is gone: the menu button takes it.
+  const menuButton = useRef<HTMLButtonElement>(null)
+  const sized = (change: () => void) => () => {
+    change()
+    menuButton.current?.focus({ preventScroll: true })
+  }
   const menu = (e: React.MouseEvent<HTMLElement>, d: ArtifactDetail, v: number) =>
     openMenuButton(e, [
+      {
+        label: 'Page size',
+        hint: `${presetName} · ${sizeText}`,
+        submenu: [
+          ...PRESETS.map((p) => ({ label: p.name, checked: p.id === preset, hint: p.id === 'fit' ? 'Fills the panel' : `${VIEW_SIZES[p.id].width} × ${VIEW_SIZES[p.id].height}`, onSelect: sized(() => setPreset(p.id)) })),
+          { separator: true },
+          { label: 'Rotate', checked: canTurn && turned, disabled: !canTurn, onSelect: sized(() => setTurned((t) => !t)) },
+        ],
+      },
+      { separator: true },
       { label: 'Reload', onSelect: () => (render.url ? setTick((n) => n + 1) : again()) },
       { label: 'Open in Artifacts', hint: 'Its own view: edit, all versions', onSelect: () => onOpenInArtifacts(d.id) },
       { separator: true },
@@ -283,11 +311,39 @@ export function AgentsArtifactPanel({ id, root, phone, onClose, onOpenInArtifact
         <h2 className="agt-artpanel-title" title={d?.title}>
           {d?.title ?? 'Artifact'}
         </h2>
+        {/* The page's size: here on a wide panel, in the menu (with a chip while it is not Fit) on a narrow one (CSS). */}
+        <span className="agt-artpanel-dims agt-artpanel-wide" title="The page's size in CSS pixels">
+          {sizeText}
+        </span>
+        <label className="art-version agt-artpanel-wide" title="Page size">
+          <span aria-hidden>{presetName}</span>
+          <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+            <path d="M6 9l6 6 6-6" />
+          </svg>
+          <select className="agt-artpanel-preset" aria-label="Page size" value={preset} onChange={(e) => setPreset(e.target.value as PresetId)}>
+            {PRESETS.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.id === 'fit' ? p.name : `${p.name} ${VIEW_SIZES[p.id].width}×${VIEW_SIZES[p.id].height}`}
+              </option>
+            ))}
+          </select>
+        </label>
+        <button type="button" className="art-btn agt-artpanel-icon agt-artpanel-wide" onClick={() => setTurned((t) => !t)} disabled={!canTurn} aria-pressed={turned} aria-label="Rotate" title="Rotate">
+          <Icon d="M4 11h11v9H4zM9 4h5a6 6 0 0 1 6 6M12 1L9 4l3 3" />
+        </button>
+        {named && (
+          <button type="button" className="art-btn agt-artpanel-icon agt-artpanel-chip" onClick={sized(() => setPreset('fit'))} aria-label={`Page size: ${presetName}. Back to Fit`} title={`${presetName} ${sizeText}: back to Fit`}>
+            <PageShape w={size.w} h={size.h} />
+            <span>{presetName}</span>
+            <Icon d="M7 7l10 10M17 7L7 17" size={12} />
+          </button>
+        )}
+        {d && version !== null && <VersionPicker d={d} version={version} onPick={(v) => (setNote(''), setPicked(v === d.currentVersion ? null : v))} />}
         <button type="button" className="art-btn agt-artpanel-icon" onClick={() => setFull((f) => !f)} aria-pressed={full} aria-label={full ? 'Leave full screen' : 'Full screen'} title={full ? 'Leave full screen (Esc)' : 'Full screen'}>
           <Icon d={full ? 'M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5' : 'M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5'} />
         </button>
         {d && version !== null && (
-          <button type="button" className="art-btn agt-artpanel-icon" aria-label="Menu" aria-haspopup="menu" title="Menu" onClick={(e) => menu(e, d, version)}>
+          <button ref={menuButton} type="button" className="art-btn agt-artpanel-icon" aria-label="Menu" aria-haspopup="menu" title="Menu" onClick={(e) => menu(e, d, version)}>
             <MenuIcon />
           </button>
         )}
@@ -297,26 +353,10 @@ export function AgentsArtifactPanel({ id, root, phone, onClose, onOpenInArtifact
           </button>
         )}
       </div>
-      <div className="agt-artpanel-bar agt-artpanel-sizes">
-        {d && version !== null && <VersionPicker d={d} version={version} onPick={(v) => (setNote(''), setPicked(v === d.currentVersion ? null : v))} />}
-        <select className="agt-artpanel-preset" aria-label="Page size" value={preset} onChange={(e) => setPreset(e.target.value as PresetId)}>
-          {PRESETS.map((p) => (
-            <option key={p.id} value={p.id}>
-              {p.id === 'fit' ? p.name : `${p.name} ${VIEW_SIZES[p.id].width}×${VIEW_SIZES[p.id].height}`}
-            </option>
-          ))}
-        </select>
-        <button type="button" className="art-btn agt-artpanel-icon" onClick={() => setTurned((t) => !t)} disabled={!named || named.width === named.height} aria-pressed={turned} aria-label="Rotate" title="Rotate">
-          <Icon d="M4 11h11v9H4zM9 4h5a6 6 0 0 1 6 6M12 1L9 4l3 3" />
-        </button>
-        <span className="agt-artpanel-dims" title="The page's size in CSS pixels">
-          {sizeText}
-        </span>
+      <div className={`agt-artpanel-stage${named ? ' is-preset' : ''}`} ref={stageRef}>
         <span className="agt-artpanel-note" role="status">
           {note}
         </span>
-      </div>
-      <div className={`agt-artpanel-stage${named ? ' is-preset' : ''}`} ref={stageRef}>
         <div className="agt-artpanel-page art-frame" style={named ? { width: size.w, height: size.h, transform: `translate(-50%, -50%) scale(${scale})` } : undefined}>
           {d ? (
             <ViewerFrame d={d} render={render} tick={String(tick)} onRetry={again} />

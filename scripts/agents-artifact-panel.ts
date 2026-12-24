@@ -122,9 +122,15 @@ document.addEventListener('DOMContentLoaded', () => { const s = document.createE
 let browser: Awaited<ReturnType<typeof launch>> | null = null
 try {
   browser = await launch(1440, 900)
-  const artifact: string = (await api('/api/artifacts', { method: 'POST', json: { title: 'Bouncing clock', files: [{ path: 'index.html', text: page1('V1') }] } })).id
+  const clock: string = (await api('/api/artifacts', { method: 'POST', json: { title: 'Bouncing clock', files: [{ path: 'index.html', text: page1('V1') }] } })).id
 
-  const seed = (title: string, withArtifact: boolean) => {
+  // One that is hard on the bar: a long title and a three-digit version.
+  const LONG = 'Harbour tides, moon phases and ferry departures for the whole of next summer'
+  const longOne: string = (await api('/api/artifacts', { method: 'POST', json: { title: LONG, files: [{ path: 'index.html', text: page1('L') }] } })).id
+  db.exec('PRAGMA foreign_keys = OFF')
+  for (const [table, column, key] of [['artifacts', 'current_version', 'id'], ['artifact_versions', 'version', 'artifact_id'], ['artifact_files', 'version', 'artifact_id']]) db.prepare(`UPDATE ${table} SET ${column} = 123 WHERE ${key} = ?`).run(longOne)
+
+  const seed = (title: string, withArtifact: boolean, artifact = clock, name = 'Bouncing clock') => {
     const id = randomUUID()
     db.prepare("INSERT INTO agent_threads (id, user_id, title, mode, model, archived, quick, created_at, updated_at, tools, title_source) VALUES (?, ?, ?, 'quick', 'fixture', 0, 0, ?, ?, ?, 'user')").run(id, U.id, title, now, now, JSON.stringify(['artifacts']))
     const add = db.prepare('INSERT INTO agent_messages (thread_id, role, content, tool_calls, tool_name, created_at) VALUES (?, ?, ?, ?, ?, ?)')
@@ -137,8 +143,8 @@ try {
     talk(6, 1)
     if (withArtifact) {
       add.run(id, 'user', 'Make me a clock', null, null, now)
-      add.run(id, 'assistant', '', JSON.stringify([{ name: 'artifact_create', arguments: { title: 'Bouncing clock' } }]), null, now)
-      add.run(id, 'tool', JSON.stringify({ id: artifact, version: 1, title: 'Bouncing clock' }), null, 'artifact_create', now)
+      add.run(id, 'assistant', '', JSON.stringify([{ name: 'artifact_create', arguments: { title: name } }]), null, now)
+      add.run(id, 'tool', JSON.stringify({ id: artifact, version: 1, title: name }), null, 'artifact_create', now)
       add.run(id, 'assistant', `Here it is, or [open it](/?open=artifacts&artifact=${artifact}).`, null, null, now)
     }
     talk(6, 7)
@@ -146,6 +152,8 @@ try {
   }
   const thread = seed('The clock', true)
   const other = seed('Something else', false)
+  const long = seed('The ferries', true, longOne, LONG)
+  const artifact = clock
 
   type P = Awaited<ReturnType<typeof newPage>>
   async function open(path: string, width = 1440, height = 900, phone = false) {
@@ -469,16 +477,16 @@ try {
     throw e
   })
   await agents.waitFor(`document.querySelector('.agt-artpanel-note').textContent === 'Updated to v2'`, 5000)
-  check('a new version shows by itself, and says so', (await agents.eval<string>(`${PANEL}.querySelector('.art-version').textContent`)).startsWith('v2'))
+  check('a new version shows by itself, and says so', (await agents.eval<string>(`${PANEL}.querySelector('.art-version:has([aria-label="Version"])').textContent`)).startsWith('v2'))
   // An older version the user picked stays.
-  await agents.eval(`(() => { const e = ${PANEL}.querySelector('.art-version select'); Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(e, '1'); e.dispatchEvent(new Event('change', { bubbles: true })) })()`)
+  await agents.eval(`(() => { const e = ${PANEL}.querySelector('select[aria-label="Version"]'); Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(e, '1'); e.dispatchEvent(new Event('change', { bubbles: true })) })()`)
   await agents.waitFor(`window.__page?.label === 'V1'`, 10_000)
   const pickedBorn = (await pageState()).born
   await ask(`UPDATE ${artifact} V3`)
-  await agents.waitFor(`[...${PANEL}.querySelectorAll('.art-version option')].length === 3`, 30_000)
+  await agents.waitFor(`[...${PANEL}.querySelectorAll('select[aria-label="Version"] option')].length === 3`, 30_000)
   await sleep(1000)
   s = await pageState()
-  check('a picked older version stays when a new one is made', s.label === 'V1' && s.born === pickedBorn && (await agents.eval<string>(`${PANEL}.querySelector('.art-version').textContent`)).startsWith('v1'), s)
+  check('a picked older version stays when a new one is made', s.label === 'V1' && s.born === pickedBorn && (await agents.eval<string>(`${PANEL}.querySelector('.art-version:has([aria-label="Version"])').textContent`)).startsWith('v1'), s)
 
   // Light theme.
   await agents.eval(`import('/src/os/theme.ts').then((m) => m.toggleMode())`)
@@ -500,8 +508,8 @@ try {
   await phone.clickText('.agt-art-head .btn', 'Open')
   await phone.waitFor(`!!document.querySelector('.agt-artpanel.is-cover iframe') && window.__page?.w === 390`, 20_000)
   check('phone: the panel covers the chat full width', (await phone.eval<number>(`document.querySelector('.agt-artpanel').getBoundingClientRect().width`)) === 390 && !(await phone.eval<boolean>(`!!document.querySelector('.agt-artpanel-resize')`)))
-  const targets = await phone.eval<number[]>(`[...document.querySelectorAll('.agt-artpanel-bar button, .agt-artpanel-bar select, .agt-artpanel-bar label')].map((e) => Math.round(e.getBoundingClientRect().height)).filter(Boolean)`)
-  check('phone: touch-sized controls, all on screen', Math.min(...targets) >= 36 && (await phone.eval<boolean>(`[...document.querySelectorAll('.agt-artpanel-bar > *')].every((e) => { const r = e.getBoundingClientRect(); return r.right <= 391 && r.left >= -1 })`)), targets)
+  const targets = await phone.eval<number[]>(`[...document.querySelectorAll('.agt-artpanel-bar button, .agt-artpanel-bar label')].map((e) => Math.round(e.getBoundingClientRect().height)).filter(Boolean)`)
+  check('phone: touch-sized controls, all on screen', Math.min(...targets) >= 40 && (await phone.eval<boolean>(`[...document.querySelectorAll('.agt-artpanel-bar > *')].every((e) => { const r = e.getBoundingClientRect(); return r.right <= 391 && r.left >= -1 })`)), targets)
   await shot(phone, 'phone-panel')
   await phone.clickText('.agt-artpanel-back')
   await sleep(500)
@@ -516,6 +524,204 @@ try {
   await phone.eval(`(() => { const t = document.querySelector('.agt-composer textarea'); Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(t, ''); t.dispatchEvent(new Event('input', { bubbles: true })) })()`)
   check('no page errors (phone)', phone.errors.length === 0, phone.errors)
   await phone.close()
+
+  // --- the bar: one row at every width --------------------------------------------------------------
+  type Bar = { height: number; w: number; bad: string[]; title: number; fromRight: Record<string, number>; shown: string[] }
+  /** What is wrong with the bar right now: more than one row, or something overlapping or cut off. */
+  const BAR = `(() => {
+    const panel = document.querySelector('.agt-artpanel'), bar = panel.querySelector('.agt-artpanel-bar'), b = bar.getBoundingClientRect(), stage = panel.querySelector('.agt-artpanel-stage').getBoundingClientRect(), bad = [], fromRight = {}
+    const name = (e) => e.matches('h2') ? 'title' : e.matches('.agt-artpanel-dims') ? 'dims' : (e.getAttribute('aria-label') ?? e.querySelector('select')?.getAttribute('aria-label') ?? e.className)
+    const all = [...bar.children].map((e) => ({ e, n: name(e), r: e.getBoundingClientRect() })).filter((x) => x.r.width || x.r.height)
+    if (panel.querySelectorAll('.agt-artpanel-bar').length !== 1 || Math.abs(stage.top - b.bottom) > 1) bad.push('more than one bar')
+    for (const [i, x] of all.entries()) {
+      if (x.r.left < b.left - 0.5 || x.r.right > b.right + 0.5 || x.r.top < b.top || x.r.bottom > b.bottom) bad.push(x.n + ' outside')
+      if (Math.abs((x.r.top + x.r.bottom) / 2 - (b.top + b.bottom) / 2) > 2) bad.push(x.n + ' not on the row')
+      if (i && x.r.left < all[i - 1].r.right) bad.push(x.n + ' over ' + all[i - 1].n)
+      if (x.n !== 'title' && x.e.scrollWidth > x.e.clientWidth + 1) bad.push(x.n + ' cut off')
+      const hit = document.elementFromPoint((x.r.left + x.r.right) / 2, (x.r.top + x.r.bottom) / 2)
+      if (!x.e.contains(hit)) bad.push(x.n + ' not reachable')
+      if (['Version', 'Full screen', 'Menu', 'Close the artifact'].includes(x.n)) fromRight[x.n] = Math.round(b.right - x.r.right)
+      if (matchMedia('(pointer: coarse)').matches && x.e.matches('button, label') && (x.r.height < 40 || x.r.width < 40)) bad.push(x.n + ' too small for a finger')
+    }
+    const note = panel.querySelector('.agt-artpanel-note')
+    if (note.textContent) { const n = note.getBoundingClientRect(); if (n.left < stage.left || n.right > stage.right || n.top < stage.top || note.scrollWidth > note.clientWidth + 1) bad.push('note cut off') }
+    return { height: b.height, w: Math.round(panel.getBoundingClientRect().width), bad, title: Math.round(all.find((x) => x.n === 'title').r.width), fromRight, shown: all.map((x) => x.n) }
+  })()`
+  const tap = async (page: P, sel: string, text?: string) => {
+    const at = await page.eval<{ x: number; y: number } | null>(`(() => { const e = [...document.querySelectorAll(${JSON.stringify(sel)})].find((e) => e.getBoundingClientRect().width && ${text ? `e.textContent.includes(${JSON.stringify(text)})` : 'true'}); if (!e) return null; e.scrollIntoView({ block: 'nearest' }); const r = e.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 } })()`)
+    if (!at) throw new Error(`Nothing to tap: ${sel} ${text ?? ''}`)
+    await page.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [at] })
+    await page.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
+    await sleep(250)
+  }
+  const MENU = '.agt-artpanel button[aria-label="Menu"]'
+  /** A page size from the menu, by touch. */
+  const tapSize = async (page: P, label: string) => {
+    await tap(page, MENU)
+    await tap(page, '.ctx-item', 'Page size')
+    await tap(page, '.ctx-menu ~ .ctx-menu .ctx-item', label)
+    await sleep(400)
+  }
+  const openLong = async (page: P) => {
+    await chatReady(page)
+    await toCard(page)
+    await page.clickText('.agt-art-head .btn', 'Open')
+    await page.waitFor(`!!document.querySelector('.agt-artpanel iframe') && window.__page?.label === 'L'`, 20_000)
+    await sleep(500)
+    return page.eval<string>(`window.__page.born`)
+  }
+  const light = (page: P) => page.eval(`import('/src/os/theme.ts').then((m) => m.toggleMode())`)
+
+  const small = await open(`/agents/${long}`, 390, 844, true)
+  let first = await openLong(small)
+  const at390 = (width: number) => small.send('Emulation.setDeviceMetricsOverride', { width, height: 844, deviceScaleFactor: 2, mobile: true })
+  const phones = async (what: string) => {
+    for (const width of [320, 390, 440]) {
+      await at390(width)
+      await sleep(what.includes('note') ? 100 : 350)
+      const bar = await small.eval<Bar>(BAR)
+      check(`${width}px, ${what}: one row of ${bar.height}px, nothing overlapping or cut off (title ${bar.title}px)`, !bar.bad.length && bar.height <= 48 && bar.title >= 40 && bar.w === width, bar)
+    }
+    await at390(390)
+    await sleep(300)
+  }
+  await phones('Fit')
+  await shot(small, 'bar-390-dark')
+  await tap(small, MENU)
+  check('phone menu: Page size comes first and says the size', (await small.eval<string>(`document.querySelector('.ctx-item').textContent`)).startsWith('Page sizeFit · 390 × '), await small.eval(`document.querySelector('.ctx-item').textContent`))
+  check('phone menu: under its button', await small.eval<boolean>(`Math.abs(document.querySelector('.ctx-menu').getBoundingClientRect().right - document.querySelector(${JSON.stringify(MENU)}).getBoundingClientRect().right) <= 4`))
+  await shot(small, 'bar-390-menu-dark')
+  await tap(small, '.ctx-item', 'Page size')
+  check('phone menu: the sizes open by touch, the current one marked, all on screen', await small.eval<boolean>(`(() => { const m = [...document.querySelectorAll('.ctx-menu')].at(-1), r = m.getBoundingClientRect(); const on = [...m.querySelectorAll('.ctx-item')].filter((e) => e.textContent.startsWith('✓')); return m.querySelectorAll('.ctx-item').length === 6 && on.length === 1 && on[0].textContent.includes('Fit') && r.left >= 0 && r.right <= innerWidth && r.bottom <= innerHeight })()`))
+  await shot(small, 'bar-390-sizes-dark')
+  await tap(small, '.ctx-menu ~ .ctx-menu .ctx-item', 'Desktop')
+  await sleep(400)
+  let page390 = await small.eval<{ born: string; w: number; h: number }>(`window.__page`)
+  check('phone: Desktop from the menu gives 1440 × 900, the page not loaded again', page390.w === 1440 && page390.h === 900 && page390.born === first, page390)
+  await phones('Desktop')
+  await shot(small, 'bar-390-preset-dark')
+  await tapSize(small, 'Rotate')
+  page390 = await small.eval(`window.__page`)
+  check('phone: Rotate from the menu', page390.w === 900 && page390.h === 1440 && page390.born === first, page390)
+  await tap(small, '.agt-artpanel-chip')
+  await sleep(500)
+  page390 = await small.eval(`window.__page`)
+  check('phone: a tap on the size in the bar goes back to Fit', page390.w === 390 && page390.born === first && !(await small.eval<boolean>(`!!document.querySelector('.agt-artpanel-chip')`)), page390)
+  await tap(small, '.agt-artpanel button[aria-label="Full screen"]')
+  const fullBar = await small.eval<Bar>(BAR)
+  check('phone: one row in full screen too', !fullBar.bad.length && fullBar.height <= 48, fullBar)
+  await tap(small, '.agt-artpanel button[aria-label="Leave full screen"]')
+  check('phone: never loaded again', (await small.eval<number>(`window.__borns.size`)) === 1)
+  await light(small)
+  await sleep(500)
+  await shot(small, 'bar-390-light')
+  await tap(small, MENU)
+  await shot(small, 'bar-390-menu-light')
+  await small.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 })
+  await light(small)
+  await sleep(300)
+  // A new version while it is open: the note, at every phone width, moves nothing.
+  const newVersion = async (page: P, label: string, n: number) => {
+    await api(`/api/artifacts/${longOne}/versions`, { method: 'POST', json: { files: [{ path: 'index.html', text: page1(label) }] } })
+    await page.eval(`import('/src/data/artifactfs.ts').then((m) => m.loadArtifactList(true)).then(() => {})`)
+    await page.waitFor(`document.querySelector('.agt-artpanel-note').textContent === 'Updated to v${n}'`, 5000)
+  }
+  const beforeNote = await small.eval<Bar>(BAR)
+  await newVersion(small, 'L', 124)
+  const withNote = await small.eval<Bar>(BAR)
+  check('phone: “Updated to v124” shows without moving the bar or the page', JSON.stringify(beforeNote) === JSON.stringify(withNote), { beforeNote, withNote })
+  await shot(small, 'bar-390-note-dark')
+  await phones('note shown')
+  check('phone: the note was still there', await small.eval<boolean>(`!!document.querySelector('.agt-artpanel-note').textContent`))
+  check('no page errors (phone bar)', small.errors.length === 0, small.errors)
+  // The Artifacts app's own viewer has one row already.
+  await tap(small, MENU)
+  await tap(small, '.ctx-item', 'Open in Artifacts')
+  await small.waitFor(`!!document.querySelector('.art-viewer .art-bar')`, 10_000)
+  await sleep(500)
+  const viewer = await small.eval<{ height: number; rows: number }>(`(() => { const b = document.querySelector('.art-viewer .art-bar'); return { height: b.getBoundingClientRect().height, rows: new Set([...b.children].map((e) => { const r = e.getBoundingClientRect(); return Math.round((r.top + r.bottom) / 2) })).size } })()`)
+  check(`phone: the Artifacts viewer’s bar is one row (${viewer.height}px)`, viewer.height <= 56 && viewer.rows <= 2, viewer)
+  await shot(small, 'viewer-390-dark')
+  await small.close()
+
+  // Beside the chat, from 300 px to over 900, with the keys that resize it.
+  const beside = await open(`/agents/${long}`, 1640, 900)
+  first = await openLong(beside)
+  const press = async (k: string, vk: number, modifiers = 0) => {
+    for (const t of ['keyDown', 'keyUp']) await beside.send('Input.dispatchKeyEvent', { type: t, key: k, code: k, windowsVirtualKeyCode: vk, modifiers, ...(k === 'Enter' && t === 'keyDown' ? { text: '\r' } : {}) })
+    await sleep(60)
+  }
+  const pick = async (id: string) => {
+    await beside.eval(`(() => { const e = document.querySelector('.agt-artpanel-preset'); Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(e, ${JSON.stringify(id)}); e.dispatchEvent(new Event('change', { bubbles: true })) })()`)
+    await sleep(300)
+  }
+  for (const touch of [false, true]) {
+    await beside.send('Emulation.setDeviceMetricsOverride', { width: 1640, height: 900, deviceScaleFactor: 1, mobile: touch })
+    await beside.send('Emulation.setTouchEmulationEnabled', { enabled: touch, maxTouchPoints: 5 })
+    await sleep(500)
+    const coarse = await beside.eval<boolean>(`matchMedia('(pointer: coarse)').matches`)
+    if (touch !== coarse) check(`the pointer is ${touch ? 'coarse' : 'fine'}`, false)
+    for (const id of ['fit', 'desktop']) {
+      await pick(id)
+      await beside.eval(`document.querySelector('.agt-artpanel-resize').focus()`)
+      await press('Home', 36)
+      const seen: Bar[] = [await beside.eval<Bar>(BAR)]
+      while (seen.at(-1)!.w < 900 && seen.length < 60) {
+        await press('ArrowLeft', 37)
+        seen.push(await beside.eval<Bar>(BAR))
+      }
+      const wrong = seen.filter((x) => x.bad.length || x.height !== seen[0].height || x.height > 48 || x.title < 40)
+      const what = `${touch ? 'touch' : 'mouse'}, ${id}`
+      check(`${seen[0].w} to ${seen.at(-1)!.w}px beside the chat (${what}): one row of ${seen[0].height}px at ${seen.length} widths, narrowest title ${Math.min(...seen.map((x) => x.title))}px`, seen[0].w === 300 && seen.at(-1)!.w >= 900 && !wrong.length, wrong.slice(0, 5))
+      check(`${what}: version, full screen, menu and close never move`, new Set(seen.map((x) => JSON.stringify(x.fromRight))).size === 1 && Object.keys(seen[0].fromRight).length === 4, seen.map((x) => x.fromRight).slice(0, 3))
+      const turns = seen.map((x) => x.shown.includes('Rotate'))
+      check(`${what}: the size is inline from one width up`, turns.lastIndexOf(false) + 1 === turns.indexOf(true) && turns.at(-1)! && seen.every((x) => x.shown.includes('Rotate') === x.shown.includes('dims') && x.shown.includes('Page size: Desktop. Back to Fit') === (id === 'desktop' && !x.shown.includes('Rotate'))))
+    }
+    await pick('fit')
+  }
+  await beside.send('Emulation.setTouchEmulationEnabled', { enabled: false })
+  await beside.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false })
+  await sleep(500)
+  check('beside the chat: never loaded again', (await beside.eval<number>(`window.__borns.size`)) === 1 && (await beside.eval<string>(`window.__page.born`)) === first)
+
+  // By keyboard: the menu, the sizes, one of them, and focus back on the menu button.
+  await beside.eval(`document.querySelector('.agt-artpanel-resize').focus()`)
+  await press('Home', 36)
+  await beside.eval(`document.querySelector(${JSON.stringify(MENU)}).focus()`)
+  const focused = () => beside.eval<string>(`document.activeElement.getAttribute('aria-label') ?? document.activeElement.textContent`)
+  await press('Enter', 13)
+  await sleep(200)
+  check('keyboard: the menu opens on Page size', (await focused()).startsWith('Page size'), await focused())
+  await press('Enter', 13)
+  await sleep(200)
+  check('keyboard: and then on the first size', (await focused()).includes('Fills the panel'), await focused())
+  await press('Tab', 9)
+  await press('Enter', 13)
+  await sleep(500)
+  check('keyboard: Phone is chosen, focus is on the menu button', (await beside.eval<number>(`window.__page.w`)) === 390 && (await focused()) === 'Menu', await focused())
+  await shot(beside, 'bar-beside-300-preset-dark')
+  await beside.eval(`document.querySelector('.agt-artpanel-chip').focus()`)
+  await press('Enter', 13)
+  await sleep(300)
+  check('keyboard: Back to Fit, focus is on the menu button', (await beside.eval<number>(`window.__page.w`)) === 299 && (await focused()) === 'Menu', [await focused(), await beside.eval(`window.__page.w`)])
+  await beside.eval(`document.querySelector('.agt-artpanel-resize').focus()`)
+  await press('Enter', 13)
+  await newVersion(beside, 'L', 125)
+  const noted = await beside.eval<Bar>(BAR)
+  check('beside the chat: the note fits', !noted.bad.length, noted)
+  await shot(beside, 'bar-beside-note-dark')
+  await beside.waitFor(`!document.querySelector('.agt-artpanel-note').textContent`, 8000)
+  for (const mode of ['dark', 'light']) {
+    await shot(beside, `bar-beside-${mode}`)
+    await beside.clickText(MENU)
+    await beside.clickText('.ctx-item', 'Page size')
+    await shot(beside, `bar-beside-menu-${mode}`)
+    await beside.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 })
+    await light(beside)
+    await sleep(500)
+  }
+  check('no page errors (bar beside the chat)', beside.errors.length === 0, beside.errors)
+  await beside.close()
 
   // --- the window on the desktop ------------------------------------------------------------------
   const desk = await open('/')
@@ -537,6 +743,12 @@ try {
   check('window: the panel is beside the chat at the usual window size', await desk.eval<boolean>(`!!document.querySelector('.agt-artpanel:not(.is-cover)')`))
   check('window: the sidebar stays beside it', await desk.eval<boolean>(`document.querySelector('.window[data-app="agents"] .agt-side').offsetWidth > 100`))
   await shot(desk, 'window-side-by-side')
+  for (const id of ['desktop', 'fit']) {
+    await desk.eval(`(() => { const e = document.querySelector('.agt-artpanel-preset'); Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(e, '${id}'); e.dispatchEvent(new Event('change', { bubbles: true })) })()`)
+    await sleep(300)
+    const bar = await desk.eval<Bar>(BAR)
+    check(`window, ${id}: the bar is one row of ${bar.height}px at ${bar.w}px`, !bar.bad.length && bar.height <= 48, bar)
+  }
   const winBorn = await desk.eval<string>(`window.__page.born`)
   await browserBack(desk)
   await desk.waitFor(`!document.querySelector('.agt-artpanel')`, 5000)

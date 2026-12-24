@@ -93,7 +93,7 @@ export function AttachedFiles({ files, pictureOf, pagesOf = memoryPages, onRemov
         <ul className={`agt-files ${sent ? 'is-sent' : ''}`}>
           {chips.map(({ f, i }) => (
             <li key={`${f.name}-${i}`} title={f.source}>
-              <span aria-hidden>{f.kind === 'image' || f.source === 'Image-to-image source' ? '🖼' : '📄'}</span> {f.source === 'Image-to-image source' || pdfPages(f) ? <span style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis' }}>{f.name}</span> : f.name}
+              <span aria-hidden>{f.kind === 'image' || f.source === 'Image-to-image source' ? '🖼' : '📄'}</span> <span style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis' }}>{f.name}</span>
               {!sent && f.source !== 'Image-to-image source' && <span className="muted">{fileSize(f.size)}</span>}
               <PdfChip f={f} onPages={(anchor) => setPagesOpen({ i, anchor })} />
               {onRemove && (
