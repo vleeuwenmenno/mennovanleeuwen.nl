@@ -3,11 +3,16 @@
 // nothing keeps waiting. In the repository's muted headless Chromium (a phone, touch) against its own
 // Vite dev server, with a scratch DATA_DIR, a test account, a stand-in model and a stand-in OpenAI:
 //
-//   pnpm check:agents-queue        (QUEUE_PORT=5271 by default; QUEUE_ONLY=<part of a name> for some)
+// Then steering (a message read at the agent's next step) and the send button while it works: what it
+// says and does, its menu with a mouse, a finger and the keyboard, on wide and narrow screens. What the
+// models are sent is checked in agents-steer.ts.
+//
+//   pnpm check:agents-queue        (QUEUE_PORT=5271 by default; QUEUE_ONLY=<part of a name> for some;
+//                                   QUEUE_SHOTS=<folder> keeps pictures of the send button)
 
 import { randomBytes, randomUUID } from 'node:crypto'
 import { spawn } from 'node:child_process'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -37,10 +42,15 @@ db.prepare('INSERT INTO integrations (user_id, name, secret, created_at) VALUES 
 // --- the stand-ins ----------------------------------------------------------------------------------
 // The model goes by the first word of your last message: "Stream" writes for a long time ("Short": a
 // few seconds), "Search", "Draw", "Allow" and "Form" call a tool, anything else is answered at once. A search and a picture
-// never come back, and a summary takes `summaryMs`.
+// never come back (a search does for "Step": once `letGo` says so), and a summary takes `summaryMs`.
 let summaryMs = 0
+const DOT = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=='
+let holding: (() => void)[] = []
+/** The searches and pictures under way come back. */
+const letGo = () => holding.splice(0).forEach((f) => f())
 const CALLS: Record<string, { name: string; arguments: Record<string, unknown> }> = {
   Search: { name: 'web_search', arguments: { query: 'lanterns' } },
+  Step: { name: 'web_search', arguments: { query: 'step by step' } },
   Draw: { name: 'gpt_image', arguments: { prompt: 'A red lantern', size: 'square' } },
   Allow: { name: 'create_thread', arguments: { title: 'Another', message: 'Go on there' } },
   Form: { name: 'ask_user', arguments: { title: 'Which one?', questions: [{ id: 'a', type: 'text', label: 'Which?' }] } },
@@ -55,7 +65,9 @@ const standIn = createServer((req, res) => {
     if (path === '/v1/models') return json({ data: [] })
     if (path === '/api/tags') return json({ models: [{ name: 'fixture' }, { name: 'little' }] })
     if (path === '/api/show') return json({ capabilities: ['completion', 'tools'], model_info: { 'x.context_length': raw.includes('little') ? 40_000 : 1_000_000 } })
-    if (path === '/api/web_search' || path === '/v1/images/generations') return // still working on it
+    // Still working on it, until it is let go.
+    if (path === '/api/web_search') return void holding.push(() => json({ results: [{ title: 'Found', url: 'https://found.example/', content: 'Something' }] }))
+    if (path === '/v1/images/generations') return void holding.push(() => json({ data: [{ b64_json: DOT }] }))
     if (path !== '/api/chat') return res.writeHead(404).end()
     const body = JSON.parse(raw) as { stream?: boolean; messages: { role: string; content: string }[] }
     if (!body.stream) return json({ message: { role: 'assistant', content: 'A title' }, done: true })
@@ -66,7 +78,7 @@ const standIn = createServer((req, res) => {
       await sleep(summaryMs)
       return say({ content: 'What was said so far.' }), end()
     }
-    const at = body.messages.map((m) => m.role === 'user' && !m.content.startsWith('[')).lastIndexOf(true)
+    const at = body.messages.map((m) => m.role === 'user' && !/^(\[|\(A note from the app)/.test(m.content)).lastIndexOf(true)
     const asked = body.messages[at]?.content ?? ''
     const call = body.messages.slice(at + 1).some((m) => m.role === 'tool' && !m.content.includes('was not loaded')) ? undefined : CALLS[asked.split(' ')[0]]
     if (call) say({ tool_calls: [{ function: call }] })
@@ -384,9 +396,338 @@ try {
     await settled(name, id, [page], ['Short one', 'two', 'three'])
   })
 
+  // --- steering, and the send button while it works ---------------------------------------------------
+  const settings = (value: Record<string, unknown>) => api('PUT', '/api/state/agents', { value })
+  const saved = async () => (await api<Record<string, { value: { whileWorking?: string } }>>('GET', '/api/state')).agents?.value.whileWorking
+  const steers = (id: string) => (JSON.parse(row(id).queue ?? '[]') as { text: string; steer?: boolean }[]).filter((q) => q.steer).map((q) => q.text)
+  const labels = (page: Page) => page.eval<string[]>(`[...document.querySelectorAll('[data-queued] .agt-queued-label')].map((e) => e.textContent.trim())`)
+  const type = async (page: Page, text: string) => {
+    await page.eval(`(() => { const t = document.querySelector('.agt-composer textarea'); t.focus(); t.select() })()`)
+    await page.send('Input.insertText', { text })
+    await sleep(120)
+  }
+  const boxed = (page: Page) => page.eval<{ text: string; focus: boolean; caret: number; label: string; bubbles: number }>(`(() => { const t = document.querySelector('.agt-composer textarea'); return { text: t.value, focus: document.activeElement === t, caret: t.selectionStart, label: document.querySelector('.agt-working-send .has-label')?.textContent.trim() ?? '', bubbles: document.querySelectorAll('[data-queued], [data-sending]').length } })()`)
+  type Menu = { items: { text: string; on: string | null }[]; inside: boolean; x: number; y: number; w: number; h: number } | null
+  const menuOf = (page: Page) => page.eval<Menu>(`(() => { const m = document.querySelector('.ctx-menu'); if (!m) return null; const r = m.getBoundingClientRect(); const v = visualViewport; return { items: [...m.querySelectorAll('.ctx-item')].map((b) => ({ text: b.querySelector('.ctx-label').innerText.replace(/\\s*\\n\\s*/g, ': '), on: b.getAttribute('aria-checked') })), inside: r.left >= 0 && r.top >= 0 && r.right <= v.width && r.bottom <= v.height && m.scrollHeight <= m.clientHeight + 1, x: r.x, y: r.y, w: r.width, h: r.height } })()`)
+  const centre = async (page: Page, what: string) => {
+    const at = await page.eval<{ x: number; y: number } | null>(`(() => { const e = ${what}; if (!e) return null; const r = e.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 } })()`)
+    if (!at) throw new Error(`not on screen: ${what}`)
+    return at
+  }
+  const SEND = `document.querySelector('.agt-working-send .has-label')`
+  const ITEM = (label: string) => `[...document.querySelectorAll('.ctx-item')].find((b) => b.textContent.startsWith(${JSON.stringify(label)}))`
+  const touch = (page: Page, type: string, at?: { x: number; y: number }) => page.send('Input.dispatchTouchEvent', { type, touchPoints: at ? [at] : [] })
+  const tap = async (page: Page, what: string | { x: number; y: number }) => {
+    const at = typeof what === 'string' ? await centre(page, what) : what
+    await touch(page, 'touchStart', at)
+    await sleep(40)
+    await touch(page, 'touchEnd')
+    await sleep(250)
+  }
+  const longPress = async (page: Page, wander = 0) => {
+    const at = await centre(page, SEND)
+    await touch(page, 'touchStart', at)
+    if (wander) await sleep(200), await touch(page, 'touchMove', { x: at.x - wander, y: at.y - wander })
+    await sleep(700)
+    const during = await menuOf(page)
+    await touch(page, 'touchEnd')
+    await sleep(700)
+    return during
+  }
+  const click = async (page: Page, what: string | { x: number; y: number }) => {
+    const at = typeof what === 'string' ? await centre(page, what) : what
+    for (const type of ['mousePressed', 'mouseReleased']) await page.send('Input.dispatchMouseEvent', { type, ...at, button: 'left', clickCount: 1 })
+    await sleep(200)
+  }
+  const key = async (page: Page, k: string, modifiers = 0) => {
+    const code = { Enter: 13, Escape: 27, ArrowDown: 40, Tab: 9 }[k]!
+    await page.send('Input.dispatchKeyEvent', { type: 'keyDown', key: k, code: k, windowsVirtualKeyCode: code, modifiers, ...(k === 'Enter' ? { text: '\r' } : {}) })
+    await page.send('Input.dispatchKeyEvent', { type: 'keyUp', key: k, code: k, windowsVirtualKeyCode: code, modifiers })
+    await sleep(250)
+  }
+  const shots = process.env.QUEUE_SHOTS
+  const shot = async (page: Page, name: string) => {
+    if (!shots) return
+    mkdirSync(shots, { recursive: true })
+    writeFileSync(join(shots, `${name}.png`), Buffer.from((await page.send('Page.captureScreenshot', { format: 'png' })).data, 'base64'))
+  }
+  const CHOICES = 'Queue: Sent when it is done|Steer: Read at its next step, it keeps working|Stop and send now: Interrupts what it is doing'
+
+  scenario('steer with a finger: the menu, then a tap', async (name) => {
+    await settings({ whileWorking: 'queue' })
+    const { id, page } = await at('Step one', [], 'step by step')
+    await type(page, 'go left')
+    await page.eval(`document.querySelector('.agt-composer textarea').setSelectionRange(3, 3)`)
+    check(`${name}: it queues at first`, (await boxed(page)).label === 'Queue', await boxed(page))
+    const during = await longPress(page)
+    const open = await menuOf(page)
+    check(`${name}: a long press opens the choice, and letting go picks and sends nothing`, during !== null && open?.items.map((i) => i.text).join('|') === CHOICES && open.items.map((i) => i.on).join() === 'true,false,' && open.inside, { during, open })
+    const still = await boxed(page)
+    check(`${name}: the keyboard, the caret and the text stay`, still.focus && still.caret === 3 && still.text === 'go left' && still.bubbles === 0, still)
+    check(`${name}: nothing was selected by it`, (await page.eval<string>(`getSelection().toString()`)) === '')
+    await tap(page, `[...document.querySelectorAll('.agt-scroll p')].find((p) => p.textContent.startsWith('Earlier answer'))`)
+    check(`${name}: a tap outside closes it, unchanged`, (await menuOf(page)) === null && (await boxed(page)).label === 'Queue' && (await boxed(page)).bubbles === 0 && (await boxed(page)).focus, await boxed(page))
+    await longPress(page)
+    await key(page, 'Escape')
+    check(`${name}: so does Escape`, (await menuOf(page)) === null && (await boxed(page)).label === 'Queue' && row(id).turn_at !== null, await boxed(page))
+    const moved = await longPress(page, 40)
+    check(`${name}: a finger that moves off opens nothing`, moved === null && (await menuOf(page)) === null && (await boxed(page)).bubbles === 0)
+    await longPress(page)
+    await tap(page, ITEM('Steer'))
+    const picked = await boxed(page)
+    check(`${name}: choosing only changes the button`, picked.label === 'Steer' && picked.text === 'go left' && picked.focus && picked.caret === 3 && picked.bubbles === 0 && !queued(id).length, picked)
+    await tap(page, SEND)
+    await until(() => steers(id).length === 1)
+    await until(async () => (await labels(page)).length === 1)
+    check(`${name}: a tap steers, and its bubble says so`, (await labels(page)).join() === 'Steering · read at its next step' && (await boxed(page)).text === '', await labels(page))
+    await page.send('Page.reload')
+    await sleep(500)
+    await page.waitFor(`!!document.querySelector('[data-queued]')`, 40_000)
+    check(`${name}: after a reload too`, (await labels(page)).join() === 'Steering · read at its next step', await labels(page))
+    check(`${name}: the choice went to the account`, (await saved()) === 'steer', await saved())
+    letGo()
+    await settled(name, id, [page], ['Step one', 'go left'])
+    const kinds = (db.prepare("SELECT role, meta FROM agent_messages WHERE thread_id = ? AND content NOT LIKE 'Earlier%' ORDER BY id").all(id) as { role: string; meta: string | null }[]).map((m) => (m.meta?.includes('steer') ? 'steer' : m.role)).join(' ')
+    check(`${name}: in the same turn, after the step it was at`, kinds === 'user assistant tool steer assistant' && !row(id).interrupted, kinds)
+  })
+  scenario('the choice on a computer', async (name) => {
+    await settings({ whileWorking: 'queue' })
+    const id = newThread('On a computer')
+    const page = await open(id, false)
+    await type(page, 'Step one')
+    await key(page, 'Enter')
+    await until(() => yours(id).length === 1)
+    await saw(page, 'step by step')
+    await type(page, 'later')
+    await click(page, `document.querySelector('.agt-working-choose')`)
+    const m = await menuOf(page)
+    check(`${name}: the arrow in the button opens it`, m?.items.map((i) => i.text).join('|') === CHOICES && m.inside && (await boxed(page)).focus, m)
+    await shot(page, 'desktop-menu')
+    await key(page, 'Escape')
+    check(`${name}: Escape closes it, and the turn goes on`, (await menuOf(page)) === null && row(id).turn_at !== null && (await boxed(page)).label === 'Queue')
+    await key(page, 'Enter')
+    await until(() => queued(id).length === 1)
+    check(`${name}: Enter does what the button says`, JSON.stringify([queued(id), steers(id)]) === '[["later"],[]]', [queued(id), steers(id)])
+    await type(page, 'go left')
+    await key(page, 'Enter', 2)
+    await until(() => queued(id).length === 2)
+    check(`${name}: Ctrl+Enter the other one, this once`, steers(id).join() === 'go left' && (await saved()) === 'queue', [steers(id), await saved()])
+    await sleep(200)
+    check(`${name}: the bubbles say which is which`, (await labels(page)).join('|') === 'Steering · read at its next step|Queued', await labels(page))
+    await shot(page, 'desktop-bubbles')
+    // Switched on the bubbles, both ways.
+    await press(page, 'go left', 'Queue')
+    await until(() => steers(id).length === 0)
+    await press(page, 'later', 'Steer')
+    await until(() => steers(id).length === 1)
+    await sleep(200)
+    check(`${name}: a waiting one can be switched, and back`, steers(id).join() === 'later' && queued(id).join() === 'later,go left' && (await labels(page)).join('|') === 'Steering · read at its next step|Queued', [queued(id), await labels(page)])
+    // With the keyboard alone.
+    await type(page, 'third')
+    await key(page, 'Tab')
+    for (let i = 0; i < 6 && !(await page.eval(`!!document.activeElement?.matches('.agt-working-choose')`)); i++) await key(page, 'Tab')
+    await key(page, 'Enter')
+    check(`${name}: the arrow is reached with Tab, and its menu takes the focus`, await page.eval(`document.activeElement?.closest('.ctx-menu') !== null && document.activeElement?.getAttribute('role') === 'menuitemradio'`))
+    await key(page, 'ArrowDown')
+    await key(page, 'Enter')
+    check(`${name}: and chooses`, (await boxed(page)).label === 'Steer' && (await boxed(page)).text === 'third' && queued(id).length === 2, await boxed(page))
+    await until(async () => (await saved()) === 'steer')
+    const other = await open(newThread('Another one'), false)
+    await type(other, 'Step here')
+    await key(other, 'Enter')
+    await saw(other, 'step by step')
+    await type(other, 'x')
+    check(`${name}: another window has the same choice`, (await boxed(other)).label === 'Steer', await boxed(other))
+    await other.close()
+    pages.delete(other)
+    letGo()
+    await until(() => yours(id).length === 3)
+    await click(page, `document.querySelector('.agt-working-send') ?? document.querySelector('.agt-send')`)
+    await settled(name, id, [page], ['Step one', 'later', 'go left', 'third'])
+  })
+  scenario('the choice in Settings', async (name) => {
+    await settings({ whileWorking: 'steer' })
+    const page = await open(newThread('Settings'), false)
+    await page.send('Page.navigate', { url: `${origin}/agents/settings/threads` })
+    const choice = `document.querySelector('[aria-label="What sending does while the agent works"]')`
+    await page.waitFor(`!!${choice}`, 40_000)
+    await page.eval(`${choice}.scrollIntoView({ block: 'center' })`)
+    await sleep(400)
+    check(`${name}: it is there, as it was set`, (await page.eval<string>(`${choice}.textContent`)).includes('Steer'))
+    await shot(page, 'desktop-settings')
+    await click(page, choice)
+    await click(page, ITEM('Queue'))
+    await until(async () => (await saved()) === 'queue')
+    check(`${name}: and can be changed`, (await saved()) === 'queue', await saved())
+  })
+  scenario('in the terminal', async (name) => {
+    await settings({ whileWorking: 'queue' })
+    const page = await open(newThread('Beside the terminal'), false)
+    await page.send('Page.navigate', { url: `${origin}/?open=terminal` })
+    await page.waitFor(`document.body.innerText.includes('Welcome to MvL OS')`, 40_000)
+    await sleep(800)
+    // (Its first command is still printing until the input is there.)
+    await page.waitFor(`(() => { const i = document.querySelector('[aria-label="Terminal input"]'); i?.focus(); return !!i && document.activeElement === i })()`, 20_000)
+    await sleep(300)
+    const write = async (text: string) => {
+      await page.send('Input.insertText', { text })
+      await sleep(150)
+      await key(page, 'Enter')
+      await sleep(500)
+    }
+    const sees = (text: string) => page.waitFor(`document.body.innerText.includes(${JSON.stringify(text)})`, 10_000)
+    await write('agents')
+    await sees('Ask anything')
+    await write('Step one')
+    await sees('step by step')
+    const { id } = db.prepare("SELECT thread_id AS id FROM agent_messages WHERE content = 'Step one' ORDER BY agent_messages.id DESC LIMIT 1").get() as { id: string }
+    await write('later')
+    await write('/steer go left')
+    await until(() => queued(id).length === 2)
+    await sees('read at its next step')
+    check(`${name}: Enter queues, /steer steers, and both show as such`, steers(id).join() === 'go left' && queued(id).join() === 'go left,later' && (await page.eval<boolean>(`/\\(queued 1\\)/.test(document.body.innerText)`)), queued(id))
+    await write('/steer')
+    await until(async () => (await saved()) === 'steer')
+    check(`${name}: /steer alone sets what Enter does`, (await saved()) === 'steer' && (await page.eval<boolean>(`document.body.innerText.includes('Type to steer it')`)))
+    await shot(page, 'terminal')
+    letGo()
+    await until(() => yours(id).length === 3 && row(id).turn_at === null)
+    check(`${name}: each is read once, in order`, yours(id).join() === 'Step one,go left,later' && (await page.eval<boolean>(`document.body.innerText.includes('Answer to: go left')`)), yours(id))
+  })
+  scenario('stop and send now, from the menu', async (name) => {
+    await settings({ whileWorking: 'steer' })
+    const { id, page } = await at('Stream one', [], 'Written 3.')
+    await submit(page, 'two')
+    await until(() => steers(id).length === 1)
+    await type(page, 'now this')
+    await longPress(page)
+    await tap(page, ITEM('Stop and send now'))
+    check(`${name}: the box is empty again and the choice as it was`, (await boxed(page)).text === '' && (await saved()) === 'steer', await boxed(page))
+    await settled(name, id, [page], ['Stream one', 'now this', 'two'])
+  })
+  scenario('steer while it writes its answer, two windows', async (name) => {
+    await settings({ whileWorking: 'steer' })
+    const { id, page } = await at('Short one', [], 'Written 3.')
+    const other = await open(id, false)
+    await saw(other, 'Written')
+    await api('POST', `/api/agents/threads/${id}/queue`, { text: 'queued' })
+    await submit(page, 'steered')
+    await until(async () => (await labels(other)).length === 2)
+    check(`${name}: both show both`, (await labels(other)).join('|') === 'Steering · read at its next step|Queued' && (await labels(page)).join('|') === (await labels(other)).join('|'), [await labels(page), await labels(other)])
+    await settled(name, id, [page, other], ['Short one', 'steered', 'queued'])
+  })
+  scenario('steer, then Stop', async (name) => {
+    await settings({ whileWorking: 'steer' })
+    const { id, page } = await at('Search one', [], 'lanterns')
+    await submit(page, 'two')
+    await until(() => steers(id).length === 1)
+    await page.eval(`document.querySelector('.agt-send.is-stop').click()`)
+    await until(() => row(id).turn_at === null)
+    await settled(name, id, [page], ['Search one'], ['two'])
+    check(`${name}: it says it waits`, (await labels(page)).join() === 'Queued' && (await page.eval<boolean>(`document.querySelector('.agt-queued').textContent.includes('Waiting to be sent')`)), await labels(page))
+  })
+  scenario('steer, then send it now', async (name) => {
+    await settings({ whileWorking: 'steer' })
+    const { id, page } = await at('Search one', [], 'lanterns')
+    await submit(page, 'two')
+    await until(async () => (await labels(page)).length === 1)
+    await sendNow(page, 'two')
+    await settled(name, id, [page], ['Search one', 'two'])
+  })
+  scenario('steer while a picture is drawn', async (name) => {
+    await settings({ whileWorking: 'steer' })
+    const { id, page } = await at('Draw one', [], null)
+    await until(() => holding.length > 0)
+    await submit(page, 'then this')
+    await until(() => steers(id).length === 1)
+    letGo()
+    await settled(name, id, [page], ['Draw one', 'then this'])
+    check(`${name}: the picture was finished`, !!db.prepare("SELECT 1 FROM agent_messages WHERE thread_id = ? AND role = 'tool' AND attachments IS NOT NULL").get(id))
+  })
+  scenario('while it waits for you, with steering on', async (name) => {
+    await settings({ whileWorking: 'steer' })
+    const { id, page } = await at('Allow one', [], 'Another')
+    await page.waitFor(`document.querySelector('.agt-composer textarea').placeholder.startsWith('Tell it')`, 5000)
+    await type(page, 'not that')
+    check(`${name}: the button is Send instead, as before`, await page.eval(`!document.querySelector('.agt-working-send') && document.querySelector('.agt-send.has-label').textContent.trim() === 'Send instead'`))
+    await key(page, 'Enter', 2)
+    await until(() => row(id).turn_at === null)
+    check(`${name}: and answers it`, yours(id).join() === 'Allow one' && !queued(id).length, [yours(id), queued(id)])
+  })
+  // A file on this computer, for the pickers and a drop.
+  const file = join(data, 'plan.txt')
+  writeFileSync(file, 'the plan')
+  const filesWith = (id: string, text: string) => (db.prepare("SELECT attachments FROM agent_messages WHERE thread_id = ? AND role = 'user' AND content = ?").get(id, text) as { attachments: string | null } | undefined)?.attachments ?? ''
+  for (const how of ['queue', 'steer'] as const)
+    for (const phone of [true, false])
+      scenario(`attaching to ${how} on a ${phone ? 'phone' : 'computer'}`, async (name) => {
+        await settings({ whileWorking: how })
+        const id = newThread('Files')
+        const page = await open(id, phone)
+        await submit(page, 'Step one')
+        await saw(page, 'step by step')
+        await page.send('Page.setInterceptFileChooserDialog', { enabled: true })
+        const go = phone ? tap : click
+        await go(page, `document.querySelector('.agt-plus') ?? document.querySelector('[aria-label="Attach files"]')`)
+        await sleep(400)
+        await go(page, `[...document.querySelectorAll('button')].find((x) => /This device|this computer/.test(x.textContent))`)
+        const { result } = await page.send('Runtime.evaluate', { expression: `document.querySelector('.agt-composer input[type=file]')` })
+        await page.send('DOM.setFileInputFiles', { objectId: result.objectId, files: [file] })
+        const chips = () => page.eval<number>(`document.querySelectorAll('.agt-composer .agt-files li').length`)
+        await until(async () => (await chips()) === 1)
+        if (!phone) {
+          await page.eval(`(() => { const t = document.querySelector('.agt-composer textarea'); t.focus(); const d = new DataTransfer(); d.items.add(new File(['pasted'], 'pasted.txt', { type: 'text/plain' })); t.dispatchEvent(new ClipboardEvent('paste', { clipboardData: d, bubbles: true, cancelable: true })) })()`)
+          await until(async () => (await chips()) === 2)
+          const drop = { ...(await centre(page, `document.querySelector('.agt-composer textarea')`)), data: { items: [], files: [file], dragOperationsMask: 1 } }
+          for (const type of ['dragEnter', 'dragOver', 'drop']) await page.send('Input.dispatchDragEvent', { type, ...drop }), await sleep(100)
+          await until(async () => (await chips()) === 3)
+        }
+        check(`${name}: the files are in the box`, (await chips()) === (phone ? 1 : 3), await chips())
+        await submit(page, 'see these')
+        await until(() => queued(id).length === 1)
+        check(`${name}: they wait with the message`, steers(id).length === (how === 'steer' ? 1 : 0) && (await page.eval<boolean>(`document.querySelector('[data-queued]').textContent.includes('plan.txt')`)), queued(id))
+        letGo()
+        await settled(name, id, [page], ['Step one', 'see these'])
+        const with_ = filesWith(id, 'see these')
+        check(`${name}: and are sent with it`, with_.includes('plan.txt') && with_.includes('the plan') && (phone || (with_.includes('pasted.txt') && with_.split('"name":"plan.txt"').length === 3)), with_.slice(0, 300))
+      })
+  for (const width of [320, 390])
+    scenario(`the button at ${width} px, with the keyboard open`, async (name) => {
+      await settings({ whileWorking: 'queue' })
+      const { page } = await at('Step one', [], 'step by step')
+      await page.send('Emulation.setDeviceMetricsOverride', { width, height: width === 320 ? 300 : 460, deviceScaleFactor: 2, mobile: true })
+      await sleep(400)
+      for (const how of ['Queue', 'Steer']) {
+        await type(page, 'and the green ones')
+        const bar = await page.eval<{ fits: boolean; parts: string[]; name: number; hit: number }>(`(() => { const b = document.querySelector('.agt-box-bar'); const r = b.getBoundingClientRect(); const kids = [...b.children].filter((k) => k.offsetWidth); const s = document.querySelector('.agt-working-send .has-label').getBoundingClientRect(); const m = document.querySelector('.agt-model-pill').getBoundingClientRect(); return { fits: b.scrollWidth <= b.clientWidth + 1 && kids.every((k, i) => k.getBoundingClientRect().right <= r.right + 1 && (!i || k.getBoundingClientRect().left >= kids[i - 1].getBoundingClientRect().right - 1)) && document.documentElement.scrollWidth <= innerWidth, parts: kids.map((k) => k.className + ' ' + Math.round(k.getBoundingClientRect().width)), name: m.width, hit: s.height } })()`)
+        check(`${name}: ${how} fits beside the +, the model, the microphone and Stop`, bar.fits && bar.parts.length === 5 && bar.name >= 56 && (await boxed(page)).label === how, bar)
+        await shot(page, `phone-${width}-${how.toLowerCase()}`)
+        await longPress(page)
+        const m = await menuOf(page)
+        check(`${name}: the menu is whole and on screen`, !!m?.inside && (await boxed(page)).focus, m)
+        await shot(page, `phone-${width}-${how.toLowerCase()}-menu`)
+        if (shots && how === 'Steer') {
+          await page.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'light' }] })
+          await sleep(400)
+          await shot(page, `phone-${width}-menu-light`)
+          await page.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'dark' }] })
+        }
+        await (how === 'Queue' ? tap(page, ITEM('Steer')) : key(page, 'Escape'))
+      }
+      await tap(page, SEND)
+      await until(async () => (await labels(page)).length === 1)
+      await page.eval(`document.querySelector('.agt-scroll').scrollTo(0, 1e6)`)
+      await sleep(300)
+      const row_ = await page.eval<{ fits: boolean; acts: string }>(`(() => { const q = document.querySelector('[data-queued]'); const r = q.getBoundingClientRect(); return { fits: r.left >= 0 && r.right <= innerWidth && q.scrollWidth <= q.clientWidth + 1, acts: [...q.querySelectorAll('button')].map((b) => b.textContent.trim()).join() } })()`)
+      check(`${name}: so does its bubble, with what can be done with it`, row_.fits && row_.acts === 'Edit,Queue,Send now,Remove', row_)
+      await shot(page, `phone-${width}-bubble`)
+      letGo()
+    })
+
   for (const [name, run] of cases) {
     if (only && !name.includes(only)) continue
     summaryMs = 0
+    holding = []
     await run(name).catch((e) => check(`${name}: it ran through`, false, String((e as Error).stack ?? e).slice(0, 600)))
     for (const p of pages) await p.close().catch(() => {})
     pages.clear()

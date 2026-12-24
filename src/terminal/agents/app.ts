@@ -62,6 +62,7 @@ import {
   regenerateTitle,
   threadMatches,
   agentSettings,
+  setAgentSettings,
   toAttachment,
   ALWAYS_ON_TOOLS,
   choosableTools,
@@ -78,6 +79,7 @@ import {
   type Mode,
   type Permission,
   type QueuedMessage,
+  type WhileWorking,
   type Share,
   type ShareExpiry,
   type Skill,
@@ -168,6 +170,8 @@ const SLASH: [string, string][] = [
   ['/todos', "the agent's plan (clear: drop it)"],
   ['/context', 'what takes up the context window'],
   ['/stats', 'stats for nerds: model and tool time, speed, cache hits, tokens, cost (all: every call)'],
+  ['/steer', 'while it works: a message it reads at its next step (alone: what enter does, queue or steer)'],
+  ['/queue', 'while it works: a message for when it is done'],
   ['/compact', 'summarise the thread so far to free up context (add what to keep)'],
   ['/summary', 'what the last compaction kept: the summary the agent works from'],
   ['/memory', 'what the agent remembers (add, rm)'],
@@ -451,7 +455,7 @@ export class Session {
     if (next) L.push(...modelLines(next.current, next.next, w, true), [])
     this.queue().forEach((q, n) => {
       const files = q.attachments.length ? ` +${q.attachments.length} file${q.attachments.length === 1 ? '' : 's'}` : ''
-      const state = this.editingQ?.id === q.id ? '  (editing)' : q.editing ? '  (queued, editing elsewhere)' : `  (queued${this.turn ? '' : ', waiting'} ${n + 1})`
+      const state = this.editingQ?.id === q.id ? '  (editing)' : q.editing ? '  (queued, editing elsewhere)' : q.steer ? '  (steering · read at its next step)' : `  (queued${this.turn ? '' : ', waiting'} ${n + 1 - this.queue().filter((x) => x.steer).length})`
       L.push(...userLines(q.text || q.attachments.map((a) => a.name).join(', '), w).slice(0, 3).map((l, i) => (i === 0 ? [...l, seg(`${files}${state}`, this.editingQ?.id === q.id ? 'accent' : 'muted')] : l)))
     })
     if (this.modal) L.push(...this.drawModal(w))
@@ -510,7 +514,7 @@ export class Session {
     const lead = this.shellMode() ? '! ' : this.memoryMode() ? '# ' : '> '
     const body: Line[] = []
     if (!text) {
-      const hint = this.editingQ ? 'The queued message (empty: ctrl+x removes it)' : this.overriding ? 'Tell it what to do instead' : this.turn ? 'Type to queue a message for when it is done' : this.workdir ? 'Ask about this folder, or ask for a change' : 'Ask anything'
+      const hint = this.editingQ ? 'The queued message (empty: ctrl+x removes it)' : this.overriding ? 'Tell it what to do instead' : this.turn ? (agentSettings().whileWorking === 'steer' ? 'Type to steer it: read at its next step' : 'Type to queue a message for when it is done') : this.workdir ? 'Ask about this folder, or ask for a change' : 'Ask anything'
       body.push([seg(lead, 'muted'), seg(' ', 'inverse'), seg(hint, 'muted')])
     } else {
       // Rows of the text, hard-wrapped, with the cursor drawn as an inverse cell.
@@ -627,7 +631,7 @@ export class Session {
     const bw = Math.min(w, 100)
     if (m.kind === 'help') {
       const keys: [string, string][] = [
-        ['enter', 'send; while it works: queue it for when it is done'],
+        ['enter', 'send; while it works: queue it for when it is done, or steer (/steer switches)'],
         ['enter while it asks you something', 'send it instead: declines the changes, answers the form'],
         ['↑ in an empty prompt', 'edit the last queued message'],
         ['ctrl+enter', 'send the next queued message now (stops the agent)'],
@@ -1303,7 +1307,7 @@ export class Session {
     this.next()
   }
 
-  private async enqueue(text: string) {
+  private async enqueue(text: string, how: WhileWorking = agentSettings().whileWorking) {
     let files: Attachment[] = []
     try {
       files = await this.attachments(text)
@@ -1311,7 +1315,7 @@ export class Session {
       /* said already */
     }
     try {
-      this.thread = (await queueMessage(this.thread!.id, text, files)).thread
+      this.thread = (await queueMessage(this.thread!.id, text, files, how)).thread
       this.clientCalls.select(this.thread?.id ?? null)
     } catch (e) {
       this.say(`Could not queue that: ${(e as Error).message}`, 'red')
@@ -1693,8 +1697,8 @@ export class Session {
         break
       case 'message':
         this.messages.push(e.message)
-        // The next queued message, answered on the same stream: a new turn.
-        if (e.message.role === 'user' && this.turn) (this.turn.started = Date.now()), (this.turn.writing = null)
+        // The next queued message, answered on the same stream: a new turn (one it read halfway is not).
+        if (e.message.role === 'user' && e.message.meta?.kind !== 'steer' && this.turn) (this.turn.started = Date.now()), (this.turn.writing = null)
         this.showMessage(e.message)
         break
       case 'queue':
@@ -2329,6 +2333,19 @@ export class Session {
           }
         })
         this.out([...out, []])
+        return true
+      }
+      case '/steer':
+      case '/queue': {
+        const how: WhileWorking = cmd === '/steer' ? 'steer' : 'queue'
+        if (!arg) {
+          const next: WhileWorking = cmd === '/queue' || agentSettings().whileWorking === 'steer' ? 'queue' : 'steer'
+          setAgentSettings({ whileWorking: next })
+          this.say(next === 'steer' ? 'Enter now steers while it works: it reads the message at its next step' : 'Enter now queues while it works: the message goes when it is done')
+        } else if (this.thread && this.waitingOn()) await this.sayInstead(arg)
+        else if (this.turn && this.thread) await this.enqueue(arg, how)
+        else if (this.turn) this.say('One moment: the thread is still being made', 'yellow')
+        else await this.send(arg)
         return true
       }
       case '/compact': {

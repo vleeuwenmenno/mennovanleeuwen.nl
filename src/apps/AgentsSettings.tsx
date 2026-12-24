@@ -24,6 +24,7 @@ import { MAIL_BUDGET_RUNS, MAIL_BUDGET_TOKENS } from '../data/agentTaskMail'
 import { agentModels, COMPACT_AT, getDefaults, getPrompt, listMemories, setAgentSettings, SIDEBAR_STYLES, TITLE_EVERY, groupOffered, TOOL_GROUPS, toolState, USUAL_TOOLS, usualOn, useAgentModelsVersion, useAgentSettings, type ModelInfo, type Mode, type PromptInfo } from '../data/agents'
 import { useMounts, whereIs } from '../data/mounts'
 import { syncAgentPlaces } from '../data/agentPlaces'
+import { WHILE_WORKING } from './AgentsSendButton'
 import { getWebSearch, PROVIDERS, resetWebSearch, saveWebSearch, testWebSearch, type Provider, type ResultMap, type SearchResult, type WebSearchInput, type WebSearchView } from '../data/websearch'
 import { getLibraries, useLibraries } from '../data/seafile'
 import { hasAgentProvider, hasCalendar, useAccount } from '../os/account'
@@ -423,6 +424,19 @@ export function AgentsSettings({ layout = 'tabs', onSection }: { layout?: 'sideb
       </ul>
       <h4 className="set-subhead">Replies</h4>
       <ul className="set-list">
+        <li className="set-row">
+          <span className="set-row-text">
+            <strong>While it works</strong>
+            <span className="muted">What sending does: Queue waits until it is done, Steer is read at its next step. Also on the send button: its arrow, or a long press on a touch screen. Ctrl+Enter does the other one, this once.</span>
+          </span>
+          <Select
+            className="set-select"
+            value={settings.whileWorking}
+            onChange={(whileWorking) => setAgentSettings({ whileWorking })}
+            aria-label="What sending does while the agent works"
+            options={WHILE_WORKING.map((w) => ({ value: w.id, label: w.label, hint: w.hint }))}
+          />
+        </li>
         <li className="set-row">
           <span className="set-row-text">
             <strong>Suggest a reply</strong>

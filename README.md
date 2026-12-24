@@ -1753,7 +1753,9 @@ In a folder on Seafile, that folder becomes the thread's work folder:
   the turn is done). ↑ in an empty prompt edits the last queued one, Ctrl+X removes it (or the last
   one), Ctrl+Enter sends it, or the next one, now (stopping the agent). While it asks for an
   approval or a form, just typing tells it what to do instead: Enter declines every waiting change
-  with that message, or answers the form with it.
+  with that message, or answers the form with it. With *While it works* set to Steer, Enter steers
+  instead (the agent reads it at its next step); `/steer <message>` and `/queue <message>` do either
+  once, and `/steer` alone switches what Enter does.
 - A dropped stream reconnects by itself (for a minute) and an interrupted turn says so; Ctrl+R or
   `/retry` runs the last message again, and `/rewind` picks one of your messages to go back to.
   `/branch [message id]` continues in a new thread up to that message, or the last message when omitted; the original stays unchanged.
@@ -5500,7 +5502,7 @@ stream still open gets it as a `thread` event). Pictures attached while the mode
 "can't see pictures" warning only shows when the model that will answer is known and has no vision.
 `check:agents-threads` covers the answer parsing, the gating, the delivery per account and the setting.
 
-A message sent in a thread appears in the conversation immediately as your bubble (attachments included), before the server stream confirms it; the saved message replaces it when the user-message event arrives, and a failed send returns it to the message box. While a turn runs, Enter in the composer queues the message (files and all) instead: queued
+A message sent in a thread appears in the conversation immediately as your bubble (attachments included), before the server stream confirms it; the saved message replaces it when the user-message event arrives, and a failed send returns it to the message box. While a turn runs, Enter in the composer queues the message (files and all) instead, or steers with it (below): queued
 messages show in the conversation where they will be: at its end, after the answer being written, as
 your own bubbles in sending order, outlined with dashes and labelled *Queued* (*Queued · 1 of 2*),
 each with *Edit* (it goes back into the message box, files included; ↑ in an empty box edits the
@@ -5530,6 +5532,49 @@ terminals on the same thread see the same queue (`queue` events on the turn's st
 endpoints are `POST /api/agents/threads/:id/queue` and `/override`, `PATCH` and `DELETE
 …/queue/:qid` (`editing: true` holds the queue and returns the whole message) and `POST
 …/queue/:qid/send` (Send now) and `/move`.
+
+**Steering.** A message can also reach the agent while it works, without stopping anything. It
+waits, labelled *Steering · read at its next step*, ahead of the queued ones, and the running turn
+reads it at its next round boundary: after the step's tool results are saved, before the model is
+asked again ([`server/agentSteer.ts`](server/agentSteer.ts), `takeSteers` in `server/agents.ts`).
+Then it is a message of yours like any other, saved where it was read, with its files, `/skill` and
+@mentions; an address in it counts as given by you. The conversation sent to the model is only added
+to, tool results stay right after their calls, and the thinking of the turn so far stays with it, so
+the provider's cache holds; the model is told once that the message came in halfway. A message that
+would not fit has what came before it compacted first, and a compaction in such a turn keeps both
+what you asked first and what you added. Several are read together, in order.
+- *When there is no next step* (it was writing its last answer, it is out of rounds, or a picture
+  ended the turn), it goes as the next turn at once, ahead of the queue. Stop, a failure, a restart
+  or a crash leaves it at the front of the queue as a queued message. It leaves the queue in the same
+  transaction that saves it, so it is never lost or read twice.
+- *Edit*, *Remove* and *Send now* work as on a queued message, and *Queue* / *Steer* switches one that
+  waits to the other. One that is being edited is not read until it is saved. `/compact` only queues.
+- *With subagents*: steering leaves them at work. Results that finished by then come in first, your
+  message after them, as the last word; like any message of yours it clears the finished ones from the
+  card. Retry from a message you steered with keeps the subagents started before it, results included.
+- *Afterwards*: Retry runs from the last message, so from the one you steered with, and keeps the
+  work before it; Rewind can go back to it; the stats count the calls after it under it; a shared
+  answer shows the first message too. The turn is still one turn: one "answered" notification.
+- The endpoints take `how: 'queue' | 'steer' | 'now'` on `POST …/queue` and `steer: true | false` on
+  `PATCH …/queue/:qid`; waiting messages carry `steer` in the thread and in `queue` events, and saved
+  ones `meta.kind` `steer`.
+
+**The send button while it works** says what it will do, *Queue* or *Steer*
+([`src/apps/AgentsSendButton.tsx`](src/apps/AgentsSendButton.tsx)). The arrow in it, or on a touch
+screen a long press on it, opens a small menu above it: *Queue* (sent when it is done), *Steer* (read
+at its next step, it keeps working), and *Stop and send now*, which does that this once. Choosing
+Queue or Steer sends nothing: it only sets what the button and Enter do from now on, for the account
+(synced as `whileWorking`, Queue by default; also Settings → Agents → New threads → *While it works*).
+Ctrl+Enter (Cmd+Enter) does the other one, this once; inside a code block, where Enter is a new
+line, it does what the button says. The menu leaves the caret and a phone's keyboard as they are, and
+lifting the finger after the long press neither sends nor picks. A screen reader or a keyboard on a
+touch screen gets a button of its own for the menu. While the agent waits on you the button is *Send
+instead*, as above. Files can be attached while it works, for either.
+
+```sh
+pnpm check:agents-steer   # the server: what Ollama, Claude and OpenAI stand-ins that refuse a wrong order are sent, and every way a turn can end before the message is read
+pnpm check:agents-queue   # headless Chromium: queued messages, Send now and steering in every state, and the send button and its menu with touch, mouse and keyboard at 320 and 390 px
+```
 
 While a turn is under way, one line under the conversation says what is happening now, where there
 is no text or thinking coming in to show: *Waiting for <model>…* until the model sends something;
@@ -7672,8 +7717,8 @@ muted Chromium with a scratch account and data; it starts and stops its own serv
 On a phone or tablet, **holding a finger still for half a second is a right-click**, everywhere
 in the OS: the desktop, its icons, the dock, title bars, notes and widgets, Files, the Agents
 sidebar, the calendar, Spotlight results and the rest open the same menu a mouse gets, with a short
-buzz ([`installTouchContextMenu`](src/os/ContextMenu.tsx)). Moving the finger first (scrolling,
-dragging a window or an icon) or adding a second one is not a long press, and the tap that would
+buzz ([`installTouchContextMenu`](src/os/ContextMenu.tsx)). Moving the finger first (scrolling
+what is under it, dragging a window or an icon) or adding a second one is not a long press, and the tap that would
 follow the lift is dropped once a menu opened. Text fields keep the browser's own long press
 (selection, paste), and so do places with a long press of their own: Empires At War, Minesweeper's
 flags, held game buttons and game canvases. Anything else can opt out with `data-no-touch-menu`.

@@ -25,6 +25,7 @@ import type { CallWriting, ReplyDelta } from './agentCallWriting.ts'
 import { effortFor } from '../src/data/agentModelNames.ts'
 import { meter, ollamaStats, type CallStats, type ToolStats } from './agentStats.ts'
 import { withEstimate } from './agentSpend.ts'
+import { STEER_NOTE, steered, steersFirst, turnRequest, turnStart, unsteered } from './agentSteer.ts'
 import { leanMessage, pageOf, type Older, type Page } from './agentWindows.ts'
 import { ASSISTANT_FIXED, assistantLines, assistantPrefs, assistantShown, assistantThreadId, BANK_NOTICE, isAssistant, keptFromAssistant, setAsideBank, syncAssistantTitle } from './agentAssistant.ts'
 import type { AnsweredBy } from '../src/data/modelSwitch.ts'
@@ -482,6 +483,8 @@ export type MessageMeta =
   | ({ kind: 'subagent' } & SubagentOverview)
   /** The morning check-in the assistant posted, with its cards (server/agentCheckin.ts) */
   | CheckinMeta
+  /** On a message of the user's: the turn under way read it at one of its steps (server/agentSteer.ts) */
+  | { kind: 'steer' }
   /** What wrote a reply in a branch, which keeps no stats of the calls it copied */
   | ({ kind: 'by' } & AnsweredBy)
 /** A seed of a task run's thread: the context of the thread it continues, as data (a compaction row with this). */
@@ -635,8 +638,8 @@ type Verdict = { allow: boolean; always?: 'edits' | 'command' | 'domain' | 'mail
  * was stopped leaves the queue for the user to send or drop. Every window on the thread sees it
  * change ('queue' events on the turn's stream, and `queue` on the thread).
  */
-type Queued = { id: string; text: string; attachments: Attachment[]; zone: string | null; createdAt: number }
-export type QueuedInfo = { id: string; text: string; attachments: AttachmentInfo[]; createdAt: number; /** A window is editing it: the queue waits */ editing: boolean }
+type Queued = { id: string; text: string; attachments: Attachment[]; zone: string | null; createdAt: number; /** For the running turn to read at its next step (server/agentSteer.ts); such ones come first */ steer?: boolean }
+export type QueuedInfo = { id: string; text: string; attachments: AttachmentInfo[]; createdAt: number; /** A window is editing it: the queue waits */ editing: boolean; /** The running turn reads it at its next step */ steer?: boolean }
 /** What a turn starts from: the user's message, its files and the time zone they are in. */
 type Ask = { text: string; files: Attachment[]; zone: string; again?: string; upscale?: ImageInput; inpaint?: ImageInput; /** Saved as: the user's message (default), or in a subagent's thread its parent agent's */ role?: 'user' | 'agent'; /** No message: the turn goes on from what waits in the thread's inbox (subagent results, messages for a subagent) */ continuation?: boolean; /** "Answer with …": this turn only runs on that model, the thread keeps its own */ model?: string; effort?: Effort | null; /** No message: the turn goes on from the rounds already saved, so no call is run twice */ resume?: boolean }
 const MAX_QUEUE = 20
@@ -658,7 +661,7 @@ const sendNext = new Map<string, Ask>()
 const departing = new Map<string, QueuedInfo>()
 function depart(thread: string, q: Queued | null) {
   // A /compact is no message: its own line says it is being done.
-  if (q && !compactAsk(askOf(q))) departing.set(thread, { id: q.id, text: q.text, attachments: fileInfo(q.attachments), createdAt: q.createdAt, editing: false })
+  if (q && !compactAsk(askOf(q))) departing.set(thread, { id: q.id, text: q.text, attachments: fileInfo(q.attachments), createdAt: q.createdAt, editing: false, ...(q.steer ? { steer: true } : {}) })
   else departing.delete(thread)
 }
 /**
@@ -666,9 +669,14 @@ function depart(thread: string, q: Queued | null) {
  * another message sent now, while the conversation is compacted for it), and then it goes back.
  */
 const unsaved = new Map<string, Ask>()
-/** Puts a message that was off the queue but never got into the thread back at the queue's front. */
+/** Puts a message that was off the queue but never got into the thread back at the queue's front (its turn is over, so nothing reads the ones to steer with either). */
 function putBack(thread: string, ask: Ask) {
-  setQueue(thread, [{ id: randomUUID(), text: ask.text, attachments: ask.files, zone: ask.zone, createdAt: Date.now() }, ...queueOf(thread)])
+  setQueue(thread, [{ id: randomUUID(), text: ask.text, attachments: ask.files, zone: ask.zone, createdAt: Date.now() }, ...unsteered(queueOf(thread))])
+}
+/** The turn that would have read them ended without an answer (or the server is stopping): messages to steer with wait at the queue's front. */
+function unsteer(thread: string) {
+  const list = queueOf(thread)
+  if (list.some((q) => q.steer)) setQueue(thread, unsteered(list))
 }
 function putBackUnsaved(thread: string) {
   const ask = unsaved.get(thread)
@@ -697,12 +705,18 @@ const editLock = (thread: string) => {
 const fileInfo = (files: Attachment[]): AttachmentInfo[] => files.map(infoOf)
 function queueInfo(thread: string, list: Queued[]): QueuedInfo[] {
   const lock = editLock(thread)
-  return list.map((q) => ({ id: q.id, text: q.text, attachments: fileInfo(q.attachments), createdAt: q.createdAt, editing: lock?.id === q.id }))
+  return list.map((q) => ({ id: q.id, text: q.text, attachments: fileInfo(q.attachments), createdAt: q.createdAt, editing: lock?.id === q.id, ...(q.steer && running.has(thread) ? { steer: true } : {}) }))
 }
-function setQueue(thread: string, list: Queued[]) {
+function setQueue(thread: string, next: Queued[]) {
+  const list = steersFirst(next)
   database().prepare('UPDATE agent_threads SET queue = ? WHERE id = ?').run(list.length ? JSON.stringify(list) : null, thread)
   const sending = departing.get(thread)
   sinks.get(thread)?.({ type: 'queue', queue: queueInfo(thread, list), ...(sending ? { sending } : {}) })
+}
+/** The message the running turn reads next: the first to steer with, unless a window is editing it. */
+const dueSteer = (thread: string): Queued | null => {
+  const [q] = queueOf(thread)
+  return q?.steer && editLock(thread)?.id !== q.id ? q : null
 }
 const askOf = (q: Queued): Ask => ({ text: q.text, files: q.attachments, zone: zoneFor(q.zone) })
 
@@ -797,6 +811,7 @@ function resumeHeld(thread: string) {
 function nextAsk(user: User, thread: string, outcome: Outcome): Ask | null {
   // On the way down nothing new starts: what waits stays queued for after the restart.
   if (isShuttingDown()) return null
+  if (outcome !== 'answered') unsteer(thread)
   if (!accountActive(user.id)) return sendNext.delete(thread), null
   const now = sendNext.get(thread)
   if (now) return sendNext.delete(thread), now
@@ -804,7 +819,8 @@ function nextAsk(user: User, thread: string, outcome: Outcome): Ask | null {
   const list = queueOf(thread)
   if (!list.length) return null
   const lock = editLock(thread)
-  if (lock) {
+  // (One the turn had no next step for goes now, also while one behind it is edited.)
+  if (lock && !(list[0].steer && lock.id !== list[0].id)) {
     clearTimeout(held.get(thread)?.timer)
     held.set(thread, { user, timer: setTimeout(() => resumeHeld(thread), EDIT_HOLD - (Date.now() - lock.at) + 500) })
     return null
@@ -816,18 +832,28 @@ function nextAsk(user: User, thread: string, outcome: Outcome): Ask | null {
 
 /**
  * Adds a message to the queue. On a thread at rest with nothing queued it is simply sent (the turn
- * ended between the window deciding to queue and asking).
+ * ended between the window deciding to queue and asking). `how`: 'steer' for the running turn to read
+ * it at its next step, 'now' to stop that turn and go next, ahead of the rest. `item` is its id while
+ * it waits or is on its way.
  */
-export function enqueue(user: User, id: string, body: { text?: unknown; attachments?: unknown; client?: { timeZone?: unknown } }): { thread: Thread } {
+export function enqueue(user: User, id: string, body: { text?: unknown; attachments?: unknown; how?: unknown; client?: { timeZone?: unknown } }): { thread: Thread; item?: string } {
   const row = ownThread(user, id)
   const ask = askFrom(user, body)
   const list = queueOf(row.id)
-  if (!running.has(row.id) && !list.length) startChain(user, row.id, ask)
+  const q: Queued = { id: randomUUID(), text: ask.text, attachments: ask.files, zone: body.client?.timeZone ? ask.zone : null, createdAt: Date.now() }
+  const busy = running.has(row.id)
+  if (body.how === 'now' && busy) {
+    deliver(user, row.id, ask, q)
+    // Its bubble shows right away, in every window.
+    setQueue(row.id, queueOf(row.id))
+  } else if (!busy && (!list.length || body.how === 'now')) startChain(user, row.id, ask)
   else {
     if (list.length >= MAX_QUEUE) throw new HttpError(409, `At most ${MAX_QUEUE} messages can wait at once`)
-    setQueue(row.id, [...list, { id: randomUUID(), text: ask.text, attachments: ask.files, zone: body.client?.timeZone ? ask.zone : null, createdAt: Date.now() }])
+    // (/compact is nothing to read: it waits for the turn to be done.)
+    if (body.how === 'steer' && busy && !compactAsk(ask)) q.steer = true
+    setQueue(row.id, [...list, q])
   }
-  return { thread: toThread(ownThread(user, row.id)) }
+  return { thread: toThread(ownThread(user, row.id)), item: q.id }
 }
 
 /**
@@ -850,13 +876,20 @@ const ownQueued = (row: ThreadRow, qid: string) => {
 }
 
 /**
- * Edits a queued message. `editing: true` says a window is editing it (and is still there): the
+ * Edits a queued message. `steer` switches whether the running turn reads it at its next step or it
+ * waits for the turn to be done. `editing: true` says a window is editing it (and is still there): the
  * queue waits, and the whole message comes back, files and all, to edit. New text or files save
  * it; either, or `editing: false`, ends the edit and lets the queue go on.
  */
-export function editQueued(user: User, id: string, qid: string, body: { text?: unknown; attachments?: unknown; editing?: unknown }): { thread: Thread; item?: Queued } {
+export function editQueued(user: User, id: string, qid: string, body: { text?: unknown; attachments?: unknown; editing?: unknown; steer?: unknown }): { thread: Thread; item?: Queued } {
   const row = ownThread(user, id)
   const { list, i } = ownQueued(row, qid)
+  if (typeof body.steer === 'boolean') {
+    // At rest there is no turn to read it.
+    if (body.steer && compactAsk(askOf(list[i]))) throw new HttpError(409, '/compact waits until the agent is done')
+    setQueue(row.id, list.map((q, j) => (j === i ? { ...unsteered([q])[0], ...(body.steer && running.has(row.id) ? { steer: true } : {}) } : q)))
+    return { thread: toThread(ownThread(user, row.id)) }
+  }
   if (body.editing === true && body.text === undefined && body.attachments === undefined) {
     editing.set(row.id, { id: qid, at: Date.now() })
     setQueue(row.id, list)
@@ -869,6 +902,7 @@ export function editQueued(user: User, id: string, qid: string, body: { text?: u
     if (text.length > 20_000) throw new HttpError(413, 'That message is too long')
     checkRoom(user, text.length + JSON.stringify(attachments).length)
     list[i] = { ...list[i], text, attachments }
+    if (compactAsk(askOf(list[i]))) list[i] = unsteered([list[i]])[0]
   }
   if (editing.get(row.id)?.id === qid) editing.delete(row.id)
   setQueue(row.id, list)
@@ -3896,7 +3930,8 @@ function chatHistory(thread: string, vision = true, stamp: string | null = null,
   // The quiet line of a task's runs is the app's, for the user: never sent to the model.
   const all = found.filter((m) => m.meta?.kind !== 'taskQuiet')
   // In a subagent's thread its parent's message is where a turn starts.
-  const lastUser = all.map((m) => (m.role === 'agent' ? 'user' : m.role)).lastIndexOf('user')
+  // (One of the user's that came in halfway does not start one: what was sent before it stays as it was.)
+  const lastUser = turnStart(all)
   // Pictures a plugin's tools returned (screenshots): only the latest few go to the model, in a
   // message after the run of tool results they came with (a provider wants every result of a
   // round together). Older ones, and all of them for a model that cannot see, stay words.
@@ -4259,7 +4294,7 @@ async function compactThread(user: User, key: string, thread: string, opts: { au
       }
     }
     if (!summary) throw new HttpError(502, 'The model wrote no summary: try again, or switch the thread to another model')
-    const lastAsk = [...rest].reverse().find((m) => m.role === 'user')
+    const request = turnRequest(rest, boundary?.compact?.request, (t) => clip(t, 8000))
     const attached = rest.flatMap((m) => (files.get(m.id) ?? []).filter((a) => a.source !== 'skill' && a.source !== 'application context').map((a) => `${a.name}${a.source ? ` (${a.source})` : ''}`))
     const earlier = boundary?.compact?.files ?? []
     const openAtCompact = todosOf(thread)
@@ -4272,7 +4307,7 @@ async function compactThread(user: User, key: string, thread: string, opts: { au
       after: 0,
       model: writer,
       // In the middle of a turn: the message it works on, or the one an earlier compaction in it kept.
-      ...(opts.request && (lastAsk || boundary?.compact?.request) ? { request: lastAsk ? clip(lastAsk.content, 8000) : boundary!.compact!.request } : {}),
+      ...(opts.request && request ? { request } : {}),
       ...(attached.length || earlier.length ? { files: [...new Set([...earlier, ...attached])].slice(-50) } : {}),
       ...(openAtCompact.length ? { todos: openAtCompact } : {}),
     }
@@ -4549,6 +4584,8 @@ async function chain(user: User, thread: string, first: Ask, res: ServerResponse
   const titleNow = () => (bankMarked(thread) ? 'a thread with bank data' : (database().prepare('SELECT title FROM agent_threads WHERE id = ?').get(thread) as { title: string } | undefined)?.title ?? 'Agents')
   const send = (e: TurnEvent) => {
     keepPartial(thread, e)
+    // A message of the user's own came in: they wait for this answer.
+    if (e.type === 'message' && e.message.role === 'user') onlyContinuations = false
     if (res && !res.writableEnded && !res.destroyed) res.write(`${JSON.stringify(e)}\n`)
     for (const f of followers.get(thread) ?? []) f.send(e)
     if (e.type === 'approval') away('agents.ask', { title: `Agents needs you: ${titleNow()}`, body: 'It wants to make a change, or read an address it was not given. Open it to allow or decline.', tag: `agents-ask-${thread}` })
@@ -4594,6 +4631,8 @@ async function chain(user: User, thread: string, first: Ask, res: ServerResponse
     if (!isShuttingDown()) {
       const cut: Interruption | null = outcome === 'answered' ? null : { reason: outcome, ...(error ? { error } : {}), at: Date.now(), ...(compact ? { compact } : {}), ...(unreachable ? { unreachable } : {}) }
       database().prepare('UPDATE agent_threads SET turn_at = NULL, interrupted = ? WHERE id = ?').run(cut ? JSON.stringify(cut) : null, thread)
+      // (Left when one of them is being edited: the queue goes on after that.)
+      unsteer(thread)
     }
     sinks.delete(thread)
     departing.delete(thread)
@@ -4698,10 +4737,13 @@ async function turn(user: User, thread: string, ask: Ask, ctl: AbortController, 
         })
     }
     // /name for a skill: its instructions go along as an attachment the window shows.
-    const skillFile = !plain && text.startsWith('/') ? await skillInvocation(user, skillPlaces(user, toThread(row).workdir), text) : null
-    const mentionFile = plain ? [] : await mentionContext(user, toThread(row), text, ctl.signal)
+    const extrasOf = async (t: Thread, said: string): Promise<Attachment[]> => {
+      const skill = said.startsWith('/') ? await skillInvocation(user, skillPlaces(user, t.workdir), said) : null
+      return [...(skill ? [skill] : []), ...(await mentionContext(user, t, said, ctl.signal))]
+    }
+    const extras = plain ? [] : await extrasOf(toThread(row), text)
     suggested.delete(row.id)
-    const asked = ask.continuation || ask.resume ? null : addMessage(row.id, { role: ask.role ?? 'user', content: text }, [...files, ...(skillFile ? [skillFile] : []), ...mentionFile])
+    const asked = ask.continuation || ask.resume ? null : addMessage(row.id, { role: ask.role ?? 'user', content: text }, [...files, ...extras])
     if (asked) (unsaved.delete(row.id), departing.delete(row.id), send({ type: 'message', message: asked }))
     // The user moved on: what finished well is no longer news above the message box (it stays in the list).
     if (asked && !childRow) dismissFinished(row.id, false)
@@ -4737,9 +4779,11 @@ async function turn(user: User, thread: string, ask: Ask, ctl: AbortController, 
     // A model that cannot see: the page pictures of PDFs in the thread are read for it first, once
     // each (server/agentPdf.ts), and the messages they are in shown again with how that went.
     // (Only looked for when the thread has a PDF with pictures at all: most turns skip it.)
-    const pictured = !info?.vision && !!database().prepare(`SELECT 1 FROM agent_messages WHERE thread_id = ? AND role = 'user' AND attachments LIKE '%"pdf":%' LIMIT 1`).get(row.id)
-    const reader = pictured ? await pageReader(user, row.id, turnModel) : null
-    if (pictured) {
+    let reader: Awaited<ReturnType<typeof pageReader>> = null
+    const readPages = async () => {
+      const pictured = !info?.vision && !!database().prepare(`SELECT 1 FROM agent_messages WHERE thread_id = ? AND role = 'user' AND attachments LIKE '%"pdf":%' LIMIT 1`).get(row.id)
+      if (!pictured) return
+      reader = await pageReader(user, row.id, turnModel)
       const read = await transcribePages(row.id, sinceCompaction(row.id).after, reader, ctl.signal)
       for (const id of read.changed) {
         const m = database().prepare('SELECT * FROM agent_messages WHERE id = ?').get(id) as MessageRow | undefined
@@ -4748,6 +4792,7 @@ async function turn(user: User, thread: string, ask: Ask, ctl: AbortController, 
       // A failure shows on the PDF's chip ("could not be read") and the model is told, in the picture's place.
       if (read.failed) console.warn(`agents: ${read.failed} PDF page picture(s) could not be read by ${reader?.model}`)
     }
+    await readPages()
     const toolsNow = (t: Thread) => (childRow ? childTools(user, t, childRow) : toolsFor(user, t.tools, t.projectId !== null, { workdir: !!t.workdir, terminal: fromTerminal || executors.has(row.id), permission: t.permission, model: turnModel, thread: row.id, ...(row.quick === 0 ? { subagents: t.permission === 'plan' ? 'read' : 'all' } : {}) }))
     // Where mail read grants come from: a subagent goes by its parent's.
     const grants = childRow ? childRow.parent_thread : row.id
@@ -4792,6 +4837,55 @@ async function turn(user: User, thread: string, ask: Ask, ctl: AbortController, 
     // never invalidate the KV/prompt cache prefix.
     let cachedSystem = ''
     let cachedSystemKey = ''
+    // The mode's rounds (more in a work folder), or many more while a todo list has open items (within an hour).
+    const roundsFor = (open: number, workdir: boolean) => (open ? LONG_ROUNDS : workdir ? Math.max(FOLDER_ROUNDS, MODES[mode].rounds) : MODES[mode].rounds)
+    /**
+     * The user's messages to steer with come into the thread, at a round's boundary: each a message
+     * of theirs like any other (files, /skills and @mentions), marked as read halfway. One leaves the
+     * queue as it is saved, in one go, so a turn cut short before that leaves it waiting.
+     */
+    const takeSteers = async (round: number): Promise<boolean> => {
+      let came = false
+      for (let q = dueSteer(row.id); q; q = dueSteer(row.id)) {
+        // As before a turn's own message: one that would not fit has what came before it compacted first.
+        if (limit && round - compactedAt > 1 && worthCompacting(row.id)) {
+          const incoming = Math.ceil((q.text.length + q.attachments.reduce((n, f) => n + (f.text?.length ?? 0), 0)) / 4) + (q.attachments.filter((f) => f.kind === 'image').length + (info?.vision ? inlinePages(q.attachments).length : 0)) * 800
+          if ((await contextOf(user, row.id, fromTerminal)).estimate + incoming > limit) {
+            compactedAt = round
+            await autoCompact('threshold', true).catch((e) => {
+              if (ctl.signal.aborted) throw e
+              console.warn('agents: compacting before a message failed:', (e as Error).message)
+            })
+          }
+        }
+        const more = await extrasOf(current(), q.text)
+        ctl.signal.throwIfAborted()
+        // Changed, taken back or being edited by now: what is there now goes, if anything does.
+        const now = dueSteer(row.id)
+        if (!now || now.id !== q.id || now.text !== q.text) continue
+        const db = database()
+        let saved: AgentMessage
+        db.exec('BEGIN')
+        try {
+          depart(row.id, now)
+          setQueue(row.id, queueOf(row.id).filter((x) => x.id !== now.id))
+          saved = addMessage(row.id, { role: 'user', content: now.text, meta: { kind: 'steer' } }, [...now.attachments, ...more])
+          db.exec('COMMIT')
+        } catch (e) {
+          db.exec('ROLLBACK')
+          throw e
+        } finally {
+          departing.delete(row.id)
+        }
+        suggested.delete(row.id)
+        send({ type: 'message', message: saved })
+        dismissFinished(row.id, false)
+        came = true
+      }
+      if (came) await readPages()
+      return came
+    }
+    let steeredTurn = false
     const provider = providerOf(turnModel)
     for (let round = 0; ; round++) {
       // The round's boundary: what waits in the inbox comes in now (a subagent's result for its
@@ -4799,6 +4893,11 @@ async function turn(user: User, thread: string, ask: Ask, ctl: AbortController, 
       const arrived = deliverInbox(row.id, send)
       // A continuation with nothing to go on (it was read by a turn meanwhile): done.
       if (ask.continuation && round === 0 && !arrived) break
+      // What the user steers with comes after those, as the last word. Not into a turn that has its
+      // answer or is out of rounds: that is about to end, and the message is the next one then.
+      const spent = quality.textOnly || round >= roundsFor(openTodos(row.id), !!current().workdir) || Date.now() - started > LONG_TIME
+      const steers = !childRow && !wrapUp && !spent && (await takeSteers(round))
+      if (steers) (steeredTurn = true), (nudged = false)
       const now = forTurn()
       // Everything the thread may use this round; deferred tools (server/agentToolLoad.ts) go as a
       // list in the system prompt until load_tools loads them, then whole, after the others.
@@ -4807,9 +4906,8 @@ async function turn(user: User, thread: string, ask: Ask, ctl: AbortController, 
       const split = splitTools(tools, loadedOf(row.id))
       const todoTool = tools.filter((t) => t.function.name === 'update_todos')
       const saveBlockers = imageFileSaveBlockers(user, now.tools, now.permission)
-      // The mode's rounds (more in a work folder), or many more while a todo list has open items (within an hour).
       const open = openTodos(row.id)
-      const budget = open ? LONG_ROUNDS : now.workdir ? Math.max(FOLDER_ROUNDS, MODES[mode].rounds) : MODES[mode].rounds
+      const budget = roundsFor(open, !!now.workdir)
       const capped = !!childRow && (callsUsed >= SUBAGENT_CAPS.toolCalls || tokensUsed >= SUBAGENT_CAPS.tokens || Date.now() - started > SUBAGENT_CAPS.minutes * 60_000)
       const last = nudged || capped || round >= budget || Date.now() - started > LONG_TIME // out of rounds: answer with what was found
       const stale = open > 0 && !last && !wrapUp && round - todoRound > 3
@@ -4823,7 +4921,7 @@ async function turn(user: User, thread: string, ask: Ask, ctl: AbortController, 
       // Volatile per-round notices go into a single trailing transient user note (never saved,
       // never shown): keeps messages[0] immutable for KV/prompt caching and ensures requests never
       // end on an assistant message (which servers like Mistral refuse).
-      const trailingNotes: string[] = []
+      const trailingNotes: string[] = steers ? [STEER_NOTE] : []
       if (!childRow && row.quick === 0) {
         const runningSubs = subagentLines(row.id, offered)
         if (runningSubs) trailingNotes.push(runningSubs)
@@ -4925,7 +5023,8 @@ async function turn(user: User, thread: string, ask: Ask, ctl: AbortController, 
         throw new HttpError(502, 'The model ended without writing an answer. Retry, or try Deep mode or another model.')
       }
       if (!calls.length) {
-        if (open > 0 && !last && todoTool.length && openTodos(row.id) > 0) {
+        // (A message waiting to steer with is the next turn: the list is for that one to tidy.)
+        if (open > 0 && !last && todoTool.length && openTodos(row.id) > 0 && !queueOf(row.id)[0]?.steer) {
           wrapUp = true
           continue
         }
@@ -5299,7 +5398,7 @@ async function turn(user: User, thread: string, ask: Ask, ctl: AbortController, 
       if (wrapUp || imageCompleted) break
     }
     send({ type: 'done' })
-    if (plain) return { outcome: 'answered' }
+    if (plain && !steeredTurn) return { outcome: 'answered' }
     // The title (in the background): named again from the first answer, else checked now and then
     // against what the thread talks about by now. Also after a turn that ended in an image.
     if (!isAssistant) {
@@ -5384,6 +5483,7 @@ function shutdownTurns() {
       putBackUnsaved(thread)
       const next = sendNext.get(thread)
       if (next) (sendNext.delete(thread), departing.delete(thread), putBack(thread, next))
+      unsteer(thread)
       const p = partial.get(thread)
       if (p && (p.content.trim() || p.thinking.trim())) addMessage(thread, { role: 'assistant', content: p.content, thinking: p.thinking })
       else closeOpenCalls(thread, 'The server restarted before this finished')
@@ -5410,6 +5510,7 @@ export function startAgents() {
   const rows = database().prepare('SELECT id, turn_at FROM agent_threads WHERE turn_at IS NOT NULL').all() as { id: string; turn_at: number }[]
   for (const r of rows) {
     closeOpenCalls(r.id, 'The server stopped before this finished')
+    unsteer(r.id)
     database().prepare('UPDATE agent_threads SET turn_at = NULL, interrupted = ? WHERE id = ?').run(JSON.stringify({ reason: 'crash', at: r.turn_at } satisfies Interruption), r.id)
   }
   if (rows.length) console.log(`[agents] ${rows.length} ${rows.length === 1 ? 'turn was' : 'turns were'} cut off by a crash: marked as interrupted`)
@@ -5568,7 +5669,7 @@ export function branchThread(user: User, id: string, body: { messageId?: unknown
     const insert = db.prepare('INSERT INTO agent_messages (thread_id, role, content, thinking, tool_calls, tool_name, attachments, checked, compact, meta, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
     for (const m of copies) {
       const by = answeredByOf(m as MessageRow & { stats?: string | null })
-      const copy = insert.run(branch, m.role, m.content, m.thinking, m.tool_calls, m.tool_name, m.attachments, m.checked, m.compact, by ? JSON.stringify({ kind: 'by', ...by } satisfies MessageMeta) : m.role === 'subagent' ? (m.meta ?? null) : null, m.created_at)
+      const copy = insert.run(branch, m.role, m.content, m.thinking, m.tool_calls, m.tool_name, m.attachments, m.checked, m.compact, by ? JSON.stringify({ kind: 'by', ...by } satisfies MessageMeta) : m.role === 'subagent' || steered(toMessage(m)) ? (m.meta ?? null) : null, m.created_at)
       if (m.role === 'user') aliasBranchedImageSources(m.id, Number(copy.lastInsertRowid))
     }
     checkRoom(user, 0) // Include the copied attachment aliases in the transaction's quota check.
@@ -6669,13 +6770,15 @@ const inboxResults = (thread: string) => (database().prepare(`SELECT COUNT(*) AS
 /** The user's own subagents' results come into a chat at rest, and start nothing. */
 const landQuiet = (thread: string, send: (e: TurnEvent) => void) => void deliverInbox(thread, send, true)
 
-/** Before Retry removes the messages from `from` on: the user's own subagents' results among them go back to wait, for the retried turn to read. */
+/** Before Retry removes the messages from `from` on: results of subagents that stay go back to wait, for the retried turn to read. */
 function returnResults(user: User, thread: string, from: number) {
   const db = database()
   for (const m of db.prepare("SELECT content, meta, created_at FROM agent_messages WHERE thread_id = ? AND id >= ? AND role = 'subagent' ORDER BY id").all(thread, from) as { content: string; meta: string | null; created_at: number }[]) {
     const { kind: _kind, ...overview } = JSON.parse(m.meta ?? '{}') as { kind?: string } & SubagentOverview
-    if (overview.by !== 'user') continue
-    db.prepare("INSERT INTO agent_inbox (user_id, thread_id, kind, data, created_at) VALUES (?, ?, 'result', ?, ?)").run(user.id, thread, JSON.stringify({ overview, final: m.content.slice(m.content.indexOf('\n\n') + 2), quiet: true }), m.created_at)
+    // One its agent started for an earlier message is still there (dropSubagents), as before one read halfway: its answer too.
+    const own = overview.by === 'user'
+    if (!own && !subagentRow(overview.id)) continue
+    db.prepare("INSERT INTO agent_inbox (user_id, thread_id, kind, data, created_at) VALUES (?, ?, 'result', ?, ?)").run(user.id, thread, JSON.stringify({ overview, final: m.content.slice(m.content.indexOf('\n\n') + 2), ...(own ? { quiet: true } : {}) }), m.created_at)
   }
 }
 

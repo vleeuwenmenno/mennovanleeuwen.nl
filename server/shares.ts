@@ -259,7 +259,9 @@ export function createShare(req: IncomingMessage, user: User, threadId: string, 
     const at = rows.findIndex((r) => r.id === messageId && r.role === 'assistant' && r.content.trim())
     if (at < 0) throw new HttpError(404, 'That answer is not in this thread any more')
     let from = at
-    while (from > 0 && rows[from].role !== 'user') from--
+    // (A message read halfway through the turn is part of it: the one it began with goes along.)
+    const steer = (r: MessageRow) => !!r.meta && (JSON.parse(r.meta) as { kind?: string }).kind === 'steer'
+    while (from > 0 && (rows[from].role !== 'user' || steer(rows[from]))) from--
     rows = rows.slice(from, at + 1)
   }
   // The assistant holds months of everything: a link to it has only what came since it last started fresh.

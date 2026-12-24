@@ -46,8 +46,11 @@ export const interruptionText = (i: Interruption) =>
 /**
  * A message written while the agent was working, waiting to be sent when it is done (the server
  * keeps the queue and sends them one by one). `editing`: a window is editing it, and the queue waits.
+ * `steer`: the agent reads it at its next step instead, and goes on (server/agentSteer.ts).
  */
-export type QueuedMessage = { id: string; text: string; attachments: AttachmentInfo[]; createdAt: number; editing: boolean }
+export type QueuedMessage = { id: string; text: string; attachments: AttachmentInfo[]; createdAt: number; editing: boolean; steer?: boolean }
+/** What sending does while the agent works: wait until it is done, or be read at its next step. */
+export type WhileWorking = 'queue' | 'steer'
 /** A thread's work folder: a Seafile folder (library and path), and how the terminal showed it (~/Projects/x). */
 export type Workdir = { repo: string; path: string; label: string }
 /**
@@ -88,6 +91,8 @@ export type MessageMeta =
   | { kind: 'taskRun'; task: string; run: string; title: string; number: number | null; trigger: string; status: string; reported: boolean; runThread: string | null; model: string }
   | { kind: 'taskQuiet'; task: string; run: string; title: string; count: number; since: number; last: number }
   | ({ kind: 'subagent' } & SubagentOverview)
+  /** On a message of yours: the agent read it in the middle of a turn */
+  | { kind: 'steer' }
 /**
  * How a compaction came about (server/agents.ts): asked for with /compact (and what to focus on),
  * or by itself, when the context passed the threshold or the model said it was too long; how many
@@ -324,8 +329,14 @@ export const stopThread = (id: string) => api(`/api/agents/threads/${id}/stop`, 
 
 // The queue (server/agents.ts): messages written while the agent works, sent one by one after it.
 const client = () => ({ timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone })
-/** Adds a message to the queue (on a thread at rest with nothing queued, it is simply sent: follow the thread). */
-export const queueMessage = (id: string, text: string, attachments: Attachment[]) => api<{ thread: Thread }>(`/api/agents/threads/${id}/queue`, { method: 'POST', json: { text, attachments, client: client() } })
+/**
+ * Adds a message to the queue (on a thread at rest with nothing queued, it is simply sent: follow the
+ * thread). `how`: 'steer' for the agent to read it at its next step, 'now' to stop it and send this
+ * next. `item` is the message's id while it waits.
+ */
+export const queueMessage = (id: string, text: string, attachments: Attachment[], how: WhileWorking | 'now' = 'queue') => api<{ thread: Thread; item?: string }>(`/api/agents/threads/${id}/queue`, { method: 'POST', json: { text, attachments, how, client: client() } })
+/** Switches a waiting message between read at the agent's next step and sent when it is done. */
+export const steerQueued = (id: string, qid: string, steer: boolean) => api<{ thread: Thread }>(`/api/agents/threads/${id}/queue/${qid}`, { method: 'PATCH', json: { steer } })
 /**
  * While the agent waits on you (changes to allow, a plan, a form): the message answers all of them
  * instead, declining the changes with it as the reason. Waiting on nothing by then, it is queued.
@@ -420,6 +431,8 @@ export type AgentSettings = {
   compactAt: number
   /** The empty message box suggests an answer when the agent's last message asks you something (the server thinks of it) */
   replySuggestions: boolean
+  /** What sending (Enter) does while the agent works; the other one is Ctrl+Enter */
+  whileWorking: WhileWorking
   /**
    * Where the model picker's stars were kept before they had a synced set of their own
    * (src/data/agentFavourites.ts moves them over): read only, never changed any more.
@@ -476,7 +489,7 @@ export const TITLE_EVERY = [3, 4, 6, 10]
 /** How full the context may get before a thread is compacted by itself, as Settings offers it (server/agents.ts has the same). */
 export const COMPACT_AT = [60, 70, 80, 85, 90, 95]
 const effortOf = (v: unknown): Effort | null => EFFORTS.find((e) => e === v) ?? null
-const settingsStore = synced<AgentSettings>('agents', { titleModel: null, checkModel: null, subagentModel: null, quickModel: null, deepModel: null, quickEffort: null, deepEffort: null, titleEffort: null, checkEffort: null, mode: 'quick', promptFile: null, tools: USUAL_TOOLS, seenTools: ALL_TOOLS, skillsFolder: null, skillsOff: [], titleRefresh: true, titleEvery: 3, autoCompact: true, compactAt: 85, replySuggestions: true, favoriteModels: [], sidebarStyle: 'classic', taskModel: null, taskReport: TASK_REPORT_DEFAULTS, taskKeep: 100, taskMailRuns: DEFAULT_BUDGET_RUNS, taskMailTokens: DEFAULT_BUDGET_TOKENS, dictationLanguage: '' }, {
+const settingsStore = synced<AgentSettings>('agents', { titleModel: null, checkModel: null, subagentModel: null, quickModel: null, deepModel: null, quickEffort: null, deepEffort: null, titleEffort: null, checkEffort: null, mode: 'quick', promptFile: null, tools: USUAL_TOOLS, seenTools: ALL_TOOLS, skillsFolder: null, skillsOff: [], titleRefresh: true, titleEvery: 3, autoCompact: true, compactAt: 85, replySuggestions: true, whileWorking: 'queue', favoriteModels: [], sidebarStyle: 'classic', taskModel: null, taskReport: TASK_REPORT_DEFAULTS, taskKeep: 100, taskMailRuns: DEFAULT_BUDGET_RUNS, taskMailTokens: DEFAULT_BUDGET_TOKENS, dictationLanguage: '' }, {
   normalize: (v) => {
     const s = (v ?? {}) as Partial<AgentSettings>
     return {
@@ -501,6 +514,7 @@ const settingsStore = synced<AgentSettings>('agents', { titleModel: null, checkM
       autoCompact: s.autoCompact !== false,
       compactAt: COMPACT_AT.includes(Number(s.compactAt)) ? Number(s.compactAt) : 85,
       replySuggestions: s.replySuggestions !== false,
+      whileWorking: s.whileWorking === 'steer' ? 'steer' : 'queue',
       favoriteModels: Array.isArray(s.favoriteModels) ? [...new Set(s.favoriteModels.filter((x): x is string => typeof x === 'string' && x.length <= 160))].slice(0, 50) : [],
       sidebarStyle: sidebarStyleOf(s.sidebarStyle),
       taskModel: typeof s.taskModel === 'string' && s.taskModel ? s.taskModel : null,
