@@ -5530,7 +5530,7 @@ what you asked first and what you added. Several are read together, in order.
 screen a long press on it, opens a small menu above it: *Queue* (sent when it is done), *Steer* (read
 at its next step, it keeps working), and *Stop and send now*, which does that this once. Choosing
 Queue or Steer sends nothing: it only sets what the button and Enter do from now on, for the account
-(synced as `whileWorking`, Queue by default; also Settings → Agents → Threads → *While it works*).
+(synced as `whileWorking`, Queue by default; also Settings → Agents → New threads → *While it works*).
 Ctrl+Enter (Cmd+Enter) does the other one, this once; inside a code block, where Enter is a new
 line, it does what the button says. The menu leaves the caret and a phone's keyboard as they are, and
 lifting the finger after the long press neither sends nor picks. A screen reader or a keyboard on a
