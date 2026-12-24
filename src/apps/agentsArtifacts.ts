@@ -1,7 +1,7 @@
 // What the Agents app (Agents.tsx) keeps about artifacts opened from a chat.
 
-/** Where a chat was: scrolled to `top`, or following its end. */
-export type ChatScroll = { top: number; pinned: boolean }
+/** Where a chat was: scrolled to `top` (and by message: it may load another part of the thread next time), or following its end. */
+export type ChatScroll = { top: number; pinned: boolean; at?: { msg: number; off: number } | null }
 /** The chat the Artifacts view was opened from, and the artifact. */
 export type ArtifactReturn = ChatScroll & { id: string; thread: string | null }
 

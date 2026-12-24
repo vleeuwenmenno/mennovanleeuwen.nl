@@ -6,7 +6,9 @@ import { MarkdownPreview } from './Zed'
 import { Select } from '../os/Select'
 import { ask, tell } from '../os/Dialogs'
 import { hasCalendar, useAccount } from '../os/account'
-import { agentModels, followThread, getThread, listThreads, liveAfter, toolLabel, useAgentModelsVersion, type AgentMessage, type LiveReply, type ModelInfo, type Thread, type TurnEvent } from '../data/agents'
+import { agentModels, followThread, getThread, listThreads, liveAfter, toolLabel, useAgentModelsVersion, type AgentMessage, type LiveReply, type ModelInfo, type Thread, type ToolCall, type TurnEvent } from '../data/agents'
+import { WHOLE_LEAN } from '../data/agentWindows'
+import { useWholeCall, useWholeText, wholeCall, wholeThoughts, WholeText, type WholeCall } from './AgentsThreadLoading'
 import { useAssistantPrefs } from '../data/assistant'
 import { useBackupPrefs } from '../data/backup'
 import { fallbackLine, NEVER_BACKUP } from '../data/backupPrefs'
@@ -602,7 +604,7 @@ const VERDICT_LABEL: Record<CallVerdictKind, string> = { allowed: 'Allowed by po
 
 function RunView({ id, version, onBack, onOpenThread, onTask }: { id: string; version: number; onBack: () => void; onOpenThread: (id: string) => void; onTask: (id: string) => void }) {
   const [data, setData] = useState<{ run: TaskRunInfo; task: Task } | null>(null)
-  const [messages, setMessages] = useState<AgentMessage[]>([])
+  const [messages, setMessages] = useState<AgentMessage[] | null>(null)
   const [live, setLive] = useState<LiveReply | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
@@ -623,13 +625,14 @@ function RunView({ id, version, onBack, onOpenThread, onTask }: { id: string; ve
         (e: TurnEvent) => {
           setLive((l) => liveAfter(l, e))
           if (e.type === 'snapshot') setMessages(e.messages)
-          else if (e.type === 'message') setMessages((m) => [...m.filter((x) => x.id !== e.message.id), e.message])
+          else if (e.type === 'message') setMessages((m) => [...(m ?? []).filter((x) => x.id !== e.message.id), e.message])
         },
         ctl.signal,
+        { page: WHOLE_LEAN },
       )
-        .catch(() => {})
+        .catch(() => setMessages((m) => m ?? []))
         .finally(() => !ctl.signal.aborted && (setLive(null), void load()))
-    else getThread(thread).then((r) => setMessages(r.messages), () => {})
+    else getThread(thread, WHOLE_LEAN).then((r) => setMessages(r.messages), () => setMessages((m) => m ?? []))
     return () => ctl.abort()
   }, [thread, going, load, stage])
   if (!data || !run)
@@ -770,15 +773,57 @@ function RunView({ id, version, onBack, onOpenThread, onTask }: { id: string; ve
           </>
         )}
         <h4 className="agt-tk-sub">Transcript</h4>
-        <Transcript messages={messages} live={live} model={run.model ?? task.model} />
+        <Transcript thread={thread} messages={thread ? messages : []} live={live} model={run.model ?? task.model} />
         {error && <p className="t-red copyable">{error}</p>}
       </div>
     </HoldPictures.Provider>
   )
 }
 
+function TranscriptThoughts({ text, whole }: { text: string; whole: (() => Promise<string>) | null }) {
+  const all = useWholeText(whole)
+  return (
+    <details className="agt-tk-thinking" onToggle={(e) => e.currentTarget.open && all.read()}>
+      <summary className="muted">Thinking</summary>
+      <WholeText of={all}>
+        <pre>{all.got ?? text}</pre>
+      </WholeText>
+    </details>
+  )
+}
+
+/** One tool call: how it was decided, and when opened, what it was given and what came back. */
+function TranscriptCall({ call, r, live, whole }: { call: ToolCall; r?: AgentMessage; live: boolean; whole: (() => Promise<WholeCall>) | null }) {
+  const all = useWholeCall(whole)
+  const c = all.got?.call ?? call
+  const result = all.got?.result ?? r?.content ?? ''
+  const kind = callVerdictKind(r?.checked)
+  let failed = false
+  try {
+    failed = !!r && 'error' in (JSON.parse(r.content) as object)
+  } catch {
+    /* text */
+  }
+  return (
+    <details className={`agt-tool ${failed ? 'is-failed' : ''}`} onToggle={(e) => e.currentTarget.open && all.read()}>
+      <summary>
+        <span className="agt-tool-icon" aria-hidden>
+          {!r ? '◌' : failed ? '✕' : '✓'}
+        </span>
+        <span className="agt-tool-label">{c.name === 'task_report' ? 'Report' : c.name === 'python_run' || c.name === 'terminal' ? toolLabel(c) : (TASK_TOOLS[c.name]?.label.replace(/ \(.*\)$/, '') ?? c.name)}</span>
+        {kind && <span className={`agt-tk-verdict is-${kind}`}>{VERDICT_LABEL[kind]}</span>}
+        {!r && !live && <span className="muted"> · waiting</span>}
+      </summary>
+      <WholeText of={all}>
+        <pre className="agt-tool-body">{[`${c.name}(${JSON.stringify(c.arguments, null, 2)})`, r ? result.slice(0, 6000) : 'No result yet', r?.checked && !kind ? r.checked : r?.checked && r.checked !== CALL_VERDICTS[kind!] ? r.checked : ''].filter(Boolean).join('\n\n')}</pre>
+      </WholeText>
+    </details>
+  )
+}
+
 /** The run's messages: the instruction, the agent's words, and each tool call with how it was decided and what came back. */
-export function Transcript({ messages, live, model, asking, userLabel = 'Instruction' }: { messages: AgentMessage[]; /** The reply being written, while it works */ live: LiveReply | null; /** Who writes it, when known */ model?: string | null; /** It asks for something to be allowed */ asking?: boolean; /** What a user message is here: a run's instruction, or (a subagent's) the user writing to it */ userLabel?: string }) {
+export function Transcript({ thread, messages, live, model, asking, userLabel = 'Instruction' }: { /** Whose messages these are, to read a long text that came short in full */ thread: string | null; /** null: not read yet */ messages: AgentMessage[] | null; /** The reply being written, while it works */ live: LiveReply | null; /** Who writes it, when known */ model?: string | null; /** It asks for something to be allowed */ asking?: boolean; /** What a user message is here: a run's instruction, or (a subagent's) the user writing to it */ userLabel?: string }) {
+  if (!messages) return <p className="muted" role="status">Loading…</p>
   const out: ReactNode[] = []
   for (let i = 0; i < messages.length; i++) {
     const m = messages[i]
@@ -803,10 +848,7 @@ export function Transcript({ messages, live, model, asking, userLabel = 'Instruc
       out.push(
         <div key={m.id} className="agt-tk-msg">
           {m.thinking && (
-            <details className="agt-tk-thinking">
-              <summary className="muted">Thinking</summary>
-              <pre>{m.thinking}</pre>
-            </details>
+            <TranscriptThoughts text={m.thinking} whole={wholeThoughts(thread, m)} />
           )}
           {m.content.trim() && (
             <article className="zed-preview agt-answer">
@@ -814,27 +856,7 @@ export function Transcript({ messages, live, model, asking, userLabel = 'Instruc
             </article>
           )}
           {(m.toolCalls ?? []).map((c, k) => {
-            const r = results[k]
-            const kind = callVerdictKind(r?.checked)
-            let failed = false
-            try {
-              failed = !!r && 'error' in (JSON.parse(r.content) as object)
-            } catch {
-              /* text */
-            }
-            return (
-              <details key={k} className={`agt-tool ${failed ? 'is-failed' : ''}`}>
-                <summary>
-                  <span className="agt-tool-icon" aria-hidden>
-                    {!r ? '◌' : failed ? '✕' : '✓'}
-                  </span>
-                  <span className="agt-tool-label">{c.name === 'task_report' ? 'Report' : c.name === 'python_run' || c.name === 'terminal' ? toolLabel(c) : (TASK_TOOLS[c.name]?.label.replace(/ \(.*\)$/, '') ?? c.name)}</span>
-                  {kind && <span className={`agt-tk-verdict is-${kind}`}>{VERDICT_LABEL[kind]}</span>}
-                  {!r && !live && <span className="muted"> · waiting</span>}
-                </summary>
-                <pre className="agt-tool-body">{[`${c.name}(${JSON.stringify(c.arguments, null, 2)})`, r ? r.content.slice(0, 6000) : 'No result yet', r?.checked && !kind ? r.checked : r?.checked && r.checked !== CALL_VERDICTS[kind!] ? r.checked : ''].filter(Boolean).join('\n\n')}</pre>
-              </details>
-            )
+            return <TranscriptCall key={k} call={c} r={results[k]} live={!!live} whole={wholeCall(thread, m, k, results[k])} />
           })}
         </div>,
       )

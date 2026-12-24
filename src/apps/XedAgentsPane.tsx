@@ -3,6 +3,7 @@ import { forwardRef, useEffect, useRef, useState } from 'react'
 import { Conversation } from './Agents'
 import { XedAgentsDock, type XedAgentsDockHandle } from './XedAgentsDock'
 import { agentSettings, createThread, getThread, stopThread, textAttachment, updateThread, deleteThread, type Attachment, type Thread, type Workdir } from '../data/agents'
+import { TURN_PAGE } from '../data/agentWindows'
 import { seafileAt } from '../data/agentPlaces'
 import { rememberXedThread, xedThreads } from '../data/xedThreads'
 import { readFileText } from '../terminal/fs'
@@ -72,7 +73,7 @@ const ProjectConversations = forwardRef<XedAgentsDockHandle, Props & { account: 
       const loaded: Slot[] = []
       for (const b of bindings) {
         try {
-          const { thread } = await getThread(b.id)
+          const { thread } = await getThread(b.id, TURN_PAGE)
           const actual = thread.workdir ? JSON.stringify({ repo: thread.workdir.repo, path: thread.workdir.path }) : null
           if (!thread.archived && actual === backing) loaded.push({ thread, root: folder, workdir: thread.workdir, browser: b.browser ?? null, busy: thread.running })
         } catch (e) {
@@ -119,7 +120,7 @@ const ProjectConversations = forwardRef<XedAgentsDockHandle, Props & { account: 
   }, [pid])
 
   const change = (id: string, t: Thread | null, busy: boolean) => setSlots(all => all.map(x => x.thread.id === id ? { ...x, thread: t ?? x.thread, busy } : x))
-  const refresh = (id: string) => { void getThread(id).then(r => { if (valid()) change(id, r.thread, r.thread.running) }, () => {}) }
+  const refresh = (id: string) => { void getThread(id, TURN_PAGE).then(r => { if (valid()) change(id, r.thread, r.thread.running) }, () => {}) }
   const remove = async (t: Thread) => {
     if (!await ask({ title: 'Delete this thread?', body: 'Its messages will be deleted.', danger: true })) return
     try { await deleteThread(t.id); setSlots(all => all.filter(x => x.thread.id !== t.id)); xedThreads.set(all => all.filter(x => x.id !== t.id)); await make(root) } catch (e) { setError((e as Error).message) }
