@@ -2616,9 +2616,9 @@ export function Conversation({ embedded, id, draftProject, projects, listThread,
     { label: usualOn(tools) === USUAL_TOOLS.length ? 'Turn all off (just the model)' : 'Turn all on', stay: true, onSelect: () => (usualOn(tools) === USUAL_TOOLS.length ? setTools([]) : setTools(ALL_TOOLS.filter((t) => USUAL_TOOLS.includes(t) || tools.includes(t)))) },
   ]
   const plusItems = (): SheetItem[] => [
-    ...(account.seafile ? [{ label: 'Files', hint: 'From Seafile', icon: <Icon name="folder" size={18} />, disabled: answering, onSelect: () => void pickFiles({ title: 'Attach files' }).then((p) => void (p?.length && fromPaths(p))) }] : []),
-    { label: 'Photos', hint: 'From your photo library in MvL OS', icon: <Icon name="studio" size={18} />, disabled: answering, onSelect: () => setPhotoPicker(true) },
-    { label: 'This device', hint: 'A file or picture from this phone', icon: <Icon name="clip" size={18} />, disabled: answering, onSelect: () => pcFiles.current?.click() },
+    ...(account.seafile ? [{ label: 'Files', hint: 'From Seafile', icon: <Icon name="folder" size={18} />, onSelect: () => void pickFiles({ title: 'Attach files' }).then((p) => void (p?.length && fromPaths(p))) }] : []),
+    { label: 'Photos', hint: 'From your photo library in MvL OS', icon: <Icon name="studio" size={18} />, onSelect: () => setPhotoPicker(true) },
+    { label: 'This device', hint: 'A file or picture from this phone', icon: <Icon name="clip" size={18} />, onSelect: () => pcFiles.current?.click() },
     { separator: true },
     ...(fixed ? [] : [{ label: 'Mode', icon: <Icon name={mode === 'deep' ? 'deep' : 'bolt'} size={18} />, shortcut: mode === 'deep' ? 'Deep research' : 'Quick', disabled: answering, submenu: (['quick', 'deep'] as Mode[]).map((m) => ({ label: m === 'quick' ? 'Quick' : 'Deep research', hint: MODE_HELP[m], checked: mode === m, onSelect: () => setMode(m) })) }]),
     { label: 'Tools', icon: <Icon name="tools" size={18} />, shortcut: `${usualOn(tools)} of ${USUAL_TOOLS.length}${tools.includes('bank') ? ' and bank' : ''}`, disabled: answering, submenu: toolItems() },
@@ -3049,7 +3049,7 @@ export function Conversation({ embedded, id, draftProject, projects, listThread,
                 <Icon name="plus" size={20} />
               </button>
             ) : (
-              <button type="button" className="agt-icon" onClick={attachMenu} disabled={answering} aria-label="Attach files" title="Attach files">
+              <button type="button" className="agt-icon" onClick={attachMenu} aria-label="Attach files" title="Attach files">
                 <Icon name="clip" />
               </button>
             )}
