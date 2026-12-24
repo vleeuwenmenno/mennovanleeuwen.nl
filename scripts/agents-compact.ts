@@ -612,6 +612,108 @@ try {
   failSummaries = 0
   check('a failed summary: old tool output is cleared instead, and it still answers', saved(fb).some((m) => m.role === 'cleared') && saved(fb).at(-1)?.role === 'assistant' && !evFb.some((e) => e.type === 'error'))
 
+  // The send button's answer (GET …/room), and what sending then does: the same, both ways.
+  {
+    const tell = (what: string, ok: boolean, got?: unknown) => check(ok || got === undefined ? what : `${what} ${JSON.stringify(got)}`, ok)
+    type Room = { model: string; window: number | null; limit: number | null; vision: boolean; compacts: boolean; estimate: number; way: 'clear' | 'summary' | null }
+    const roomFor = async (id: string, text = '', files: { text: string }[] = []) => (await (await api('GET', `/api/agents/threads/${id}/room?chars=${text.length + files.reduce((n, f) => n + f.text.length, 0)}`)).json()) as Room
+    /** Sent as the app sends it. What was done to the thread before the message went in, and in the whole turn. */
+    const sendAsApp = async (id: string, text: string, files: unknown[] = [], more: Record<string, unknown> = {}) => {
+      const before = saved(id).length
+      const evs = await events(await api('POST', `/api/agents/threads/${id}/messages`, { text, attachments: files, client: { exec: true }, ...more }))
+      const added = saved(id).slice(before)
+      const kind = (m?: { role: string }) => (m?.role === 'cleared' ? 'clear' : m?.role === 'compact' ? 'summary' : null)
+      return { first: kind(added[0]), any: added.map(kind).find(Boolean) ?? null, added, evs }
+    }
+    const tail = (text: string) => ({ name: 'tail.txt', source: 'test', kind: 'text', mime: 'text/plain', text })
+    const chatty = async (model: string, extra: Record<string, unknown> = {}) => {
+      const id = await newThread(model, extra)
+      for (let i = 1; i <= 8; i++) put(id, { role: 'user', content: lorem(9_000, `question ${i}`) }), put(id, { role: 'assistant', content: lorem(9_000, `answer ${i}`) })
+      return id
+    }
+    const reading = async (model: string) => {
+      const id = await newThread(model)
+      for (let i = 1; i <= 14; i++) readTurn(id, i, 30_000)
+      return id
+    }
+    const compactKeepOn = { autoCompact: true, compactAt: 85, compactKeep: 'balanced' }
+    for (const [name, make, set, want] of [
+      ['a big model', () => chatty(BIG), compactKeepOn, null],
+      ['a small model', () => chatty(SMALL), compactKeepOn, 'summary'],
+      ['a small model with old tool output', () => reading(MID), compactKeepOn, 'clear'],
+      ['the same on a big model', () => reading(BIG), compactKeepOn, null],
+      ['a small model, tools on', () => chatty(SMALL, { tools: ['web', 'terminal'] }), compactKeepOn, 'summary'],
+      ['automatic compaction off', () => chatty(SMALL), { ...compactKeepOn, autoCompact: false }, null],
+      ['the assistant, with it off', async () => { const id = await chatty(SMALL); db.prepare('UPDATE agent_threads SET assistant = 1 WHERE id = ?').run(id); return id }, { ...compactKeepOn, autoCompact: false }, 'summary'],
+      ['nothing worth making room with', async () => { const id = await newThread(TINY); put(id, { role: 'user', content: 'hi' }); put(id, { role: 'assistant', content: 'hello' }); return id }, { ...compactKeepOn, compactAt: 60 }, null],
+    ] as [string, () => Promise<string>, Record<string, unknown>, Room['way']][]) {
+      await settings(set)
+      const id = await make()
+      const says = await roomFor(id, 'SCENARIO plain go on')
+      const does = await sendAsApp(id, 'SCENARIO plain go on')
+      tell(`the send button, ${name}: says ${want ?? 'nothing'}`, says.way === want, says)
+      tell(`the send button, ${name}: and sending does just that`, does.first === says.way && does.any === says.way && !does.evs.some((e) => e.type === 'error'), [says, does.first, does.any])
+      db.prepare('UPDATE agent_threads SET assistant = 0 WHERE id = ?').run(id)
+    }
+    await settings(compactKeepOn)
+
+    // Another model, before anything is sent: the answer follows it, either way.
+    const sw = await chatty(BIG)
+    const ways: (string | null)[] = [(await roomFor(sw)).way]
+    for (const m of [SMALL, BIG, SMALL]) await api('PATCH', `/api/agents/threads/${sw}`, { model: m }), ways.push((await roomFor(sw)).way)
+    tell('the send button follows the model picked', ways.join() === ',summary,,summary', ways)
+    const swept = await roomFor(sw)
+    tell('…with the numbers of that model', swept.model === SMALL && swept.window === SMALL_WINDOW && swept.limit === Math.floor(SMALL_WINDOW * 0.85), swept)
+
+    // To the token: a message that just fits, and one that is a token too long.
+    for (const tools of [[], ['web', 'terminal']]) for (const over of [false, true]) {
+      const id = await newThread(SMALL, { tools })
+      for (let i = 1; i <= 4; i++) put(id, { role: 'user', content: lorem(tools.length ? 4_000 : 6_000, `question ${i}`) }), put(id, { role: 'assistant', content: lorem(6_000, `answer ${i}`) })
+      const at = await roomFor(id)
+      const chars = (at.limit! - at.estimate + (over ? 1 : 0)) * 4
+      const file = tail(lorem(chars - 20, 'FILE'))
+      const text = 'SCENARIO plain fits!'
+      const says = await roomFor(id, text, [file])
+      const does = await sendAsApp(id, text, [file])
+      tell(`a message ${over ? 'a token over' : 'just under'} the threshold${tools.length ? ', with tools' : ''}: ${over ? 'room' : 'no room'} is made for it, as said`, says.way === (over ? 'summary' : null) && does.first === says.way && does.any === says.way, [chars, says, does.first, does.any])
+    }
+
+    // Compact now: an empty box, so no message; what the automatic one would do, and no more.
+    for (const [name, make, way] of [
+      ['old tool output', () => reading(MID), 'clear'],
+      ['only talk', () => chatty(SMALL), 'summary'],
+      ['a chat that fits', () => chatty(BIG), null],
+    ] as [string, () => Promise<string>, Room['way']][]) {
+      const id = await make()
+      const users = saved(id).filter((m) => m.role === 'user').length
+      const asked = summaries.length
+      const calls = mains.length
+      const says = await roomFor(id)
+      const does = await sendAsApp(id, '/compact', [], { asNeeded: true })
+      tell(`Compact now, ${name}: does what it says (${way ?? 'nothing'})`, says.way === way && does.first === way && does.added.length === (way ? 1 : 0) && summaries.length === asked + (way === 'summary' ? 1 : 0), [says.way, does.first, does.added.length])
+      tell(`Compact now, ${name}: no message is added and the agent is not asked anything`, saved(id).filter((m) => m.role === 'user').length === users && mains.length === calls)
+      tell(`Compact now, ${name}: after it there is nothing left to do`, (await roomFor(id)).way === null)
+      if (way === 'summary') tell('Compact now is no automatic one', (JSON.parse(does.added[0].compact!) as Compaction).auto === false)
+    }
+    // /compact itself always writes a summary, as before.
+    const full = await reading(MID)
+    tell('/compact still summarises where Compact now only clears', (await sendAsApp(full, '/compact')).first === 'summary')
+    // Its summary fails: Retry does the same again, not a whole /compact.
+    const failing = await chatty(SMALL)
+    failSummaries = 5
+    await sendAsApp(failing, '/compact', [], { asNeeded: true })
+    failSummaries = 0
+    tell('Compact now that failed says so', JSON.stringify((await thread(failing)).thread.interrupted?.compact) === '{"asNeeded":true}', (await thread(failing)).thread.interrupted)
+    await api('POST', `/api/agents/threads/${failing}/retry`, {}).then(events)
+    tell('…and Retry makes the room', saved(failing).at(-1)?.role === 'compact' && !(await thread(failing)).thread.interrupted)
+    // A subagent's thread has no send button of its own: no answer.
+    const kid = await chatty(SMALL)
+    db.prepare('UPDATE agent_threads SET quick = 4 WHERE id = ?').run(kid)
+    const none = await call('GET', `/api/agents/threads/${kid}/room`)
+    tell("a subagent's thread is not answered for", none.status === 404)
+    await none.text()
+  }
+
   // 21. A compaction from before all this reads and behaves as it did.
   const old = await newThread(MID)
   const o1 = put(old, { role: 'user', content: 'an old question' })

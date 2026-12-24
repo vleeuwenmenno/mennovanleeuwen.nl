@@ -5571,11 +5571,11 @@ Ctrl+Enter (Cmd+Enter) does the other one, this once; inside a code block, where
 line, it does what the button says. The menu leaves the caret and a phone's keyboard as they are, and
 lifting the finger after the long press neither sends nor picks. A screen reader or a keyboard on a
 touch screen gets a button of its own for the menu. While the agent waits on you the button is *Send
-instead*, as above. Files can be attached while it works, for either.
+instead*, as above; at rest it can be *Compact and send* or *Compact now* (see *Compaction*). Files can be attached while it works, for either.
 
 ```sh
 pnpm check:agents-steer   # the server: what Ollama, Claude and OpenAI stand-ins that refuse a wrong order are sent, and every way a turn can end before the message is read
-pnpm check:agents-queue   # headless Chromium: queued messages, Send now and steering in every state, and the send button and its menu with touch, mouse and keyboard at 320 and 390 px
+pnpm check:agents-queue   # headless Chromium: queued messages, Send now and steering in every state, and the send button and its menu with touch, mouse and keyboard at 320 and 390 px; Compact and send and Compact now there and at 1280 px
 ```
 
 While a turn is under way, one line under the conversation says what is happening now, where there
@@ -5816,9 +5816,27 @@ nothing. By itself (Settings → Agents → New threads → *Long threads*: on b
 window, 60 to 95% or off): a message that would take the estimate past the threshold has room made
 before it, so the turn starts with the message and its files whole; within a turn, room is made before a
 model call past it; and a call the model refuses as too long is summarised and tried once more. When the
-summary fails, what clearing frees is taken instead. The *Conversation compacted* divider opens to the
+summary fails, what clearing frees is taken instead. The send button says so before you press it (below). The *Conversation compacted* divider opens to the
 summary and says what was kept; the context breakdown shows the summary as a part of its own, marks the
 threshold on its bar and says when the thread was last compacted or cleared.
+
+**Compact and send, Compact now** ([`src/apps/agentsRoom.ts`](src/apps/agentsRoom.ts), the button in
+[`src/apps/AgentsSendButton.tsx`](src/apps/AgentsSendButton.tsx)): when sending would first make room in
+the thread, on the model it is set to now, the send button (and so Enter) says *Compact and send*. With
+an empty box it is *Compact now*: pressing it makes the room and sends nothing (Enter in an empty box
+does nothing). Its tooltip, or on a touch screen a line under the box, says what will happen: old tool
+output is cleared, or older parts are summarised, and nothing is deleted from the chat. *Compact now*
+does what an automatic compaction would, so it only clears when that is enough, where `/compact` always
+summarises; Retry after one that failed does the same again. The server gives the answer
+(`GET /api/agents/threads/:id/room`, with the size of the message), with the calculation the turn itself
+uses (`roomBefore`, and `src/data/messageSize.ts` for the message), so it follows another model, a long
+message or file, the settings, a turn and a compaction. It is asked once for the thread as it is, and
+about a message only when that would take the thread past the threshold, shortly after you stop typing;
+without an answer the button is the plain arrow. When the chat is past the model's whole window and
+nothing would make room by itself (it is switched off, or there is too little to clear or summarise),
+the arrow stays and a line under the box says that. A `/skill`, an @mention or a work folder's AGENTS.md
+is only read as the turn starts, so one that is large can still have room made without the label. While the
+agent works the button is *Queue* or *Steer* as always.
 
 How it fits with the rest: **Retry** answers the last message again, and **Rewind** goes back to one of
 yours. A compaction after that message stays when it kept the message word for word, as what it
@@ -5834,7 +5852,7 @@ thread as it was, with Retry to compact again. With a Claude model, a turn compa
 without the thinking of its earlier steps.
 
 ```sh
-pnpm check:agents-compact   # /compact with and without instructions, what the next call gets, the threshold, a too-long refusal, /compact while a turn runs, Retry, Rewind, branches, shares, a restart; clearing alone, byte-identical prefixes between clears, calls and results paired for every provider, recall and what it refuses, a copied marker refused, what stays word for word per level, a second compaction, small windows, compactions from before
+pnpm check:agents-compact   # /compact with and without instructions, what the next call gets, the threshold, a too-long refusal, /compact while a turn runs, Retry, Rewind, branches, shares, a restart; clearing alone, byte-identical prefixes between clears, calls and results paired for every provider, recall and what it refuses, a copied marker refused, what stays word for word per level, a second compaction, small windows, compactions from before; the send button's answer against what sending then does, to the token, and Compact now
 ```
 
 **Pictures** you attach show as thumbnails in the message box and on your sent messages

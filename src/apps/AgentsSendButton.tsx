@@ -29,6 +29,32 @@ type Props = {
 
 const keepFocus = (e: MouseEvent) => e.preventDefault()
 
+/**
+ * Send, when the server would first make room in the thread (agentsRoom.ts): Compact and send, or
+ * with nothing to send Compact now, which only does that. Both labels take the same room, so typing
+ * the first letter moves nothing. The box and a phone's keyboard stay as they are.
+ */
+export function CompactSendButton({ now, short, disabled, hint, describedBy, onNow }: { /** The box is empty */ now: boolean; short: boolean; disabled: boolean; hint: string; describedBy?: string; /** `keyboard`: pressed with it */ onNow: (keyboard: boolean) => void }) {
+  return (
+    <button
+      type={now ? 'button' : 'submit'}
+      className="agt-send has-label agt-compact-send"
+      disabled={disabled}
+      aria-label={now ? 'Compact now' : 'Compact and send'}
+      aria-describedby={describedBy}
+      title={now ? hint : `${hint} (Enter)`}
+      onMouseDown={keepFocus}
+      onClick={now ? (e) => (e.preventDefault(), onNow(e.detail === 0)) : undefined}
+    >
+      <Icon name={now ? 'compact' : 'send'} size={14} />
+      <span className="agt-compact-words" aria-hidden>
+        <span data-on={now || undefined}>Compact now</span>
+        <span data-on={!now || undefined}>{short ? 'Compact & send' : 'Compact and send'}</span>
+      </span>
+    </button>
+  )
+}
+
 export function WorkingSendButton({ how, touch, disabled, onHow, onNow }: Props) {
   const now = WHILE_WORKING.find((w) => w.id === how)!
   const choose = (e: MouseEvent) => {
