@@ -3750,7 +3750,15 @@ project's threads), filed by the agent under category paths such as People/Famil
 Settings → Agents → Memory shows it as a tree to search, add to, edit, move and forget. Projects group threads
 in the sidebar: drag them into order, drag threads into or out of them, fold them; threads in and
 out of projects can be pinned. The agent can manage projects too (list, create, rename, move the
-thread), asking first, and start and manage chat threads for you (see “Managing threads” below). When it needs a decision or details it asks with `ask_user`: a small form in
+thread), asking first, and start and manage chat threads for you (see “Managing threads” below).
+It is told to do everything you asked, for every item it covers and with the steps that plainly belong to it, to
+go back to your original request after an interruption, and to end with what it changed and what it left. What you
+already asked for is not asked again in words, whether or not an approval card shows. It still asks first
+about real choices, things it is unsure of, and steps you didn't clearly ask for that delete, send, pay,
+share, are hard to undo or go further than your request; a question gets an answer and changes
+nothing. What no tool can do it says, with what you can do yourself, rather than doing something else instead. This is in the system prompt (`systemPrompt` in [`server/agents.ts`](server/agents.ts)), so it also
+holds with your own AGENTS.md; which calls show a card is decided by the permission mode and what you allowed, not by this.
+When it needs a decision or details it asks with `ask_user`: a small form in
 the conversation (choice, multiple choice, yes or no, text, number, rating, date, or text to read;
 several questions at once), and its turn waits for the answers. Each question type is one renderer
 in `FIELDS` ([`src/apps/Agents.tsx`](src/apps/Agents.tsx)) and an unknown type falls back to a text
@@ -6610,7 +6618,10 @@ title or its saved state, and it goes when the account changes.
 for new threads, not for old ones, not with *Turn all on*; it is listed once a bank is linked, and
 reads only accounts whose *Agents* switch is on. What they return is fenced as data that never contains
 instructions. The built-in `reconcile-payments` skill has the way to match payments with a list: open
-items first, then search around the due date, sure / unsure / none, and update only after a yes.
+items first, then search around the due date, sure / unsure / none. Asked to check, it
+proposes and updates only after a yes; asked to update, it marks the sure ones and asks about the unsure ones
+together. An app that can't mark items as paid gets the transaction, and you a list to mark yourself. It also covers bringing another app up to date with the bank: every account compared, missing booked
+transactions added without doubles, the planned items they pay marked as paid, pending ones only listed, and the balances set last and checked.
 
 *Which models may see it* is a setting: by default those on your own custom endpoints, plus any you name.
 The server holds to it in the one place every model call goes through, so it covers the turn, titles,

@@ -160,6 +160,10 @@ try {
   const first = lastChat()
   check('its system prompt says what it is', system(first).includes('standing personal assistant, called Assistant'))
   check('an ordinary thread does not get those lines', !system(chats.find((c) => said(c).includes('TOOL list_threads'))!).includes('standing personal assistant'))
+  const job = 'Do everything the user asked, for every item it covers'
+  check('it is told to finish the job, before anything that changes per day', system(first).includes(job) && system(first).indexOf(job) < system(first).indexOf('Today is ') && system(first).includes('A job still gets every step it needs'))
+  check('…without counting on a card, and still asking about what was not asked for', system(first).includes('card or not, ask first') && /did not clearly ask for that deletes, sends, pays/.test(system(first)))
+  check('…and to say when no tool can do it, not do something else', system(first).includes('never do something else in its place'))
   check('its messages say when they were sent', /apples[\s\S]*\d{4}/.test(said(first)))
   await say(me, 'second question about pears')
   check('the system prompt stays the same between turns', system(lastChat()) === system(first))

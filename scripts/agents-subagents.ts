@@ -260,6 +260,7 @@ try {
     check("its first message is the parent's, saved as 'agent' (never as the user's)", child.messages?.[0]?.role === 'agent' && child.messages[0].content === 'CHILD slow from the parent' && child.thread.child?.parent === parent.id)
     check('it answered', child.messages.some((m: J) => m.role === 'assistant' && m.content === 'slow child says: from the parent'))
     const childReq = requests.find((r) => r.thread === out.id)!
+    check('it is told to finish the job, and what to do as it cannot ask', /If you cannot ask, leave it and say so/.test(childReq.messages[0].content) && /you cannot ask the user questions/.test(childReq.messages[0].content) && !childReq.tools.includes('ask_user'))
     check("the model reads the parent's message as the parent agent's, not the user's", childReq.messages.some((m) => m.role === 'user' && /<from_parent_agent>[\s\S]*CHILD slow/.test(m.content) && /not the user/.test(m.content)))
     check('the thread list never shows it', !((await api('GET', '/api/agents/threads')).body as J[]).some((t) => t.id === out.id))
     await until('the parent goes on from the result by itself', async () => (await get(parent.id)).messages.some((m: J) => m.role === 'assistant' && m.content === 'CONTINUED: 1'))
