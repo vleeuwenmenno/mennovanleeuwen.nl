@@ -132,6 +132,7 @@ try {
   check('Offered in Plan mode, where it only looks', offeredToolNames(user, all, 'plan').includes('artifact_view'))
   check('Not offered with the Artifacts group off', !offeredToolNames(user, all.filter((g) => g !== 'artifacts'), 'default').includes('artifact_view'))
   check('Runs without a card in every mode', (['plan', 'default', 'auto', 'acceptEdits', 'bypass'] as const).every((m) => decide('t', m, { name: 'artifact_view', arguments: {} }) === 'run'))
+  check('…and so does reading a part of an artifact\'s file', (['plan', 'default', 'auto', 'acceptEdits', 'bypass'] as const).every((m) => decide('t', m, { name: 'artifact_read', arguments: { id: 'a', path: 'index.html', offset: 801, limit: 100 } }) === 'run'))
   check('Not in task runs, like artifact_read', !!TASK_TOOLS.artifact_view?.unavailable && !!TASK_TOOLS.artifact_read?.unavailable)
 
   // --- 2. whose, and what reaches the sidecar -------------------------------------------------------

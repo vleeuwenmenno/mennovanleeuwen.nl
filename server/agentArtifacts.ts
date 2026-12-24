@@ -47,8 +47,8 @@ export function artifactTools(): ToolDef[] {
     ),
     tool(
       'artifact_read',
-      "Read one of the user's artifacts by id (default: the current version). Without `path`: its title, version and file list. With `path`: the file's text when it is UTF-8 text of at most 200 000 bytes; otherwise binary: true with no content. Read before artifact_update and send only the files that change. Artifacts run in a sandboxed frame with no access to the user's account, cookies or this site's API; they may load libraries only from cdn.jsdelivr.net, cdnjs.cloudflare.com, unpkg.com or esm.sh (for example three.js through an import map) and Google Fonts, other network access is off unless the user turns it on, and alert/confirm/prompt do not work there.",
-      { id, version: int('Version number (default: the current version)'), path: str('One file path to read (omit to list the files)') },
+      "Read one of the user's artifacts by id (default: the current version). Without `path`: its title, version and file list. With `path`: the file's text, or binary: true when it is not UTF-8 text. A file over 200,000 bytes comes in parts of up to 50,000 bytes, as does a read with `offset` or `limit`: firstLine to lastLine of totalLines, the exact text, and `next`, the arguments for the following part (absent at the end). Read before artifact_update and send only the files that change. Artifacts run in a sandboxed frame with no access to the user's account, cookies or this site's API; they may load libraries only from cdn.jsdelivr.net, cdnjs.cloudflare.com, unpkg.com or esm.sh (for example three.js through an import map) and Google Fonts, other network access is off unless the user turns it on, and alert/confirm/prompt do not work there.",
+      { id, version: int('Version number (default: the current version)'), path: str('One file path to read (omit to list the files)'), offset: int('First line to read, from 1'), limit: int('How many lines (default: what fits in one part)'), skip: int('Characters of the first line to skip: only from `next`, inside a very long line') },
       ['id'],
     ),
     tool(
@@ -79,7 +79,7 @@ export function artifactTools(): ToolDef[] {
 const STRUCTURE_NOTE = "Files, unless the user wants it otherwise: something small is one index.html with inline CSS and JS. Anything bigger or likely to grow (a game, an app with several screens) starts as a small index.html with styles in css/ and code in js/, split by responsibility (for a game: loop, input, rendering, entities, levels, audio, saves), so later changes only read and send the files concerned. There is no build step: use plain browser ES modules, <script type=\"module\" src=\"js/main.js\"> and relative imports with the .js extension."
 
 /** What to do with an artifact that grew into one large file: said once, in artifact_update. */
-const RESTRUCTURE_NOTE = "Keep to the artifact's file layout. When it is one large file and the change is substantial, do not split it unasked: make the change and offer to split it into files as artifact_create describes. When the user wants the split, do only that, in small steps that are each a version that works: same behaviour, same keys for saved data, and no inline handlers like onclick=\"start()\" that call functions now inside a module. Check that it still runs if you have a tool for it."
+const RESTRUCTURE_NOTE = "Keep to the artifact's file layout. When it is one large file and the change is substantial, do not split it unasked: make the change and offer to split it into files as artifact_create describes. When the user wants the split, do only that, in small steps that are each a version that works: same behaviour, same keys for saved data, and no inline handlers like onclick=\"start()\" that call functions now inside a module. When the file is too large to send again in every step, add the new files first, a few per version, and replace index.html last. Check that it still runs if you have a tool for it."
 
 /** How a page keeps data (src/data/artifactSaves.ts): localStorage is not there in the sandbox. */
 const SAVES_NOTE = "To keep progress, settings or scores: localStorage, sessionStorage, IndexedDB and cookies do not work in the sandbox. Use parent.postMessage({mvl:'storage',op:'set',key,value},'*') (value is a string; no reply) and parent.postMessage({mvl:'storage',op:'get',key},'*'), answered with a message event {mvl:'storage',key,value}, value null when nothing is stored (accept it only from event.source === parent, with data.mvl === 'storage', the same key and a `value` field). On a public share page or in its own tab nothing answers: give up after about 600 ms and carry on with defaults, and do not overwrite a save before the get has answered. It is kept per user and artifact across versions: keys up to 128 characters, 256 KB per value, 100 keys, 2 MB per artifact; a save that does not fit is answered with {mvl:'storage-error',key,error}."
@@ -89,6 +89,61 @@ const SAVES_NOTE = "To keep progress, settings or scores: localStorage, sessionS
 export function artifactPrompt(viewer = false, canSetUp = false): string {
   const look = viewer ? ' After making or changing something visual, look at it once with artifact_view (errors first, then the screenshots; with a layout or a canvas at least on phone and desktop, sizes), fix what is broken and do not loop.' : ` You cannot run artifacts yourself here: never ask the user for a public share link to do so, but finish, say what you could not check and let the user try it.${canSetUp ? ' As an admin the user can set this up: Settings → Users → their account says how.' : ''}`
   return 'Artifacts are small self-contained web projects (HTML, CSS, JS and assets) that run in a sandboxed frame in the user\'s Artifacts app. Use them when the user asks for something interactive or visual to run: a small game, a chart, a simulation, a 3D scene or a tool. Make one with artifact_create (one file for small things, several for bigger ones; external libraries only from the allowed CDNs), and when changing it read it first and send only changed files. Tell the user the title of the artifact you made. To keep data (no localStorage there), use the storage messages artifact_create describes.' + look
+}
+
+/** A text file up to this many bytes is read whole when no range is asked for. */
+const WHOLE_BYTES = 200_000
+/** The most bytes of text in one part: some 15,000 tokens of code, so that a part fits a small
+ * context window without the thread being compacted before the model has used it. */
+const PART_BYTES = 50_000
+
+type Range = { offset?: number; limit?: number; skip?: number }
+
+/** One part of a text file: whole lines (each with its own line ending) from line `offset`, up to
+ * `limit` lines and PART_BYTES. A line that is longer than a part by itself (minified code, a
+ * data: URI) is cut between characters, and `next.skip` says where in it to read on. Every part
+ * but that of an empty file holds text and `next` is always further on, so reading on ends, and
+ * the parts in order are the file exactly. */
+function readPart(text: string, { offset = 1, limit = Infinity, skip = 0 }: Range): { text: string; lines: { firstLine: number; lastLine: number; totalLines: number }; next?: { offset: number; skip?: number } } {
+  // Where each line starts, and the end of the text. A last line ending adds no empty line.
+  const starts = [0]
+  for (let i = text.indexOf('\n'); i >= 0; i = text.indexOf('\n', i + 1)) starts.push(i + 1)
+  if (starts[starts.length - 1] !== text.length) starts.push(text.length)
+  const total = starts.length - 1
+  if (!total && offset === 1 && !skip) return { text: '', lines: { firstLine: 0, lastLine: 0, totalLines: 0 } }
+  if (offset > total) throw new HttpError(400, `offset ${offset} is past the end: the file has ${total} ${total === 1 ? 'line' : 'lines'}`)
+  const from = starts[offset - 1] + skip
+  if (from >= starts[offset]) throw new HttpError(400, `skip ${skip} is past the end of line ${offset}, which has ${starts[offset] - starts[offset - 1]} characters`)
+  if (skip && splitsPair(text, from)) throw new HttpError(400, `skip ${skip} is in the middle of a character: use the value from \`next\``)
+  const lines = (last: number) => ({ firstLine: offset, lastLine: last, totalLines: total })
+  let last = offset - 1
+  let bytes = 0
+  while (last < total && last < offset - 1 + limit) {
+    bytes += Buffer.byteLength(text.slice(Math.max(from, starts[last]), starts[last + 1]))
+    if (bytes > PART_BYTES) break
+    last++
+  }
+  if (last >= offset) return { text: text.slice(from, starts[last]), lines: lines(last), ...(last < total ? { next: { offset: last + 1 } } : {}) }
+  // Not even the rest of this line fits. A character is at most 3 bytes per UTF-16 unit.
+  let to = from + Math.floor(PART_BYTES / 3)
+  for (let step = to - from; step >= 1; step = Math.floor(step / 2)) while (to + step < starts[offset] && Buffer.byteLength(text.slice(from, to + step)) <= PART_BYTES) to += step
+  if (splitsPair(text, to)) to--
+  return { text: text.slice(from, to), lines: lines(offset), next: { offset, skip: to - starts[offset - 1] } }
+}
+
+/** Whether cutting at `at` would cut a surrogate pair in two. */
+const splitsPair = (text: string, at: number) => /^[\uD800-\uDBFF][\uDC00-\uDFFF]$/.test(text.slice(at - 1, at + 1))
+
+/** offset, limit and skip, checked; null when none is given. */
+function rangeArgs(args: Record<string, unknown>): Range | null {
+  const range: Range = {}
+  for (const [field, min] of [['offset', 1], ['limit', 1], ['skip', 0]] as const) {
+    if (args[field] === undefined) continue
+    const n = intArg(args[field], field)
+    if (n < min) throw new HttpError(400, `${field} must be ${min} or more`)
+    range[field] = n
+  }
+  return Object.keys(range).length ? range : null
 }
 
 /** Runs one artifact tool for the user and returns its result as a JSON string for the model.
@@ -124,6 +179,8 @@ async function run(user: User, name: string, args: Record<string, unknown>): Pro
       const id = idArg(args)
       const version = args.version === undefined ? undefined : intArg(args.version, 'version')
       const path = args.path === undefined ? undefined : stringArg(args.path, 'path')
+      const range = rangeArgs(args)
+      if (range && path === undefined) throw new HttpError(400, 'offset, limit and skip need a path: they read part of one file')
       const detail = getArtifact(user.id, id)
       if (!detail) throw new HttpError(404, 'Artifact not found')
       const v = version ?? detail.currentVersion
@@ -135,11 +192,17 @@ async function run(user: User, name: string, args: Record<string, unknown>): Pro
       if (!checked.ok) throw new HttpError(400, checked.reason)
       const bytes = await readFile(user.id, id, v, checked.path)
       if (!bytes) throw new HttpError(404, `No file '${checked.path}' in version ${v}`)
-      if (bytes.length > 200_000) return { path: checked.path, size: bytes.length, binary: true }
       try {
+        if (range || bytes.length > WHOLE_BYTES) {
+          // The BOM stays in the text here: the parts together are the file, byte for byte.
+          const all = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes)
+          const { next, ...part } = readPart(all, range ?? {})
+          return { path: checked.path, size: bytes.length, version: v, ...part.lines, ...(next ? { next: { version: v, ...next } } : {}), text: part.text }
+        }
         const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes)
         return { path: checked.path, size: bytes.length, text }
-      } catch {
+      } catch (err) {
+        if (err instanceof HttpError) throw err
         return { path: checked.path, size: bytes.length, binary: true }
       }
     }

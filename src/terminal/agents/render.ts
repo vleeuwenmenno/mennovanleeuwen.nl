@@ -307,7 +307,7 @@ export function toolLines(call: ToolCall, result: string, w: number, verbose: bo
       const failed = pythonFailure(r)
       const block = (text: string, color?: string) => (text.trim() ? text.replace(/\n$/, '').split('\n') : []).slice(failed && !verbose ? -max : 0).slice(0, max).map((l) => clipLine([seg('     '), seg(l, color)], w))
       const end = verbose ? pythonDetail(r) : pythonStatus(r)
-      return [header(call, failed ? 'red' : 'green', w), under([failed, end].filter(Boolean).join(' · ') || 'Done', failed ? 'red' : 'muted'), ...block(r.stdout), ...block(r.stderr, failed ? 'red' : 'muted')]
+      return [header(call, failed ? 'red' : 'green', w), under([failed, end].filter(Boolean).join(' · ') || 'Done', failed ? 'red' : 'muted'), ...block(r.stdout), ...block(r.stderr, failed ? 'red' : 'muted'), ...(r.error ? wrap([seg(r.error, 'red')], w, [seg('     ')], [seg('     ')]) : [])]
     }
     case 'web_search': {
       const list = Array.isArray(json) ? (json as { title?: string; url?: string }[]) : []

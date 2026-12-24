@@ -13,7 +13,7 @@ import type { CheckinMeta } from './checkinPrefs'
 import type { ThreadStats } from './agentStats'
 import type { SubagentInfo, SubagentOverview } from './agentSubagents'
 import { labelUrl } from './agentWebRecovery'
-import { pythonStep, terminalStep, type CallWriting } from './agentSteps'
+import { artifactReadLabel, pythonStep, terminalStep, type CallWriting } from './agentSteps'
 import { isHeifFile, isRawFile, stillPicture } from './stillPicture'
 import { whisperLanguage } from './vocabulary'
 
@@ -798,7 +798,7 @@ export function toolLabel(call: ToolCall, result?: string): string {
     case 'bank_accounts': return 'Looked at bank accounts'
     case 'bank_transactions': return s('text') ? `Searched bank transactions for “${s('text').slice(0, 80)}”` : 'Looked at bank transactions'
     case 'artifact_list': return 'Listed the artifacts'
-    case 'artifact_read': return s('path') ? `Read ${s('path')} of an artifact` : 'Looked at an artifact'
+    case 'artifact_read': return s('path') ? artifactReadLabel(s('path'), a.offset, result) : 'Looked at an artifact'
     case 'artifact_create': return `Made the artifact “${s('title') || 'Untitled'}”`
     case 'artifact_update': return 'Changed an artifact'
     case 'artifact_view': {
