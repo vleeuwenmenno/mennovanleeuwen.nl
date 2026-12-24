@@ -45,12 +45,13 @@ import { fileLink, libraries, listDir, mkdir, removeItems, rename, seafile, seaf
 import { readState } from './state.ts'
 import { webSearch } from './websearch.ts'
 import { deferredPrompt, LOAD_TOOLS, loadTools, parseLoaded, splitTools, unloadedCall } from './agentToolLoad.ts'
-import { dropThreadPluginGrants, grantPluginAlways, grantPluginFor, isPluginToolName, PLUGIN_PROMPT, pluginAsk, pluginDecision, pluginGrant, pluginToolOf, pluginToolset, revokeThreadPluginGrant, runPluginCall, threadPluginGrants, type PluginAsk, type ThreadPluginGrant } from './agentPlugins.ts'
+import { bankTrustOf, dropThreadPluginGrants, grantPluginAlways, grantPluginFor, isPluginToolName, neverTrusted, PLUGIN_PROMPT, pluginAsk, pluginDecision, pluginGrant, pluginToolOf, pluginToolset, revokeThreadPluginGrant, runPluginCall, threadPluginGrants, TRUSTED_NOTE, type PluginAsk, type ThreadPluginGrant } from './agentPlugins.ts'
 import { ARTIFACT_TOOLS, ARTIFACT_WRITES, artifactPrompt, artifactTools, runArtifactTool } from './agentArtifacts.ts'
 import { ARTIFACT_VIEW, browserSocket, runViewTool, viewerAllowed, viewerTools, type ViewResult } from './agentArtifactView.ts'
 import { PYTHON_TOOLS, pythonAllowed, pythonPrompt, pythonTools, runPythonTool } from './agentPython.ts'
 import { CALENDAR_TOOLS, CALENDAR_WRITES, calendarConnected, calendarLines, calendarTools, NOT_CONNECTED, prepareCalendarCall, sentStamp, zoneOf, type CallSummary, type Prepared } from './agentCalendar.ts'
 import { MAIL_READS, MAIL_TOOLS, MAIL_WRITES, mailError, mailLinked, mailLines, mailTools, prepareMailCall } from './agentMail.ts'
+import { bankLinked } from './bank.ts'
 import { allowBankModel, assertBankModel, BANK_ASK, BANK_TOOLS, bankGuards, bankLines, bankMarked, bankMayRun, bankMaySee, bankOfThread, bankTools, carryBank, markBank, runBankTool } from './agentBank.ts'
 import type { PsuHeaders } from './enableBanking.ts'
 import { psuHeaders } from './enableBanking.ts'
@@ -4979,18 +4980,25 @@ async function turn(user: User, thread: string, ask: Ask, ctl: AbortController, 
           const holdsBank = bankMarked(row.id) || bankMarked(childRow?.parent_thread)
           if (plugin) {
             let verdict = childRow ? childDecide(childRow, current().permission, c, user.id) : decide(row.id, current().permission, c, user.id)
-            const bankAsks = holdsBank && bankGuards(c.name, { plugin: true, args: c.arguments })
-            const guarded = verdict === 'run' && bankAsks
+            // A plugin the user trusts with bank data: what they chose per tool decides instead of the guard
+            // (never what Plan refuses, and not for a subagent, whose instructions are not the user's words).
+            const trust = holdsBank && !childRow ? bankTrustOf(user.id, plugin, c.arguments ?? {}) : null
+            const bankAsks = !!trust || (holdsBank && bankGuards(c.name, { plugin: true, args: c.arguments }))
+            const guarded = verdict === 'run' && bankAsks && !trust
             if (guarded) verdict = 'ask'
+            if (trust && verdict !== 'refuse') verdict = trust.run ? 'run' : 'ask'
             // Why it ran without a card, for the call's row. A subagent's calls run on its parent's grants.
             const granted = (by: 'for' | 'always' | null) => by && (notes[index] = by === 'for' ? 'You allowed this for a while' : 'You always allow this (Settings → Agents → Permissions)')
-            if (verdict === 'run' && !plugin.readOnly) granted(pluginGrant(grants, user.id, plugin))
+            if (verdict === 'run' && trust) notes[index] = TRUSTED_NOTE
+            else if (verdict === 'run' && !plugin.readOnly) granted(pluginGrant(grants, user.id, plugin))
             const ask = async (summary: CallSummary) => {
               // Offered only where it would have an effect: not on a subagent's card (answer once), a
               // read-only tool's, or a call the bank data in the thread would still stop.
               const offer = !childRow && !plugin.readOnly && !bankAsks ? pluginAsk(user.id, plugin) : null
               if (offer) summary.plugin = { server: plugin.server, tool: plugin.tool, destructive: plugin.destructive }
-              const v = await waiting(index, askOwner(row.id, assistant, index, c, ctl.signal, send, summary, guarded ? BANK_ASK : undefined, offer ?? undefined))
+              // The card says where such calls can be let run, when that would help with this one.
+              if (bankAsks && !childRow && !trust && !neverTrusted(plugin, c.arguments ?? {}) && bankLinked(user)) summary.trust = plugin.server
+              const v = await waiting(index, askOwner(row.id, assistant, index, c, ctl.signal, send, summary, trust?.why || (guarded ? BANK_ASK : undefined), offer ?? undefined))
               if (v.covered) granted(v.covered)
               // Allowed for a while from this card: every window shows the chip.
               if (v.always === 'plugin') send({ type: 'thread', thread: current() })

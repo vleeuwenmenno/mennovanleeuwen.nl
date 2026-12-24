@@ -137,6 +137,7 @@ import { allowNotifications } from '../os/agentWatch'
 import { AgentsSettings, isSectionId, sectionOf, showAgentsMemory, showAgentsSection, usePromptLocation, type SectionId } from './AgentsSettings'
 import { THREADS_CHANGED } from './AgentsArchived'
 import { ProvidersSettings } from './AgentsProviders'
+import { TrustHint } from './AgentsPluginTrust'
 import { leaveLabel, openAgentsSettings, settingsWhere } from './agentsTarget'
 import { AlwaysChips, showProjectSkills } from './AgentsSkillRules'
 import { openShareDialog } from './AgentsShare'
@@ -3383,6 +3384,7 @@ function ToolCard({ tag, call, result, checked, pending, approval, inTerminal, s
             {!summary && call.name !== 'terminal' && <pre className="agt-tool-body agt-ask-url">{JSON.stringify(call.arguments, null, 2).slice(0, 6000)}</pre>}
           </>
         )}
+        {summary?.trust && <TrustHint server={summary.trust} />}
         <ApprovalPreview call={call} />
         {(call.name === 'create_task' || call.name === 'update_task') && !!summary?.spec && <TaskCardEdit spec={summary.spec as TaskSpec} decide={approval} />}
         <ApprovalActions call={call} decide={approval} mailAlways={mailAlways} plugin={summary?.plugin} />

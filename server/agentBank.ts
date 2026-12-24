@@ -76,7 +76,8 @@ export function allowBankModel(thread: string, model: string, allow: boolean) {
 /**
  * What a thread with bank data does with a call that would otherwise run by itself: `ask` unless it
  * only looks at what is the user's own. A plugin's read-only call runs when it is given nothing at
- * all (it cannot carry anything out); its changes ask already, by the plugin's own rule.
+ * all (it cannot carry anything out); its changes ask already, by the plugin's own rule. For a plugin the
+ * user trusts with bank data, their choice per tool stands in for this (server/agentPlugins.ts bankTrustOf).
  */
 export function bankGuards(name: string, o: { plugin?: boolean; args?: Record<string, unknown>; readOnlyLine?: boolean }): boolean {
   if (o.plugin) return Object.keys(o.args ?? {}).length > 0

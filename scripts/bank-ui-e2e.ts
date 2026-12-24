@@ -2,7 +2,8 @@
 // for an account with a bank linked (dock, All apps, Spotlight, terminal), opened without one it is
 // the set-up guide, nothing of the bank gets into the browser's storage, caches or the window's
 // title, amounts can be hidden, another account in the same browser sees none of it, and a thread
-// matches a payment with a bill. Against stand-ins for Enable Banking (scripts/bank-mock.ts), a model
+// matches a payment with a bill, first asking for each change, then with the bills app trusted with
+// bank data (its switch, the question, what runs and what still asks). Against stand-ins for Enable Banking (scripts/bank-mock.ts), a model
 // and a bills app over MCP; every name and amount is made up. Muted, isolated profile, scratch account.
 //
 //   node scripts/bank-ui-e2e.ts        PORT overrides the dev server's; SHOTS=<dir> keeps screenshots
@@ -53,6 +54,11 @@ const mcp = createServer(async (req, res) => {
     : m.method === 'tools/list' ? { tools: [
         { name: 'list_open_items', description: 'Bills that are not paid yet', inputSchema: { type: 'object', properties: {} }, annotations: { readOnlyHint: true } },
         { name: 'mark_paid', description: 'Marks a bill as paid', inputSchema: { type: 'object', properties: { id: { type: 'string' }, paid_on: { type: 'string' } }, required: ['id', 'paid_on'] } },
+        { name: 'add_bill', description: 'Adds a bill', inputSchema: { type: 'object', properties: { name: { type: 'string' } } } },
+        { name: 'update_account_balance', description: 'Sets what an account holds', inputSchema: { type: 'object', properties: { balance: { type: 'string' } } }, annotations: { destructiveHint: true } },
+        { name: 'send_reminder', description: 'Mails someone about a bill', inputSchema: { type: 'object', properties: { id: { type: 'string' } } } },
+        { name: 'set_account_archived', description: 'Puts an account away', inputSchema: { type: 'object', properties: { id: { type: 'string' } } } },
+        { name: 'delete_bill', description: 'Deletes a bill', inputSchema: { type: 'object', properties: { id: { type: 'string' } }, required: ['id'] } },
       ] }
     : m.method === 'tools/call' && m.params.name === 'mark_paid' ? (bills.find((b) => b.id === m.params.arguments.id)!.paid = true, text({ ok: true }))
     : m.method === 'tools/call' ? text(bills.filter((b) => !b.paid)) : {}
@@ -78,6 +84,10 @@ const model = createServer(async (req, res) => {
   const T = (name: string, args: J = {}) => ({ name, args })
   const plan: { calls?: { name: string; args: J }[]; text?: string } = !b.tools
     ? { text: '{"title":"Bills paid this month"}' }
+    : /^Delete/.test(said)
+      ? [{ calls: [T('load_tools', { names: ['bills__delete_bill'] })] }, { calls: [T('bills__delete_bill', { id: 'b3' })] }, { text: 'I left the library card.' }][round] ?? { text: 'Done.' }
+    : /^Update/.test(said)
+      ? [{ calls: [T('bills__list_open_items', { due: 'this month' }), T('bills__mark_paid', { id: 'b2', paid_on: day(5) })] }, { text: 'I marked Hosting Example as paid.' }][round] ?? { text: 'Done.' }
     : /yes/i.test(said)
       ? [{ calls: [T('bills__mark_paid', { id: 'b1', paid_on: day(2) })] }, { text: 'Spotify is marked as paid.' }][round] ?? { text: 'Done.' }
       : [
@@ -326,6 +336,7 @@ try {
   await chat.waitFor(`!!document.querySelector('.agt-tool.is-asking')`, 20_000)
   await sleep(500)
   await shot(chat, 'thread-asks-desktop-light')
+  check('its card says where that can be changed', /Trust with bank data/.test(await text(chat, '.agt-tool.is-asking')))
   check('marking it paid waits for a yes', !bills[0].paid)
   await chat.eval(`[...document.querySelectorAll('.agt-tool.is-asking button')].find((e) => /^Allow/.test(e.textContent.trim())).click()`)
   await chat.waitFor(`/is marked as paid/.test(document.body.innerText)`, 20_000)
@@ -346,6 +357,97 @@ try {
   check('Cancel keeps the message in the box, unsent', (await chat.eval<string>(`document.querySelector('.agt-composer textarea').value`)) === 'And the library card?')
   await api(sam, 'PUT', '/api/bank/settings', { models: { own: true, models: [] } })
   check('nothing of the bank in the browser after the thread either', !/Example Works|1843|48200|Noodle House/.test(await kept(chat)))
+
+  // --- the bills app trusted with bank data -------------------------------------------------------------
+  const plugin = async () => ((await api(sam, 'GET', '/api/agents/plugins')).plugins as J[]).find((p) => p.name === 'bills')!
+  const row = `document.querySelector('.plg-trust-row')`
+  const settings = async (kind: 'desktop' | 'phone', theme: 'dark' | 'light') => {
+    const p = await open(kind, theme, '/agents/settings/plugins', sam, `document.querySelector('.plg-more summary')`)
+    await p.eval(`document.querySelector('.plg-more summary').click()`)
+    await p.waitFor(`!!${row}`, 10_000)
+    await p.eval(`${row}.scrollIntoView({ block: 'center' })`)
+    await sleep(400)
+    return p
+  }
+  const looks: Page[] = []
+  for (const [kind, theme] of [['desktop', 'dark'], ['desktop', 'light'], ['phone', 'light'], ['phone', 'dark']] as const) {
+    const p = await settings(kind, theme)
+    looks.push(p)
+    const at = `${kind}-${theme}`
+    await shot(p, `trust-off-${at}`)
+    await press(p, 'Trust bills with bank data')
+    await p.waitFor(`document.querySelectorAll('.plg-trust-tools li').length === 7`, 10_000)
+    await sleep(400)
+    await shot(p, `trust-question-${at}`)
+    check(`${at}: the question says what it means, and fits`, /goes to bills/.test(await text(p, '.dlg')) && /written by others/.test(await text(p, '.dlg')) && /Deleting always asks/.test(await text(p, '.dlg')) && await p.eval<boolean>(`(() => { const d = document.querySelector('.dlg'), b = document.querySelector('.dlg-body'), r = d.getBoundingClientRect(); return r.top >= 0 && r.bottom <= innerHeight && r.left >= 0 && r.right <= innerWidth && b.scrollWidth <= b.clientWidth + 1 })()`), await p.eval(`JSON.stringify(document.querySelector('.dlg').getBoundingClientRect())`))
+    check(`${at}: Cancel has the focus, and leaves it off`, (await p.eval<string>(`document.activeElement.textContent`)) === 'Cancel' && await press(p, 'Cancel', '.dlg') && (await sleep(300), (await plugin()).bankTrust === null))
+    await press(p, 'Trust bills with bank data')
+    await p.waitFor(`document.querySelectorAll('.plg-trust-tools li').length === 7`, 10_000)
+    await p.eval(`document.querySelector('.dlg-body').scrollTo(0, 9999)`)
+    await sleep(300)
+    await shot(p, `trust-question-end-${at}`)
+    if (kind === 'desktop' && theme === 'dark') {
+      check('deleting cannot be switched on', await p.eval<boolean>(`document.querySelector('[aria-label="delete_bill runs without asking"]').disabled`))
+      // The name works as well as the switch, once.
+      await p.eval(`[...document.querySelectorAll('.plg-trust-tools label')].find((l) => /update_account_balance/.test(l.textContent)).querySelector('code').click()`)
+      await sleep(200)
+      check('a tool can be switched, by its name too', await p.eval<boolean>(`document.querySelector('[aria-label="update_account_balance runs without asking"]').getAttribute('aria-checked') === 'true'`))
+    }
+    await press(p, 'Trust with bank data', '.dlg')
+    await p.waitFor(`/without asking and/.test(${row}.innerText)`, 10_000)
+    await sleep(300)
+    await shot(p, `trust-on-${at}`)
+    const t = (await plugin()).bankTrust
+    check(`${at}: on, with what was picked (${t?.run}, ${t?.ask})`, t?.run === (theme === 'dark' && kind === 'desktop' ? 4 : 3))
+    check(`${at}: the page does not scroll sideways`, await p.eval<boolean>(`document.documentElement.scrollWidth <= innerWidth && ${row}.scrollWidth <= ${row}.clientWidth + 1`))
+    if (p !== looks[3]) {
+      await press(p, 'Trust bills with bank data')
+      await p.waitFor(`!/without asking and/.test(${row}.innerText)`, 10_000)
+      check(`${at}: off again without a question`, (await plugin()).bankTrust === null)
+    }
+  }
+  const perms = await open('phone', 'dark', '/agents/settings/permissions', sam, `/trusted with bank data/.test(document.body.innerText)`)
+  await perms.eval(`[...document.querySelectorAll('.set-row strong')].find((e) => /trusted with bank data/.test(e.textContent)).scrollIntoView({ block: 'center' })`)
+  await sleep(300)
+  await shot(perms, 'trust-permissions-phone-dark')
+  await chat.send('Page.reload')
+  await chat.waitFor(`!!document.querySelector('.agt-composer textarea')`, 30_000)
+  await sleep(1200)
+  await chat.eval(`(() => { const e = document.querySelector('.agt-composer textarea'); e.focus(); e.select() })()`)
+  await send(chat, 'Update the bills app with the hosting payment.')
+  await chat.waitFor(`/marked Hosting Example as paid/.test(document.body.innerText)`, 30_000)
+  await sleep(600)
+  check('trusted: the change ran without a card, and the chat says so on both steps', bills[1].paid && !(await chat.eval<boolean>(`!!document.querySelector('.agt-tool.is-asking')`)) && (await chat.eval<number>(`[...document.querySelectorAll('.agt-tool-checked')].filter((e) => /Allowed: trusted with bank data/.test(e.textContent)).length`)) === 2)
+  await shot(chat, 'trust-ran-desktop-light')
+  await send(chat, 'Delete the library card bill.')
+  await chat.waitFor(`!!document.querySelector('.agt-tool.is-asking')`, 20_000)
+  await sleep(500)
+  check('deleting still asks, and says why', /deleting always asks/.test(await text(chat, '.agt-tool.is-asking')))
+  await shot(chat, 'trust-delete-asks-desktop-light')
+  const askPhone = await open('phone', 'dark', `/agents/${id}`, sam, `document.querySelector('.agt-tool.is-asking')`)
+  await shot(askPhone, 'trust-delete-asks-phone-dark')
+  await press(chat, 'Decline', '.agt-tool.is-asking')
+  await chat.waitFor(`/left the library card/.test(document.body.innerText)`, 20_000)
+  await askPhone.waitFor(`/left the library card/.test(document.body.innerText)`, 20_000)
+  await askPhone.eval(`[...document.querySelectorAll('.agt-tool-checked')].at(-1).scrollIntoView({ block: 'center' })`)
+  await sleep(500)
+  await shot(askPhone, 'trust-ran-phone-dark')
+  // Not trusted again: the card with the pointer, on a phone.
+  await api(sam, 'DELETE', `/api/agents/plugins/${(await plugin()).id}/bank-trust`)
+  bills[1].paid = false
+  await send(chat, 'Update the bills app with the hosting payment.')
+  await chat.waitFor(`!!document.querySelector('.agt-tool.is-asking')`, 20_000)
+  await askPhone.send('Page.reload')
+  await askPhone.waitFor(`!!document.querySelector('.agt-tool.is-asking')`, 30_000)
+  await sleep(1200)
+  await askPhone.eval(`document.querySelector('.agt-tool.is-asking').scrollIntoView({ block: 'end' })`)
+  await sleep(300)
+  await shot(askPhone, 'trust-pointer-phone-dark')
+  await shot(chat, 'trust-pointer-desktop-light')
+  await askPhone.eval(`document.querySelector('.agt-tool.is-asking .link-btn').click()`)
+  await askPhone.waitFor(`!!document.querySelector('.plg-list')`, 10_000)
+  check('the pointer opens the plugins', !bills[1].paid)
+  await done(...looks, perms, askPhone)
 
   await done(bank, chat, chatPhone)
 
