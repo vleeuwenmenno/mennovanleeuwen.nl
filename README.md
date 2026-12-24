@@ -6210,6 +6210,11 @@ the user attached in the thread (`attachment`, by name), up to 50 files and 20 M
 is the exit code, whether it timed out, the time it took, stdout and stderr (12,000 characters each for
 the model), and the saved files. `title` names the new artifact.
 
+Each run starts in an empty folder with only the `files` of that call, so a retry passes them again. When
+a script fails on a file that isn't there, the result has a `hint` for the model (`missingFileHint`): which
+input files the run had, the right path when only the folder was missing (`save.js` for `js/save.js`), or how
+to pass the artifact that has it.
+
 `artifact_id` saves the run's files into an existing artifact instead, as its new version. The script
 writes only what it changes: every other file stays as it is, and `remove` (a list of paths) deletes
 files. A file written just as it was counts as unchanged, and when nothing changed no version is made
