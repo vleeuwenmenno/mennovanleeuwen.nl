@@ -2691,6 +2691,8 @@ export function Conversation({ embedded, id, draftProject, projects, listThread,
         }}
         onScroll={(e) => {
           const el = e.currentTarget
+          // It only goes up and down: focus or a script can still push a box with hidden overflow sideways.
+          if (el.scrollLeft) el.scrollLeft = 0
           // A scroll that comes with a new size (the keyboard opening, the artifact panel) is not
           // someone scrolling up.
           const resized = el.clientHeight !== paneHeight.current || el.clientWidth !== paneWidth.current
@@ -3574,7 +3576,7 @@ function ApprovalPreview({ call }: { call: ToolCall }) {
     )
   if (call.name === 'exit_plan_mode' && typeof a.plan === 'string')
     return (
-      <article className="zed-preview agt-answer agt-plan">
+      <article className="zed-preview agt-answer agt-plan-card">
         <MarkdownPreview text={a.plan} />
       </article>
     )

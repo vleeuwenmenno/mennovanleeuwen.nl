@@ -227,7 +227,8 @@
     "check:xed-buffers": "node scripts/xed-buffers-check.ts",
     "check:xed-agents-ui": "node scripts/xed-agents-ui.ts",
     "check:xed-run-ui": "node scripts/xed-run-ui.ts",
-    "check:agents-artifact-panel": "node scripts/agents-artifact-panel.ts"
+    "check:agents-artifact-panel": "node scripts/agents-artifact-panel.ts",
+    "check:agents-overflow": "node scripts/agents-overflow.ts"
   },
   "dependencies": {
     "figlet": "^1.12.0",
