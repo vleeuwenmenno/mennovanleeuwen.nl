@@ -308,6 +308,24 @@ try {
       return { min: Math.min(...b.map((x) => x.height)), over: Math.max(...b.map((x, i) => (next[i] ? x.bottom - next[i] : 0)), ...hosts.map((h, i) => (h.querySelector('.agt-actions').previousElementSibling?.getBoundingClientRect().bottom ?? 0) - b[i].top)) }
     })()`)
     if (touch) check(`${where}: Options is a 40 px target over nothing else`, options.min >= 40 && options.over <= 0.5, options)
+    // While its menu is open, its highlight is around the word, not the whole target, and it goes with the menu.
+    if (touch) {
+      const at = await page.eval<{ x: number; y: number }>(`(() => { const b = [...document.querySelectorAll('.agt-scroll .agt-act:last-child')].find((x) => { const r = x.getBoundingClientRect(); return r.top > 150 && r.bottom < innerHeight - 250 }); window.__opt = b; const r = b.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + 12 } })()`)
+      const look = () => page.eval<{ on: boolean; pill: number; off: number; round: number; button: string }>(`(() => { const p = getComputedStyle(__opt, '::before'), b = getComputedStyle(__opt), t = document.createRange(); t.selectNodeContents(__opt); const w = t.getBoundingClientRect(), top = __opt.getBoundingClientRect().top; const h = parseFloat(p.height); return { on: p.content !== 'none', pill: h, off: Math.abs(w.top + w.height / 2 - top - h / 2), round: parseFloat(p.borderRadius), button: b.backgroundColor } })()`)
+      await page.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [at] })
+      await page.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
+      await page.waitFor(`!!document.querySelector('.ctx-menu')`, 5000)
+      await sleep(300)
+      const down = await look()
+      await shot(page, `files-${where.replace(/\W+/g, '-')}-options`)
+      await page.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: 3, y: 130 }] })
+      await page.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
+      await page.waitFor(`!document.querySelector('.ctx-menu')`, 5000)
+      await sleep(300)
+      const up = await look()
+      check(`${where}: with its menu open, the highlight is a pill around the word`, down.on && down.pill < 32 && down.off <= 1.5 && down.round >= 6 && down.button === 'rgba(0, 0, 0, 0)', down)
+      check(`${where}: and nothing stays highlighted after that`, !up.on && up.button === 'rgba(0, 0, 0, 0)', up)
+    }
     check(`${where}: no page errors`, page.errors.length === 0, page.errors)
   }
   for (const [where, w, h] of [['phone 320', 320, 700], ['phone 390', 390, 844], ['page', 1280, 900]] as const) {
