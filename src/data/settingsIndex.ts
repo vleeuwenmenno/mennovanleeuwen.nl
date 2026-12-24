@@ -16,6 +16,7 @@ import { VIEWS } from '../apps/calendar/time'
 import { AMP_PRESETS, FILES_SORTS, FILES_VIEWS } from './appPrefs'
 import { COMPACT_AT, SIDEBAR_STYLES, TASK_KEEP, TITLE_EVERY, TOOL_GROUPS } from './agents'
 import { SURFACES } from './agentSkillRules'
+import { KEEP_LEVELS } from './compactKeep'
 import { HOME_CURRENCIES } from './currency'
 import { FURIGANA_MODES, FURIGANA_SIZES } from './furigana'
 import { IMAGE_PRESETS } from './imageModels'
@@ -205,6 +206,7 @@ const AGENTS: Setting[] = [
     g('Long threads', 'How a long thread makes room in the model’s context window.', [
       s('Compact by itself', 'When a thread nearly fills the model’s context window, the model summarises the conversation so far and carries on from the summary.', { words: 'compaction auto compact summary summarise summarize context window full tokens' }),
       s('Compact at', 'How full the context window gets before a thread is compacted.', { options: COMPACT_AT.map((n) => `${n}% full`), words: 'compaction threshold percent context window tokens' }),
+      s('Keep after compacting', 'How much of the conversation stays in front of the agent, also after /compact. Keeping more costs more with every step it takes.', { options: KEEP_LEVELS.map((l) => l.label), words: 'compaction compact retain remember forget recent context window tokens cost cheap' }),
     ], { words: 'compaction context window tokens' }),
     g('Replies', 'What sending does, and suggested answers.', [
       s('While it works', 'What sending does while the agent works: Queue waits until it is done, Steer is read at its next step.', { options: ['Queue', 'Steer'], words: 'interrupt send now enter message box' }),

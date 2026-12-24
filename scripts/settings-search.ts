@@ -413,7 +413,7 @@ try {
   await key(agents, 'Escape')
   await sleep(150)
   check('Esc clears it and goes back to where the page was', await agents.eval(`document.querySelector('${BOX.agents}').value === '' && document.querySelector('.agt-set-body').dataset.section === 'models' && document.querySelector('.agt-set-body').scrollTop === 300`), await agents.eval(`document.querySelector('.agt-set-body').scrollTop`))
-  const finds: [string, string][] = [['very long', 'Step limit'], ['steer', 'While it works'], ['compaction', 'Compact by itself'], ['whisper', 'Written down by'], ['mcp token', 'Header value'], ['gpt key', 'OpenAI API key'], ['weekend', 'Days'], ['steps', 'Step limit'], ['stpe limit', 'Step limit'], ['civitai', 'Civitai API key'], ['Compact density', 'Sidebar style'], ['caveman', 'Your skills']]
+  const finds: [string, string][] = [['very long', 'Step limit'], ['steer', 'While it works'], ['lean', 'Keep after compacting'], ['compaction', 'Compact by itself'], ['whisper', 'Written down by'], ['mcp token', 'Header value'], ['gpt key', 'OpenAI API key'], ['weekend', 'Days'], ['steps', 'Step limit'], ['stpe limit', 'Step limit'], ['civitai', 'Civitai API key'], ['Compact density', 'Sidebar style'], ['caveman', 'Your skills']]
   for (const [q, title] of finds) {
     await type(agents, BOX.agents, q)
     r = await results(agents)
