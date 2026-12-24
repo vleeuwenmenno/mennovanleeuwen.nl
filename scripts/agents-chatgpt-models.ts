@@ -221,6 +221,9 @@ try {
   check('hidden Codex models are left out', !list.some((m) => m.name.includes('codex-auto-review')))
   const modelsAsk = seen.find((s) => s.path.startsWith('/models'))
   check('the model list is asked with a client version and the Codex headers', !!modelsAsk && /client_version=/.test(modelsAsk.path) && modelsAsk.headers.originator === 'codex-tui' && modelsAsk.headers['chatgpt-account-id'] === 'acct-chat-1')
+  // The backend hides models that need a newer Codex: GPT-6.3 Astra wants 0.177.
+  const asked = /client_version=(\d+)\.(\d+)\.\d+$/.exec(modelsAsk?.path ?? '')
+  check('the version asked with is new enough for the newest models, and the User-Agent names the same', !!asked && (+asked[1] > 0 || +asked[2] >= 177) && String(modelsAsk?.headers['user-agent']).includes(`codex-tui/${asked[0].split('=')[1]} `))
   check('no token reaches the browser', !JSON.stringify(list).includes('access-') && !JSON.stringify(list).includes('refresh-'))
 
   // 2. Streamed text and reasoning summary, the request shape, usage.

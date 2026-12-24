@@ -4461,7 +4461,8 @@ pnpm check:agents-mcp     # OAuth (discovery, path insertion, PKCE, CIMD vs DCR,
 **ChatGPT and OpenAI models** ([`server/agentChatGPT.ts`](server/agentChatGPT.ts)). With *Sign in
 with ChatGPT* (Settings → Agents → Providers) the picker also lists the ChatGPT plan's models,
 from the Codex backend's own list (`GET chatgpt.com/backend-api/codex/models?client_version=…`, the
-ones marked to list), with their display names, context windows and reasoning levels; an OpenAI API
+ones marked to list; it leaves out models that need a newer Codex than the version asked with, `CODEX_VERSION` in
+[`server/agentOpenAI.ts`](server/agentOpenAI.ts), so raise that when new models are missing), with their display names, context windows and reasoning levels; an OpenAI API
 key adds the public API's chat models (`/v1/models`, filtered to GPT and o-series chat models). Their
 ids carry the provider (`chatgpt/gpt-5.5`, `openai/gpt-5-mini`), and a thread runs on whichever its
 id names; Ollama stays the default. Both go through the Responses API, streamed, in the shape
