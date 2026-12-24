@@ -44,6 +44,7 @@ const mains: ChatBody[] = []
 let failSummaries = 0
 /** The summariser never answers while this is set. */
 let holdSummaries = false
+const loop = { left: 0, done: 0 }
 /** A turn of the "slow" scenario waits for this to be called. */
 let release: (() => void) | null = null
 
@@ -68,6 +69,14 @@ function chat(body: ChatBody, res: ServerResponse) {
   }
   mains.push(body)
   // "CALL recall {…}": calls that tool once, then answers with what it gave.
+  // "LOOP n": n steps that each say something and read a page, then the answer (counted here: what it reads goes from the context).
+  if (loop.left > 0 && body.model === MID) {
+    const n = ++loop.done
+    loop.left--
+    res.writeHead(200, { 'Content-Type': 'application/x-ndjson' })
+    res.write(`${JSON.stringify({ model: body.model, message: { role: 'assistant', content: `NOTE-${n} ${'I look further. '.repeat(500)}`, tool_calls: [{ function: { name: 'web_fetch', arguments: { url: `https://example.com/page-${n}` } } }] }, done: false })}\n`)
+    return res.end(`${JSON.stringify({ model: body.model, message: { role: 'assistant', content: '' }, done: true, prompt_eval_count: 1000, eval_count: 10 })}\n`)
+  }
   const asked = /^CALL (\w+) (\{[\s\S]*\})$/.exec([...body.messages].reverse().find((m) => m.role === 'user' && m.content.startsWith('CALL '))?.content ?? '')
   if (asked && body.messages.findLastIndex((m) => m.role === 'tool') < body.messages.findLastIndex((m) => m.role === 'user' && !m.content.startsWith(NOTE)) && body.messages.findLast((m) => m.role === 'user' && !m.content.startsWith(NOTE))?.content.startsWith('CALL ')) {
     res.writeHead(200, { 'Content-Type': 'application/x-ndjson' })
@@ -99,6 +108,10 @@ const ollama = createServer((req: IncomingMessage, res: ServerResponse) => {
     if (path === '/api/show') {
       const name = (JSON.parse(raw) as { model: string }).model
       return json(res, { capabilities: ['completion', 'tools'], model_info: { 'test.context_length': WINDOWS[name] ?? 1_000_000 } })
+    }
+    if (path === '/api/web_fetch') {
+      const page = /page-\d+/.exec(raw)?.[0]
+      return json(res, { title: page, content: `${page}-START ${'text '.repeat(3000)}${page}-END`, links: [] })
     }
     if (path === '/api/chat') return chat(JSON.parse(raw) as ChatBody, res)
     res.writeHead(404).end()
@@ -505,7 +518,7 @@ try {
   const branched = (await (await api('POST', `/api/agents/threads/${k}/branch`, { messageId: saved(k).at(-1)!.id })).json()) as { thread: { id: string } }
   await say(branched.thread.id, 'SCENARIO plain in the branch')
   const own = saved(branched.thread.id).find((m) => m.content.startsWith('RESULT-1-START'))!.id
-  check('branch: what was cleared is cleared there too, with its own ids', text(lastMain()).includes(`recall({id: ${own}})`) && !text(lastMain()).includes('RESULT-3-END') && own !== turns[0].result)
+  check('branch: what was cleared is cleared there too, with its own ids', text(lastMain()).includes(`recall({id: ${own}})`) && !text(lastMain()).includes('RESULT-3-END') && saved(branched.thread.id).filter((m) => m.role === 'cleared').length === 1 && own !== turns[0].result)
 
   // 16. A second compaction: your first messages are carried over, the first summary is summarised.
   for (let i = 21; i <= 32; i++) readTurn(s1, i, 6_000, 24_000)
@@ -536,6 +549,23 @@ try {
   const midInfo = JSON.parse(saved(mt).findLast((m) => m.role === 'compact')?.compact ?? '{}') as { request?: string; kept?: number }
   check('mid-turn: compacted, the request word for word in the note, once', summaries.length > at17 && !!midInfo.request?.includes('THE REQUEST: go through them all') && (text(mid).match(/THE REQUEST/g) ?? []).length === 1)
   check(`mid-turn: the latest steps stay, cut at a step (${midInfo.kept} messages)`, (midInfo.kept ?? 0) > 0 && (text(mid).match(/STEERED: the short ones only/g) ?? []).length === 1 && text(mid).includes('G-16') && !text(mid).includes('G-9') && paired(mid.messages))
+
+  // One turn of many steps (Settings → Agents → Step limit): room is made in it again and again.
+  const lt = await newThread(MID, { mode: 'deep', tools: ['web'] })
+  Object.assign(loop, { left: 90, done: 0 })
+  const beforeLong = mains.length
+  const evLong = await say(lt, 'THE LONG JOB: read every page')
+  const calls = mains.slice(beforeLong).filter((b) => b.model === MID)
+  const events17 = saved(lt).filter((m) => m.role === 'cleared' || m.role === 'compact')
+  const count = (r: string) => events17.filter((m) => m.role === r).length
+  const full = calls.map((b) => tokensOf(b.messages) + Math.ceil(JSON.stringify(b.tools ?? []).length / 4))
+  check(`long turn: ${calls.length} calls, ${count('cleared')} clears and ${count('compact')} summaries in one turn, and it answers`, calls.length === 91 && count('cleared') >= 2 && count('compact') >= 2 && saved(lt).at(-1)?.content.startsWith('ANSWER') === true && !evLong.some((e) => e.type === 'error'))
+  check(`long turn: never past the threshold (at most ${Math.max(...full)})`, full.every((n) => n <= 85_000))
+  check('long turn: the request is in every call, once', calls.every((b) => (text(b).match(/THE LONG JOB: read every page/g) ?? []).length === 1))
+  check('long turn: what a step just read is whole in the next', calls.slice(1).every((b, i) => text(b).includes(`page-${i + 1}-START`) && text(b).includes(`page-${i + 1}-END`)))
+  check('long turn: calls and results are paired in every call', calls.every((b) => paired(b.messages)))
+  const breaks = calls.slice(1).filter((b, i) => !starts(calls[i], b)).length
+  check(`long turn: the prefix only changes when room is made (${breaks} times)`, breaks === events17.length)
 
   // 18. A level's budget, from the window: what is left of the same long thread.
   const B = (level: 'lean' | 'balanced' | 'more', window: number, fixed = 10_000) => C.budgetFor(level, { window, limit: Math.floor(window * 0.85), fixed })
@@ -609,6 +639,9 @@ try {
   check('restart during /compact: nothing changed, and it says so', saved(rs).length === rows && cut.thread.interrupted?.reason === 'restart' && JSON.stringify(cut.thread.interrupted.compact) === '{"instructions":"mind the numbers"}')
   await api('POST', `/api/agents/threads/${rs}/retry`, {}).then(events)
   check('restart during /compact, Retry: compacted, with the recent part', saved(rs).length === rows + 1 && (JSON.parse(saved(rs).at(-1)!.compact!) as { kept: number }).kept > 0)
+
+  const nothingNew = await call('POST', `/api/agents/threads/${rs}/messages`, { text: '/compact' })
+  check('/compact again with only the kept part since: nothing new (409)', nothingNew.status === 409 && /Nothing new to compact/.test(await nothingNew.text()))
 
   // 22. After a restart the boundary is still there, and the model still gets the summary.
   await server.stop()
