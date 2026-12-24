@@ -739,8 +739,8 @@ class Said {
  */
 function answerPending(thread: string, text: string) {
   for (const p of [...(pending.get(thread) ?? [])]) {
-    if (p.kind === 'approval') p.resolve({ allow: false, feedback: text.slice(0, 4000) } satisfies Verdict)
-    else if (p.kind === 'question') p.resolve(new Said(text.slice(0, 4000)))
+    if (p.kind === 'approval') p.resolve({ allow: false, feedback: text } satisfies Verdict)
+    else if (p.kind === 'question') p.resolve(new Said(text))
   }
 }
 
