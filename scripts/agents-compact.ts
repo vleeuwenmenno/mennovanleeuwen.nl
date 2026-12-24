@@ -42,6 +42,8 @@ const summaries: ChatBody[] = []
 const mains: ChatBody[] = []
 /** The summariser fails while this is above zero. */
 let failSummaries = 0
+/** The summariser never answers while this is set. */
+let holdSummaries = false
 /** A turn of the "slow" scenario waits for this to be called. */
 let release: (() => void) | null = null
 
@@ -59,6 +61,7 @@ function chat(body: ChatBody, res: ServerResponse) {
   if (body.messages[0]?.content.startsWith('You compact a conversation')) {
     summaries.push(body)
     if (failSummaries > 0) return failSummaries--, json(res, { error: 'the summariser is down' }, 500)
+    if (holdSummaries) return
     const n = summaries.length
     const focus = /<instructions>\n([\s\S]*?)\n<\/instructions>/.exec(body.messages[1].content)?.[1]
     return reply(res, body.model, `## User goals and requests\nFAKE SUMMARY ${n}${/WORDY/.test(body.messages[1].content) ? ' blah'.repeat(40_000) : ''}${focus ? ` (focus: ${focus})` : ''}\n\n## Next step\nCarry on.`)
@@ -590,6 +593,22 @@ try {
   await api('POST', `/api/agents/threads/${old}/rewind`, { messageId: o1 })
   check('older compaction: a rewind before it removes it', !saved(old).length)
   await settings({ autoCompact: true, compactAt: 85 })
+
+  // A restart in the middle of a /compact: the thread is as it was, and Retry compacts again.
+  holdSummaries = true
+  const rs = await newThread(MID)
+  for (let i = 1; i <= 6; i++) readTurn(rs, i, 8_000, 8_000)
+  const rows = saved(rs).length
+  const heard = summaries.length
+  void say(rs, '/compact mind the numbers').catch(() => {})
+  await waitFor('the summariser to be asked', () => summaries.length > heard)
+  await server.stop()
+  holdSummaries = false
+  await server.start()
+  const cut = await thread(rs)
+  check('restart during /compact: nothing changed, and it says so', saved(rs).length === rows && cut.thread.interrupted?.reason === 'restart' && JSON.stringify(cut.thread.interrupted.compact) === '{"instructions":"mind the numbers"}')
+  await api('POST', `/api/agents/threads/${rs}/retry`, {}).then(events)
+  check('restart during /compact, Retry: compacted, with the recent part', saved(rs).length === rows + 1 && (JSON.parse(saved(rs).at(-1)!.compact!) as { kept: number }).kept > 0)
 
   // 22. After a restart the boundary is still there, and the model still gets the summary.
   await server.stop()

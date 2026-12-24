@@ -2048,7 +2048,7 @@ export function Conversation({ embedded, id, draftProject, projects, listThread,
       title: 'Compact this conversation?',
       body: (
         <>
-          <p>The model writes a summary of the conversation so far and works from that from now on, which frees up its context window. Every message stays here to read.</p>
+          <p>The model writes a summary of the older part of the conversation and works from that, your own messages and the latest ones from now on, which frees up its context window. Every message stays here to read, and it can look one up again.</p>
           <label className="agt-compact-focus">
             <span className="muted">What should the summary keep in particular? (optional)</span>
             <textarea rows={3} placeholder="For example: the API details and the open bugs" onChange={(e) => (focus = e.target.value)} />
