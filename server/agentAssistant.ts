@@ -14,7 +14,6 @@ import { HttpError, json } from './http.ts'
 import { readState } from './state.ts'
 import { createThread, deleteThread, freshAssistant, getThread, type Thread } from './agents.ts'
 import { ASSISTANT_KEY, assistantName, assistantPrefsOf, type AssistantPrefs } from '../src/data/assistantPrefs.ts'
-import type { AnsweredBy } from '../src/data/modelSwitch.ts'
 
 export const assistantPrefs = (userId: number): AssistantPrefs => assistantPrefsOf(readState({ id: userId } as User)[ASSISTANT_KEY]?.value)
 
@@ -134,30 +133,6 @@ export function setAsideBank(user: User, thread: string): { moved?: string; kept
   if (!bankMarked(thread)) return {}
   const kept = memoriesSinceBank(thread)
   return kept ? { kept } : { moved: moveAway(user, thread) }
-}
-
-/** ?tail=N&before=ID of a thread's address: the window asked for, or none for all of it. */
-export function pageQuery(q: URLSearchParams): { tail: number; before?: number } | undefined {
-  const tail = Number(q.get('tail'))
-  if (!Number.isSafeInteger(tail) || tail < 1) return undefined
-  const before = Number(q.get('before'))
-  return { tail: Math.min(tail, 200), ...(Number.isSafeInteger(before) && before > 0 ? { before } : {}) }
-}
-
-/**
- * A window of a long thread: from the start of the turn that holds its `tail`th newest message
- * (before `before`), so a reply's tool calls and their results stay together. `more`: there is
- * older; `by`: what wrote the last reply before the window, for the model dividers.
- */
-export function pageOf(thread: string, tail: number, before = Number.MAX_SAFE_INTEGER): { from: number; more: boolean; by: AnsweredBy | null } {
-  const db = database()
-  const nth = db.prepare('SELECT id FROM agent_messages WHERE thread_id = ? AND id < ? ORDER BY id DESC LIMIT 1 OFFSET ?').get(thread, before, tail - 1) as { id: number } | undefined
-  const start = nth && (db.prepare("SELECT id FROM agent_messages WHERE thread_id = ? AND id <= ? AND role IN ('user', 'compact', 'report', 'agent', 'subagent') ORDER BY id DESC LIMIT 1").get(thread, nth.id) as { id: number } | undefined)
-  const from = start?.id ?? 0
-  const more = from > 0 && !!db.prepare('SELECT 1 FROM agent_messages WHERE thread_id = ? AND id < ? LIMIT 1').get(thread, from)
-  const prev = more ? (db.prepare("SELECT stats FROM agent_messages WHERE thread_id = ? AND id < ? AND role = 'assistant' AND stats IS NOT NULL ORDER BY id DESC LIMIT 1").get(thread, from) as { stats: string } | undefined) : undefined
-  const last = prev ? (JSON.parse(prev.stats) as { model?: string; effort?: string; insteadOf?: string }) : null
-  return { from, more, by: last?.model ? { model: last.model, ...(last.effort ? { effort: last.effort } : {}), ...(last.insteadOf ? { insteadOf: last.insteadOf } : {}) } : null }
 }
 
 /** /api/agents/assistant: GET says whether there is one yet, POST opens it (making it), DELETE forgets it. */

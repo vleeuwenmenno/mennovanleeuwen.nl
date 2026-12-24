@@ -1,7 +1,8 @@
 import { bindCarddavRequest } from './carddav.ts'
 import { saveImageMask, imageMask, discardImageMask, maskSource } from './agentImageMasks.ts'
 import { searchPastThreads, setThreadBank } from './agents.ts'
-import { handleAssistantApi, pageQuery } from './agentAssistant.ts'
+import { handleAssistantApi } from './agentAssistant.ts'
+import { pageQuery } from './agentWindows.ts'
 import { handleCheckinApi, noteZone } from './agentCheckin.ts'
 import { saveSkillConfig, skillConfig } from './agentSkills.ts'
 import { handleImageProfileApi } from './agentImageProfiles.ts'
@@ -33,7 +34,7 @@ import { setSttAdmin, sttAdminView, testStt } from './stt.ts'
 import { handleAgentTasksApi } from './agentTasks.ts'
 import { handleArtifactsApi } from './artifactApi.ts'
 import { chatProviderReady } from './agentChatGPT.ts'
-import { addMemory, allowSite, listSites, removeSite, agentsPrompt, messagePicture, messagePictureSource, messagePagePicture, messagePagePictureSource, gptPreview, answer, approve, retryTurn, rewind, branchThread, generateAnother, upscaleImage, inpaintImage, enqueue, override, editQueued, removeQueued, moveQueued, sendQueued, automaticModels, clientResult, claimClientCall, mentionTools, skillInfo, skillsInstall, skillsList, skillsRemove, createProject, deleteProject, followThread, listProjects, orderProjects, renameProject, updateMemory, contextOf, threadStats, createThread, listQuick, clearQuick, suggestTitle, regenerateTitle, deleteMemory, deleteThread, getThread, getMailReads, revokeMailReads, revokePluginGrantInThread, setMailReads, listMemories, listThreads, allModels, ollamaSource, removeOllamaKey, ollamaPlan, runTurn, setOllamaKey, testOllamaKey, stopThread, updateThread, listSubagents, messageSubagentAsUser, stopSubagentAsUser, watchSubagents } from './agents.ts'
+import { addMemory, allowSite, listSites, removeSite, agentsPrompt, messagePicture, messagePictureSource, messagePagePicture, messagePagePictureSource, gptPreview, answer, approve, retryTurn, rewind, branchThread, generateAnother, upscaleImage, inpaintImage, enqueue, override, editQueued, removeQueued, moveQueued, sendQueued, automaticModels, clientResult, claimClientCall, mentionTools, skillInfo, skillsInstall, skillsList, skillsRemove, createProject, deleteProject, followThread, listProjects, orderProjects, renameProject, updateMemory, contextOf, threadStats, createThread, listQuick, clearQuick, suggestTitle, regenerateTitle, deleteMemory, deleteThread, getMessage, getThread, getMailReads, revokeMailReads, revokePluginGrantInThread, setMailReads, listMemories, listThreads, allModels, ollamaSource, removeOllamaKey, ollamaPlan, runTurn, setOllamaKey, testOllamaKey, stopThread, updateThread, listSubagents, messageSubagentAsUser, stopSubagentAsUser, watchSubagents } from './agents.ts'
 import { adminStats, adminUser, banUser, listUsers, removeUser, setArtifactViewer, setPythonRunner, signOutUser, unbanUser, updateSettings } from './admin.ts'
 import { browserHealth } from './agentArtifactView.ts'
 import { pythonAllowed, runnerHealth } from './agentPython.ts'
@@ -515,10 +516,13 @@ export async function handleApi(req: IncomingMessage, res: ServerResponse): Prom
       if (action === 'message' && method === 'POST') return json(res, 200, messageSubagentAsUser(requireUser(req), tid, child, await readJson(req, 64 * 1024))), true
       if (action === 'stop' && method === 'POST') return json(res, 200, stopSubagentAsUser(requireUser(req), tid, child)), true
     }
+    // One message in full: what a window with short texts asks for when one is opened.
+    const agentMessage = /^\/api\/agents\/threads\/([0-9a-f-]{36})\/messages\/(\d{1,15})$/.exec(path)
+    if (agentMessage && read) return json(res, 200, getMessage(requireUser(req), agentMessage[1], agentMessage[2])), true
     const agentThread = /^\/api\/agents\/threads\/([0-9a-f-]{36})(\/messages|\/follow|\/stop|\/approve|\/answer|\/result|\/claim|\/title|\/retitle|\/context|\/stats|\/queue|\/override|\/retry|\/rewind|\/branch|\/share|\/bank|\/mail-reads|\/plugin-grants|\/queue\/[0-9a-f-]{36}(?:\/send|\/move)?)?$/.exec(path)
     if (agentThread) {
       const [, tid, sub] = agentThread
-      // ?tail= (and &before=): a window of a long thread, its latest messages or the ones before an id.
+      // ?tail= (and &before=): a window of a long thread, its latest messages or the ones before an id; &lean=1: its long texts short.
       if (!sub && read) return json(res, 200, getThread(requireUser(req), tid, pageQuery(url.searchParams))), true
       if (!sub && method === 'PATCH') return json(res, 200, await updateThread(requireUser(req), tid, await readJson(req, 4096))), true
       if (!sub && method === 'DELETE') return deleteThread(requireUser(req), tid), json(res, 200, { ok: true }), true

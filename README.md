@@ -3450,9 +3450,8 @@ the queue, subagents, plugins, stats, costs, sharing, notifications and the `age
   (`ASSISTANT_FIXED`), so those controls aren't shown and the server ignores them. Tools, model and
   thinking effort are there as in any thread.
 - **It lasts.** It always compacts itself, also with compaction switched off for other threads (at
-  the same percentage; a model that doesn't say its window size is taken as 128k). Its thread opens
-  on the latest part (`?tail=60`, from the start of a turn) and brings older messages as you scroll
-  up, or with *Earlier messages*; the server does this for the assistant only. Search, sharing,
+  the same percentage; a model that doesn't say its window size is taken as 128k). It opens on its
+  latest part, like every thread (*Opening a thread*, below). Search, sharing,
   stats and *Copy as Markdown* see the whole of it. Days are marked *Today*, *Yesterday* or the date,
   and each of your messages reaches the model with when it was sent.
 - **Its prompt** gets a short, unchanging paragraph (it is your standing assistant, it answers
@@ -5497,6 +5496,50 @@ approvals do not. Account/project memories remain shared. The title is `<origina
 YYYY-MM-DD`, using the selected message’s UTC date, with the original title kept in its history.
 It is treated as a manual title. Wait for a running thread to finish before branching. The terminal
 has `/branch [message id]`; omitting the id branches from its last message.
+
+**Opening a thread** works on a slow connection too. Straight after the tap the row is marked and the
+thread's title, model and tools show (the list knows them); in place of its messages comes a quiet
+outline after 0.15 s, never the new-thread screen
+([`src/apps/AgentsThreadLoading.tsx`](src/apps/AgentsThreadLoading.tsx)). After 8 s it says that it
+takes long, with *Try again*; when it fails or the device is offline it says so, with *Retry*, and it
+tries by itself once the browser is back online. You can type meanwhile (drafts are kept per thread),
+but nothing is sent until the thread is there. Going to another thread cancels what the last one was
+still loading.
+
+- **The latest messages come first** (`GET …/threads/<id>?tail=30&lean=1`,
+  [`server/agentWindows.ts`](server/agentWindows.ts)): about 30 messages, from the start of a turn, and
+  no more than about 48,000 characters. Only when the newest turn alone is longer does it begin inside
+  a turn, at a reply with the results of its calls. A window also says what the client needs to know
+  of what is before it: `more`, what wrote the last reply there (`by`, for the model lines), and
+  whether your last message or a fresh start is there (`turn`, for Retry). `to=<message>` makes it
+  reach back to a message; Back from an artifact uses that to find the place you were reading.
+- **Long texts come short** (`lean`): what a step was given and what it answered, and thoughts over 600
+  characters keep their beginning and end, marked `cut` with what the labels count (a written file's
+  size and lines, a thought's words). Opening the step or the thoughts, or copying them, reads the
+  whole message (`GET …/threads/<id>/messages/<message>`, for whoever may read the thread). A step
+  that waits for your answer always comes in full, and so do questions, pictures, masks and videos,
+  whose cards show everything. Transcripts of subagents and task runs have every message, with their
+  long texts short.
+- **Earlier messages** load by themselves well before you reach the top, 60 at a time, and what you
+  are reading stays where it is ([`src/apps/agentsScroll.ts`](src/apps/agentsScroll.ts)): also in
+  Safari, which has no scroll anchoring, and there they wait until a glide from your finger has ended.
+  At most three come without you scrolling up. The *Earlier messages* button is there for the
+  keyboard and screen readers, and becomes *Retry* when loading failed.
+- **Threads opened before** in this visit show at once as you left them and are then read again
+  ([`src/data/agentWindows.ts`](src/data/agentWindows.ts)). The last part of up to 12 threads, 3
+  million characters together, is kept in memory only, never in the browser's storage (a thread can
+  have bank data in it), and goes when you sign out.
+- A client that doesn't ask for `lean` (the terminal's `agents` command, an older tab) gets every
+  message in full, as before. The search in your browser (Ctrl+F) and *Select all* see what is loaded.
+
+The server doesn't compress these answers: they are small now, and they mix private text with text from
+web pages and mail, where the size of a compressed answer can give something away.
+
+```sh
+pnpm check:agents-threads       # windows, short texts, who may read them (among the history search's checks)
+pnpm check:agents-thread-open   # in headless Chromium, phone and desktop: the loader, a slow and a dead connection, scrolling up, fast switching, Rewind, Retry, branches
+node scripts/agents-thread-open.ts --measure --built   # times opening a 4 MB thread on 4G and 3G, from the build in dist/
+```
 
 **Generate another** sits in an image’s action row, before **Options**, and in its right-click menu.
 It draws another image in the same thread with the same prompt, components, LoRAs, sampling and
