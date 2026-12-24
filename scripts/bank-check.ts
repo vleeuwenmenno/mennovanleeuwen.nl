@@ -14,6 +14,7 @@ import { Server, check, finish, sleep } from './empires-harness.ts'
 import { asPage } from './as-page.ts'
 import { BankMock, day, REQUIRED, sampleAccounts, type MockAccount } from './bank-mock.ts'
 import { startMcpMock } from './mcp-mock.ts'
+import { RECONCILE_SKILL } from '../server/builtinSkills.ts'
 
 type J = Record<string, any> // eslint-disable-line @typescript-eslint/no-explicit-any
 const PUBLIC = 'https://desk.example.com'
@@ -384,7 +385,11 @@ try {
   const first = await run(withGroup.id, [[{ name: 'bank_accounts', arguments: {} }]])
   check('then they are offered, and read only the account switched on', offered(first).includes('bank_transactions') && /Household/.test(first.tool('bank_accounts') ?? '') && !/Yen/.test(first.tool('bank_accounts') ?? ''))
   check('no tool pays or changes anything', offered(first).filter((n) => /bank|pay|transfer/i.test(n)).sort().join() === 'bank_accounts,bank_transactions')
-  check('the reconciling skill is there', /reconcile-payments/.test(system(first)))
+  check('the reconciling skill is there, for syncing another app too', /reconcile-payments: Bring balances and transactions in another app/.test(system(first)))
+  const inOrder = (a: string, b: string) => RECONCILE_SKILL.includes(a) && RECONCILE_SKILL.indexOf(a) < RECONCILE_SKILL.indexOf(b)
+  check('it marks the sure ones when asked to update, only proposes when asked to check, and never marks pending ones', /mark the Sure ones straight away/.test(RECONCILE_SKILL) && /To check, show or propose:\*\* change nothing/.test(RECONCILE_SKILL) && /Only status booked counts as paid/.test(RECONCILE_SKILL))
+  check('an app that cannot mark items as paid: leaves the planned item alone', /no update, cancel, pause, move or delete/.test(RECONCILE_SKILL))
+  check('it syncs every account: transactions first, then the balances, then a check', inOrder('Compare all accounts', 'Add the missing booked ones') && inOrder('Add the missing booked ones', 'Mark what they paid') && inOrder('Mark what they paid', 'Set the balances last') && inOrder('Set the balances last', '**Check.**'))
   check('the thread is marked, on a model that may', first.thread.bank?.allowed === true)
   const found = await run(withGroup.id, [[READ]])
   const out = found.tool('bank_transactions') ?? ''

@@ -199,6 +199,7 @@ try {
   check('the model got the tool with its description and schema unchanged', def?.function.description === 'Echoes its text back' && JSON.stringify(def?.function.parameters) === JSON.stringify({ type: 'object', properties: { text: { type: 'string' } }, required: ['text'] }))
   check('a tool without a schema gets an empty object schema', JSON.stringify(sent?.tools?.find((t) => t.function.name === 'json__fail')?.function.parameters) === JSON.stringify({ type: 'object', properties: {} }))
   check('the system prompt has the plugin line while plugin tools are offered', systemOf(sent).includes(PROMPT_MARK))
+  check('…which says the app may show a card, not that the model must ask', systemOf(sent).includes('the app itself may show the user an approval card') && !systemOf(sent).includes('ask the user first.'))
 
   // 4. Writes ask in every mode, Bypass too; Plan refuses them.
   for (const mode of ['default', 'auto', 'acceptEdits', 'bypass'] as const) {

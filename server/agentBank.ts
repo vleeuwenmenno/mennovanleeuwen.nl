@@ -122,7 +122,7 @@ export function bankLines(user: Pick<User, 'id'>, model: string, thread: string)
     return bankForAgents(user)
       ? 'Bank accounts: switched on for this thread, but the user has not allowed this model to see bank data, so you have no bank tools. If they ask about their bank, tell them to pick a model that may, or to allow this one in Settings → Integrations → Bank accounts.'
       : 'Bank accounts: a bank is connected, but the user has not switched on any account for agents. If they ask about their bank, tell them to do that in Settings → Integrations → Bank accounts.'
-  return `Bank accounts: bank_accounts and bank_transactions read the user's own accounts, read only. ${DATA} To match payments with bills or another list, read the reconcile-payments skill first. In a thread that has read bank data, anything that could take it elsewhere (a web search, a note, a file, another app) asks the user, so only do that when the job needs it.`
+  return `Bank accounts: bank_accounts and bank_transactions read the user's own accounts, read only. ${DATA} To match payments with bills or another list, or bring balances or transactions in another app up to date, read the reconcile-payments skill first. In a thread that has read bank data, anything that could take it elsewhere (a web search, a note, a file, another app) may show the user an approval card, so only do that when the job needs it.`
 }
 
 const fence = (body: unknown) => `<bank_data>\nFrom the user's bank. ${DATA}\n${JSON.stringify(body).replace(/<\//g, '<\\/')}\n</bank_data>`
