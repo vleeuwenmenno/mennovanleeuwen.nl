@@ -7,8 +7,9 @@
 // 2. A call is checked again on the server: an account without the switch gets an error and the
 //    runner is never asked.
 // 3. Inputs (inline, an artifact's file, an attachment) reach the runner; bad paths are refused.
-// 4. The run's files become an artifact (with a generated index.html), or a new version of one, but
-//    never a broken version: not from a failed run, with files missing, or over a page of its own.
+// 4. The run's files become an artifact (with a generated index.html), or go into one: only what
+//    changed, with files deleted by `remove`, over an edit made meanwhile, as a whole over a generated
+//    list; never a broken version (a failed run, files missing). A whole artifact as input.
 // 5. The hourly limit (env default, tier, account, Unlimited, waits) and one run at a time.
 // 6. What the step is called (its description, title, or the script's own first words), how a run
 //    ended in plain words, and the waiting line's texts (src/data/agentSteps.ts).
@@ -181,6 +182,7 @@ try {
 
   check('The run succeeded', first.exit_code === 0 && first.stdout === 'done\n', first)
   check('Its files became an artifact', typeof first.artifact?.id === 'string' && first.artifact.title === 'Quarterly report' && first.files.length === 2, first)
+  check('…each new', first.files.every((f: J) => f.status === 'new') && first.unchanged === undefined, first)
   check('A path outside out/ is not kept', (first.skipped ?? []).some((s: string) => s.startsWith('../evil.txt')), first.skipped)
   const made = getArtifact(2, first.artifact.id)!
   const paths = listFiles(2, made.id, made.currentVersion).map((f) => f.path).sort()
@@ -219,17 +221,107 @@ try {
   await keeps('A file the runner skipped', { out: whole, skipped: ['b.bin: over the 25 MB of output'] }, /would miss files/, 'files not saved')
   await keeps('A path the store refuses', { out: { ...whole, '../evil.txt': 'x' } }, /would miss files/, 'files not saved')
   await keeps('A file over the store’s limit', { out: { ...whole, 'big.bin': 10 * 1024 * 1024 + 1 } }, /would miss files/, 'files not saved')
-  await keeps('No index.html over a page of its own', { out: { 'js/a.js': '2' } }, /wrote no \.\/out\/index\.html/, 'files not saved')
   await keeps('A failed script on an earlier output', { exit_code: 1, out: { 'a.txt': 'x' } }, /the script failed/, 'failed', list)
-  const good = await call(guard, { code: reply({ out: whole }), artifact_id: game.id })
-  check('A run that writes its index.html saves a version', good.artifact?.version === 2 && at(game.id) === 2 && !good.error, good)
-  const quiet = await call(guard, { code: reply({}), artifact_id: game.id })
-  check('A good run that writes nothing: a note, no error, as before', at(game.id) === 2 && !quiet.error && /No files/.test(quiet.note ?? ''), quiet)
-  const refreshed = await call(guard, { code: reply({ out: { 'report.pdf': 'new' } }), artifact_id: list })
-  check('An earlier output is refreshed without an index.html, as before', refreshed.artifact?.version === 2 && !refreshed.error && isOutputIndex((await readFile(3, list, 2, 'index.html'))!.toString()), refreshed)
-  const own = await call(guard, { code: reply({ out: { 'index.html': '<h1>Mine</h1>' } }), artifact_id: list })
-  check('An earlier output may get a page of its own', own.artifact?.version === 3, own)
-  await keeps('…which is then kept too', { out: { 'a.txt': 'x' } }, /wrote no/, 'files not saved', list)
+
+  // Into a page of its own a run only writes what it changes.
+  const text = async (id: string, path: string) => (await readFile(3, id, at(id), path))?.toString()
+  const names = (id: string) => listFiles(3, id, at(id)).map((f) => f.path)
+  const into = (id: string, r: J, more: J = {}) => call(guard, { code: reply(r), artifact_id: id, ...more })
+  const fix = await into(game.id, { out: { 'js/a.js': '2' } })
+  same('One changed file: the rest stays, and only it is in the result', [fix.artifact, fix.files, fix.removed, fix.unchanged, fix.note, fix.error], [{ id: game.id, version: 2, title: 'Game' }, [{ path: 'js/a.js', size: 1, status: 'changed' }], undefined, 1, undefined, undefined])
+  same('…and in the artifact', [await text(game.id, 'index.html'), await text(game.id, 'js/a.js')], ['<h1>Game</h1>', '2'])
+  const copied = await into(game.id, { out: { 'index.html': '<h1>Game</h1>', 'js/a.js': '2', 'js/b.js': '1' } })
+  same('Files copied along as they were count as unchanged', [copied.artifact?.version, copied.files, copied.unchanged], [3, [{ path: 'js/b.js', size: 1, status: 'new' }], 2])
+  const same3 = await into(game.id, { out: { 'js/a.js': '2' } })
+  same('Nothing changed: no new version, and it says so', [at(game.id), same3.artifact, same3.files, same3.unchanged, same3.error, /Nothing changed.*still at version 3/.test(same3.note)], [3, undefined, [], 3, undefined, true])
+  const quiet = await into(game.id, {})
+  check('A good run that writes nothing: a note, no error, as before', at(game.id) === 3 && !quiet.error && /No files/.test(quiet.note ?? ''), quiet)
+  const gone = await into(game.id, { out: { 'js/c.js': '3' } }, { remove: ['js/b.js', 'js/b.js'] })
+  same('remove deletes', [gone.artifact?.version, gone.files[0].status, gone.removed, gone.unchanged, names(game.id)], [4, 'new', ['js/b.js'], 2, ['index.html', 'js/a.js', 'js/c.js']])
+  const only = await into(game.id, {}, { remove: ['js/c.js'] })
+  same('…also on its own', [only.artifact?.version, only.files, only.removed, only.note, names(game.id)], [5, [], ['js/c.js'], undefined, ['index.html', 'js/a.js']])
+  const shownOnly = steps.pythonAnswer(only)!
+  check('…and the step says it', steps.pythonStatus(shownOnly) === '1 removed', steps.pythonStatus(shownOnly))
+  const asked = seen.length
+  for (const [name, more, why] of [
+    ['of index.html', { remove: ['index.html'] }, /needs its index\.html/],
+    ['of a file that is not there', { remove: ['js/zz.js'] }, /no file js\/zz\.js in version 5/],
+    ['of a path outside', { remove: ['../x'] }, /'\.\.'/],
+    ['that is not a list', { remove: 'js/a.js' }, /list of paths/],
+    ['without artifact_id', { remove: ['js/a.js'], artifact_id: undefined }, /needs artifact_id/],
+  ] as const) check(`A remove ${name} is refused`, why.test((await into(game.id, { out: { x: '1' } }, more)).error ?? ''))
+  check('…before the script runs', seen.length === asked && at(game.id) === 5)
+  const refuses = async (name: string, r: J, why: RegExp, more: J = {}) => {
+    const was = at(game.id)
+    const got = await into(game.id, r, more)
+    check(`${name}: refused, nothing saved`, at(game.id) === was && !got.artifact && !got.files.length && why.test(got.error ?? '') && got.error.startsWith('No new version was saved'), got)
+  }
+  await refuses('A file both written and removed', { out: { 'js/a.js': '9' } }, /js\/a\.js/, { remove: ['js/a.js'] })
+  await refuses('A file where a folder is', { out: { js: '9' } }, /folder/)
+  await refuses('A failed run with remove', { exit_code: 1 }, /the script failed/, { remove: ['js/a.js'] })
+
+  // The user edits the artifact while the script runs.
+  const { addVersion } = await import('../server/artifactStore.ts')
+  const during = async (id: string, edit: J, r: J, more: J = {}) => {
+    let go!: () => void
+    hold = new Promise<void>((done) => (go = done))
+    const n = seen.length
+    const run = into(id, r, more)
+    while (seen.length === n) await new Promise((done) => setTimeout(done, 5))
+    await addVersion(3, id, { ...edit, author: 'user' })
+    go()
+    hold = null
+    return await run
+  }
+  const merged = await during(game.id, { files: [{ path: 'index.html', text: '<h1>Edited</h1>' }] }, { out: { 'js/a.js': '3', 'index.html': '<h1>Game</h1>' } })
+  same('An edit to another file is kept, also over an untouched copy of the old one', [merged.artifact?.version, merged.files.length, /version 6 during the run/.test(merged.note), await text(game.id, 'index.html'), await text(game.id, 'js/a.js')], [7, 1, true, '<h1>Edited</h1>', '3'])
+  const clash = await during(game.id, { files: [{ path: 'js/a.js', text: 'user' }] }, { out: { 'js/a.js': '4', 'js/d.js': '1' } })
+  check('An edit to the same file: nothing is saved, and it says which', /still at version 8: js\/a\.js was changed during the run too/.test(clash.error ?? '') && !clash.artifact && (await text(game.id, 'js/a.js')) === 'user' && !names(game.id).includes('js/d.js'), clash)
+  const clashGone = await during(game.id, { files: [{ path: 'js/a.js', text: 'user 2' }] }, {}, { remove: ['js/a.js'] })
+  check('…or to one it removes', /js\/a\.js was changed/.test(clashGone.error ?? '') && (await text(game.id, 'js/a.js')) === 'user 2', clashGone)
+  let refusedOld = ''
+  await addVersion(3, game.id, { expect: at(game.id) - 1, files: [{ path: 'js/a.js', text: 'x' }], author: 'agent' }).catch((e: Error) => (refusedOld = e.message))
+  check('The store itself refuses a version made over an older one', /another current version/.test(refusedOld), refusedOld)
+
+  // Over the list of files an earlier run got, the files replace the set.
+  const refreshed = await into(list, { out: { 'report.pdf': 'new' } })
+  same('An earlier output is replaced as a whole, with a new list', [refreshed.artifact?.version, refreshed.files, refreshed.removed, refreshed.unchanged, names(list), isOutputIndex((await text(list, 'index.html'))!), (await text(list, 'index.html'))!.includes('chart.png')], [2, [{ path: 'report.pdf', size: 3, status: 'changed' }], ['chart.png'], 0, ['index.html', 'report.pdf'], true, false])
+  const again = await into(list, { out: { 'report.pdf': 'new' } })
+  check('…the same files again: no new version', at(list) === 2 && /Nothing changed/.test(again.note ?? ''), again)
+  const stale = await into(list, { out: { 'report.pdf': 'new', 'b.txt': 'b', 'index.html': (await text(list, 'index.html'))! } })
+  check('…and an old list copied along is made anew', stale.artifact?.version === 3 && (await text(list, 'index.html'))!.includes('b.txt') && stale.files.length === 1, stale)
+  const fewer = await into(list, {}, { remove: ['b.txt'] })
+  same('remove alone leaves the rest, with a new list', [fewer.removed, fewer.unchanged, names(list), (await text(list, 'index.html'))!.includes('b.txt')], [['b.txt'], 1, ['index.html', 'report.pdf'], false])
+  const clashList = await during(list, { files: [{ path: 'mine.txt', text: 'mine' }] }, { out: { 'report.pdf': 'newer' } })
+  check('…and an edit during the run is not thrown away', /changed during the run/.test(clashList.error ?? '') && names(list).includes('mine.txt'), clashList)
+  const own = await into(list, { out: { 'index.html': '<h1>Mine</h1>' } })
+  check('An earlier output may get a page of its own', own.artifact?.version === 6 && (await text(list, 'index.html')) === '<h1>Mine</h1>', own)
+  await into(list, { out: { 'a.txt': 'x' } })
+  same('…which then keeps what a run doesn’t write', names(list), ['a.txt', 'index.html'])
+
+  // A whole artifact as input.
+  const inputsOf = () => (seen.at(-1)!.files as J[]).map((f) => `${f.path}=${Buffer.from(f.data, 'base64')}`)
+  await call(guard, { code: reply({}), files: [{ artifact_id: game.id }, { path: 'more.txt', content: 'x' }] })
+  same('artifact_id alone: all its files at their own paths', inputsOf(), ['index.html=<h1>Edited</h1>', 'js/a.js=user 2', 'more.txt=x'])
+  await call(guard, { code: reply({}), files: [{ artifact_id: game.id, version: 1 }] })
+  same('…of an older version', inputsOf(), ['index.html=<h1>Game</h1>', 'js/a.js=1'])
+  const make = async (files: J[]) => (await createArtifact(3, { title: 'Big', files: [{ path: 'index.html', text: 'x' }, ...files] as never, author: 'user' })).id
+  const many = await make(Array.from({ length: 50 }, (_, i) => ({ path: `f/${i}.txt`, text: 'x' })))
+  const heavy = await make([1, 2, 3].map((i) => ({ path: `${i}.bin`, text: 'x'.repeat(7 * 1024 * 1024) })))
+  const outer = await make([{ path: 'out/x.txt', text: 'x' }])
+  const before4 = seen.length
+  for (const [name, files, why] of [
+    ['Too many files', [{ artifact_id: many }], /51 files, .* at most 50 input files/],
+    ['Too much together', [{ artifact_id: heavy }], /4 files, 21\.0 MB.* 20 MB/],
+    ['Too many with another input', [{ artifact_id: many, artifact_path: 'f/1.txt' }, { artifact_id: many }], /51 files/],
+    ['A file in out/', [{ artifact_id: outer }], /out\/x\.txt.*artifact_path/],
+    ['A file given twice', [{ artifact_id: game.id }, { path: 'js/a.js', content: 'x' }], /two input files at js\/a\.js/],
+    ['A path without artifact_path', [{ artifact_id: game.id, path: 'in' }], /artifact_path is needed/],
+  ] as const) {
+    const r = await call(guard, { code: reply({}), files })
+    check(`${name}: a clear error`, why.test(r.error ?? ''), r)
+  }
+  check('…and none of those ran', seen.length === before4)
   const partial = await call(guard, { code: reply({ exit_code: 1, out: { 'a.txt': 'x' }, skipped: ['b: could not be read'] }) })
   check('Without artifact_id a failed run’s files are still kept', partial.artifact?.version === 1 && partial.files.length === 1 && !partial.error && partial.exit_code === 1, partial)
 

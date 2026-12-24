@@ -3,17 +3,35 @@
 .agt-py-code { margin: 6px 0 2px; }
 .agt-py-code > summary { cursor: pointer; color: var(--fg); opacity: 0.8; font-size: 12px; }
 .agt-py-stderr { color: var(--fg); opacity: 0.8; }
-.agt-py-files { max-width: 760px; margin: 4px 0 6px; }
-.agt-py-files ul { display: flex; flex-wrap: wrap; gap: 6px; margin: 0; padding: 0; list-style: none; }
-.agt-py-files li { min-width: 0; max-width: 100%; }
-.agt-py-chip { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; min-width: 0; padding: 4px 10px; border: 1px solid var(--line); background: var(--bg-dark); color: var(--fg-bright); font: inherit; font-size: 12px; cursor: pointer; }
-.agt-py-chip:hover, .agt-py-chip:focus-visible { border-color: var(--accent); }
-.agt-py-chip:disabled { opacity: 0.6; cursor: progress; }
-.agt-py-chip-icon { flex: none; color: var(--accent); }
-.agt-py-chip-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.agt-py-chip-size { flex: none; color: var(--fg); opacity: 0.65; font-variant-numeric: tabular-nums; }
+
+/* The files of a run (PythonFiles): folders with their files, or one line that opens them. */
+.agt-pyfiles { box-sizing: border-box; width: 100%; min-width: 0; max-width: 760px; margin: 6px 0; padding: 4px; border: 1px solid var(--line); background: var(--bg-dark); color: var(--fg); font-size: 12px; }
+.agt-pyfiles ul { margin: 0; padding: 0; list-style: none; }
+.agt-pyfiles ul ul { margin-left: 12px; }
+.agt-pyfiles :is(.agt-pyfiles-row, .agt-pyfiles-dir, summary, .agt-pyfiles-more) { box-sizing: border-box; display: flex; align-items: center; gap: 8px; width: 100%; min-width: 0; min-height: 26px; margin: 0; padding: 2px 8px; }
+.agt-pyfiles .agt-pyfiles-row { border: 0; background: transparent; color: var(--fg-bright); font: inherit; text-align: left; }
+.agt-pyfiles button.agt-pyfiles-row, .agt-pyfiles summary { cursor: pointer; }
+.agt-pyfiles :is(button.agt-pyfiles-row, summary):is(:hover, :focus-visible) { background: color-mix(in srgb, var(--fg) 8%, transparent); }
+.agt-pyfiles :is(button.agt-pyfiles-row, summary):focus-visible { outline: 1px solid var(--accent); outline-offset: -1px; }
+.agt-pyfiles button.agt-pyfiles-row:disabled { opacity: 0.6; cursor: progress; }
+.agt-pyfiles-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.agt-pyfiles .is-removed .agt-pyfiles-name { color: var(--fg); text-decoration: line-through; }
+.agt-pyfiles .agt-pyfiles-dir { display: block; min-height: 0; padding-block: 6px 2px; overflow: hidden; color: var(--muted); text-overflow: ellipsis; white-space: nowrap; }
+.agt-pyfiles-mark { flex: none; color: var(--fg); font-size: 11px; }
+.agt-pyfiles-mark.is-new { color: color-mix(in srgb, var(--green) 55%, var(--fg-bright)); }
+.agt-pyfiles-mark.is-changed { color: color-mix(in srgb, var(--yellow) 55%, var(--fg-bright)); }
+.agt-pyfiles-size, .agt-pyfiles-sum { font-variant-numeric: tabular-nums; }
+.agt-pyfiles-size { flex: none; min-width: 48px; color: var(--muted); text-align: right; }
+.agt-pyfiles-get { flex: none; width: 14px; color: var(--accent); text-align: center; }
+.agt-pyfiles .agt-pyfiles-more { color: var(--muted); }
+.agt-pyfiles summary { list-style: none; }
+.agt-pyfiles summary::-webkit-details-marker { display: none; }
+.agt-pyfiles-sum { min-width: 0; color: var(--fg-bright); }
+.agt-pyfiles-chevron { flex: none; width: 8px; color: var(--muted); text-align: center; transition: transform 0.15s; }
+.agt-pyfiles details[open] .agt-pyfiles-chevron { transform: rotate(90deg); }
+@media (prefers-reduced-motion: reduce) { .agt-pyfiles-chevron { transition: none; } }
 
 @media (pointer: coarse) {
-  .agt-py-chip { min-height: 40px; padding: 6px 12px; }
+  .agt-pyfiles :is(.agt-pyfiles-row, summary) { min-height: 40px; }
   .agt-py-code > summary { padding: 6px 0; }
 }

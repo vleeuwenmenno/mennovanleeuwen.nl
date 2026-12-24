@@ -125,7 +125,7 @@ try {
     await page.eval(`window.dispatchEvent(new CustomEvent('mvlos:open', { detail: { app: 'zed', props: { t: '0' } } }))`)
     await page.waitFor(`!!document.querySelector('${Z}.is-focused .zed-project')`, 30_000)
   }
-  const labels = (page: P) => page.eval<string[]>(`[...document.querySelectorAll('${Z} .zed-palette-item > span:first-child')].map((e) => e.textContent)`)
+  const labels = (page: P) => page.eval<string[]>(`[...document.querySelectorAll('${Z} .zed-palette-item > span:not([class])')].map((e) => e.textContent)`)
   const project = (page: P) => page.eval<string>(`document.querySelector('${Z} .zed-project').textContent`)
   const tabsOf = (page: P) => page.eval<string[]>(`[...document.querySelectorAll('${Z} .zed-tab')].map((e) => e.textContent)`)
   const text = (page: P) => page.eval<string>(`document.querySelector('${Z} textarea.zed-input')?.value ?? ''`)
