@@ -110,7 +110,8 @@ export function Dialogs() {
   useEffect(() => {
     if (!current) return
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
+      // A menu opened from the dialog (a Select) lies on top: Escape closes that first.
+      if (e.key === 'Escape' && !document.querySelector('.ctx-menu')) {
         e.preventDefault()
         answer(current.buttons.some((b) => b.id === 'cancel') ? 'cancel' : null)
       }

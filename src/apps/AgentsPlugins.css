@@ -37,8 +37,7 @@
 .plg-trust-row .set-row-text { white-space: normal; }
 .plg-trust-row .set-row-text > * { white-space: normal; overflow: visible; }
 .plg-trust-row .btn { margin-top: 6px; }
-.dlg:has(.plg-trust) { width: min(560px, calc(calc(100vw / var(--ui-scale, 1)) - 24px)); }
-.dlg-body:has(> .plg-trust) { min-height: 0; max-height: calc(calc(100dvh / var(--ui-scale, 1)) - 150px); overflow-y: auto; overscroll-behavior: contain; }
+.dlg:has(.plg-trust) { width: min(560px, 100%); }
 .plg-trust-facts { display: grid; gap: 6px; margin: 0; padding-left: 18px; color: var(--fg); }
 .plg-trust-count { display: flex; justify-content: space-between; gap: 8px; margin: 12px 0 4px; }
 .plg-trust-count strong { color: var(--fg-bright); }

@@ -1,8 +1,10 @@
-import { useEffect, useId, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import type { ArtifactDetail, ArtifactShare, ArtifactShareKind } from '../data/artifacts'
 import { createShare, deleteShare, listShares, updateShare } from '../data/artifactsClient'
+import { openMenuAt, type MenuItem } from '../os/ContextMenu'
 import { choose } from '../os/Dialogs'
 import { Select } from '../os/Select'
+import { useIsMobile } from '../os/useIsMobile'
 import './Artifacts.css'
 
 // An artifact's public links (server/artifactShares.ts), for admins: the ones there are, each with
@@ -43,16 +45,26 @@ function KindPicker({ v, value, onChange }: { v: number; value: ArtifactShareKin
   )
 }
 
+type RowMode = 'show' | 'change' | 'remove'
+
 function ShareRow({ share, onChange, onRemoved }: { share: ArtifactShare; onChange: (s: ArtifactShare) => void; onRemoved: () => void }) {
+  const mobile = useIsMobile()
   const [copied, setCopied] = useState(false)
-  const [kind, setKind] = useState<ArtifactShareKind | null>(null)
+  const [mode, setMode] = useState<RowMode>('show')
+  const [kind, setKind] = useState<ArtifactShareKind>(share.kind)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const row = useRef<HTMLDivElement>(null)
+  const more = useRef<HTMLButtonElement>(null)
   useEffect(() => {
     if (!copied) return
     const t = setTimeout(() => setCopied(false), 1500)
     return () => clearTimeout(t)
   }, [copied])
+  // What a row grows into can be below the edge of what is on show.
+  useEffect(() => {
+    if (mode !== 'show') row.current?.scrollIntoView({ block: 'nearest' })
+  }, [mode])
   const run = async (fn: () => Promise<void>) => {
     setBusy(true)
     setError('')
@@ -64,34 +76,48 @@ function ShareRow({ share, onChange, onRemoved }: { share: ArtifactShare; onChan
       setBusy(false)
     }
   }
+  const back = () => {
+    setMode('show')
+    setError('')
+    requestAnimationFrame(() => more.current?.focus({ preventScroll: true }))
+  }
+  const open = () => window.open(share.url, '_blank', 'noopener')
+  const menu: MenuItem[] = [
+    ...(mobile ? [{ label: 'Open', onSelect: open }] : []),
+    { label: 'Change…', onSelect: () => (setKind(share.kind), setMode('change')) },
+    { separator: true },
+    { label: 'Remove…', danger: true, onSelect: () => setMode('remove') },
+  ]
   return (
-    <div className="art-share-link">
-      <strong>{shows(share)}</strong>
-      <input className="dlg-input" value={link(share)} readOnly onFocus={(e) => e.currentTarget.select()} aria-label="Share link" spellCheck={false} />
-      <span>
-        Made {day(share.createdAt)} · {share.expiresAt === null ? 'until removed' : `until ${day(share.expiresAt)}`}
-      </span>
-      {kind === null ? (
-        <div className="art-share-actions">
-          <button type="button" className="btn btn-small" onClick={() => void navigator.clipboard?.writeText(link(share)).then(() => setCopied(true), () => {})}>
+    <div className="art-share-link" ref={row}>
+      <div className="art-share-what">
+        <strong>{shows(share)}</strong>
+        <small>
+          Made {day(share.createdAt)} · {share.expiresAt === null ? 'until removed' : `until ${day(share.expiresAt)}`}
+        </small>
+      </div>
+      {mode === 'show' && (
+        <div className="art-share-row">
+          <input className="dlg-input" value={link(share)} readOnly onFocus={(e) => e.currentTarget.select()} aria-label="Share link" spellCheck={false} />
+          <button type="button" className="btn btn-small art-share-copy" onClick={() => void navigator.clipboard?.writeText(link(share)).then(() => setCopied(true), () => {})}>
             {copied ? 'Copied' : 'Copy'}
           </button>
-          <button type="button" className="btn btn-small" onClick={() => window.open(share.url, '_blank', 'noopener')}>
-            Open
-          </button>
-          <button type="button" className="btn btn-small" onClick={() => setKind(share.kind)}>
-            Change…
-          </button>
-          <button type="button" className="btn btn-small btn-danger" disabled={busy} onClick={() => void run(() => deleteShare(share.artifactId, share.token).then(onRemoved))}>
-            Remove
+          {!mobile && (
+            <button type="button" className="btn btn-small" onClick={open}>
+              Open
+            </button>
+          )}
+          <button ref={more} type="button" className="btn btn-small art-share-more" aria-label="More for this link" aria-haspopup="menu" onClick={(e) => openMenuAt(e.currentTarget, menu, 'below', e.detail === 0)}>
+            ⋯
           </button>
         </div>
-      ) : (
+      )}
+      {mode === 'change' && (
         <>
           <KindPicker v={share.version} value={kind} onChange={setKind} />
           <div className="art-share-actions">
             <span>The link stays the same.</span>
-            <button type="button" className="btn btn-small" onClick={() => setKind(null)}>
+            <button type="button" className="btn btn-small" autoFocus onClick={back}>
               Cancel
             </button>
             <button
@@ -101,7 +127,7 @@ function ShareRow({ share, onChange, onRemoved }: { share: ArtifactShare; onChan
               onClick={() =>
                 void run(async () => {
                   onChange(await updateShare(share.artifactId, share.token, kind === 'version' ? { kind, version: share.version } : { kind }))
-                  setKind(null)
+                  back()
                 })
               }
             >
@@ -109,6 +135,18 @@ function ShareRow({ share, onChange, onRemoved }: { share: ArtifactShare; onChan
             </button>
           </div>
         </>
+      )}
+      {/* A second step here: a removed link can't be brought back, and Dialogs shows one dialog at a time. */}
+      {mode === 'remove' && (
+        <div className="art-share-actions" role="group" aria-label="Remove this link?">
+          <span>Remove this link? It stops working at once and can’t be restored.</span>
+          <button type="button" className="btn btn-small" autoFocus onClick={back}>
+            Keep
+          </button>
+          <button type="button" className="btn btn-small btn-danger" disabled={busy} onClick={() => void run(() => deleteShare(share.artifactId, share.token).then(onRemoved))}>
+            Remove
+          </button>
+        </div>
       )}
       {error && (
         <p className="t-red copyable" role="alert">
@@ -149,8 +187,8 @@ function SharePanel({ d, v }: { d: ArtifactDetail; v: number }) {
     <div className="art-share">
       <p>Anyone with the link can open it, in a sandbox, until it expires or you remove it.</p>
       <KindPicker v={v} value={kind} onChange={setKind} />
-      <div className="art-share-actions">
-        <Select className="set-select" value={expiry} onChange={setExpiry} options={EXPIRY} aria-label="How long the link works" />
+      <div className="art-share-row">
+        <Select value={expiry} onChange={setExpiry} options={EXPIRY} aria-label="How long the link works" />
         <button type="button" className="btn btn-small btn-primary" disabled={busy || shares === null} onClick={() => void create()}>
           {busy ? 'Creating…' : 'Create link'}
         </button>
