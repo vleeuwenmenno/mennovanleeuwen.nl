@@ -524,6 +524,8 @@ function MenuList({ items, x, y, altX, up, altY, onClose }: { items: MenuItem[];
                   const r = (e.currentTarget as HTMLElement).getBoundingClientRect()
                   setSubPos({ x: r.right + 2, y: r.top - 5, altX: r.left - 2 })
                   setOpenSub(i)
+                  // From the keyboard, the submenu's first item takes focus.
+                  if (e.detail === 0) requestAnimationFrame(() => [...document.querySelectorAll('.ctx-menu')].at(-1)?.querySelector<HTMLButtonElement>('.ctx-item:not(:disabled)')?.focus())
                   return
                 }
                 onClose()
