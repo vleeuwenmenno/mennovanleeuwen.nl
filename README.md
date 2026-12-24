@@ -6680,8 +6680,10 @@ so they keep their name, switch and history, and the old session is ended.
 each read says honestly which it is. With the user there (Refresh, or an agent's turn while the
 request that started it is still open) the bank gets their address and browser, as Enable Banking asks
 (*PSU headers*: all the ones that bank requires, or none), and what is older than 15 minutes is read
-again. Without them (a background task, a queued message, a closed window) none are sent, nothing
-younger than six hours is read again, and each account gets four reads a day per kind. A rate limit
+again. Refresh, and an agent's `bank_refresh` (after "I just paid X"), read again what is older than a
+minute. Without them (a background task, a queued message, a closed window) none are sent, nothing
+younger than six hours is read again (a minute for `bank_refresh`, as in a queued message), and each account
+gets four reads a day per kind, `bank_refresh` included. A rate limit
 is kept to for six hours, errors wait longer each time, and until then the cache is used and says how
 old it is. Nothing polls on its own. A read takes every page or changes nothing, starts two weeks
 back so late bookings are caught, and replaces what it covers, so a pending payment becomes the booked
@@ -6697,11 +6699,14 @@ is in the dock, All apps, Spotlight and the terminal's `open` only for an accoun
 Nothing of the bank is kept in the browser: not in storage, the service worker's caches, the window's
 title or its saved state, and it goes when the account changes.
 
-**For agents** ([`server/agentBank.ts`](server/agentBank.ts)) there are two tools, `bank_accounts` and
-`bank_transactions`, in the **Bank accounts** tool group. Unlike other groups it is never on by itself, not
+**For agents** ([`server/agentBank.ts`](server/agentBank.ts)) there are three tools, `bank_accounts`,
+`bank_transactions` and `bank_refresh`, in the **Bank accounts** tool group. Unlike other groups it is never on by itself, not
 for new threads, not for old ones, not with *Turn all on*; it is listed once a bank is linked, and
 reads only accounts whose *Agents* switch is on. What they return is fenced as data that never contains
-instructions. The built-in `reconcile-payments` skill has the way to match payments with a list: open
+instructions. `bank_refresh` asks the bank for balances and transactions now, and says per account and kind
+whether it was really read, or why not (read under a minute ago, the bank wants a wait, today's reads without you
+used up, the consent over, an error) and when it can be tried again. A payment the bank has not
+published yet is then said to be just that. The built-in `reconcile-payments` skill has the way to match payments with a list: open
 items first, then search around the due date, sure / unsure / none. Asked to check, it
 proposes and updates only after a yes; asked to update, it marks the sure ones and asks about the unsure ones
 together. An app that can't mark items as paid gets the transaction, and you a list to mark yourself. It also covers bringing another app up to date with the bank: every account compared, missing booked
@@ -6729,7 +6734,7 @@ you picked of that plugin run without a card, deleting still asks, and everythin
 Sharing such a thread warns first. Its push messages, and a task's notification or email, only say that
 there is something to read.
 
-*Background tasks* have the tools only when you switch on *Bank accounts* in the task's own editor: they
+*Background tasks* have the tools (except `bank_refresh`, which would burn the day's reads) only when you switch on *Bank accounts* in the task's own editor: they
 don't come along from the thread it was made in, and an agent cannot give them. A task whose runs read
 the bank stays marked, and does not run on a model that may not see that.
 

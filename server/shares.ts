@@ -178,6 +178,8 @@ export function stepLabel(name: string, args: Record<string, unknown>): string {
     case 'bank_accounts':
     case 'bank_transactions':
       return 'Looked at bank accounts'
+    case 'bank_refresh':
+      return 'Refreshed bank data'
     case 'use_skill':
     case 'read_skill_file':
       return 'Read a skill'
