@@ -3057,7 +3057,10 @@ to go back to (a handler returns `false`), and on a phone, then lets Back minimi
 which stays running in the dock, and after that return from a later home screen to the first. App
 content is never intercepted: only what an app registers itself with `useBackButton` is asked.
 
-Questions (delete this? empty the trash?) are the desktop's own dialogs, never the browser's.
+Questions (delete this? empty the trash?) are the desktop's own dialogs, never the browser's. A dialog
+stays inside the screen's safe areas and above a phone's keyboard; when it is taller than that, only its
+middle scrolls and the title and buttons stay. On a phone, upright or on its side, it goes over the top
+bar and the dock.
 
 **Agents** is a research assistant on [Ollama Cloud](https://docs.ollama.com/cloud), for
 signed-in users ([`server/agents.ts`](server/agents.ts), [`src/apps/Agents.tsx`](src/apps/Agents.tsx)).
@@ -5928,7 +5931,7 @@ Artifacts are small web projects (HTML, CSS, JavaScript and assets) that you or 
   - **Always the latest version**: the current version each time the link is opened. Every new version is public at once, also one an agent makes.
   - **Let visitors choose a version**: opens at the latest, with a dropdown of all kept versions, older and future ones, all of them public. It shows version numbers only, never notes, authors or dates. The choice is in the address (`?v=80`), so it can be linked; a version that is not kept any more gives the latest, with a line saying so. The other kinds ignore `v`.
 
-  **Change…** gives an existing link another kind; its address and expiry stay. Links from before there were kinds show their one version until you change them. For your own phone, *Add to home screen…* ([below](#own-page)) is better than a public link: always the latest, and it keeps [saves](#saved-data), which public links don't.
+  Each link has **Copy**, and a ⋯ menu with **Change…** and **Remove…** (and **Open** on a phone, where it is no button). Removing asks again in the link's own row, since a removed link can't be restored. **Change…** gives an existing link another kind; its address and expiry stay. Links from before there were kinds show their one version until you change them. For your own phone, *Add to home screen…* ([below](#own-page)) is better than a public link: always the latest, and it keeps [saves](#saved-data), which public links don't.
 
   The page shows the artifact in a sandboxed frame. For the first two kinds, a "User-made content" bar stays above it and the page has no script. With a choice of versions, the notice shares one line (36 px, 44 px on touch) with the dropdown, laid over the artifact without resizing it: it shows for 3 s on every load, once the page is in view, then slides away and leaves a small handle at the top centre. Hovering or focusing the handle, or tapping it, brings it back; it goes 1.5 s after the mouse or the focus left it (3 s after a tap), never while the dropdown has the focus. A short inline script does that, allowed by its hash alone; without it the bar stays.
 
