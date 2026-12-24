@@ -76,6 +76,7 @@ import { activeItems, alwaysOnPrompt, isOffKey, MAX_THREAD_OFF, type SkillSurfac
 import { findSkill, folderOf, installSkills, listSkills, readSkillFile, removeSkill, skillFiles, type Folder, type Skill, type SkillPlaces } from './skills.ts'
 import { listTasksCall, prepareTaskCall, stopTasksOf, TASK_CHAT_TOOLS, TASK_READ_TOOLS, taskChatTools, taskReadTools } from './agentTasks.ts'
 import { CALL_VERDICTS, defaultPolicy, MAX_TRUSTED_SITES, normalizePolicy, TASK_TOOLS, TOOL_NAMES, type CallScope, type Decision, type RunVerdict, type ThreadTools, type Verdict as TaskVerdict } from '../src/data/agentTaskPolicy.ts'
+import { stepLevelOf, stepLimits, stepsFor } from '../src/data/agentStepLimit.ts'
 import { CONTINUATIONS_PER_MESSAGE, findSubagent, overviewLine, SPAWNS_PER_MESSAGE, SUBAGENT_CAPS, SUBAGENT_CHAT_TOKENS, SUBAGENTS_KEPT, SUBAGENTS_PER_THREAD, SUBAGENTS_PER_USER, SUBAGENTS_TOTAL, type SubagentInfo, type SubagentOverview, type SubagentStep, type SubagentStatus } from '../src/data/agentSubagents.ts'
 import { rememberableCommands } from '../src/terminal/msh/remembered.ts'
 import { commandNames, exitPlanTool, FILE_DELETE, readBody, STEERING, FILE_TOOLS, FILE_WRITES, PERMISSIONS, projectInstructions, readOnlyCommand, runFileTool, DELETE_COMMANDS, NETWORK_COMMANDS, STEERING_IN_LINE, terminalCapabilitiesTool, terminalGrant, terminalResourceGrants, terminalNeedsNetwork, terminalTool, workdirOf, workdirTools, type ClientGrant, type Permission, type TerminalAccess, type Workdir } from './workdir.ts'
@@ -1406,14 +1407,14 @@ export function stopThread(user: User, id: string) {
  * model that names threads, the one that checks web addresses in Auto, and where ~/AGENTS.md is in Seafile when Seafile is home (the window
  * works that out from /etc/fstab and keeps it up to date).
  */
-type AgentSettings = { titleModel: string | null; /** The safety check model, for web addresses the agent built itself in Auto (null: as the title model's default) */ checkModel: string | null; /** What subagents run on when nobody names a model (null: the thread's own) */ subagentModel: string | null; quickModel: string | null; deepModel: string | null; promptFile: { repo: string; path: string } | null; skillsFolder: Folder | null; skillsOff: string[]; /** Whether titles are checked against the conversation now and then, and changed when it moved on */ titleRefresh: boolean; /** Every how many of the user's messages that check runs */ titleEvery: number; /** Whether a thread is compacted by itself when its context gets full */ autoCompact: boolean; /** Whether the empty message box suggests an answer when the agent's last message asks the user something */ replySuggestions: boolean; /** How full (percent of the model's context window) before it is */ compactAt: number; /** How much stays in front of the agent after it (src/data/compactKeep.ts) */ compactKeep: KeepLevel; /** The thinking effort of a thread that has not picked one, by its mode, and of the title and safety check models (null: as they always had it) */ quickEffort: Effort | null; deepEffort: Effort | null; titleEffort: Effort | null; checkEffort: Effort | null }
+type AgentSettings = { titleModel: string | null; /** The safety check model, for web addresses the agent built itself in Auto (null: as the title model's default) */ checkModel: string | null; /** What subagents run on when nobody names a model (null: the thread's own) */ subagentModel: string | null; quickModel: string | null; deepModel: string | null; promptFile: { repo: string; path: string } | null; skillsFolder: Folder | null; skillsOff: string[]; /** Whether titles are checked against the conversation now and then, and changed when it moved on */ titleRefresh: boolean; /** Every how many of the user's messages that check runs */ titleEvery: number; /** Whether a thread is compacted by itself when its context gets full */ autoCompact: boolean; /** Whether the empty message box suggests an answer when the agent's last message asks the user something */ replySuggestions: boolean; /** How full (percent of the model's context window) before it is */ compactAt: number; /** How much stays in front of the agent after it (src/data/compactKeep.ts) */ compactKeep: KeepLevel; /** How far one message may take the agent (src/data/agentStepLimit.ts) */ stepLevel: number; /** The thinking effort of a thread that has not picked one, by its mode, and of the title and safety check models (null: as they always had it) */ quickEffort: Effort | null; deepEffort: Effort | null; titleEffort: Effort | null; checkEffort: Effort | null }
 /** The intervals Settings offers for the title check, in messages from the user. */
 export const TITLE_EVERY = [3, 4, 6, 10]
 /** How full the context may get before a thread is compacted by itself, as Settings offers it (percent). */
 export const COMPACT_AT = [60, 70, 80, 85, 90, 95]
 
 function agentSettings(user: User): AgentSettings {
-  const v = (readState(user).agents?.value ?? {}) as { titleModel?: unknown; checkModel?: unknown; subagentModel?: unknown; quickModel?: unknown; deepModel?: unknown; promptFile?: { repo?: unknown; path?: unknown } | null; skillsFolder?: unknown; skillsOff?: unknown; titleRefresh?: unknown; titleEvery?: unknown; autoCompact?: unknown; compactAt?: unknown; compactKeep?: unknown; replySuggestions?: unknown; quickEffort?: unknown; deepEffort?: unknown; titleEffort?: unknown; checkEffort?: unknown }
+  const v = (readState(user).agents?.value ?? {}) as { titleModel?: unknown; checkModel?: unknown; subagentModel?: unknown; quickModel?: unknown; deepModel?: unknown; promptFile?: { repo?: unknown; path?: unknown } | null; skillsFolder?: unknown; skillsOff?: unknown; titleRefresh?: unknown; titleEvery?: unknown; autoCompact?: unknown; compactAt?: unknown; compactKeep?: unknown; stepLevel?: unknown; replySuggestions?: unknown; quickEffort?: unknown; deepEffort?: unknown; titleEffort?: unknown; checkEffort?: unknown }
   const effort = (x: unknown) => (isEffort(x) ? x : null)
   const name = (x: unknown) => (typeof x === 'string' && /^[\w.:/@+-]{1,160}$/.test(x) ? x : null)
   const titleModel = name(v.titleModel)
@@ -1428,7 +1429,7 @@ function agentSettings(user: User): AgentSettings {
   const compactAt = COMPACT_AT.includes(Number(v.compactAt)) ? Number(v.compactAt) : 85
   // Suggested replies are on unless switched off.
   const replySuggestions = v.replySuggestions !== false
-  return { titleModel, checkModel: name(v.checkModel), subagentModel: name(v.subagentModel), quickModel: name(v.quickModel), deepModel: name(v.deepModel), promptFile, skillsFolder: folderOf(v.skillsFolder), skillsOff, titleRefresh, titleEvery, autoCompact, compactAt, compactKeep: keepLevelOf(v.compactKeep), replySuggestions, quickEffort: effort(v.quickEffort), deepEffort: effort(v.deepEffort), titleEffort: effort(v.titleEffort), checkEffort: effort(v.checkEffort) }
+  return { titleModel, checkModel: name(v.checkModel), subagentModel: name(v.subagentModel), quickModel: name(v.quickModel), deepModel: name(v.deepModel), promptFile, skillsFolder: folderOf(v.skillsFolder), skillsOff, titleRefresh, titleEvery, autoCompact, compactAt, compactKeep: keepLevelOf(v.compactKeep), stepLevel: stepLevelOf(v.stepLevel), replySuggestions, quickEffort: effort(v.quickEffort), deepEffort: effort(v.deepEffort), titleEffort: effort(v.titleEffort), checkEffort: effort(v.checkEffort) }
 }
 
 export type PromptInfo = { text: string; source: 'seafile' | 'builtin'; repo: string | null; path: string | null; missing: boolean; error: string | null }
@@ -2996,16 +2997,10 @@ export function gptPreview(user: User, thread: string, callId: string): { mime: 
   return p
 }
 
-/** Hard work in a work folder takes many steps: a coding job gets more rounds than a question. */
-const FOLDER_ROUNDS = 60
-
-/** How far a turn may go while its todo list has open items. */
-const LONG_ROUNDS = 150
-const LONG_TIME = 60 * 60_000
-
+// How many rounds of tools a turn gets is src/data/agentStepLimit.ts.
 const MODES = {
-  quick: { rounds: 6, think: 'low', pageChars: 8_000 },
-  deep: { rounds: 24, think: 'high', pageChars: 16_000 },
+  quick: { think: 'low', pageChars: 8_000 },
+  deep: { think: 'high', pageChars: 16_000 },
 } as const
 
 const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n)}\n[… ${s.length - n} more characters left out]` : s)
@@ -4989,8 +4984,10 @@ async function turn(user: User, thread: string, ask: Ask, ctl: AbortController, 
     // never invalidate the KV/prompt cache prefix.
     let cachedSystem = ''
     let cachedSystemKey = ''
-    // The mode's rounds (more in a work folder), or many more while a todo list has open items (within an hour).
-    const roundsFor = (open: number, workdir: boolean) => (open ? LONG_ROUNDS : workdir ? Math.max(FOLDER_ROUNDS, MODES[mode].rounds) : MODES[mode].rounds)
+    // The mode's rounds (more in a work folder), or many more while a todo list has open items, within a time.
+    const limits = stepLimits(settings.stepLevel)
+    const longest = limits.hours * 60 * 60_000
+    const roundsFor = (open: number, workdir: boolean) => stepsFor(limits, mode, workdir, open)
     /**
      * The user's messages to steer with come into the thread, at a round's boundary: each a message
      * of theirs like any other (files, /skills and @mentions), marked as read halfway. One leaves the
@@ -5042,7 +5039,7 @@ async function turn(user: User, thread: string, ask: Ask, ctl: AbortController, 
       if (ask.continuation && round === 0 && !arrived) break
       // What the user steers with comes after those, as the last word. Not into a turn that has its
       // answer or is out of rounds: that is about to end, and the message is the next one then.
-      const spent = quality.textOnly || round >= roundsFor(openTodos(row.id), !!current().workdir) || Date.now() - started > LONG_TIME
+      const spent = quality.textOnly || round >= roundsFor(openTodos(row.id), !!current().workdir) || Date.now() - started > longest
       const steers = !childRow && !wrapUp && !spent && (await takeSteers(round))
       if (steers) (steeredTurn = true), (nudged = false)
       const now = forTurn()
@@ -5056,7 +5053,7 @@ async function turn(user: User, thread: string, ask: Ask, ctl: AbortController, 
       const open = openTodos(row.id)
       const budget = roundsFor(open, !!now.workdir)
       const capped = !!childRow && (callsUsed >= SUBAGENT_CAPS.toolCalls || tokensUsed >= SUBAGENT_CAPS.tokens || Date.now() - started > SUBAGENT_CAPS.minutes * 60_000)
-      const last = nudged || capped || round >= budget || Date.now() - started > LONG_TIME // out of rounds: answer with what was found
+      const last = nudged || capped || round >= budget || Date.now() - started > longest // out of rounds: answer with what was found
       const stale = open > 0 && !last && !wrapUp && round - todoRound > 3
       const hasPlugins = [...offered].some((n) => pluginToolOf(user.id, n))
       const sysKey = JSON.stringify([offered.has('bank_accounts'), now.mode, hasPlugins, now.workdir, now.permission, now.tools, now.skillsOff, now.projectId, now.mailReadsAlways, offered.has('terminal'), offered.has('list_generated_images'), saveBlockers, split.deferred.map((t) => t.function.name)])

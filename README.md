@@ -3795,7 +3795,7 @@ stored encrypted, see [`server/websearch.ts`](server/websearch.ts)), Ollama's we
 (real photos, see *Found pictures* below), your notes, your calendars (below), your code hosts, Seafile (list, search by name, read), Seafile
 changes (each one waits for *Allow* in the window, since a page the agent read could have asked
 for it), `update_todos` (a plan for long jobs, shown as "3/12" over the composer; while items are
-open a turn may run up to 150 rounds, and it keeps going on the server when the window closes, until
+open a turn may run for many more rounds, and it keeps going on the server when the window closes, until
 Stop), `remember`/`update_memory`, and with Images on, `plan_video` and `render_video` (a clip for
 the [Video Studio](#video-studio); every render asks first, Plan mode refuses it). A group with nothing behind it yet is greyed in that menu and
 says why (Mail before an account is linked, Calendar before one is connected, Work folder before one
@@ -5743,6 +5743,21 @@ For a new image with a second hires pass, ask the agent in the composer or termi
 accepts `hires: {scale: 1.5, denoise: 0.2}` with optional upscaler and sampling overrides.
 **Generation and hires settings** records both stages and the final image dimensions;
 **Generate another** repeats both stages. This does not change the session's saved defaults.
+
+**Step limit** ([`src/data/agentStepLimit.ts`](src/data/agentStepLimit.ts)): one message may take the
+agent a number of rounds (a model call and the tools it asks for), and then it answers with what it
+has; your next message carries on. Settings → Agents → New threads → *Step limit* picks it, for all
+threads, from the next message on:
+
+| | Quick | Deep research | With a work folder | While todos are open | At most |
+|---|---|---|---|---|---|
+| Short | 6 | 24 | 60 | 150 | 1 hour |
+| Medium | 12 | 48 | 120 | 300 | 2 hours |
+| Long (default) | 24 | 96 | 240 | 600 | 4 hours |
+| Very long | 48 | 192 | 480 | 1,200 | 4 hours |
+
+Subagents get the same rounds within their own limits (60 tool calls, 20 minutes), and background
+tasks keep the limits set on each task.
 
 **Compaction** ([`server/agentCompact.ts`](server/agentCompact.ts), with the calls in
 [`server/agents.ts`](server/agents.ts)): a long thread outgrows the model's context window, so room is

@@ -1,4 +1,5 @@
 import type { TerminalResource } from './terminalResources'
+import { STEP_LEVEL_DEFAULT, stepLevelOf } from './agentStepLimit'
 import { DEFAULT_BUDGET_RUNS, DEFAULT_BUDGET_TOKENS, MAIL_BUDGET_RUNS, MAIL_BUDGET_TOKENS } from './agentTaskMail'
 import { api, getAccount, subscribeAccount, type Account } from '../os/account'
 import { synced } from '../os/synced'
@@ -446,6 +447,8 @@ export type AgentSettings = {
   compactAt: number
   /** How much of a long thread stays in front of the agent once it is compacted (src/data/compactKeep.ts) */
   compactKeep: KeepLevel
+  /** How far one message may take the agent before it must answer: one of STEP_LEVELS (src/data/agentStepLimit.ts) */
+  stepLevel: number
   /** The empty message box suggests an answer when the agent's last message asks you something (the server thinks of it) */
   replySuggestions: boolean
   /** What sending (Enter) does while the agent works; the other one is Ctrl+Enter */
@@ -506,7 +509,7 @@ export const TITLE_EVERY = [3, 4, 6, 10]
 /** How full the context may get before a thread is compacted by itself, as Settings offers it (server/agents.ts has the same). */
 export const COMPACT_AT = [60, 70, 80, 85, 90, 95]
 const effortOf = (v: unknown): Effort | null => EFFORTS.find((e) => e === v) ?? null
-const settingsStore = synced<AgentSettings>('agents', { titleModel: null, checkModel: null, subagentModel: null, quickModel: null, deepModel: null, quickEffort: null, deepEffort: null, titleEffort: null, checkEffort: null, mode: 'quick', promptFile: null, tools: USUAL_TOOLS, seenTools: ALL_TOOLS, skillsFolder: null, skillsOff: [], titleRefresh: true, titleEvery: 3, autoCompact: true, compactAt: 85, compactKeep: 'balanced', replySuggestions: true, whileWorking: 'queue', favoriteModels: [], sidebarStyle: 'classic', taskModel: null, taskReport: TASK_REPORT_DEFAULTS, taskKeep: 100, taskMailRuns: DEFAULT_BUDGET_RUNS, taskMailTokens: DEFAULT_BUDGET_TOKENS, dictationLanguage: '' }, {
+const settingsStore = synced<AgentSettings>('agents', { titleModel: null, checkModel: null, subagentModel: null, quickModel: null, deepModel: null, quickEffort: null, deepEffort: null, titleEffort: null, checkEffort: null, mode: 'quick', promptFile: null, tools: USUAL_TOOLS, seenTools: ALL_TOOLS, skillsFolder: null, skillsOff: [], titleRefresh: true, titleEvery: 3, autoCompact: true, compactAt: 85, compactKeep: 'balanced', stepLevel: STEP_LEVEL_DEFAULT, replySuggestions: true, whileWorking: 'queue', favoriteModels: [], sidebarStyle: 'classic', taskModel: null, taskReport: TASK_REPORT_DEFAULTS, taskKeep: 100, taskMailRuns: DEFAULT_BUDGET_RUNS, taskMailTokens: DEFAULT_BUDGET_TOKENS, dictationLanguage: '' }, {
   normalize: (v) => {
     const s = (v ?? {}) as Partial<AgentSettings>
     return {
@@ -531,6 +534,7 @@ const settingsStore = synced<AgentSettings>('agents', { titleModel: null, checkM
       autoCompact: s.autoCompact !== false,
       compactAt: COMPACT_AT.includes(Number(s.compactAt)) ? Number(s.compactAt) : 85,
       compactKeep: keepLevelOf(s.compactKeep),
+      stepLevel: stepLevelOf(s.stepLevel),
       replySuggestions: s.replySuggestions !== false,
       whileWorking: s.whileWorking === 'steer' ? 'steer' : 'queue',
       favoriteModels: Array.isArray(s.favoriteModels) ? [...new Set(s.favoriteModels.filter((x): x is string => typeof x === 'string' && x.length <= 160))].slice(0, 50) : [],
