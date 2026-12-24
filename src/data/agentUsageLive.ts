@@ -31,7 +31,7 @@ function set(next: LiveUsage) {
 
 export function connectedOf({ status, integrations: i }: Account): Connected {
   const on = status === 'user'
-  return { claude: on && !!i.claude, chatgpt: on && !!i.chatgpt, openai: on && !!i.openaiKey, ollama: on && !!i.ollama }
+  return { claude: on && !!i.claude, claudeCredit: on && !!i.claudeCredit, chatgpt: on && !!i.chatgpt, openai: on && !!i.openaiKey, ollama: on && !!i.ollama }
 }
 
 let account = getAccount()

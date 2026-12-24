@@ -3706,6 +3706,23 @@ worked out: **tokens × list price**, an estimate that your provider's invoice c
   the estimate drops below it. Use of the same key outside MvL OS is not seen. Admins using the
   server's key see their own use of it. Spend is private to its account; no one else, admins
   included, can read it.
+- **Monthly credit of a Claude plan** ([`server/includedCredit.ts`](server/includedCredit.ts)). Claude
+  plans [include API credit](https://support.claude.com/en/articles/17154008-monthly-api-credits-for-max-ultra-and-team-plans)
+  each month, for keys of the Console organization linked once in claude.ai → Settings → Billing → API
+  credits. No API says what is left, so on the Claude card **Monthly credit from my Claude plan…** takes
+  the amount (Max $100, Ultra $200 or your own) and the day of the month it renews (the last day in
+  shorter months). The card then shows a bar with what is used of it and when it renews, as an estimate.
+  - Everything spent here since the last renewal counts, also from before you set it. If the key was
+    used elsewhere too, enter what is *already used*: that counts from then on, until the next renewal.
+    Leaving it empty when you edit keeps the count.
+  - It is used before purchased credit: of a balance you entered (*Purchased credit* on the card), only
+    what is spent beyond the monthly credit in each period comes off. Set after the balance, it covers the
+    current period from its start; earlier ones stay as they were. A changed amount likewise counts from
+    the current period. After removing it, spending comes off the balance again.
+  - *Warn me under* then looks at both together. With only monthly credit, the card warns from 90% used.
+  - The ledger is per UTC day, so a renewal is at midnight UTC. `PUT` and `DELETE
+    /api/agents/spend/included` set and remove it (table `agent_included`: a row from the first day of
+    the period it was set or changed in, so periods before keep their amount).
 - **ChatGPT plan.** The Codex backend sends the plan's usage windows in the `x-codex-*` rate limit
   headers of its replies (as the Codex CLI reads them); the last ones are kept and shown on the
   sign-in card (percent used, when it resets, as of when). No request is made for them, and nothing
@@ -3727,7 +3744,9 @@ worked out: **tokens × list price**, an estimate that your provider's invoice c
   credit in dollars), and from 80% when the fullest one resets. A limit that has reset since the
   numbers were read says *reset* instead of its old percentage, and numbers over an hour old, or from
   before Ollama stopped answering, say *as of* when. A Claude or OpenAI key has no limit to show: its
-  row says *about* what credit is left when you entered a balance, else about what this month cost. A
+  row says *about* what credit is left when you entered a balance, else about what this month cost. With
+  a Claude plan's monthly credit set, Claude has a bar as well (*$12 of $100*), with when it renews from
+  80%; once that is used up it says what purchased credit is left, and the dot is yellow, not red. A
   small dot on the account means a limit is at 90% or more, or credit is used up or under your own
   *Warn me under*; the account button's name says which. The numbers are asked for as the page loads,
   when the menu opens and when a reply ends, at most once a minute, and are only in the tab's memory:
@@ -3735,9 +3754,9 @@ worked out: **tokens × list price**, an estimate that your provider's invoice c
   so it has no such rows.
 
 ```sh
-pnpm check:agents-costs   # Against fake models.dev, Anthropic, OpenAI and Codex: price matching, tiers, cache reads and writes, unknown prices, a list that fails or makes no sense, saved costs against later prices, the ledger (helpers, compaction, subagent, task, stopped and failed calls, each once), deletion, account isolation, credit arithmetic and the plan's headers
+pnpm check:agents-costs   # Against fake models.dev, Anthropic, OpenAI and Codex: price matching, tiers, cache reads and writes, unknown prices, a list that fails or makes no sense, saved costs against later prices, the ledger (helpers, compaction, subagent, task, stopped and failed calls, each once), deletion, account isolation, credit arithmetic, a Claude plan's monthly credit (renewals, short months, paying before the purchased balance over several periods, changing and removing it) and the plan's headers
 pnpm check:agents-ollama-usage   # Against a stand-in ollama.com: both kinds of plan, odd and broken answers, 401, 429, redirects, timeouts, one request a minute, who may see it, a changed key and a self-hosted Ollama
-pnpm check:agents-usage-menu   # The account menu's rows and dot: the wording on its own, then headless Chromium with made-up accounts on a desktop and a phone (none, all four, long numbers, a slow and a failing Ollama, the keyboard, how often it asks)
+pnpm check:agents-usage-menu   # The account menu's rows and dot: the wording on its own, then headless Chromium with made-up accounts on a desktop and a phone (none, all four, long numbers, a slow and a failing Ollama, the keyboard, how often it asks), a Claude plan's monthly credit in the menu, and setting, changing and removing it on the provider card
 ```
 
 **Prompt caching.** Providers reuse the work on a prompt prefix they saw before, up to the first
@@ -5469,7 +5488,12 @@ finished stays saved) and sends that message next, ahead of the rest. While the 
 (changes to allow, a plan, a form), the composer says *Tell it what to do instead…* and *Send
 instead*: the message declines every waiting change with it as the reason, or answers the form
 with it, and the turn goes on with the model reading it; *Send now* on a queued message does the
-same then. A message with files can't be an answer, so it stops the turn and goes next. Windows and
+same then. A message with files can't be an answer, so it stops the turn and goes next. A picture
+being drawn does not wait on you: a message then is queued, and *Send now* stops the drawing. A turn
+that ends before its message is saved (Stop, another *Send now* or a restart while the conversation
+is compacted for it) puts the message back at the front of the queue, so none is lost. After *Send
+now* a window whose stream stays silent (a phone that slept) joins the turn again after a few
+seconds. `check:agents-queue` sends queued messages in each of these states. Windows and
 terminals on the same thread see the same queue (`queue` events on the turn's stream). The
 endpoints are `POST /api/agents/threads/:id/queue` and `/override`, `PATCH` and `DELETE
 …/queue/:qid` (`editing: true` holds the queue and returns the whole message) and `POST
@@ -5749,7 +5773,7 @@ Settings → Agents (also the app's ⚙) picks the model for Quick, Deep and tit
 keep up to date (and how often they are checked), what a new thread starts with, whether and when long threads compact by themselves, and shows the system prompt: `~/AGENTS.md`, your own from Seafile when Seafile is
 home, otherwise a read-only built-in one ([`src/data/agentsPrompt.ts`](src/data/agentsPrompt.ts)).
 It is one component everywhere (the Agents window, the Agents page and Settings → Apps → Agents), and opens on an *Overview*: one card per section with a line on how it is set up (ComfyUI not connected, Ollama Cloud missing a key and failed checks are marked), and a card opens its section. The sections are grouped: **Models** (Providers, Models), **Chats** (Assistant, New threads, Sidebar, System prompt, Memory, Archived), **Tools** (Plugins, Images, Web search, Skills, Dictation), **Automation** (Tasks) and **Safety & sharing** (Permissions, Shared links, Notifications). With room they are a list on the left; on a phone or in a narrow window the groups are tabs that scroll sideways, a group's sections a list under them, and a section opens over that list with a way back.
-- **Providers**: Ollama Cloud, the OpenAI API key, Sign in with ChatGPT, the Claude (Anthropic) API key and each custom API are cards of one shape (name, a *Connected* / *Not set* / *Error* badge, one line, and Test, Edit, Remove or Sign in / Sign out), set right there (`POST /api/integrations/ollama/test`, `POST /api/integrations/claude/test` and `POST /api/agents/openai/key/test` check the key in use). The Claude and OpenAI cards also show what was spent and the credit left, and the ChatGPT and Ollama Cloud cards the plan's usage (see *Costs*). Agents with no provider yet shows these cards on its start screen. Settings → Integrations keeps its own Ollama form.
+- **Providers**: Ollama Cloud, the OpenAI API key, Sign in with ChatGPT, the Claude (Anthropic) API key and each custom API are cards of one shape (name, a *Connected* / *Not set* / *Error* badge, one line, and Test, Edit, Remove or Sign in / Sign out), set right there (`POST /api/integrations/ollama/test`, `POST /api/integrations/claude/test` and `POST /api/agents/openai/key/test` check the key in use). The Claude and OpenAI cards also show what was spent and the credit left (the Claude card also its plan's monthly credit), and the ChatGPT and Ollama Cloud cards the plan's usage (see *Costs*). Agents with no provider yet shows these cards on its start screen. Settings → Integrations keeps its own Ollama form.
 - **Bank accounts**: connecting your bank, which accounts and models agents may use (see *Bank accounts*).
 - **Models**: the model and the thinking effort for Quick, Deep research, thread titles and the safety check, and which models the pickers show (see *Models, makers and thinking effort*).
 - **Memory**: what the agent remembers, yours or a project's, as a tree to search, add to, edit, move and forget (a project's *Project memory* opens it at that project).
@@ -6698,8 +6722,10 @@ so they keep their name, switch and history, and the old session is ended.
 each read says honestly which it is. With the user there (Refresh, or an agent's turn while the
 request that started it is still open) the bank gets their address and browser, as Enable Banking asks
 (*PSU headers*: all the ones that bank requires, or none), and what is older than 15 minutes is read
-again. Without them (a background task, a queued message, a closed window) none are sent, nothing
-younger than six hours is read again, and each account gets four reads a day per kind. A rate limit
+again. Refresh, and an agent's `bank_refresh` (after "I just paid X"), read again what is older than a
+minute. Without them (a background task, a queued message, a closed window) none are sent, nothing
+younger than six hours is read again (a minute for `bank_refresh`, as in a queued message), and each account
+gets four reads a day per kind, `bank_refresh` included. A rate limit
 is kept to for six hours, errors wait longer each time, and until then the cache is used and says how
 old it is. Nothing polls on its own. A read takes every page or changes nothing, starts two weeks
 back so late bookings are caught, and replaces what it covers, so a pending payment becomes the booked
@@ -6715,11 +6741,14 @@ is in the dock, All apps, Spotlight and the terminal's `open` only for an accoun
 Nothing of the bank is kept in the browser: not in storage, the service worker's caches, the window's
 title or its saved state, and it goes when the account changes.
 
-**For agents** ([`server/agentBank.ts`](server/agentBank.ts)) there are two tools, `bank_accounts` and
-`bank_transactions`, in the **Bank accounts** tool group. Unlike other groups it is never on by itself, not
+**For agents** ([`server/agentBank.ts`](server/agentBank.ts)) there are three tools, `bank_accounts`,
+`bank_transactions` and `bank_refresh`, in the **Bank accounts** tool group. Unlike other groups it is never on by itself, not
 for new threads, not for old ones, not with *Turn all on*; it is listed once a bank is linked, and
 reads only accounts whose *Agents* switch is on. What they return is fenced as data that never contains
-instructions. The built-in `reconcile-payments` skill has the way to match payments with a list: open
+instructions. `bank_refresh` asks the bank for balances and transactions now, and says per account and kind
+whether it was really read, or why not (read under a minute ago, the bank wants a wait, today's reads without you
+used up, the consent over, an error) and when it can be tried again. A payment the bank has not
+published yet is then said to be just that. The built-in `reconcile-payments` skill has the way to match payments with a list: open
 items first, then search around the due date, sure / unsure / none. Asked to check, it
 proposes and updates only after a yes; asked to update, it marks the sure ones and asks about the unsure ones
 together. An app that can't mark items as paid gets the transaction, and you a list to mark yourself. It also covers bringing another app up to date with the bank: every account compared, missing booked
@@ -6747,7 +6776,7 @@ you picked of that plugin run without a card, deleting still asks, and everythin
 Sharing such a thread warns first. Its push messages, and a task's notification or email, only say that
 there is something to read.
 
-*Background tasks* have the tools only when you switch on *Bank accounts* in the task's own editor: they
+*Background tasks* have the tools (except `bank_refresh`, which would burn the day's reads) only when you switch on *Bank accounts* in the task's own editor: they
 don't come along from the thread it was made in, and an agent cannot give them. A task whose runs read
 the bank stays marked, and does not run on a model that may not see that.
 

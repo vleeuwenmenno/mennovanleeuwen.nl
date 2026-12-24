@@ -1404,8 +1404,16 @@ export function Conversation({ embedded, id, draftProject, projects, listThread,
   // The tool call the model is writing now, and how far the server's clock is ahead (a joined turn's).
   const [callNow] = useState(writingNow)
   const [ahead, setAhead] = useState<number | null>(null)
+  // When the stream last said what waits in the queue. It is newer than the answer to a request made
+  // before that: a late answer would bring back a message that was sent meanwhile.
+  const queueTold = useRef(0)
+  /** The thread as a change to its queue answered, asked at `since` (performance.now()). */
+  const queueChanged = (r: { thread: Thread }, since: number) => {
+    if (queueTold.current < since) setThread(r.thread)
+  }
   // What a turn streams, whether this window started it or joined it later.
   const onEvent = (e: TurnEvent) => {
+    if (e.type === 'queue' || e.type === 'snapshot') queueTold.current = performance.now()
     if (e.type === 'snapshot' || e.type === 'thread') execThread.current = e.thread
     if (e.type === 'snapshot') for (const p of e.pending) if (p.kind === 'client' && p.call) void runClientCall({ type: 'client', callId: p.callId, messageId: p.messageId, index: p.index, call: p.call, grant: p.grant })
     if (e.type === 'client') void runClientCall(e)
@@ -1420,7 +1428,7 @@ export function Conversation({ embedded, id, draftProject, projects, listThread,
       setLive(e.live)
       callNow.set(e.live?.writing ?? null)
       setAhead(typeof e.now === 'number' ? e.now - Date.now() : null)
-      found(e.messages)
+      found(e.messages, e.thread)
     } else if (e.type === 'delta') {
       // How far a call being written is only changes the waiting line, not the conversation.
       if (e.writing !== undefined) callNow.set(e.writing)
@@ -1469,7 +1477,7 @@ export function Conversation({ embedded, id, draftProject, projects, listThread,
     setDropped(false)
   }
   /** The thread answered again: back in touch. A message the drop swallowed goes back in the box. */
-  const found = (msgs: AgentMessage[]) => {
+  const found = (msgs: AgentMessage[], t: Thread) => {
     lostAt.current = null
     setReconnecting(false)
     setDropped(false)
@@ -1477,7 +1485,8 @@ export function Conversation({ embedded, id, draftProject, projects, listThread,
     unsent.current = null
     // (A part of a long turn can have none of yours: then it did get there.)
     const last = [...msgs].reverse().find((m) => m.role === 'user')
-    if (u && (last ? last.content !== u.sent : !msgs.length)) {
+    // Stopped before it was saved: it waits in the queue.
+    if (u && (last ? last.content !== u.sent : !msgs.length) && !t.queue.some((q) => q.text === u.sent)) {
       setText((t) => t || u.text)
       setFiles((f) => (f.length ? f : u.files))
       setError('The connection dropped before your message got there: it is back in the box')
@@ -1509,7 +1518,7 @@ export function Conversation({ embedded, id, draftProject, projects, listThread,
             take(r)
             setApprovals(r.pending)
             setLive(null)
-            found(r.messages)
+            found(r.messages, r.thread)
             onChanged()
             if (r.thread.running) setTimeout(() => setRejoin((n) => n + 1), 2000)
           },
@@ -1883,10 +1892,11 @@ export function Conversation({ embedded, id, draftProject, projects, listThread,
       queueing.current = true
       setError(null)
       try {
+        const since = performance.now()
         const r = waiting ? await overrideTurn(thread.id, message, attached) : await queueMessage(thread.id, message, attached)
         const added = r.thread.queue.at(-1)
         if (added && attached.length) queuedFiles.current.set(added.id, attached)
-        setThread(r.thread)
+        queueChanged(r, since)
         setText('')
         setFiles([])
         dropDraft(thread.id)
@@ -1959,8 +1969,9 @@ export function Conversation({ embedded, id, draftProject, projects, listThread,
     if (!thread) return
     const text = `/compact ${focus.trim()}`.trim()
     if (!answering) return void send(text)
+    const since = performance.now()
     queueMessage(thread.id, text, []).then(
-      (r) => setThread(r.thread),
+      (r) => queueChanged(r, since),
       (e: Error) => setError(e.message),
     )
   }
@@ -2158,7 +2169,7 @@ export function Conversation({ embedded, id, draftProject, projects, listThread,
   // put back, so it is never sent halfway through a change.
   const queue = thread?.queue ?? []
   // A subagent's card waits on its own: typing here never answers it.
-  const waiting = approvals.some((a) => a.kind !== 'client' && !a.child)
+  const waiting = approvals.some((a) => (a.kind === 'approval' || a.kind === 'question') && !a.child)
   const startEdit = async (q: QueuedMessage) => {
     if (!thread || editingQ) return
     try {
@@ -2191,8 +2202,9 @@ export function Conversation({ embedded, id, draftProject, projects, listThread,
   const saveEdit = async (message: string, attached: Attachment[]) => {
     if (!thread || !editingQ) return false
     queueing.current = true
+    const since = performance.now()
     try {
-      setThread((await saveQueued(thread.id, editingQ.id, { text: message, attachments: attached })).thread)
+      queueChanged(await saveQueued(thread.id, editingQ.id, { text: message, attachments: attached }), since)
       endEdit()
       return true
     } catch (e) {
@@ -2202,19 +2214,30 @@ export function Conversation({ embedded, id, draftProject, projects, listThread,
       queueing.current = false
     }
   }
+  const silence = useRef(0)
+  useEffect(() => () => clearTimeout(silence.current), [id])
   const sendNow = async (q: QueuedMessage) => {
     if (!thread) return
     // The one being edited goes as it is in the box now.
     if (editingQ?.id === q.id && !(await saveEdit(text.trim(), files))) return
+    const since = performance.now()
     sendQueuedNow(thread.id, q.id).then(
-      (r) => (setThread(r.thread), onChanged()),
+      (r) => {
+        queueChanged(r, since)
+        onChanged()
+        // The stream says so within moments. One that stays silent died without a word (a phone that
+        // slept): let go, and the turn is joined afresh.
+        clearTimeout(silence.current)
+        silence.current = window.setTimeout(() => queueTold.current < since && (abort.current?.abort(), setRejoin((n) => n + 1)), 4000)
+      },
       (e: Error) => setError(e.message),
     )
   }
   const removeQueue = (q: QueuedMessage) => {
     if (!thread) return
     if (editingQ?.id === q.id) endEdit()
-    removeQueued(thread.id, q.id).then((r) => setThread(r.thread), (e: Error) => setError(e.message))
+    const since = performance.now()
+    removeQueued(thread.id, q.id).then((r) => queueChanged(r, since), (e: Error) => setError(e.message))
   }
   // An editing window says it is still there, so the queue keeps waiting (the server lets it go on
   // two minutes after the last word); closing the window mid-edit lets it go on straight away.
@@ -2593,9 +2616,9 @@ export function Conversation({ embedded, id, draftProject, projects, listThread,
     { label: usualOn(tools) === USUAL_TOOLS.length ? 'Turn all off (just the model)' : 'Turn all on', stay: true, onSelect: () => (usualOn(tools) === USUAL_TOOLS.length ? setTools([]) : setTools(ALL_TOOLS.filter((t) => USUAL_TOOLS.includes(t) || tools.includes(t)))) },
   ]
   const plusItems = (): SheetItem[] => [
-    ...(account.seafile ? [{ label: 'Files', hint: 'From Seafile', icon: <Icon name="folder" size={18} />, disabled: answering, onSelect: () => void pickFiles({ title: 'Attach files' }).then((p) => void (p?.length && fromPaths(p))) }] : []),
-    { label: 'Photos', hint: 'From your photo library in MvL OS', icon: <Icon name="studio" size={18} />, disabled: answering, onSelect: () => setPhotoPicker(true) },
-    { label: 'This device', hint: 'A file or picture from this phone', icon: <Icon name="clip" size={18} />, disabled: answering, onSelect: () => pcFiles.current?.click() },
+    ...(account.seafile ? [{ label: 'Files', hint: 'From Seafile', icon: <Icon name="folder" size={18} />, onSelect: () => void pickFiles({ title: 'Attach files' }).then((p) => void (p?.length && fromPaths(p))) }] : []),
+    { label: 'Photos', hint: 'From your photo library in MvL OS', icon: <Icon name="studio" size={18} />, onSelect: () => setPhotoPicker(true) },
+    { label: 'This device', hint: 'A file or picture from this phone', icon: <Icon name="clip" size={18} />, onSelect: () => pcFiles.current?.click() },
     { separator: true },
     ...(fixed ? [] : [{ label: 'Mode', icon: <Icon name={mode === 'deep' ? 'deep' : 'bolt'} size={18} />, shortcut: mode === 'deep' ? 'Deep research' : 'Quick', disabled: answering, submenu: (['quick', 'deep'] as Mode[]).map((m) => ({ label: m === 'quick' ? 'Quick' : 'Deep research', hint: MODE_HELP[m], checked: mode === m, onSelect: () => setMode(m) })) }]),
     { label: 'Tools', icon: <Icon name="tools" size={18} />, shortcut: `${usualOn(tools)} of ${USUAL_TOOLS.length}${tools.includes('bank') ? ' and bank' : ''}`, disabled: answering, submenu: toolItems() },
@@ -3026,7 +3049,7 @@ export function Conversation({ embedded, id, draftProject, projects, listThread,
                 <Icon name="plus" size={20} />
               </button>
             ) : (
-              <button type="button" className="agt-icon" onClick={attachMenu} disabled={answering} aria-label="Attach files" title="Attach files">
+              <button type="button" className="agt-icon" onClick={attachMenu} aria-label="Attach files" title="Attach files">
                 <Icon name="clip" />
               </button>
             )}

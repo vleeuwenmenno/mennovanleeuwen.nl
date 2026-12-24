@@ -1,14 +1,33 @@
-import { money, type OllamaPlan, type PlanUsage, type PlanWindow, type Spend, type SpendProvider } from './agentStats.ts'
+import { money, type IncludedCredit, type OllamaPlan, type PlanUsage, type PlanWindow, type ProviderSpend, type Spend, type SpendProvider } from './agentStats.ts'
 
 // What is left of each connected provider, in a few words: the account menu's rows on the Agents
 // page (src/apps/agentsPage/usage.tsx) and the dot on its chip, from the numbers the provider cards
 // show (src/apps/AgentsSpend.tsx). No browser in here: scripts/agents-usage-menu.ts runs it as is.
 
-/** Whether the credit left is at or under what the account wants to be warned at, or used up. */
-export const lowCredit = (spend: Spend | null, provider: SpendProvider) => {
-  const c = spend?.[provider]?.credit
-  return !!c && (c.left <= 0 || (c.low !== null && c.left < c.low))
+/** From here a window counts as nearly used up, as on the provider cards. */
+export const NEARLY = 90
+
+/** The plan's monthly credit as a window, like Ollama's. */
+export const includedWindow = (i: IncludedCredit): PlanWindow => ({ name: 'Monthly credit', used: Math.min(100, (i.used / i.amount) * 100), minutes: null, resetAt: i.renewsAt, credit: { used: Math.min(i.used, i.amount), of: i.amount }, estimate: true })
+
+/** What is left of the plan's monthly credit; all of it once it renewed since the numbers were read. */
+const includedLeft = (i: IncludedCredit, now: number) => (i.renewsAt <= now ? i.amount : Math.max(0, i.amount - i.used))
+
+/** All the credit there is to spend: the plan's this month, and what was purchased. */
+export const creditLeft = (own: ProviderSpend, now = Date.now()) => (own.included ? includedLeft(own.included, now) + Math.max(0, own.credit?.left ?? 0) : (own.credit?.left ?? 0))
+
+/** Whether the credit left is at or under what the account wants to be warned at, or used up; with nothing but a plan's monthly credit, whether that nearly is. */
+export const lowCredit = (spend: Spend | null, provider: SpendProvider, now = Date.now()) => {
+  const own = spend?.[provider]
+  if (!own?.credit) return !!own?.included && own.included.renewsAt > now && includedWindow(own.included).used >= NEARLY
+  const left = creditLeft(own, now)
+  return left <= 0 || (own.credit.low !== null && left < own.credit.low)
 }
+
+/** "$100", "$12.40", never rounded up. */
+export const dollarsShort = (usd: number) => `$${(Math.floor(usd * 100 + 1e-6) / 100).toFixed(2).replace(/\.00$/, '')}`
+/** A renewal is a UTC day, whatever the time here: "15 Jan". */
+export const renewalDay = (at: number, year = false) => new Date(at).toLocaleDateString(undefined, { day: 'numeric', month: 'short', timeZone: 'UTC', ...(year ? { year: 'numeric' } : {}) })
 
 /** "5-hour limit", "Weekly limit", as the window's length says. */
 export function windowName(w: PlanWindow, k: number) {
@@ -50,7 +69,7 @@ const cents = (usd: number) => `$${usd.toFixed(2)}`
 const pct = (used: number) => (used >= 100 ? 100 : Math.min(99, Math.round(used)))
 
 /** Which providers the account is connected to (`integrations` of /api/me). */
-export type Connected = { claude: boolean; chatgpt: boolean; openai: boolean; ollama: boolean }
+export type Connected = { claude: boolean; chatgpt: boolean; openai: boolean; ollama: boolean; /** The Claude plan's monthly credit is set: known before the numbers are, so its row has its height */ claudeCredit?: boolean }
 /** The last numbers. `failed`: the last time they were asked for, no answer came, so they may be old. */
 export type UsageNumbers = { spend: Spend | null; spendFailed: boolean; ollama: OllamaPlan | null; ollamaFailed: boolean }
 export const NO_NUMBERS: UsageNumbers = { spend: null, spendFailed: false, ollama: null, ollamaFailed: false }
@@ -59,7 +78,7 @@ export type UsageTone = 'normal' | 'high' | 'out'
 /** `used` null: the window has reset since, so how much of it is used now isn't known. */
 export type UsageBar = { label: string; used: number | null; text: string; tone: UsageTone }
 export type UsageRow = {
-  id: keyof Connected
+  id: Exclude<keyof Connected, 'claudeCredit'>
   name: string
   icon: 'claude' | 'openai' | 'ollama'
   /** Two lines (a plan's bars) or one (money): known before the numbers are, so the row keeps its height */
@@ -72,12 +91,12 @@ export type UsageRow = {
   spoken: string
   /** What needs attention, in words: a limit nearly reached, credit low or used up */
   alert?: string
+  /** The monthly credit is used up, but purchased credit pays on */
+  goesOn?: boolean
 }
 
 /** From here a window says when it resets. */
 const SAY_RESET = 80
-/** From here a window counts as nearly used up, as on the provider cards. */
-const NEARLY = 90
 /** Numbers older than this say from when they are. */
 const OLD = 3600_000
 const LOADING = '…'
@@ -99,11 +118,16 @@ function planRow(row: Row, usage: PlanUsage | null, none: string, failed: boolea
   let note = ''
   if (extra && !windows.length) note = `${extra} left`
   else if (extra && worst && worst.used >= 100) note = `${extra} extra left`
-  else if (worst && worst.used >= SAY_RESET && worst.resetAt !== null) note = `resets ${clockShort(worst.resetAt, now)}`
+  else if (worst && worst.used >= SAY_RESET && worst.resetAt !== null) note = worst.estimate ? `renews ${renewalDay(worst.resetAt)}` : `resets ${clockShort(worst.resetAt, now)}`
   else if (old) note = `as of ${clockShort(usage.at, now)}`
-  const amount = (w: PlanWindow, percent: string) => (w.credit ? `${cents(w.credit.used)} of ${cents(w.credit.of)}` : `${pct(w.used)}${percent}`)
+  const amount = (w: PlanWindow, percent: string) => {
+    if (!w.credit) return `${pct(w.used)}${percent}`
+    const usd = w.estimate ? dollarsShort : cents
+    return `${usd(w.credit.used)} of ${usd(w.credit.of)}`
+  }
   const spoken = windows.map((w, k) => {
     const name = k ? windowName(w, k).toLowerCase() : windowName(w, k)
+    if (w.estimate && !hasReset(w, now)) return `${name} about ${amount(w, '')} used, renews ${renewalDay(w.resetAt!)}`
     return hasReset(w, now) ? `${name} has reset since` : `${name} ${amount(w, ' percent')} used${w.resetAt === null ? '' : `, resets ${clock(w.resetAt)}`}`
   })
   if (extra) spoken.push(`${extra} purchased credit left`)
@@ -123,6 +147,23 @@ function planRow(row: Row, usage: PlanUsage | null, none: string, failed: boolea
 /** An estimate, so no cents once they say nothing. */
 const about = (usd: number) => `about ${usd >= 100 ? `$${Math.round(usd)}` : money(usd)}`
 
+/** A Claude key with the plan's monthly credit: its bar, and the purchased credit that pays after it, when a balance was entered. */
+function includedRow(row: Row, spend: Spend, included: IncludedCredit, now: number): UsageRow {
+  const bar = planRow(row, { at: now, windows: [includedWindow(included)] }, '', false, now)
+  const own = spend.anthropic
+  const c = own.credit
+  if (!c) return bar
+  const usedUp = includedLeft(included, now) <= 0
+  const spoken = `${bar.spoken}; ${c.left <= 0 ? 'purchased credit used up' : `${about(c.left)} purchased credit left`}`
+  // Nothing left at all: the note stays when the monthly credit renews, which is what helps.
+  if (usedUp && c.left <= 0) return { ...bar, spoken, alert: `${row.name}: credit used up` }
+  const low = lowCredit(spend, 'anthropic', now)
+  if (usedUp) return { ...bar, note: `${about(c.left)} ${low ? '' : 'extra '}left`, tone: low ? 'high' : 'normal', spoken, alert: `${row.name}: monthly credit used up, ${low ? 'purchased credit low, ' : ''}${about(c.left)} purchased credit left`, goesOn: true }
+  if (!low) return { ...bar, spoken }
+  const left = `${about(creditLeft(own, now))} left`
+  return { ...bar, note: left, tone: 'high', spoken: `${spoken}; credit low, ${left} in all`, alert: `${bar.alert ? `${bar.alert}, ` : `${row.name}: `}credit low, ${left} in all` }
+}
+
 /** A key has no limit to show: the credit left when a balance was entered, else what the month cost. Both are estimates. */
 function keyRow(row: Row, provider: SpendProvider, n: UsageNumbers): UsageRow {
   // Beside ChatGPT's row the short name is clear enough; read out, it is the key's.
@@ -140,7 +181,13 @@ function keyRow(row: Row, provider: SpendProvider, n: UsageNumbers): UsageRow {
 /** A row per connected provider, always in the same order. */
 export function usageRows(on: Connected, n: UsageNumbers, now = Date.now()): UsageRow[] {
   const rows: UsageRow[] = []
-  if (on.claude) rows.push(keyRow({ id: 'claude', name: 'Claude', icon: 'claude' }, 'anthropic', n))
+  if (on.claude) {
+    const row: Row = { id: 'claude', name: 'Claude', icon: 'claude' }
+    const included = n.spend?.anthropic.included
+    if (n.spend && included) rows.push(includedRow(row, n.spend, included, now))
+    else if (!n.spend && on.claudeCredit) rows.push(planRow(row, null, n.spendFailed ? 'not available' : LOADING, false, now))
+    else rows.push(keyRow(row, 'anthropic', n))
+  }
   if (on.chatgpt) rows.push(planRow({ id: 'chatgpt', name: 'ChatGPT', icon: 'openai' }, n.spend?.chatgpt ?? null, n.spend ? 'known after a reply' : n.spendFailed ? 'not available' : LOADING, false, now))
   if (on.openai) rows.push(keyRow({ id: 'openai', name: 'OpenAI', icon: 'openai' }, 'openai', n))
   if (on.ollama) rows.push(planRow({ id: 'ollama', name: 'Ollama', icon: 'ollama' }, n.ollama?.usage ?? null, n.ollama || n.ollamaFailed ? 'not available' : LOADING, n.ollamaFailed, now))
@@ -152,6 +199,7 @@ export const noOllamaPlan = (n: UsageNumbers) => !!n.ollama && !n.ollama.usage &
 
 /** The next time a window on show resets, or null: what is said about it changes then. */
 export function nextReset(n: UsageNumbers, now = Date.now()): number | null {
-  const all = [...(n.spend?.chatgpt?.windows ?? []), ...(n.ollama?.usage?.windows ?? [])].flatMap((w) => (w.resetAt !== null && w.resetAt > now ? [w.resetAt] : []))
+  const included = n.spend?.anthropic.included
+  const all = [...(included ? [includedWindow(included)] : []), ...(n.spend?.chatgpt?.windows ?? []), ...(n.ollama?.usage?.windows ?? [])].flatMap((w) => (w.resetAt !== null && w.resetAt > now ? [w.resetAt] : []))
   return all.length ? Math.min(...all) : null
 }
