@@ -75,6 +75,8 @@ export function stepLabel(name: string, args: Record<string, unknown>): string {
     case 'read_thread':
     case 'list_threads':
       return 'Looked through past threads'
+    case 'recall':
+      return 'Looked back in this thread'
     case 'create_thread':
     case 'rename_thread':
     case 'archive_thread':

@@ -20,6 +20,7 @@ import { ModelSelect } from './AgentsModelPicker'
 import { ShownModels } from './AgentsShownModels'
 import { showShownModels } from '../data/agentHidden'
 import { TASK_KEEP } from '../data/agents'
+import { KEEP_LEVELS } from '../data/compactKeep'
 import { MAIL_BUDGET_RUNS, MAIL_BUDGET_TOKENS } from '../data/agentTaskMail'
 import { agentModels, COMPACT_AT, getDefaults, getPrompt, listMemories, setAgentSettings, SIDEBAR_STYLES, TITLE_EVERY, groupOffered, TOOL_GROUPS, toolState, USUAL_TOOLS, usualOn, useAgentModelsVersion, useAgentSettings, type ModelInfo, type Mode, type PromptInfo } from '../data/agents'
 import { useMounts, whereIs } from '../data/mounts'
@@ -403,7 +404,7 @@ export function AgentsSettings({ layout = 'tabs', onSection }: { layout?: 'sideb
         <li className="set-row">
           <span className="set-row-text">
             <strong>Compact by itself</strong>
-            <span className="muted">When a thread nearly fills the model's context window, the model summarises the conversation so far and carries on from the summary. Also when the model says a request is too long, which is then tried again. Every message stays in the thread to read.</span>
+            <span className="muted">When a thread nearly fills the model's context window, old tool output is cleared first; when that is not enough, the model summarises the older part and carries on from that, your own messages and the latest ones word for word. The agent can look anything back up. Also when the model says a request is too long, which is then tried again. Every message stays in the thread to read.</span>
           </span>
           <Toggle on={settings.autoCompact} onChange={(autoCompact) => setAgentSettings({ autoCompact })} label="Compact long threads by themselves" />
         </li>
@@ -419,6 +420,19 @@ export function AgentsSettings({ layout = 'tabs', onSection }: { layout?: 'sideb
             disabled={!settings.autoCompact}
             aria-label="Compact when the context window is this full"
             options={COMPACT_AT.map((n) => ({ value: n, label: `${n}% full` }))}
+          />
+        </li>
+        <li className="set-row">
+          <span className="set-row-text">
+            <strong>Keep after compacting</strong>
+            <span className="muted">How much of the conversation stays in front of the agent, also after /compact. Keeping more costs more with every step it takes.</span>
+          </span>
+          <Select
+            className="set-select"
+            value={settings.compactKeep}
+            onChange={(compactKeep) => setAgentSettings({ compactKeep })}
+            aria-label="How much stays after compacting"
+            options={KEEP_LEVELS.map((l) => ({ value: l.id, label: l.label, hint: l.hint }))}
           />
         </li>
       </ul>

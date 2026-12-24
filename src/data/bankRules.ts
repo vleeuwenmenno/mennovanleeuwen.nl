@@ -24,7 +24,7 @@ export const BANK_FREE: ReadonlySet<string> = new Set([
   'artifact_list', 'artifact_read',
   'use_skill', 'read_skill_file',
   'list_icons', 'list_generated_images', 'list_image_attachments', 'list_image_masks', 'view_generated_image', 'read_image_learnings',
-  'ask_user', 'update_todos', 'view_attachment', 'exit_plan_mode', 'task_report',
+  'ask_user', 'update_todos', 'view_attachment', 'recall', 'exit_plan_mode', 'task_report',
   // Subagents are marked like their parent, so the same rules (and the same models) hold for them.
   'spawn_agent', 'message_agent', 'stop_agent', 'list_agents', 'agent_status',
 ])

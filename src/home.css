@@ -1345,6 +1345,18 @@
 .agt-compact[open] .agt-compact-more::after {
   content: ' ⌄';
 }
+.agt-cleared summary {
+  min-height: 28px;
+  color: var(--muted);
+}
+.agt-cleared summary::before,
+.agt-cleared summary::after,
+.agt-cleared .agt-compact-body {
+  border-color: color-mix(in srgb, var(--muted) 45%, transparent);
+}
+.agt-cleared .agt-compact-body {
+  background: none;
+}
 .agt-compact-body {
   margin-top: 8px;
   padding: 8px 12px;

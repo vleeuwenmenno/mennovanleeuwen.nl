@@ -83,8 +83,10 @@ import {
   generateAnother,
   rewindThread,
   interruptionText,
+  clearedText,
   compactionText,
   isCompact,
+  keptText,
   regenerateTitle,
   threadMatches,
   alsoKnownAs,
@@ -163,6 +165,7 @@ import { AgentsArtifactPanel } from './AgentsArtifactPanel'
 import { artifactHistory, artifactInLink, parseArtifactReturn, type ArtifactReturn, type ChatScroll } from './agentsArtifacts'
 import { PythonFiles, PythonResult } from './AgentsPythonResult'
 import { TurnWaiting, useWriting, writingNow, type WritingNow } from './AgentsWaiting'
+import { outlivesRewind } from '../data/compactKeep'
 import { pythonAnswer, pythonFailure, pythonStatus, pythonStep } from '../data/agentSteps'
 import { useTaskBadge, useTasksChanged, type TasksChange } from '../data/agentTasks'
 import { OpenSubagent, OpenSubagentButton, ParentMessage, SubagentCard, SubagentNews, SubagentResult, SubagentsButton, SubagentsHome, subagentOfStep, TaskQuietLine, TaskRunBlock, TaskRunStrip, type GiveOptions, type HomeView } from './AgentsSubagents'
@@ -2085,7 +2088,7 @@ export function Conversation({ embedded, id, draftProject, projects, listThread,
     if (at < 0 && !thread.interrupted?.compact && older?.turn === 'user') at = 0
     // Another model goes on from what already ran, so nothing runs twice (server/agents.ts retryTurn).
     if (other && at >= 0 && messages.slice(at).some((m) => m.role === 'tool')) at = -1
-    setMessages((ms) => (at >= 0 ? ms.slice(0, at) : ms))
+    setMessages((ms) => (at >= 0 ? [...ms.slice(0, at), ...(ms[at]?.role === 'user' ? ms.slice(at).filter((m) => outlivesRewind(m, ms[at].id)) : [])] : ms))
     setThread((t) => (t ? { ...t, interrupted: null } : t))
     setLive({ content: '', thinking: '' })
     const ctl = new AbortController()
@@ -2162,12 +2165,12 @@ export function Conversation({ embedded, id, draftProject, projects, listThread,
   // undone), and it comes back into the message box to edit and send again.
   const rewindTo = async (m: AgentMessage, edit: boolean) => {
     if (!thread) return
-    const after = messages.filter((x) => x.id > m.id && x.role !== 'compact')
+    const after = messages.filter((x) => x.id > m.id && x.role !== 'compact' && x.role !== 'cleared')
     const mine = after.filter((x) => x.role === 'user').length
     const theirs = after.length - mine
     const parts = [mine ? `${mine} more of yours` : '', theirs ? `${theirs} from the agent (replies and tool results)` : ''].filter(Boolean).join(' and ')
-    // A compaction after it summarised messages that go: it goes too.
-    const compactions = messages.filter((x) => x.id > m.id && x.role === 'compact').length
+    // A compaction after it that summarised messages that go: it goes too.
+    const compactions = messages.filter((x) => x.id > m.id && x.role === 'compact' && !outlivesRewind(x, m.id)).length
     const ok = await confirmDialog({
       title: edit ? 'Edit and send this message again?' : 'Rewind to this message?',
       body: (
@@ -2187,7 +2190,7 @@ export function Conversation({ embedded, id, draftProject, projects, listThread,
     try {
       const r = await rewindThread(thread.id, m.id)
       if (editingQ) cancelEdit()
-      const rest = messagesNow.current.filter((x) => x.id < m.id)
+      const rest = messagesNow.current.filter((x) => x.id < m.id || outlivesRewind(x, m.id))
       const now = await getThread(thread.id, OPEN_PAGE).catch(() => null)
       setThread(now?.thread ?? r.thread)
       if (now) take(now, rest)
@@ -3336,6 +3339,10 @@ function Messages({ newFrom, switches, models, onOpenThread, days, threadId, mes
       out.push(m.compact?.fresh ? <CompactDivider key={m.id} m={m} onOpenThread={onOpenThread} /> : <div key={m.id} className="agt-act-host" data-msg={m.id}><CompactDivider m={m} />{row(m, 'Summary', [{ label: 'Copy summary', onSelect: () => copy(m.content) }])}</div>)
       continue
     }
+    if (m.role === 'cleared') {
+      out.push(<ClearedLine key={m.id} m={m} />)
+      continue
+    }
     // A task that continues this thread: one block per run that reported, one muted line for its quiet runs.
     if (m.role === 'report' && m.meta?.kind === 'checkin') {
       out.push(<CheckinMessage key={m.id} m={m} onOpenThread={onOpenThread} onOpenRun={onOpenRun} actions={row(m, 'Morning check-in', [{ label: 'Copy', onSelect: () => copy(m.content) }])} />)
@@ -3480,12 +3487,29 @@ function CompactDivider({ m, onOpenThread }: { m: AgentMessage; onOpenThread?: (
       </summary>
       <div className="agt-compact-body">
         <p className="muted">
-          From here on the agent works from this summary instead of the {c ? `${c.messages} ${c.messages === 1 ? 'message' : 'messages'}` : 'messages'} above it
-          {c ? ` (about ${tokenCount(c.before)} tokens down to ${tokenCount(c.after)})` : ''}. They stay here for you to read.
+          From here on the agent works from this summary instead of the {c ? `${c.messages} ${c.messages === 1 ? 'message' : 'messages'}` : 'messages'} {c?.kept ? 'it stands for' : 'above it'}
+          {c ? ` (about ${tokenCount(c.before)} tokens down to ${tokenCount(c.after)})` : ''}. {keptText(c) ? `It kept ${keptText(c)}. ` : ''}Everything stays here for you to read{c && 'keep' in c ? ', and the agent can look it up again' : ''}.
         </p>
         <article className="zed-preview agt-answer">
           <MarkdownPreview text={m.content} money />
         </article>
+      </div>
+    </details>
+  )
+}
+
+/** Where old tool output was cleared: one quiet line, which opens to what that means. */
+export function ClearedLine({ m }: { m: AgentMessage }) {
+  const c = m.meta?.kind === 'cleared' ? m.meta : null
+  return (
+    <details className="agt-compact agt-cleared" data-msg={m.id}>
+      <summary>
+        <span className="agt-compact-label">{clearedText(m)}</span>
+      </summary>
+      <div className="agt-compact-body">
+        <p className="muted">
+          The context was nearly full, so {c ? `${c.results} older tool ${c.results === 1 ? 'result' : 'results'}` : 'older tool results'} above {c?.results === 1 ? 'goes' : 'go'} to the agent as a short note each from here on. The conversation itself is untouched. Everything stays here for you to read, and the agent can look it up again.
+        </p>
       </div>
     </details>
   )
@@ -3945,7 +3969,8 @@ function threadMarkdown(title: string, messages: AgentMessage[]): string {
       const results = messages.slice(messages.indexOf(m) + 1).filter((r, k, rest) => r.role === 'tool' && rest.slice(0, k).every((x) => x.role === 'tool'))
       const steps = (m.toolCalls ?? []).map((c, j) => `- ${toolLabel(c, results[j]?.content)}`).join('\n')
       if (m.content.trim() || steps) out.push(`## Agent\n\n${[steps, m.content.trim()].filter(Boolean).join('\n\n')}`)
-    } else if (m.role === 'compact') out.push(`---\n\n*${compactionText(m.compact)}. The summary the agent works from since:*\n\n${m.content.split('\n').map((l) => `> ${l}`).join('\n')}\n\n---`)
+    } else if (m.role === 'cleared') continue
+    else if (m.role === 'compact') out.push(`---\n\n*${compactionText(m.compact)}. The summary the agent works from since:*\n\n${m.content.split('\n').map((l) => `> ${l}`).join('\n')}\n\n---`)
     else if (m.role === 'report' && m.meta?.kind === 'checkin') out.push(`## Morning check-in\n\n${m.content}`)
     else if (m.role === 'report' && m.meta?.kind !== 'taskQuiet') out.push(`## Task report\n\n${m.content.split('\n').map((l) => `> ${l}`).join('\n')}`)
     else if (m.role === 'subagent') out.push(`## Subagent\n\n${m.content.split('\n').map((l) => `> ${l}`).join('\n')}`)
@@ -4074,12 +4099,13 @@ function ContextPanel({ panelId, id, version, tab, onTab, onCompact, onClose }: 
           </ul>
           <p className="muted agt-ctx-note">
             {info.measured !== null ? `Ollama counted ${info.measured.toLocaleString()} tokens after the last reply. ` : ''}
-            The parts are estimates (about 4 characters a token) of what the next message sends: ≈ {tokenCount(info.estimate)} in all. Older tool results go in shortened.
+            The parts are estimates (about 4 characters a token) of what the next message sends: ≈ {tokenCount(info.estimate)} in all.
           </p>
           <p className="muted agt-ctx-note agt-ctx-compact">
             {info.compaction
-              ? `Compacted ${info.compaction.times === 1 ? 'once' : `${info.compaction.times} times`}, last ${info.compaction.auto ? 'by itself' : 'on request'} at ${new Date(info.compaction.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}: the summary stands in for the ${info.compaction.hidden} messages before it. `
+              ? `Compacted ${info.compaction.times === 1 ? 'once' : `${info.compaction.times} times`}, last ${info.compaction.auto ? 'by itself' : 'on request'} at ${new Date(info.compaction.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}: the summary stands in for ${info.compaction.hidden} earlier messages${info.compaction.kept ? `, and ${info.compaction.kept} stayed word for word` : ''}. `
               : ''}
+            {info.cleared ? `Old tool output cleared at ${new Date(info.cleared.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}: ${info.cleared.results} ${info.cleared.results === 1 ? 'result' : 'results'}, ${tokenCount(info.cleared.before)} → ${tokenCount(info.cleared.after)} tokens. ` : ''}
             {info.autoCompact !== null ? `It compacts by itself at ${info.autoCompact}% of the window (the mark on the bar).` : `Compacting by itself is off (${settingsWhere('New threads')}).`}
             {onCompact && (
               <>

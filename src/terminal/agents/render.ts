@@ -1,6 +1,6 @@
 import { shortModelName } from '../../data/agentModelNames'
 import { agentMasks, generatedImage } from '../../data/agentImages'
-import { calendarTime, compactionText, toolLabel, toolNow, type AgentMessage, type Todo, type ToolCall } from '../../data/agents'
+import { calendarTime, clearedText, compactionText, keptText, toolLabel, toolNow, type AgentMessage, type Todo, type ToolCall } from '../../data/agents'
 import { IMAGE_REVIEW_LABEL, isImageReview, modelDetailsLabel, qualityNote } from '../../data/imageToolLabel'
 import { pythonAnswer, pythonDetail, pythonFailure, pythonStatus, plainLine, waitingFor } from '../../data/agentSteps'
 import { diffCounts, diffLines } from './diff'
@@ -53,14 +53,19 @@ export function compactLines(m: AgentMessage, w: number, full: boolean): Line[] 
   // The rule stops a little short: a line as wide as the screen wraps when ✻ is drawn two cells wide.
   const out: Line[] = [clipLine([...head, seg('─'.repeat(Math.max(0, w - width(head) - 2)), 'accent')], w)]
   const was = c ? `${c.messages} ${c.messages === 1 ? 'message' : 'messages'}, about ${count(c.before)} tokens, now ${count(c.after)}` : ''
+  const kept = keptText(c)
   if (full) out.push(...markdown(m.content.trim(), w - 2).map((l) => [seg('  '), ...l]))
-  else out.push(...wrap([seg(`The agent works from a summary of what is above${was ? ` (${was})` : ''}. /summary shows it.`, 'muted')], w, [seg('  ⎿  ', 'muted')], [seg('     ')]))
+  else out.push(...wrap([seg(`The agent works from a summary of what is above${was ? ` (${was})` : ''}.${kept ? ` It kept ${kept}.` : ''} /summary shows it.`, 'muted')], w, [seg('  ⎿  ', 'muted')], [seg('     ')]))
   return out
 }
+
+/** Where old tool output was cleared: one quiet line. The messages above stay on screen. */
+export const clearedLines = (m: AgentMessage, w: number): Line[] => wrap([seg(`${clearedText(m)} · all of it is still above, and the agent can look it up again`, 'muted')], w, [seg('  ⎿  ', 'muted')], [seg('     ')])
 
 /** A tool call's name and argument, as its header line shows it. */
 export function toolTitle(call: ToolCall): [string, string] {
   switch (call.name) {
+    case 'recall': return s(call, 'find') ? ['Look back', `"${s(call, 'find')}"`] : ['Look back', `#${String(call.arguments?.id ?? '')}${call.arguments?.offset ? `, from ${String(call.arguments.offset)}` : ''}`]
     case 'read_image_learnings': return ['Image learnings', s(call, 'task')]
     case 'save_image_learning': return ['Save image observation', s(call, 'task')]
     case 'save_image_profile': return ['Save style profile', s(call, 'name')]
@@ -309,6 +314,9 @@ export function toolLines(call: ToolCall, result: string, w: number, verbose: bo
       const end = verbose ? pythonDetail(r) : pythonStatus(r)
       return [header(call, failed ? 'red' : 'green', w), under([failed, end].filter(Boolean).join(' · ') || 'Done', failed ? 'red' : 'muted'), ...block(r.stdout), ...block(r.stderr, failed ? 'red' : 'muted'), ...(r.error ? wrap([seg(r.error, 'red')], w, [seg('     ')], [seg('     ')]) : [])]
     }
+    case 'recall':
+      // Its first line says what it is; the rest is what was there (ctrl+o).
+      return ok([under(oneLine(result.split('\n', 1)[0].replace(/^\[|\]$/g, ''), verbose ? 400 : Math.max(20, w - 8))), ...(verbose ? result.split('\n').slice(2, 52).map((l) => clipLine([seg('     '), seg(l, 'muted')], w)) : [])])
     case 'web_search': {
       const list = Array.isArray(json) ? (json as { title?: string; url?: string }[]) : []
       return ok([under(`${list.length} result${list.length === 1 ? '' : 's'}`), ...(verbose ? list.map((r) => clipLine([seg('     '), seg(r.title ?? '', 'bold'), seg(`  ${r.url ?? ''}`, 'muted')], w)) : [])])
