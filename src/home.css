@@ -1437,6 +1437,9 @@
 .agt-set.is-searching :is(.agt-set-body, .agt-set-list, .agt-set-tabs) {
   display: none !important;
 }
+.agt-set.is-tabs .sfind {
+  padding: 2px 0 28px;
+}
 .agt-set.is-sidebar .sfind {
   min-height: 0;
   overflow-y: auto;
@@ -3727,11 +3730,6 @@ textarea.agt-q-input {
   height: 22px;
   background: var(--hue);
   color: var(--bg);
-}
-.set-noresult {
-  margin: 0;
-  padding: 0 8px;
-  font-size: 12px;
 }
 .set-main {
   flex: 1;

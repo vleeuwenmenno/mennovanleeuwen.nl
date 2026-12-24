@@ -86,6 +86,8 @@ function edits(a: string, b: string, max: number): number {
   }
   return last[b.length]
 }
+/** A word without its plural. */
+const one = (word: string) => word.replace(/ies$/, 'y').replace(/([^s])s$/, '$1')
 const typosIn = (word: string) => (word.length < 4 ? 0 : word.length < 8 ? 1 : 2)
 
 /** How well a typed word matches in a text (0: not), and where. */
@@ -99,7 +101,10 @@ function match(q: string, words: Token[], typos: boolean): { score: number; rang
     if (w.text.startsWith(q)) return take(85, w.from, w.from + q.length)
     // "checkin" finds "check-in", "comfy ui" is two words either way.
     const next = words[i + 1]
-    if (next && q.length > w.text.length && (w.text + next.text).startsWith(q) && q.startsWith(w.text)) return take(80, w.from, next.to)
+    const over = q.length - w.text.length
+    if (next && over > 1 && (w.text + next.text).startsWith(q)) return take(80, w.from, next.from + over)
+    // "replies" finds "reply", and the other way round.
+    if (q.length > 3 && one(q) === one(w.text)) return take(75, w.from, w.to)
     const inside = q.length >= 3 ? w.text.indexOf(q) : -1
     if (inside > 0) return take(45, w.from + inside, w.from + inside + q.length)
     const max = typos ? typosIn(q) : 0

@@ -2328,8 +2328,9 @@ const GROUPS: Group[] = [
 ]
 const ACCOUNT_PANE: Pane = { id: 'account', label: 'Account', hue: 'var(--accent)', icon: null, keywords: 'account github sign in sign out profile', blurb: '', render: () => <Account /> }
 const PANES: Pane[] = [ACCOUNT_PANE, ...GROUPS.flatMap((g) => g.panes)]
-/** Where a setting found by the search is, in words: "Agents › New threads › Long jobs". */
+/** The services in Integrations by name, for where a found setting is. */
 const INTEGRATION: Record<string, string> = { updown: 'updown.io', ollama: 'Ollama Cloud', customOpenAI: 'OpenAI-compatible APIs', seafile: 'Seafile', onlyoffice: 'OnlyOffice', mail: 'Mail', immich: 'Immich', calendars: 'Calendars', contacts: 'Contacts', bank: 'Bank accounts' }
+/** Where a setting found by the search is, in words: "Agents › New threads › Long jobs". */
 const settingPath = (s: Setting) => [PANES.find((p) => p.id === s.pane)?.label, ...(s.section ? [agentsSettingPath(s)] : [s.sub && INTEGRATION[s.sub], s.group])].filter(Boolean).join(' › ')
 const everySetting = () => true
 const isPane = (id: string | undefined): id is PaneId => !!id && PANES.some((p) => p.id === id)
@@ -2420,13 +2421,13 @@ export function Settings({ win }: { win: WinState }) {
         </div>
         <SettingsSearchResults search={search} label="Settings found" />
         {!q && (
-        <button className={`set-profile ${current.id === 'account' ? 'is-on' : ''}`} onClick={() => go('account')}>
-          {u?.avatar ? <img src={u.avatar} alt="" /> : <span className="set-profile-blank">{u ? u.login[0].toUpperCase() : '?'}</span>}
-          <span className="set-profile-text">
-            <strong>{u ? (u.name ?? u.login) : 'Guest'}</strong>
-            <span className="muted">{u ? `@${u.login} · GitHub` : 'This browser only'}</span>
-          </span>
-        </button>
+          <button className={`set-profile ${current.id === 'account' ? 'is-on' : ''}`} onClick={() => go('account')}>
+            {u?.avatar ? <img src={u.avatar} alt="" /> : <span className="set-profile-blank">{u ? u.login[0].toUpperCase() : '?'}</span>}
+            <span className="set-profile-text">
+              <strong>{u ? (u.name ?? u.login) : 'Guest'}</strong>
+              <span className="muted">{u ? `@${u.login} · GitHub` : 'This browser only'}</span>
+            </span>
+          </button>
         )}
         {/* What needs you, as macOS lists "Finish setting up" under your name (src/os/alerts.ts). */}
         {!q && alerts.length > 0 && (

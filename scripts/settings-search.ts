@@ -51,6 +51,7 @@ check('case and accents do not matter', names('CAFE creme').join() === 'Theme' &
 check('a choice is found', names('very long').join() === 'Step limit', names('very long'))
 check('a small typo still finds it', names('stpe limit')[0] === 'Step limit' && names('thmee')[0] === 'Theme' && names('buget').includes('Step limit'), [names('stpe limit'), names('thmee'), names('buget')])
 check('a hyphen may be left out', names('checkin').join() === 'Check-in' && names('check-in').join() === 'Check-in', names('checkin'))
+check('one or many is the same', names('themes')[0] === 'Theme' && names('budgets').join() === 'Step limit' && names('job')[0] === 'Step limit', [names('themes'), names('budgets')])
 check('small words are left out when nothing has them', names('how do I change the theme')[0] === 'Theme', names('how do I change the theme'))
 check('nonsense finds nothing', !names('qqzzyx').length && !names('   ').length && !names('?!').length)
 const hit = searchSettings('needle', SAMPLE)[0]
