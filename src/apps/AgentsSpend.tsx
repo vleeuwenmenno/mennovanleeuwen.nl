@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from 'react'
-import { money, type OllamaPlan, type PlanUsage, type PlanWindow, type Spend, type SpendProvider } from '../data/agentStats'
+import { money, type OllamaPlan, type PlanUsage, type Spend, type SpendProvider } from '../data/agentStats'
 import { clearCredit, setCredit } from '../data/agentSpend'
+import { clock, lowCredit, windowName } from '../data/agentUsage'
 import { ask } from '../os/Dialogs'
 
 // What a paid provider has cost this account, on its card in Settings → Agents → Providers, with the
@@ -15,12 +16,6 @@ const ABOUT: Record<SpendProvider, { billing: { url: string; label: string }; un
 
 const day = (at: number | string) => new Date(at).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric', ...(typeof at === 'string' ? { timeZone: 'UTC' } : {}) })
 const calls = (n: number) => `${n} ${n === 1 ? 'call' : 'calls'}`
-
-/** Whether the credit left is at or under what the account wants to be warned at, or used up. */
-export const lowCredit = (spend: Spend | null, provider: SpendProvider) => {
-  const c = spend?.[provider]?.credit
-  return !!c && (c.left <= 0 || (c.low !== null && c.left < c.low))
-}
 
 export function ProviderSpending({ provider, spend, onSpend, source }: { provider: SpendProvider; spend: Spend | null; onSpend: (s: Spend) => void; source: 'settings' | 'server' | null }) {
   const [editing, setEditing] = useState(false)
@@ -133,23 +128,6 @@ export function ProviderSpending({ provider, spend, onSpend, source }: { provide
       )}
     </div>
   )
-}
-
-/** "5-hour limit", "Weekly limit", as the window's length says. */
-function windowName(w: PlanWindow, k: number) {
-  if (w.name) return w.name
-  const m = w.minutes
-  if (!m) return k ? 'Second limit' : 'Limit'
-  if (m === 10_080) return 'Weekly limit'
-  if (m % 1440 === 0) return `${m / 1440}-day limit`
-  if (m % 60 === 0) return `${m / 60}-hour limit`
-  return `${m}-minute limit`
-}
-
-const clock = (at: number) => {
-  const d = new Date(at)
-  const today = d.toDateString() === new Date().toDateString()
-  return d.toLocaleString(undefined, { ...(today ? {} : { weekday: 'short', day: 'numeric', month: 'short' }), hour: '2-digit', minute: '2-digit' })
 }
 
 const cents = (usd: number) => `$${usd.toFixed(2)}`

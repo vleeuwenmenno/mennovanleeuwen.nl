@@ -149,7 +149,7 @@ export async function handleApi(req: IncomingMessage, res: ServerResponse): Prom
         googleEnabled: googleEnabled(),
         google: user ? googleAccount(user) : null,
         caldav: user ? listCaldav(user) : [],
-        integrations: { updown: user ? updownSource(user) : null, ollama: user ? ollamaSource(user) : null, openai: user ? chatProviderReady(user, 'chatgpt') || chatProviderReady(user, 'openai') : false, claude: user ? claudeSource(user) : null, customOpenAI: user ? customOpenAICount(user) : 0, bank: user ? bankLinked(user) : false },
+        integrations: { updown: user ? updownSource(user) : null, ollama: user ? ollamaSource(user) : null, openai: user ? chatProviderReady(user, 'chatgpt') || chatProviderReady(user, 'openai') : false, chatgpt: !!user && chatProviderReady(user, 'chatgpt'), openaiKey: !!user && chatProviderReady(user, 'openai'), claude: user ? claudeSource(user) : null, customOpenAI: user ? customOpenAICount(user) : 0, bank: user ? bankLinked(user) : false },
         seafile: user ? seafileInfo(user) : null,
       }, mergeHeaders(fix.length ? { 'Set-Cookie': fix } : {}, cachePurge(req)))
       return true
