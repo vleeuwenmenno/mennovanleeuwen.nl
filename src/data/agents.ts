@@ -12,6 +12,8 @@ import { EFFORTS, effortFor, type Effort } from './agentModelNames'
 import type { AnsweredBy } from './modelSwitch'
 import type { CheckinMeta } from './checkinPrefs'
 import type { ThreadStats } from './agentStats'
+import { keepLevelOf, type KeepLevel } from './compactKeep'
+import type { MessageSize } from './messageSize'
 import type { SubagentInfo, SubagentOverview, SubagentStep } from './agentSubagents'
 import { labelUrl } from './agentWebRecovery'
 import { artifactReadLabel, pythonStep, terminalStep, type CallWriting } from './agentSteps'
@@ -78,9 +80,11 @@ export type AttachmentInfo = Omit<Attachment, 'text' | 'data' | 'pdf'> & { pdf?:
 /**
  * `checked` (tool results): why it ran without asking, such as a web read Auto's check cleared.
  * Role 'compact': a compaction, its content the summary the model gets in place of everything
- * before it (the window still shows all of it, with a divider here).
+ * before it (the window still shows all of it, with a divider here), but for the latest messages it
+ * kept word for word. Role 'cleared': from here on old tool output goes to the model as short stubs
+ * (meta: how much that saved); everything is still here to read.
  */
-export type AgentMessage = { /** What wrote a reply (src/data/modelSwitch.ts) */ answeredBy?: AnsweredBy; id: number; role: 'user' | 'assistant' | 'tool' | 'compact' | 'report' | 'agent' | 'subagent'; content: string; thinking?: string; toolCalls?: ToolCall[]; toolName?: string; attachments?: AttachmentInfo[]; checked?: string; compact?: Compaction; meta?: MessageMeta; /** Its long texts are short here (server/agentWindows.ts; the whole of it: src/data/agentWindows.ts); `words`: how many its thoughts had */ cut?: { words?: number }; createdAt: number }
+export type AgentMessage = { /** What wrote a reply (src/data/modelSwitch.ts) */ answeredBy?: AnsweredBy; id: number; role: 'user' | 'assistant' | 'tool' | 'compact' | 'cleared' | 'report' | 'agent' | 'subagent'; content: string; thinking?: string; toolCalls?: ToolCall[]; toolName?: string; attachments?: AttachmentInfo[]; checked?: string; compact?: Compaction; meta?: MessageMeta; /** Its long texts are short here (server/agentWindows.ts; the whole of it: src/data/agentWindows.ts); `words`: how many its thoughts had */ cut?: { words?: number }; createdAt: number }
 /**
  * What the app keeps about a message beyond its text (server/agents.ts): a run of a task that
  * continues this thread (one block, its transcript in the run's own thread), the one muted line its
@@ -88,6 +92,7 @@ export type AgentMessage = { /** What wrote a reply (src/data/modelSwitch.ts) */
  * what its parent agent wrote; role 'subagent': in a parent's, a subagent's result.
  */
 export type MessageMeta =
+  | { kind: 'cleared'; upTo: number; results: number; calls: number; before: number; after: number }
   | CheckinMeta
   | { kind: 'taskRun'; task: string; run: string; title: string; number: number | null; trigger: string; status: string; reported: boolean; runThread: string | null; model: string }
   | { kind: 'taskQuiet'; task: string; run: string; title: string; count: number; since: number; last: number }
@@ -97,12 +102,23 @@ export type MessageMeta =
 /**
  * How a compaction came about (server/agents.ts): asked for with /compact (and what to focus on),
  * or by itself, when the context passed the threshold or the model said it was too long; how many
- * messages it stands in for, and roughly how many tokens they took against the summary's.
+ * messages it stands in for, and roughly how many tokens the conversation took before and after.
+ * `keep`: the first message that stayed word for word (null: none; older compactions say nothing),
+ * `kept` how many did, and `said` your own messages from the rest, which stayed too.
  */
-export type Compaction = { /** The seed is the latest part of the chat a subagent was started from */ helper?: boolean; /** Start fresh (the assistant): a boundary with no summary */ fresh?: boolean; /** Start fresh moved what came before, which had bank data, to this thread */ moved?: string; /** A task run's seed: the thread it continues */ seed?: string; auto: boolean; reason?: 'threshold' | 'overflow'; instructions?: string; messages: number; before: number; after: number; model: string; request?: string; files?: string[]; todos?: Todo[] }
+export type Compaction = { /** The seed is the latest part of the chat a subagent was started from */ helper?: boolean; /** Start fresh (the assistant): a boundary with no summary */ fresh?: boolean; /** Start fresh moved what came before, which had bank data, to this thread */ moved?: string; /** A task run's seed: the thread it continues */ seed?: string; auto: boolean; reason?: 'threshold' | 'overflow'; instructions?: string; messages: number; before: number; after: number; model: string; request?: string; files?: string[]; todos?: Todo[]; keep?: number | null; kept?: number; level?: KeepLevel; said?: { id: number; text: string }[]; saidMore?: boolean }
 /** "Compacted by itself: the context was nearly full" and the like, for the divider. */
 export const compactionText = (c: Compaction | undefined) =>
   c?.fresh ? 'Started fresh' : !c?.auto ? 'Conversation compacted' : c.reason === 'overflow' ? 'Conversation compacted by itself: the model said it was too long' : 'Conversation compacted by itself: the context was nearly full'
+/** What stayed in front of the agent besides the summary: "the last 12 messages and 5 of yours before them, word for word". '' for an older compaction, or when nothing did. */
+export function keptText(c: Compaction | undefined): string {
+  const mine = c?.said?.length ?? 0
+  const kept = c?.kept ?? 0
+  const parts = [kept ? `the last ${kept === 1 ? 'message' : `${kept} messages`}` : '', mine ? (kept ? `${mine} of yours from before` : `${mine} ${mine === 1 ? 'message' : 'messages'} of yours`) : ''].filter(Boolean)
+  return parts.length ? `${parts.join(' and ')}, word for word` : ''
+}
+/** "Old tool output cleared · 312k → 90k", for the line where it happened. */
+export const clearedText = (m: AgentMessage) => m.content || 'Old tool output cleared'
 /** "/compact keep the API details": a compaction instead of a message (the server sees it the same way). */
 export const isCompact = (text: string) => /^\/compact(?:\s|$)/i.test(text.trim())
 
@@ -369,7 +385,10 @@ export type ContextPart = { label: string; tokens: number }
  * summary stands in for, and how many times in all); `autoCompact`: the threshold in percent of the
  * window, null when compacting by itself is off.
  */
-export type ContextInfo = { model: string; contextLength: number | null; measured: number | null; estimate: number; parts: ContextPart[]; compaction: { at: number; auto: boolean; hidden: number; times: number } | null; autoCompact: number | null }
+export type ContextInfo = { model: string; contextLength: number | null; measured: number | null; estimate: number; parts: ContextPart[]; compaction: { at: number; auto: boolean; hidden: number; times: number; /** Messages before it that stayed word for word */ kept: number; /** Your own messages from the rest that stayed */ said: number } | null; /** When old tool output was last cleared, while that still counts: how many results, and the context's tokens before and after */ cleared: { at: number; results: number; before: number; after: number } | null; autoCompact: number | null }
+/** What sending a message would first do to a thread on its model: room is made by clearing old tool output or by a summary, or not (`way` null). `estimate`: the thread without it; `limit`: the threshold (null: it never compacts by itself). */
+export type RoomAhead = { model: string; window: number | null; limit: number | null; vision: boolean; compacts: boolean; estimate: number; way: 'clear' | 'summary' | null; settings: { autoCompact: boolean; compactAt: number; compactKeep: KeepLevel } }
+export const getRoomAhead = (id: string, size: MessageSize) => api<RoomAhead>(`/api/agents/threads/${id}/room?chars=${size.chars}&pictures=${size.pictures}&pages=${size.pages}`)
 export const getContext = (id: string) => api<ContextInfo>(`/api/agents/threads/${id}/context`)
 /** The thread's stats for nerds: each model call and tool call, turn by turn (src/data/agentStats.ts adds them up). */
 export const getThreadStats = (id: string) => api<ThreadStats>(`/api/agents/threads/${id}/stats`)
@@ -430,6 +449,8 @@ export type AgentSettings = {
   autoCompact: boolean
   /** How full, in percent of the model's context window: one of COMPACT_AT */
   compactAt: number
+  /** How much of a long thread stays in front of the agent once it is compacted (src/data/compactKeep.ts) */
+  compactKeep: KeepLevel
   /** How far one message may take the agent before it must answer: one of STEP_LEVELS (src/data/agentStepLimit.ts) */
   stepLevel: number
   /** The empty message box suggests an answer when the agent's last message asks you something (the server thinks of it) */
@@ -492,7 +513,7 @@ export const TITLE_EVERY = [3, 4, 6, 10]
 /** How full the context may get before a thread is compacted by itself, as Settings offers it (server/agents.ts has the same). */
 export const COMPACT_AT = [60, 70, 80, 85, 90, 95]
 const effortOf = (v: unknown): Effort | null => EFFORTS.find((e) => e === v) ?? null
-const settingsStore = synced<AgentSettings>('agents', { titleModel: null, checkModel: null, subagentModel: null, quickModel: null, deepModel: null, quickEffort: null, deepEffort: null, titleEffort: null, checkEffort: null, mode: 'quick', promptFile: null, tools: USUAL_TOOLS, seenTools: ALL_TOOLS, skillsFolder: null, skillsOff: [], titleRefresh: true, titleEvery: 3, autoCompact: true, compactAt: 85, stepLevel: STEP_LEVEL_DEFAULT, replySuggestions: true, whileWorking: 'queue', favoriteModels: [], sidebarStyle: 'classic', taskModel: null, taskReport: TASK_REPORT_DEFAULTS, taskKeep: 100, taskMailRuns: DEFAULT_BUDGET_RUNS, taskMailTokens: DEFAULT_BUDGET_TOKENS, dictationLanguage: '' }, {
+const settingsStore = synced<AgentSettings>('agents', { titleModel: null, checkModel: null, subagentModel: null, quickModel: null, deepModel: null, quickEffort: null, deepEffort: null, titleEffort: null, checkEffort: null, mode: 'quick', promptFile: null, tools: USUAL_TOOLS, seenTools: ALL_TOOLS, skillsFolder: null, skillsOff: [], titleRefresh: true, titleEvery: 3, autoCompact: true, compactAt: 85, compactKeep: 'balanced', stepLevel: STEP_LEVEL_DEFAULT, replySuggestions: true, whileWorking: 'queue', favoriteModels: [], sidebarStyle: 'classic', taskModel: null, taskReport: TASK_REPORT_DEFAULTS, taskKeep: 100, taskMailRuns: DEFAULT_BUDGET_RUNS, taskMailTokens: DEFAULT_BUDGET_TOKENS, dictationLanguage: '' }, {
   normalize: (v) => {
     const s = (v ?? {}) as Partial<AgentSettings>
     return {
@@ -516,6 +537,7 @@ const settingsStore = synced<AgentSettings>('agents', { titleModel: null, checkM
       titleEvery: TITLE_EVERY.includes(Number(s.titleEvery)) ? Number(s.titleEvery) : 3,
       autoCompact: s.autoCompact !== false,
       compactAt: COMPACT_AT.includes(Number(s.compactAt)) ? Number(s.compactAt) : 85,
+      compactKeep: keepLevelOf(s.compactKeep),
       stepLevel: stepLevelOf(s.stepLevel),
       replySuggestions: s.replySuggestions !== false,
       whileWorking: s.whileWorking === 'steer' ? 'steer' : 'queue',
@@ -661,29 +683,40 @@ export function agentModels(): Promise<ModelInfo[]> {
  * Sends the user's message and reads the answer as it streams: each JSON line is one event.
  * Aborting `signal` stops the turn on the server too.
  */
-export async function sendMessage(id: string, text: string, attachments: Attachment[], onEvent: (e: TurnEvent) => void, signal: AbortSignal, opts: { terminal?: boolean; exec?: boolean } = {}) {
+export async function sendMessage(id: string, text: string, attachments: Attachment[], onEvent: (e: TurnEvent) => void, signal: AbortSignal, opts: { terminal?: boolean; exec?: boolean; /** With /compact: Compact now, which clears old tool output when that is enough */ asNeeded?: boolean } = {}) {
   const res = await fetch(`/api/agents/threads/${id}/messages`, {
     method: 'POST',
     credentials: 'same-origin',
     headers: { 'Content-Type': 'application/json' },
     // From the terminal's agents command, which can run the terminal tool. The time zone gives the
     // agent today's date and the calendar tools' times where the user is.
-    body: JSON.stringify({ text, attachments, client: { timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone, ...(opts.terminal ? { terminal: true } : opts.exec ? { exec: true } : {}) } }),
+    body: JSON.stringify({ text, attachments, ...(opts.asNeeded ? { asNeeded: true } : {}), client: { timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone, ...(opts.terminal ? { terminal: true } : opts.exec ? { exec: true } : {}) } }),
     signal,
   })
   await readEvents(res, onEvent)
 }
 
 /**
- * Retry: the thread's last turn again (its partial, failed or finished reply goes), streamed like
- * sendMessage. Queued messages run after it.
+ * Whether the last turn has steps to carry on from (a tool's result since your last message), as the
+ * server counts them. `mine`: your last message is further back than what is loaded.
  */
-export async function retryTurn(id: string, onEvent: (e: TurnEvent) => void, signal: AbortSignal, opts: { terminal?: boolean; exec?: boolean; /** Another model for this turn only */ model?: string } = {}) {
+export function stepsLeft(messages: AgentMessage[], mine = false): boolean {
+  const at = messages.map((m) => m.role).lastIndexOf('user')
+  if (at < 0 ? !mine : messages[at].checked?.startsWith('image-')) return false
+  return messages.slice(at + 1).some((m) => m.role === 'tool')
+}
+
+/**
+ * Retry: the thread's last turn again (its partial, failed or finished reply goes), streamed like
+ * sendMessage. Queued messages run after it. `goOn`: nothing goes, the turn carries on from its last
+ * saved step (when stepsLeft says there are any).
+ */
+export async function retryTurn(id: string, onEvent: (e: TurnEvent) => void, signal: AbortSignal, opts: { terminal?: boolean; exec?: boolean; /** Another model for this turn only */ model?: string; goOn?: boolean } = {}) {
   const res = await fetch(`/api/agents/threads/${id}/retry`, {
     method: 'POST',
     credentials: 'same-origin',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ ...(opts.model ? { model: opts.model } : {}), client: { timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone, ...(opts.terminal ? { terminal: true } : opts.exec ? { exec: true } : {}) } }),
+    body: JSON.stringify({ ...(opts.model ? { model: opts.model } : {}), ...(opts.goOn ? { continue: true } : {}), client: { timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone, ...(opts.terminal ? { terminal: true } : opts.exec ? { exec: true } : {}) } }),
     signal,
   })
   await readEvents(res, onEvent)
@@ -872,6 +905,12 @@ export function toolLabel(call: ToolCall, result?: string): string {
     case 'read_thread': {
       try { const title = JSON.parse(result ?? '{}').title; if (typeof title === 'string' && title) return `Read “${title}”` } catch { /* The result may not have arrived yet. */ }
       return 'Read an earlier thread'
+    }
+    case 'recall': {
+      if (s('find')) return `Searched this thread for “${s('find').slice(0, 80)}”`
+      // "[#812: the result of read_file js/save.js, from Tue 22 Dec…"
+      const what = /^\[#\d+: (?:the result of (?:[\w-]+ (?=\S)(?!from ))?)?(.{1,120}?), from /.exec(result ?? '')?.[1]
+      return `Looked back at ${what ? what.replace(/^your own reply.*/, 'an earlier reply').replace(/^the user's message/, 'your message') : 'something earlier in this thread'}`
     }
     case 'read_image_learnings': return 'Read image learning evidence'
     case 'save_image_learning': return 'Save image observation'

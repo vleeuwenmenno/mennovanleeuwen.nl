@@ -289,8 +289,9 @@ try {
   const beforeBranch = db.prepare('SELECT * FROM agent_messages WHERE thread_id = ? ORDER BY id').all(source) as J[]
   const branch = await api('POST', `/api/agents/threads/${source}/branch`, { messageId: boundary })
   const copied = db.prepare('SELECT * FROM agent_messages WHERE thread_id = ? ORDER BY id').all(branch.thread.id) as J[]
-  const contents = (rows: J[]) => rows.map(({ id: _id, thread_id: _thread, ...row }) => row)
+  const contents = (rows: J[]) => rows.map(({ id: _id, thread_id: _thread, was: _was, ...row }) => row)
   check('Branch copies exactly through the boundary, including thinking, calls, attachments and compaction', JSON.stringify(contents(copied)) === JSON.stringify(contents(beforeBranch.filter((m) => m.id <= boundary))))
+  check('Each copy remembers the id it had, for what a summary points to', copied.every((m, i) => m.was === JSON.stringify([beforeBranch[i].id])))
   check('Branch leaves original messages untouched', JSON.stringify(db.prepare('SELECT * FROM agent_messages WHERE thread_id = ? ORDER BY id').all(source)) === JSON.stringify(beforeBranch))
   const sourceRow = db.prepare('SELECT * FROM agent_threads WHERE id = ?').get(source) as J, branchRow = db.prepare('SELECT * FROM agent_threads WHERE id = ?').get(branch.thread.id) as J
   check('Branch carries every requested setting', ['mode', 'model', 'tools', 'project_id', 'workdir', 'permission', 'image_config', 'image_profile_id'].every((key) => branchRow[key] === sourceRow[key]))

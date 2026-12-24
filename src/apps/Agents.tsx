@@ -79,12 +79,15 @@ import {
   type QueuedMessage,
   isDropped,
   retryTurn,
+  stepsLeft,
   branchThread,
   generateAnother,
   rewindThread,
   interruptionText,
+  clearedText,
   compactionText,
   isCompact,
+  keptText,
   regenerateTitle,
   threadMatches,
   alsoKnownAs,
@@ -163,6 +166,7 @@ import { AgentsArtifactPanel } from './AgentsArtifactPanel'
 import { artifactHistory, artifactInLink, parseArtifactReturn, type ArtifactReturn, type ChatScroll } from './agentsArtifacts'
 import { PythonFiles, PythonResult } from './AgentsPythonResult'
 import { TurnWaiting, useWriting, writingNow, type WritingNow } from './AgentsWaiting'
+import { outlivesRewind } from '../data/compactKeep'
 import { pythonAnswer, pythonFailure, pythonStatus, pythonStep } from '../data/agentSteps'
 import { useTaskBadge, useTasksChanged, type TasksChange } from '../data/agentTasks'
 import { OpenSubagent, OpenSubagentButton, ParentMessage, SubagentCard, SubagentNews, SubagentResult, SubagentsButton, SubagentsHome, subagentOfStep, TaskQuietLine, TaskRunBlock, TaskRunStrip, type GiveOptions, type HomeView } from './AgentsSubagents'
@@ -187,7 +191,8 @@ import { landsOnAssistant, useAssistant } from './useAssistant'
 import { shareArrived } from './agentsPage/share'
 import { ModelDivider, PendingModelDivider } from './AgentsModelDivider'
 import { QueuedMessages } from './AgentsQueued'
-import { otherWay, WHILE_WORKING, WorkingSendButton } from './AgentsSendButton'
+import { CompactSendButton, otherWay, WHILE_WORKING, WorkingSendButton } from './AgentsSendButton'
+import { roomLine, roomText, useRoomAhead } from './agentsRoom'
 import { latestTop, queuedBelow } from './agentsFollow'
 import { ASSISTANT_FRESH, useAssistantPrefs, bankWarning } from '../data/assistant'
 import { forgetWindow, keepWindow, lastWindow, mergeWindow, OLDER_PAGE, OPEN_PAGE, TURN_PAGE, WHOLE_LEAN, wholeMessage, type LastWindow } from '../data/agentWindows'
@@ -1753,9 +1758,13 @@ export function Conversation({ embedded, id, draftProject, projects, listThread,
     if (thread) updateThread(thread.id, { mode: m }).then((t) => (setThread(t), onChanged()), (e: Error) => setError(e.message))
     else (setDraftMode(m), setDraftModel(null))
   }
+  /** The model just picked, on its way to the server: what is sent right after waits for it, and does not go to the old one. */
+  const modelSaving = useRef<Promise<boolean> | null>(null)
   const setModel = (name: string) => {
-    if (thread) updateThread(thread.id, { model: name }).then((t) => (setThread(t), onChanged()), (e: Error) => setError(e.message))
-    else setDraftModel(name)
+    if (!thread) return setDraftModel(name)
+    const saving = updateThread(thread.id, { model: name }).then((t) => (setThread(t), onChanged(), true), (e: Error) => (setError(e.message), false))
+    modelSaving.current = saving
+    void saving.then(() => { if (modelSaving.current === saving) modelSaving.current = null })
   }
   const effortPicked = thread ? (thread.effort ?? null) : draftEffort
   const setEffort = (e: Effort | null) => {
@@ -1889,8 +1898,8 @@ export function Conversation({ embedded, id, draftProject, projects, listThread,
   // Pressed Send while the thread was still opening: it is not sent, and says so.
   const [early, setEarly] = useState(false)
   useEffect(() => { if (!opening) setEarly(false) }, [opening])
-  /** `how`: what it does while the agent works, when not as the button says. */
-  const send = async (asked?: string, how: WhileWorking | 'now' = whileWorking) => {
+  /** `how`: what it does while the agent works, when not as the button says; `asNeeded`: Compact now (the server clears old tool output when that is enough). */
+  const send = async (asked?: string, how: WhileWorking | 'now' = whileWorking, asNeeded = false) => {
     // Not known yet what is in this thread, or whether it is answering.
     if (opening) return setEarly(true)
     const typed = (asked ?? text).trim()
@@ -1970,7 +1979,8 @@ export function Conversation({ embedded, id, draftProject, projects, listThread,
       abort.current = ctl
       let accepted = false
       try {
-        await sendMessage(target.id, message, attached, (e) => ((accepted ||= (e.type === 'message' && e.message.role === 'user') || e.type === 'compact'), onEvent(e)), ctl.signal, { exec: true })
+        if ((await modelSaving.current) === false) throw new Error('The model you picked could not be set, so nothing was sent')
+        await sendMessage(target.id, message, attached, (e) => ((accepted ||= (e.type === 'message' && e.message.role === 'user') || e.type === 'compact'), onEvent(e)), ctl.signal, { exec: true, asNeeded })
       } catch (e) {
         // Dropped on the way, not refused: the turn may well go on (or the server is restarting).
         if (!isDropped(e) || ctl.signal.aborted) throw e
@@ -2045,7 +2055,7 @@ export function Conversation({ embedded, id, draftProject, projects, listThread,
       title: 'Compact this conversation?',
       body: (
         <>
-          <p>The model writes a summary of the conversation so far and works from that from now on, which frees up its context window. Every message stays here to read.</p>
+          <p>The model writes a summary of the older part of the conversation and works from that, your own messages and the latest ones from now on, which frees up its context window. Every message stays here to read, and it can look one up again.</p>
           <label className="agt-compact-focus">
             <span className="muted">What should the summary keep in particular? (optional)</span>
             <textarea rows={3} placeholder="For example: the API details and the open bugs" onChange={(e) => (focus = e.target.value)} />
@@ -2070,8 +2080,9 @@ export function Conversation({ embedded, id, draftProject, projects, listThread,
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ask, opening])
 
-  // Retry: the last turn again (what it left goes), streamed into this window like a message.
-  const retry = async (other?: string) => {
+  // Retry: the last turn again (what it left goes), streamed into this window like a message. `goOn`:
+  // it carries on after its last step instead, and nothing goes.
+  const retry = async (other?: string, goOn = false) => {
     // Another model is checked by the server: the thread's own is not the one asked.
     if (!thread || sending.current || (!other && !(await mayRunWithBank()))) return
     sending.current = true
@@ -2084,14 +2095,14 @@ export function Conversation({ embedded, id, draftProject, projects, listThread,
     // Your message is further back than what is loaded: all of this is its reply.
     if (at < 0 && !thread.interrupted?.compact && older?.turn === 'user') at = 0
     // Another model goes on from what already ran, so nothing runs twice (server/agents.ts retryTurn).
-    if (other && at >= 0 && messages.slice(at).some((m) => m.role === 'tool')) at = -1
-    setMessages((ms) => (at >= 0 ? ms.slice(0, at) : ms))
+    if (goOn || (other && at >= 0 && messages.slice(at).some((m) => m.role === 'tool'))) at = -1
+    setMessages((ms) => (at >= 0 ? [...ms.slice(0, at), ...(ms[at]?.role === 'user' ? ms.slice(at).filter((m) => outlivesRewind(m, ms[at].id)) : [])] : ms))
     setThread((t) => (t ? { ...t, interrupted: null } : t))
     setLive({ content: '', thinking: '' })
     const ctl = new AbortController()
     abort.current = ctl
     try {
-      await retryTurn(thread.id, onEvent, ctl.signal, { exec: true, ...(other ? { model: other } : {}) })
+      await retryTurn(thread.id, onEvent, ctl.signal, { exec: true, goOn, ...(other ? { model: other } : {}) })
     } catch (e) {
       if (isDropped(e) && !ctl.signal.aborted) lose()
       else if ((e as Error).name !== 'AbortError') {
@@ -2140,6 +2151,8 @@ export function Conversation({ embedded, id, draftProject, projects, listThread,
   const lastAsk = [...messages].reverse().find((m) => m.role === 'user' || m.compact?.fresh)
   const freshSince = lastAsk ? lastAsk.role === 'compact' : older?.turn === 'fresh'
   const asked = messages.some((m) => m.role === 'user') || older?.turn === 'user'
+  // A turn cut short after some steps can carry on from there.
+  const canGoOn = !thread?.interrupted?.compact && stepsLeft(messages, older?.turn === 'user')
   const retryAt = (() => {
     if (messages.at(-1)?.role === 'compact') return null
     let at: number | null = null
@@ -2162,12 +2175,12 @@ export function Conversation({ embedded, id, draftProject, projects, listThread,
   // undone), and it comes back into the message box to edit and send again.
   const rewindTo = async (m: AgentMessage, edit: boolean) => {
     if (!thread) return
-    const after = messages.filter((x) => x.id > m.id && x.role !== 'compact')
+    const after = messages.filter((x) => x.id > m.id && x.role !== 'compact' && x.role !== 'cleared')
     const mine = after.filter((x) => x.role === 'user').length
     const theirs = after.length - mine
     const parts = [mine ? `${mine} more of yours` : '', theirs ? `${theirs} from the agent (replies and tool results)` : ''].filter(Boolean).join(' and ')
-    // A compaction after it summarised messages that go: it goes too.
-    const compactions = messages.filter((x) => x.id > m.id && x.role === 'compact').length
+    // A compaction after it that summarised messages that go: it goes too.
+    const compactions = messages.filter((x) => x.id > m.id && x.role === 'compact' && !outlivesRewind(x, m.id)).length
     const ok = await confirmDialog({
       title: edit ? 'Edit and send this message again?' : 'Rewind to this message?',
       body: (
@@ -2187,7 +2200,7 @@ export function Conversation({ embedded, id, draftProject, projects, listThread,
     try {
       const r = await rewindThread(thread.id, m.id)
       if (editingQ) cancelEdit()
-      const rest = messagesNow.current.filter((x) => x.id < m.id)
+      const rest = messagesNow.current.filter((x) => x.id < m.id || outlivesRewind(x, m.id))
       const now = await getThread(thread.id, OPEN_PAGE).catch(() => null)
       setThread(now?.thread ?? r.thread)
       if (now) take(now, rest)
@@ -2622,10 +2635,15 @@ export function Conversation({ embedded, id, draftProject, projects, listThread,
   // Warned only when the model that will answer is known (the thread's, or the usual one from Settings) and has no vision.
   const visionless = files.some((f) => f.kind === 'image') && !!shownInfo && !shownInfo.vision
   const pretty = shownModel ? modelName(shownModel, shownInfo?.label) : null
+  // Whether sending first makes room in the thread, which the send button then says; with an empty box it does only that.
+  const room = useRoomAhead(thread, messages, { idle: !opening && !answering && !editingQ, text, files })
+  const nothingToSend = !text.trim() && !files.length
+  const roomId = useId()
   // The pill's compact form drops the family where the rest still says which model it is:
   // "DeepSeek V4.1 Flash" → "V4.1 Flash", "Claude Opus 5.5" → "Opus 5.5", but "GLM 5.3" stays.
   const rest = pretty && pretty.name.startsWith(`${pretty.family} `) ? pretty.name.slice(pretty.family.length + 1) : ''
   const shortName = pretty ? (/^[a-z].{3}/i.test(rest) ? rest : pretty.name) : ''
+  const roomNote = room.never || (room.way && touch) ? roomLine(room, (room.never ? pretty?.name : shortName) || 'this model', nothingToSend) : null
   const efforts = shownInfo?.efforts ?? []
   const effort = effectiveEffort(shownInfo, effortPicked, mode, settingsNow)
   const modeEffort = effectiveEffort(shownInfo, null, mode, settingsNow)
@@ -2652,7 +2670,7 @@ export function Conversation({ embedded, id, draftProject, projects, listThread,
     const ro = new ResizeObserver(fit)
     ro.observe(bar)
     return () => ro.disconnect()
-  }, [fitKey, !!effort, answering])
+  }, [fitKey, !!effort, answering, !!room.way])
   const effortMenu = (e: React.MouseEvent) =>
     openMenuAt(
       e.currentTarget,
@@ -2997,12 +3015,17 @@ export function Conversation({ embedded, id, draftProject, projects, listThread,
         {/* Not under a compaction that went well: Retry would answer the message before it again. A
             turn that ended well has Retry in its last answer's (or image's) row; this line is for
             a dropped or interrupted turn, or one that left nothing to put it under. */}
-        {!answering && !reconnecting && thread && !freshSince && !dropped && !opening && thread.interrupted?.unreachable && asked && <UnreachableCut what={thread.interrupted.unreachable} error={thread.interrupted.error} models={models} onRetry={(model) => void retry(model)} />}
+        {!answering && !reconnecting && thread && !freshSince && !dropped && !opening && thread.interrupted?.unreachable && asked && <UnreachableCut what={thread.interrupted.unreachable} error={thread.interrupted.error} models={models} goesOn={canGoOn} onRetry={(model) => void retry(model, !model && canGoOn)} />}
         {!answering && !reconnecting && thread && !freshSince && !(thread.interrupted?.unreachable && !dropped) && !opening && asked && (dropped || !!thread.interrupted || (messages.at(-1)?.role !== 'compact' && retryAt === null)) && (
           <div className={`agt-cut ${dropped || thread.interrupted ? 'is-error' : ''}`}>
             {dropped ? <span>The connection dropped</span> : thread.interrupted && <span>{interruptionText(thread.interrupted)}</span>}
+            {(dropped || thread.interrupted) && canGoOn && (
+              <button type="button" className="btn btn-small btn-primary" onClick={() => void retry(undefined, true)} title="Carry on after the last step; everything it did stays">
+                Continue
+              </button>
+            )}
             <button type="button" className={dropped || thread.interrupted ? 'btn btn-small' : 'agt-retry'} onClick={() => void retry()} title="Run your last message again; what the agent wrote for it goes">
-              ↻ Retry
+              ↻ {(dropped || thread.interrupted) && canGoOn ? 'Start over' : 'Retry'}
             </button>
             {dropped && (
               <button type="button" className="btn btn-small" onClick={() => (lose(), setRejoin((n) => n + 1))} title="Look for the turn again">
@@ -3230,6 +3253,19 @@ export function Conversation({ embedded, id, draftProject, projects, listThread,
               <button className="agt-send has-label" disabled={(!text.trim() && !files.length) || reading > 0} title="Save the queued message (Enter)">
                 Save
               </button>
+            ) : !answering && room.way ? (
+              <CompactSendButton
+                now={nothingToSend}
+                short={compact}
+                disabled={reading > 0}
+                hint={roomText(room, pretty?.name ?? 'this model', nothingToSend)}
+                describedBy={roomNote ? roomId : undefined}
+                onNow={(keyboard) => {
+                  // Pressed with the keyboard, the box gets the focus the button loses; a phone's keyboard stays down.
+                  if (keyboard && !touch) input.current?.focus()
+                  void send('/compact', undefined, true)
+                }}
+              />
             ) : !answering ? (
               <button className="agt-send" disabled={(!text.trim() && !files.length) || reading > 0 || opening} aria-label="Send" title={opening ? 'The thread is still opening' : 'Send (Enter; Shift+Enter for a new line)'}>
                 <Icon name="send" size={16} />
@@ -3245,6 +3281,7 @@ export function Conversation({ embedded, id, draftProject, projects, listThread,
             )}
           </div>
         </div>
+        {roomNote && <p className="agt-room-note muted" id={roomId}>{roomNote}</p>}
         {early && <p className="agt-send-wait muted" role="status">This thread is still opening. What you wrote is kept: send it once the messages are here.</p>}
         {dictationNote && <p className="agt-dict-note muted" role="status">{dictationNote}</p>}
         {visionless && <p className="agt-warn">{pretty?.name ?? model} can't see pictures: pick a model that sees, or the pictures go as names only.</p>}
@@ -3334,6 +3371,10 @@ function Messages({ newFrom, switches, models, onOpenThread, days, threadId, mes
     if (m.role === 'tool') continue // drawn with the call that asked for it
     if (m.role === 'compact') {
       out.push(m.compact?.fresh ? <CompactDivider key={m.id} m={m} onOpenThread={onOpenThread} /> : <div key={m.id} className="agt-act-host" data-msg={m.id}><CompactDivider m={m} />{row(m, 'Summary', [{ label: 'Copy summary', onSelect: () => copy(m.content) }])}</div>)
+      continue
+    }
+    if (m.role === 'cleared') {
+      out.push(<ClearedLine key={m.id} m={m} />)
       continue
     }
     // A task that continues this thread: one block per run that reported, one muted line for its quiet runs.
@@ -3480,12 +3521,29 @@ function CompactDivider({ m, onOpenThread }: { m: AgentMessage; onOpenThread?: (
       </summary>
       <div className="agt-compact-body">
         <p className="muted">
-          From here on the agent works from this summary instead of the {c ? `${c.messages} ${c.messages === 1 ? 'message' : 'messages'}` : 'messages'} above it
-          {c ? ` (about ${tokenCount(c.before)} tokens down to ${tokenCount(c.after)})` : ''}. They stay here for you to read.
+          From here on the agent works from this summary instead of the {c ? `${c.messages} ${c.messages === 1 ? 'message' : 'messages'}` : 'messages'} {c?.kept ? 'it stands for' : 'above it'}
+          {c ? ` (about ${tokenCount(c.before)} tokens down to ${tokenCount(c.after)})` : ''}. {keptText(c) ? `It kept ${keptText(c)}. ` : ''}Everything stays here for you to read{c && 'keep' in c ? ', and the agent can look it up again' : ''}.
         </p>
         <article className="zed-preview agt-answer">
           <MarkdownPreview text={m.content} money />
         </article>
+      </div>
+    </details>
+  )
+}
+
+/** Where old tool output was cleared: one quiet line, which opens to what that means. */
+export function ClearedLine({ m }: { m: AgentMessage }) {
+  const c = m.meta?.kind === 'cleared' ? m.meta : null
+  return (
+    <details className="agt-compact agt-cleared" data-msg={m.id}>
+      <summary>
+        <span className="agt-compact-label">{clearedText(m)}</span>
+      </summary>
+      <div className="agt-compact-body">
+        <p className="muted">
+          The context was nearly full, so {c ? `${c.results} older tool ${c.results === 1 ? 'result' : 'results'}` : 'older tool results'} above {c?.results === 1 ? 'goes' : 'go'} to the agent as a short note each from here on. The conversation itself is untouched. Everything stays here for you to read, and the agent can look it up again.
+        </p>
       </div>
     </details>
   )
@@ -3945,7 +4003,8 @@ function threadMarkdown(title: string, messages: AgentMessage[]): string {
       const results = messages.slice(messages.indexOf(m) + 1).filter((r, k, rest) => r.role === 'tool' && rest.slice(0, k).every((x) => x.role === 'tool'))
       const steps = (m.toolCalls ?? []).map((c, j) => `- ${toolLabel(c, results[j]?.content)}`).join('\n')
       if (m.content.trim() || steps) out.push(`## Agent\n\n${[steps, m.content.trim()].filter(Boolean).join('\n\n')}`)
-    } else if (m.role === 'compact') out.push(`---\n\n*${compactionText(m.compact)}. The summary the agent works from since:*\n\n${m.content.split('\n').map((l) => `> ${l}`).join('\n')}\n\n---`)
+    } else if (m.role === 'cleared') continue
+    else if (m.role === 'compact') out.push(`---\n\n*${compactionText(m.compact)}. The summary the agent works from since:*\n\n${m.content.split('\n').map((l) => `> ${l}`).join('\n')}\n\n---`)
     else if (m.role === 'report' && m.meta?.kind === 'checkin') out.push(`## Morning check-in\n\n${m.content}`)
     else if (m.role === 'report' && m.meta?.kind !== 'taskQuiet') out.push(`## Task report\n\n${m.content.split('\n').map((l) => `> ${l}`).join('\n')}`)
     else if (m.role === 'subagent') out.push(`## Subagent\n\n${m.content.split('\n').map((l) => `> ${l}`).join('\n')}`)
@@ -4074,12 +4133,13 @@ function ContextPanel({ panelId, id, version, tab, onTab, onCompact, onClose }: 
           </ul>
           <p className="muted agt-ctx-note">
             {info.measured !== null ? `Ollama counted ${info.measured.toLocaleString()} tokens after the last reply. ` : ''}
-            The parts are estimates (about 4 characters a token) of what the next message sends: ≈ {tokenCount(info.estimate)} in all. Older tool results go in shortened.
+            The parts are estimates (about 4 characters a token) of what the next message sends: ≈ {tokenCount(info.estimate)} in all.
           </p>
           <p className="muted agt-ctx-note agt-ctx-compact">
             {info.compaction
-              ? `Compacted ${info.compaction.times === 1 ? 'once' : `${info.compaction.times} times`}, last ${info.compaction.auto ? 'by itself' : 'on request'} at ${new Date(info.compaction.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}: the summary stands in for the ${info.compaction.hidden} messages before it. `
+              ? `Compacted ${info.compaction.times === 1 ? 'once' : `${info.compaction.times} times`}, last ${info.compaction.auto ? 'by itself' : 'on request'} at ${new Date(info.compaction.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}: the summary stands in for ${info.compaction.hidden} earlier messages${info.compaction.kept ? `, and ${info.compaction.kept} stayed word for word` : ''}. `
               : ''}
+            {info.cleared ? `Old tool output cleared at ${new Date(info.cleared.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}: ${info.cleared.results} ${info.cleared.results === 1 ? 'result' : 'results'}, ${tokenCount(info.cleared.before)} → ${tokenCount(info.cleared.after)} tokens. ` : ''}
             {info.autoCompact !== null ? `It compacts by itself at ${info.autoCompact}% of the window (the mark on the bar).` : `Compacting by itself is off (${settingsWhere('New threads')}).`}
             {onCompact && (
               <>

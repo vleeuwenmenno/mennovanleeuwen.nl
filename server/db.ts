@@ -448,6 +448,9 @@ export function database(): DatabaseSync {
   // Added later: a compaction (server/agents.ts), saved as a message with role 'compact' whose
   // content is the summary; this says how it came about (JSON {auto, reason?, instructions?, …}).
   if (!cols('agent_messages').includes('compact')) db.exec('ALTER TABLE agent_messages ADD COLUMN compact TEXT')
+  // Added later: the ids a branch's copy of a message had in the threads it came from (JSON list), so
+  // what a summary points to by id is still found there (server/agentRecall.ts).
+  if (!cols('agent_messages').includes('was')) db.exec('ALTER TABLE agent_messages ADD COLUMN was TEXT')
   // Thread stats (server/agentStats.ts): a reply's model call, a tool result's time. Older messages have none.
   if (!cols('agent_messages').includes('stats')) db.exec('ALTER TABLE agent_messages ADD COLUMN stats TEXT')
   if (!cols('agent_memories').includes('image_profile')) db.exec('ALTER TABLE agent_memories ADD COLUMN image_profile TEXT')

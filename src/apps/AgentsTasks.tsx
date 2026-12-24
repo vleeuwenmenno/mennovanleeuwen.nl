@@ -6,7 +6,7 @@ import { MarkdownPreview } from './Zed'
 import { Select } from '../os/Select'
 import { ask, tell } from '../os/Dialogs'
 import { hasCalendar, useAccount } from '../os/account'
-import { agentModels, followThread, getThread, listThreads, liveAfter, toolLabel, useAgentModelsVersion, type AgentMessage, type LiveReply, type ModelInfo, type Thread, type ToolCall, type TurnEvent } from '../data/agents'
+import { agentModels, clearedText, compactionText, followThread, getThread, listThreads, liveAfter, toolLabel, useAgentModelsVersion, type AgentMessage, type LiveReply, type ModelInfo, type Thread, type ToolCall, type TurnEvent } from '../data/agents'
 import { WHOLE_LEAN } from '../data/agentWindows'
 import { useWholeCall, useWholeText, wholeCall, wholeThoughts, WholeText, type WholeCall } from './AgentsThreadLoading'
 import { useAssistantPrefs } from '../data/assistant'
@@ -833,6 +833,12 @@ export function Transcript({ thread, messages, live, model, asking, userLabel = 
           <summary className="muted">{m.compact.helper ? 'The part of the chat it was given' : 'Context from the thread it continues'}</summary>
           <pre>{m.content}</pre>
         </details>,
+      )
+    else if (m.role === 'compact' || m.role === 'cleared')
+      out.push(
+        <p key={m.id} className="agt-tk-msg muted">
+          {m.role === 'cleared' ? clearedText(m) : compactionText(m.compact)}
+        </p>,
       )
     else if (m.role === 'user' || m.role === 'agent')
       out.push(
