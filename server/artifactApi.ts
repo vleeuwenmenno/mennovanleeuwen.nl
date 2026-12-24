@@ -1,6 +1,6 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { User } from './auth.ts'
-import { ARTIFACT_LIMITS, type ArtifactDetail, type ArtifactFileInput, type ArtifactKind } from '../src/data/artifacts.ts'
+import { ARTIFACT_LIMITS, type ArtifactDetail, type ArtifactFileInput, type ArtifactKind, type ArtifactShareKind } from '../src/data/artifacts.ts'
 import {
   addVersion,
   createArtifact,
@@ -18,7 +18,7 @@ import {
 } from './artifactStore.ts'
 import { artifactsOrigin, contentTypeFor } from './artifactHeaders.ts'
 import { renderToken } from './artifactTokens.ts'
-import { createShare, deleteShare, listShares } from './artifactShares.ts'
+import { createShare, deleteShare, listShares, updateShare } from './artifactShares.ts'
 import { APP_ICON_BODY, appIconInfo, putAppIcon } from './artifactApp.ts'
 import { clearSaves, listSaves, putSave, SAVE_BODY, saveStamps } from './artifactSaves.ts'
 import { HttpError, json, readJson, SECURITY, UNTRUSTED } from './http.ts'
@@ -53,6 +53,7 @@ function notFound(): never {
   throw new HttpError(404, 'Not found')
 }
 
+const isShareKind = (v: unknown): v is ArtifactShareKind => v === 'version' || v === 'latest' || v === 'choose'
 const isInt = (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v)
 
 function object(value: unknown): Record<string, unknown> {
@@ -248,6 +249,7 @@ export async function handleArtifactsApi(req: IncomingMessage, res: ServerRespon
     if (method === 'POST') {
       const b = object(await readJson<unknown>(req, SMALL_BODY))
       if (b.version !== undefined && !isInt(b.version)) bad()
+      if (b.kind !== undefined && !isShareKind(b.kind)) bad()
       if (!(b.expiresIn === null || (isInt(b.expiresIn) && b.expiresIn > 0))) bad()
       needArtifact(user.id, id)
       return (
@@ -257,6 +259,7 @@ export async function handleArtifactsApi(req: IncomingMessage, res: ServerRespon
           createShare(user.id, user.admin, id, {
             expiresIn: b.expiresIn as number | null,
             ...(b.version !== undefined ? { version: b.version as number } : {}),
+            ...(b.kind !== undefined ? { kind: b.kind } : {}),
           }),
         ),
         true
@@ -286,6 +289,13 @@ export async function handleArtifactsApi(req: IncomingMessage, res: ServerRespon
   m = R_SHARE.exec(path)
   if (m) {
     const id = m[1]
+    if (method === 'PATCH') {
+      const b = object(await readJson<unknown>(req, SMALL_BODY))
+      // Fixing a share needs the version meant: the current one may have changed since it was read.
+      if (!isShareKind(b.kind) || (b.kind === 'version' ? !isInt(b.version) : b.version !== undefined)) bad()
+      needArtifact(user.id, id)
+      return json(res, 200, updateShare(user.id, user.admin, id, m[2], b.kind === 'version' ? { kind: b.kind, version: b.version as number } : { kind: b.kind })), true
+    }
     if (method === 'DELETE') {
       needArtifact(user.id, id)
       deleteShare(user.id, id, m[2])

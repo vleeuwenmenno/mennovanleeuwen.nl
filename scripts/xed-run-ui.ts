@@ -7,7 +7,8 @@
 // and opens the artifact's own window at it (title and bar name the version, the frame serves the
 // edit through the render route); Ctrl+S while that window is open reloads it at the new version;
 // Run again (F5) focuses the same window rather than opening another; Xed's status bar shows
-// "Running v<N>"; an older version (<title>@v1) runs as itself; a refused save runs nothing; and on
+// "Running v<N>"; an older version (<title>@v1) runs as itself; Full screen hides everything but the
+// artifact without starting it again, and the slim bar is back after; a refused save runs nothing; and on
 // a phone-sized touch screen, tapping Run opens the window and tapping "Xed" goes back.
 // "New artifact…" (project picker and start screen): offered without any artifacts, by keyboard
 // (typed "new", Enter, a title, Enter, F5), a twin title, cancelled, refused by the server, with
@@ -325,6 +326,21 @@ try {
   await page.waitFor(`document.querySelector('.window[data-app="zed"]').classList.contains('is-focused')`, 5000)
   check('the run window\'s Xed button brings Xed back', true)
 
+  // Full screen: the slim bar gives way to the one that hides itself, and the frame is the same one.
+  const RUN = '.window[data-app="artifacts"]'
+  await page.eval(`window.dispatchEvent(new CustomEvent('mvlos:open', { detail: { app: 'artifacts', props: { installed: ${JSON.stringify(id)} } } }))`)
+  await page.waitFor(`document.querySelector('${RUN}').classList.contains('is-focused')`, 5000)
+  await page.eval(`void (document.querySelector('${RUN} iframe').__same = true)`)
+  await sleep(300)
+  await tapOrClick(page, `${RUN} .art-run-bar [aria-label="Full screen"]`)
+  await page.waitFor(`!!document.querySelector('${RUN} .art-app.is-full') && document.fullscreenElement === document.documentElement`, 5000)
+  await sleep(400)
+  check('full screen: only the artifact and its hiding bar, in the same frame', await page.eval<boolean>(`(() => { const f = document.querySelector('${RUN} iframe'); const b = f.getBoundingClientRect(); return f.__same && b.y === 0 && b.height === innerHeight && b.width === innerWidth && !document.querySelector('${RUN} .art-run-bar') && document.querySelector('${RUN} .art-auto-bar').textContent.includes('v2 · latest') && document.querySelector('${RUN} .art-auto-bar').textContent.includes('Xed') })()`))
+  await shot(page, 'desktop-run-full')
+  await tapOrClick(page, `${RUN} .art-auto-bar button`, 'Xed')
+  await page.waitFor(`!document.fullscreenElement && document.querySelector('.window[data-app="zed"]').classList.contains('is-focused')`, 5000)
+  check('its Xed button leaves full screen for Xed; the slim bar is back and the frame still the same', await page.eval<boolean>(`!!document.querySelector('${RUN} .art-run-bar') && document.querySelector('${RUN} iframe').__same === true`))
+
   // Ctrl+S in Xed while the window is open: it shows the new version by itself.
   await typeAtEnd(page, '<p>three</p>\n')
   await key(page, 's', 'KeyS', 83, 2)
@@ -391,6 +407,18 @@ try {
   check('phone: tapping Run saves and shows the run window at v4', (await served(src)).includes('<p>phone</p>'), src)
   const back = await phone.eval<{ h: number; inside: boolean }>(`(() => { const b = [...document.querySelectorAll('.window[data-app="artifacts"] .art-run-bar button')].find(x => x.textContent.includes('Xed')).getBoundingClientRect(); return { h: b.height, inside: b.right <= innerWidth && b.left >= 0 && b.top >= 0 } })()`)
   check('phone: the Xed button is on screen and touch-sized', back.inside && back.h >= 36, back)
+  await phone.clickText('.window[data-app="artifacts"] .art-run-bar [aria-label="Full screen"]')
+  await phone.waitFor(`!!document.querySelector('.window[data-app="artifacts"] .art-app.is-full')`, 5000)
+  await phone.eval(`(() => { const s = document.querySelector('.art-auto-bar select'); Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(s, '1'); s.dispatchEvent(new Event('change', { bubbles: true })) })()`)
+  await phone.waitFor(`!!document.querySelector('.art-auto-bar .art-latest')`, 5000)
+  await sleep(500)
+  const narrow = await phone.eval<{ need: number; has: number; low: number }>(`(() => { const b = document.querySelector('.art-auto-bar'); return { need: b.scrollWidth, has: b.clientWidth, low: Math.min(...[...b.querySelectorAll('button')].map((e) => e.offsetWidth).filter(Boolean)) } })()`)
+  await shot(phone, 'phone-run-full-older')
+  check('phone: full screen at an older version, everything in its bar fits', narrow.need <= narrow.has && narrow.low >= 44, narrow)
+  await phone.clickText('.art-auto-bar .art-latest')
+  await phone.waitFor(`document.querySelector('.art-auto-bar .art-version')?.textContent.includes('v4 · latest')`, 10_000)
+  await phone.clickText('.art-auto-bar [aria-label="Leave full screen"]')
+  await phone.waitFor(`document.querySelector('.window[data-app="artifacts"] .art-run-version')?.textContent === 'v4'`, 5000)
   await phone.clickText('.window[data-app="artifacts"] .art-run-bar button', 'Xed')
   await phone.waitFor(`document.querySelector('.window[data-app="zed"]').classList.contains('is-focused')`, 5000)
   check('phone: tapping Xed goes back to the editor', true)

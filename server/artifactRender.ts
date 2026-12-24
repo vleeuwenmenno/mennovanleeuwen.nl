@@ -12,8 +12,9 @@ import { publicOrigin } from './http.ts'
 // opened outside the frame. Never reads cookies or the session, never redirects except
 // /a/r/<token> -> /a/r/<token>/ (301). `<path>` empty or ending in '/' means its index.html.
 
-// A render token (server/artifactTokens.ts), or `s-<share token>` for a public share's frame (server/artifactShares.ts).
-const TOKEN_SHAPE = /^(?:[0-9a-f]{16}\.[1-9][0-9]{0,8}\.[0-9a-f]{32}|s-[A-Za-z0-9_-]{32})$/
+// A render token (server/artifactTokens.ts), or `s-<share token>` for a public share's frame, with
+// `.<day>.<mac>` after it when the share shows the latest version (server/artifactShares.ts).
+const TOKEN_SHAPE = /^(?:[0-9a-f]{16}\.[1-9][0-9]{0,8}\.[0-9a-f]{32}|s-[A-Za-z0-9_-]{32}(?:\.[1-9][0-9]{4,5}\.[0-9a-f]{32})?)$/
 
 /** Decodes the path after the token; null for a malformed escape or an encoded slash/backslash. */
 function decodeFilePath(rest: string): string | null {

@@ -59,9 +59,11 @@ export function useUnread(threads: Thread[], watching: string | null) {
 /**
  * In a thread on screen: the first message that arrived since it was last looked at, for a "New"
  * line above it (null: none, or no thread). Placed when the thread opens, or when the page comes
- * back into view; it stays where it is while you read. Your own messages are never new.
+ * back into view; it stays where it is while you read. Your own messages are never new. `more`:
+ * there are earlier messages than these. When all of these are new, the first new one is up there:
+ * the line waits until it is loaded.
  */
-export function useNewSince(thread: string | null, messages: { id: number; role: string; createdAt: number }[]): number | null {
+export function useNewSince(thread: string | null, messages: { id: number; role: string; createdAt: number }[], more = false): number | null {
   // Read while rendering, before anything marks the thread seen.
   const [looked, setLooked] = useState<{ thread: string | null; at: number; line: number | null }>({ thread: null, at: 0, line: null })
   if (thread !== looked.thread) setLooked({ thread, at: thread ? Math.max(store.get().since, store.get().at[thread] ?? 0) : 0, line: null })
@@ -71,7 +73,7 @@ export function useNewSince(thread: string | null, messages: { id: number; role:
     document.addEventListener('visibilitychange', hidden)
     return () => document.removeEventListener('visibilitychange', hidden)
   }, [])
-  const first = thread && thread === looked.thread && looked.at && looked.line === null ? (messages.find((m) => m.role !== 'user' && m.role !== 'tool' && m.createdAt > looked.at)?.id ?? null) : null
+  const first = thread && thread === looked.thread && looked.at && looked.line === null && !(more && messages.length && messages[0].createdAt > looked.at) ? (messages.find((m) => m.role !== 'user' && m.role !== 'tool' && m.createdAt > looked.at)?.id ?? null) : null
   useEffect(() => {
     if (first !== null) setLooked((l) => ({ ...l, line: first }))
   }, [first])

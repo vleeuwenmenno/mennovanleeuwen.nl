@@ -1,5 +1,5 @@
 import { api } from '../os/account'
-import type { ArtifactDetail, ArtifactFile, ArtifactListResponse, ArtifactShare, CreateArtifactRequest, CreateShareRequest, NewVersionRequest, RenderResponse, UpdateArtifactRequest } from './artifacts'
+import type { ArtifactDetail, ArtifactFile, ArtifactListResponse, ArtifactShare, CreateArtifactRequest, CreateShareRequest, NewVersionRequest, RenderResponse, UpdateArtifactRequest, UpdateShareRequest } from './artifacts'
 
 // The browser side of the artifacts API (src/data/artifacts.ts lists the routes).
 
@@ -20,4 +20,5 @@ export const renderUrl = (id: string, version?: number) => api<RenderResponse>(`
 export const rotateArtifact = (id: string) => api<{ ok: true }>(`${base(id)}/rotate`, { method: 'POST' })
 export const listShares = (id: string) => api<{ shares: ArtifactShare[] }>(`${base(id)}/shares`)
 export const createShare = (id: string, req: CreateShareRequest) => api<ArtifactShare>(`${base(id)}/shares`, { method: 'POST', json: req })
+export const updateShare = (id: string, token: string, req: UpdateShareRequest) => api<ArtifactShare>(`${base(id)}/shares/${encodeURIComponent(token)}`, { method: 'PATCH', json: req })
 export const deleteShare = (id: string, token: string) => api<{ ok: true }>(`${base(id)}/shares/${encodeURIComponent(token)}`, { method: 'DELETE' })

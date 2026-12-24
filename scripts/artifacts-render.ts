@@ -138,6 +138,13 @@ try {
     console.log('artifact scoping: ok')
   }
 
+  // Share addresses: only the two forms, and nothing for a share that isn't there
+  {
+    const token = 'x'.repeat(32)
+    for (const bad of [`s-${token}`, `s-${token}.20000.${'0'.repeat(32)}`, `s-${token}.1.${'0'.repeat(32)}`, `s-${token}.20000`, `s-${token}.${'0'.repeat(32)}`, `s-${token}.20000.${'0'.repeat(32)}.1`]) assert.equal((await get(`/a/r/${bad}/index.html`)).status, 404, bad)
+    console.log('share addresses: unknown and malformed 404')
+  }
+
   // Epoch rotation invalidates old tokens
   let tokenA2: string
   {
