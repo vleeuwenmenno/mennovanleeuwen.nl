@@ -274,6 +274,14 @@ try {
       const file = db.prepare("SELECT attachments FROM agent_messages WHERE thread_id = ? AND content = 'with a file'").get(id) as { attachments: string } | undefined
       check(`${name}, with a file: the file is with it`, !!file?.attachments?.includes('list.txt') && (await page.eval<boolean>(`[...document.querySelectorAll('.agt-user-wrap[data-msg]')].at(-1).textContent.includes('list.txt')`)))
     })
+  scenario('attaching while it works', async (name) => {
+    const { id, page } = await at('Stream one', [], 'Written 3.')
+    // The phone's + sheet, or the clip beside the box.
+    const plus = await page.eval<boolean>(`(() => { const b = document.querySelector('.agt-plus') ?? document.querySelector('[aria-label="Attach files"]'); if (!b || b.disabled) return false; b.click(); return true })()`)
+    await sleep(400)
+    const item = await page.eval<string>(`(() => { const b = [...document.querySelectorAll('button, [role^="menuitem"]')].find((x) => /This device|this computer/.test(x.textContent)); return !b ? 'missing' : b.disabled || b.getAttribute('aria-disabled') === 'true' ? 'disabled' : 'on' })()`)
+    check(`${name}: a file can be picked`, plus && item === 'on' && row(id).turn_at !== null, { plus, item })
+  })
   scenario('at rest, with a queue held by Stop', async (name) => {
     const { id, page } = await at('Stream one', ['two', 'three'], 'Written 3.')
     await page.eval(`document.querySelector('.agt-send.is-stop').click()`)
