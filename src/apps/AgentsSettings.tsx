@@ -21,6 +21,7 @@ import { ShownModels } from './AgentsShownModels'
 import { showShownModels } from '../data/agentHidden'
 import { TASK_KEEP } from '../data/agents'
 import { MAIL_BUDGET_RUNS, MAIL_BUDGET_TOKENS } from '../data/agentTaskMail'
+import { STEP_LEVELS, stepLimits } from '../data/agentStepLimit'
 import { agentModels, COMPACT_AT, getDefaults, getPrompt, listMemories, setAgentSettings, SIDEBAR_STYLES, TITLE_EVERY, groupOffered, TOOL_GROUPS, toolState, USUAL_TOOLS, usualOn, useAgentModelsVersion, useAgentSettings, type ModelInfo, type Mode, type PromptInfo } from '../data/agents'
 import { useMounts, whereIs } from '../data/mounts'
 import { syncAgentPlaces } from '../data/agentPlaces'
@@ -49,6 +50,12 @@ import { SecretInput } from '../os/SecretInput'
 import { getImageSettings, getImageProfiles } from '../data/agentImages'
 import { IMAGE_PRESETS } from '../data/imageModels'
 import { listShares, listThreads } from '../data/agents'
+
+const STEP_NAMES: Record<number, string> = { 1: 'Short', 2: 'Medium', 4: 'Long', 8: 'Very long' }
+const stepLimitText = (level: number) => {
+  const l = stepLimits(level)
+  return `How many times the agent may use its tools for one message: ${l.quick} in Quick, ${l.deep} in Deep research, ${l.folder} with a work folder and ${l.todos} while its todo list has open items, for at most ${l.hours} ${l.hours === 1 ? 'hour' : 'hours'}.`
+}
 
 // The Agents app's settings, laid out like the rest of Settings: Ollama Cloud, the models, the web
 // search provider, what a new thread starts with, the system prompt in ~/AGENTS.md and the links
@@ -398,6 +405,22 @@ export function AgentsSettings({ layout = 'tabs', onSection }: { layout?: 'sideb
       </ul>
       <p className="muted set-help">Each thread can switch its own mode and tools in the composer; the last choice there becomes the default here.</p>
 
+      <h4 className="set-subhead">Long jobs</h4>
+      <ul className="set-list">
+        <li className="set-row">
+          <span className="set-row-text">
+            <strong>Step limit</strong>
+            <span className="muted">{stepLimitText(settings.stepLevel)} Then the agent answers with what it has, and your next message carries on. A higher limit can cost more; Stop always works.</span>
+          </span>
+          <Select
+            className="set-select"
+            value={settings.stepLevel}
+            onChange={(stepLevel) => setAgentSettings({ stepLevel })}
+            aria-label="How many steps the agent may take for one message"
+            options={STEP_LEVELS.map((n) => ({ value: n, label: STEP_NAMES[n], hint: `Quick ${stepLimits(n).quick}, Deep ${stepLimits(n).deep}` }))}
+          />
+        </li>
+      </ul>
       <h4 className="set-subhead">Long threads</h4>
       <ul className="set-list">
         <li className="set-row">

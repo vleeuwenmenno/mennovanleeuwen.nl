@@ -303,7 +303,14 @@ try {
   const exReqs = customs.slice(exFrom)
   const exFirst = exReqs[0]
   const exLast = exReqs.at(-1)!
-  check(`Custom OpenAI budget-exhausted turn finishes cleanly${exErr ? ` (${exErr})` : ''}`, !exErr && exReqs.length === 7)
+  check(`Custom OpenAI budget-exhausted turn finishes cleanly${exErr ? ` (${exErr})` : ''}`, !exErr && exReqs.length === 25, exReqs.length)
+  // The step limit (src/data/agentStepLimit.ts): 24 rounds in Quick by default, another level from Settings, nonsense is the default.
+  for (const [stepLevel, calls] of [[1, 7], [2, 13], [1000, 25]] as const) {
+    await api('PUT', '/api/state/agents', { value: { stepLevel } })
+    const n = customs.length
+    await say(await newThread(customModel, ['threads']), 'EXHAUST rounds')
+    check(`Step level ${stepLevel}: ${calls} calls`, customs.length - n === calls, customs.length - n)
+  }
   check('Custom OpenAI budget-exhausted final round keeps full tools with tool_choice: "none"', same(exLast.body.tools, exFirst.body.tools) && exFirst.body.tool_choice === 'auto' && exLast.body.tool_choice === 'none')
   check('Custom OpenAI budget-exhausted final round keeps messages[0] byte-identical and puts notice in trailing note', exLast.body.messages[0].content === exFirst.body.messages[0].content && exLast.body.messages.at(-1)?.role === 'user' && /tool-round budget for this turn is exhausted/.test(String(exLast.body.messages.at(-1)?.content ?? '')))
 } catch (e) {
