@@ -4,7 +4,8 @@
 //
 //   pnpm check:agents-artifact-panel          (ARTIFACT_PANEL_PORT=5283 by default)
 //
-// ARTIFACT_PANEL_SHOTS=<folder outside the repo> saves screenshots.
+// ARTIFACT_PANEL_SHOTS=<folder outside the repo> saves screenshots. `--files` stops after the first
+// part: the files a Python run made, the card's icon and what is rounded, on the page and in the window.
 //
 // The artifact's own page reports, through the storage messages it saves with, when it was born
 // (a new value means it loaded again), a counter, and its innerWidth and innerHeight.
@@ -79,7 +80,7 @@ db.prepare('INSERT INTO integrations (user_id, name, secret, created_at) VALUES 
 
 const vite = spawn(`${WT}/node_modules/.bin/vite`, ['--port', String(PORT), '--strictPort'], {
   cwd: WT,
-  env: { ...process.env, DATA_DIR: data, GITHUB_CLIENT_ID: 'x', GITHUB_CLIENT_SECRET: 'x', ADMIN_USERS: 'nobody', MC_WATCH: 'off', OLLAMA_URL: `http://127.0.0.1:${(ollama.address() as { port: number }).port}` },
+  env: { ...process.env, DATA_DIR: data, GITHUB_CLIENT_ID: 'x', GITHUB_CLIENT_SECRET: 'x', ADMIN_GITHUB_IDS: String(U.id), MC_WATCH: 'off', OLLAMA_URL: `http://127.0.0.1:${(ollama.address() as { port: number }).port}` },
   stdio: ['ignore', 'pipe', 'pipe'],
   detached: true,
 })
@@ -119,6 +120,7 @@ addEventListener('message', (e) => {
 document.addEventListener('DOMContentLoaded', () => { const s = document.createElement('style'); s.textContent = '.notices{display:none!important}'; document.head.append(s) })
 `
 
+const FILES_ONLY = new Error('stopped after the files')
 let browser: Awaited<ReturnType<typeof launch>> | null = null
 try {
   browser = await launch(1440, 900)
@@ -154,6 +156,34 @@ try {
   const other = seed('Something else', false)
   const long = seed('The ferries', true, longOne, LONG)
   const artifact = clock
+
+  // A thread of Python runs, old results and new, and cards with every kind of icon.
+  const SVG = (extra = '') => `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><circle cx="5" cy="5" r="5" fill="teal"/>${extra}</svg>`
+  const FARM = ['css/style.css', 'icon.svg', 'index.html', ...['audio', 'core', 'data', 'guide', 'input', 'main', 'render', 'save', 'sim', 'state', 'ui', 'world'].map((n) => `js/${n}.js`)]
+  const LONG_FILE = `js/${'a-folder-with-a-rather-long-name/'.repeat(3)}${'and-a-file-with-a-longer-one-'.repeat(3)}.js`
+  const farm: string = (await api('/api/artifacts', { method: 'POST', json: { title: 'Little Moon Farm', icon: 'icon.svg', files: [...FARM, LONG_FILE].map((path, i) => ({ path, text: path === 'icon.svg' ? SVG() : path === 'index.html' ? page1('F') : `// ${path}\n${'x'.repeat(700 * i)}` })) } })).id
+  db.prepare("INSERT INTO agent_icons (user_id, slug, prompt, body, created_at, updated_at) VALUES (?, 'moon', '', ?, ?, ?)").run(U.id, Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64'), now, now)
+  const iconed: string[] = []
+  for (const [title, icon, files] of [['Library icon', 'icon:moon', []], ['Emoji icon', '🌙', []], ['Broken icon', 'icon.png', [{ path: 'icon.png', text: 'not a picture' }]]] as const) iconed.push((await api('/api/artifacts', { method: 'POST', json: { title, icon, files: [{ path: 'index.html', text: page1('I') }, ...files] } })).id)
+  const runs = randomUUID()
+  {
+    db.prepare("INSERT INTO agent_threads (id, user_id, title, mode, model, archived, quick, created_at, updated_at, tools, title_source) VALUES (?, ?, 'The farm', 'quick', 'fixture', 0, 0, ?, ?, ?, 'user')").run(runs, U.id, now, now, JSON.stringify(['artifacts']))
+    const add = db.prepare('INSERT INTO agent_messages (thread_id, role, content, tool_calls, tool_name, created_at) VALUES (?, ?, ?, ?, ?, ?)')
+    const step = (name: string, args: unknown, result: unknown) => {
+      add.run(runs, 'assistant', '', JSON.stringify([{ name, arguments: args }]), null, now)
+      add.run(runs, 'tool', JSON.stringify(result), null, name, now)
+    }
+    const ran = (description: string, more: object) => step('python_run', { description, code: 'print(1)' }, { exit_code: 0, timed_out: false, duration_ms: 164, stdout: '1\n', stderr: '', artifact: { id: farm, version: 1, title: 'Little Moon Farm' }, ...more })
+    add.run(runs, 'user', 'Fix the farm', null, null, now)
+    ran('Fix state references', { files: FARM.map((path, i) => ({ path, size: 700 * i + 100 })) })
+    ran('Change one file', { files: [{ path: 'js/core.js', size: 731, status: 'changed' }], unchanged: 15 })
+    ran('Split the rendering', { files: [{ path: 'js/render.js', size: 5000, status: 'changed' }, { path: 'js/ui.js', size: 60000, status: 'changed' }, { path: LONG_FILE, size: 900, status: 'new' }], removed: ['js/old.js'], unchanged: 13 })
+    ran('Only make a chart', { files: [{ path: 'index.html', size: 30, status: 'new' }] })
+    add.run(runs, 'assistant', 'Fixed 8 more spread cases. Testing the game again.\n\n```js\nconst a = 1\n```', null, null, now)
+    for (const id of iconed) step('artifact_create', { title: 'x' }, { id, version: 1 })
+    step('artifact_view', { id: farm }, { error: 'The browser did not answer' })
+    add.run(runs, 'assistant', 'All done.', null, null, now)
+  }
 
   type P = Awaited<ReturnType<typeof newPage>>
   async function open(path: string, width = 1440, height = 900, phone = false) {
@@ -221,6 +251,100 @@ try {
     await sleep(700)
   }
   const near = (a: number, b: number) => Math.abs(a - b) <= 2
+
+  // --- a run's files, the card's icon, what is rounded ----------------------------------------------
+  type FileCard = { open: boolean | null; sum: string; rows: string[]; dirs: string[]; more: string; tall: number; wide: boolean }
+  const filesOf = (page: P) => page.eval<FileCard[]>(`[...document.querySelectorAll('.agt-pyfiles')].map((c) => {
+    const text = (s) => [...c.querySelectorAll(s)].filter((e) => e.checkVisibility()).map((e) => [...e.children].length && !e.matches('summary') ? [...e.children].map((x) => x.textContent).join(' ') : e.textContent.trim())
+    const taps = [...c.querySelectorAll('summary, button.agt-pyfiles-row')].filter((e) => e.checkVisibility()).map((e) => e.getBoundingClientRect().height)
+    return { open: c.querySelector('details')?.open ?? null, sum: c.querySelector('.agt-pyfiles-sum')?.textContent ?? '', rows: text('.agt-pyfiles-row'), dirs: text('.agt-pyfiles-dir'), more: text('.agt-pyfiles-more').join(), tall: Math.min(...taps), wide: c.scrollWidth <= c.clientWidth && [...c.querySelectorAll('*')].every((e) => !e.checkVisibility() || e.getBoundingClientRect().right <= c.getBoundingClientRect().right) }
+  })`)
+  const pageFits = (page: P) => page.eval<boolean>(`${SCROLL}.scrollWidth <= ${SCROLL}.clientWidth && document.documentElement.scrollWidth <= innerWidth`)
+  const radii = (page: P, sels: string[]) => page.eval<Record<string, string>>(`Object.fromEntries(${JSON.stringify(sels)}.map((s) => [s, getComputedStyle(document.querySelector(s)).borderTopLeftRadius]))`)
+  const SURFACES = ['.agt-pyfiles', '.agt-art', '.agt-art .btn', '.agt-tool-body', '.agt-chat .agt-answer pre']
+  const theme = (page: P) => page.eval(`import('/src/os/theme.ts').then((m) => m.toggleMode())`)
+  const runFiles = async (page: P, where: string, touch: boolean, rounded: boolean) => {
+    await page.waitFor(`document.querySelectorAll('.agt-pyfiles').length === 4 && document.querySelectorAll('.agt-art-title').length === 7 && document.querySelectorAll('.agt-art-icon img').length === 5`, 30_000)
+    await sleep(500)
+    let cards = await filesOf(page)
+    check(`${where}: an old result of 15 files is one line`, cards[0].open === false && /^15 files · \d+ KB$/.test(cards[0].sum) && !cards[0].rows.length, cards[0])
+    check(`${where}: one changed file is shown at once, with how many stayed`, cards[1].open === null && cards[1].rows.join() === 'core.js changed 731 B ↓' && cards[1].dirs.join() === 'js/' && cards[1].more === '+15 unchanged', cards[1])
+    check(`${where}: the line of a larger change says what kind`, cards[2].open === false && cards[2].sum === '3 files · 64 KB · 2 changed · 1 new · 1 removed', cards[2])
+    check(`${where}: a new artifact’s file has no mark`, cards[3].rows.join() === 'index.html 30 B ↓', cards[3])
+    const icons = await page.eval<string[]>(`[...document.querySelectorAll('.agt-art-icon')].map((e) => { const i = e.querySelector('img'); return i ? (i.naturalWidth > 0 ? 'picture' : 'broken') : e.textContent })`)
+    check(`${where}: the card’s icon is the picture, the library’s, the emoji, or the default mark`, icons.join() === 'picture,picture,picture,picture,picture,🌙,◈', icons)
+    await shot(page, `files-${where.replace(/\W+/g, '-')}-closed`)
+
+    // Opened from the keyboard, then every file is a button that says what it does.
+    await page.eval(`document.querySelectorAll('.agt-pyfiles summary').forEach((s, i) => { if (i) s.click() })`)
+    await page.eval(`document.querySelector('.agt-pyfiles summary').focus()`)
+    for (const type of ['keyDown', 'keyUp']) await page.send('Input.dispatchKeyEvent', { type, key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, ...(type === 'keyDown' ? { text: '\r' } : {}) })
+    await sleep(300)
+    cards = await filesOf(page)
+    check(`${where}: Enter opens it: the files in their folders`, cards[0].open === true && cards[0].rows.length === 15 && cards[0].dirs.join() === 'css/,js/' && cards[0].rows[0].startsWith('icon.svg ') && cards[0].rows[2].startsWith('style.css '), cards[0])
+    check(`${where}: new, changed and removed are words`, cards[2].rows.some((r) => / new 900 B ↓$/.test(r)) && cards[2].rows.includes('old.js removed') && cards[2].rows.includes('ui.js changed 59 KB ↓'), cards[2])
+    check(`${where}: rows are ${touch ? 'at least 40 px' : 'compact'}, long names stay inside`, cards.every((c) => (touch ? c.tall >= 40 : c.tall < 32) && c.wide) && (await pageFits(page)), [cards.map((c) => [c.tall, c.wide]), await pageFits(page)])
+    await page.eval(`document.querySelector('.agt-pyfiles').scrollIntoView({ block: 'start' })`)
+    await shot(page, `files-${where.replace(/\W+/g, '-')}-open`)
+    await page.eval(`document.querySelectorAll('.agt-pyfiles')[2].scrollIntoView({ block: 'start' })`)
+    await shot(page, `files-${where.replace(/\W+/g, '-')}-changed`)
+
+    // The row downloads that version's file under its own name.
+    await page.eval(`(() => { window.__got = null; const click = HTMLAnchorElement.prototype.click; HTMLAnchorElement.prototype.click = function () { if (!this.download) return click.call(this); const name = this.download; fetch(this.href).then((r) => r.text()).then((t) => (window.__got = [name, t.split('\\n')[0]])) } })()`)
+    await page.eval(`document.querySelector('.agt-pyfiles button[aria-label^="Download js/core.js,"]').click()`)
+    await page.waitFor(`!!window.__got`, 10_000)
+    check(`${where}: a row downloads its file`, (await page.eval<string>(`window.__got.join()`)) === 'core.js,// js/core.js', await page.eval(`window.__got`))
+    await page.eval(`document.querySelectorAll('.agt-tool').forEach((d) => (d.open = true))`)
+    await sleep(300)
+    const r = await radii(page, SURFACES)
+    check(`${where}: ${rounded ? 'files, cards, buttons and code are rounded' : 'everything stays square'}`, Object.values(r).every((v) => (parseFloat(v) >= 8) === rounded), r)
+    await page.eval(`document.querySelectorAll('.agt-tool').forEach((d) => (d.open = false))`)
+    await page.eval(`document.querySelectorAll('.agt-art')[4].scrollIntoView({ block: 'center' })`)
+    await shot(page, `files-${where.replace(/\W+/g, '-')}-cards`)
+    // On touch, Options keeps a 40 px target that covers nothing around it.
+    const options = await page.eval<{ min: number; over: number }>(`(() => {
+      const hosts = [...document.querySelectorAll('.agt-scroll .agt-act-host')], b = hosts.map((h) => h.querySelector('.agt-act:last-child').getBoundingClientRect())
+      const next = hosts.map((h) => { const n = h.nextElementSibling; return n?.matches('.agt-act-host') && n.getBoundingClientRect().top })
+      return { min: Math.min(...b.map((x) => x.height)), over: Math.max(...b.map((x, i) => (next[i] ? x.bottom - next[i] : 0)), ...hosts.map((h, i) => (h.querySelector('.agt-actions').previousElementSibling?.getBoundingClientRect().bottom ?? 0) - b[i].top)) }
+    })()`)
+    if (touch) check(`${where}: Options is a 40 px target over nothing else`, options.min >= 40 && options.over <= 0.5, options)
+    check(`${where}: no page errors`, page.errors.length === 0, page.errors)
+  }
+  for (const [where, w, h] of [['phone 320', 320, 700], ['phone 390', 390, 844], ['page', 1280, 900]] as const) {
+    const page = await open(`/agents/${runs}`, w, h, w < 700)
+    await runFiles(page, where, w < 700, true)
+    if (w !== 320 && SHOTS) {
+      await theme(page)
+      await page.eval(`document.querySelectorAll('.agt-pyfiles')[2].scrollIntoView({ block: 'start' })`)
+      await shot(page, `files-${where.replace(/\W+/g, '-')}-light`)
+      await theme(page)
+    }
+    await page.close()
+  }
+  const win = await open('/', 1440, 900)
+  await win.eval(`window.dispatchEvent(new CustomEvent('mvlos:open', { detail: { app: 'agents', props: { thread: ${JSON.stringify(runs)}, t: String(Date.now()) } } }))`)
+  await runFiles(win, 'window', false, false)
+  await win.close()
+  // The share dialog on the page.
+  await api(`/api/artifacts/${farm}/shares`, { method: 'POST', json: { kind: 'latest', expiresIn: null } })
+  for (const [where, w, h] of [['phone', 390, 844], ['desktop', 1280, 900]] as const) {
+    const page = await open(`/agents/${runs}`, w, h, w < 700)
+    await page.waitFor(`!!document.querySelector('.agt-art-menu')`, 30_000)
+    await page.eval(`document.querySelector('.agt-art').scrollIntoView({ block: 'center' })`)
+    await sleep(500)
+    await page.eval(`document.querySelector('.agt-art-menu').click()`)
+    await page.waitFor(`[...document.querySelectorAll('.ctx-item')].some((e) => e.textContent.startsWith('Share'))`)
+    await page.eval(`[...document.querySelectorAll('.ctx-item')].find((e) => e.textContent.startsWith('Share')).click()`)
+    await page.waitFor(`!!document.querySelector('.dlg .art-share-link')`)
+    const r = await radii(page, ['.dlg', '.dlg .art-share-kinds label', '.dlg .art-share-link', '.dlg .art-share-link .dlg-input', '.dlg .btn'])
+    check(`share dialog, ${where}: its options, links and buttons are rounded`, Object.values(r).every((v) => parseFloat(v) >= 10), r)
+    await shot(page, `share-${where}-dark`)
+    await theme(page)
+    await shot(page, `share-${where}-light`)
+    await theme(page)
+    await page.close()
+  }
+  if (process.argv.includes('--files')) throw FILES_ONLY
 
   // --- Back from the Artifacts view ---------------------------------------------------------------
   async function backs(page: P, where: string, pageMode: boolean, restart: () => Promise<void>) {
@@ -776,8 +900,10 @@ try {
   check('no page errors (window)', desk.errors.length === 0, desk.errors)
   await desk.close()
 } catch (e) {
-  failed++
-  console.log('FAIL', (e as Error).message)
+  if (e !== FILES_ONLY) {
+    failed++
+    console.log('FAIL', (e as Error).message)
+  }
 } finally {
   await browser?.close()
   stopVite()

@@ -26,6 +26,7 @@ import { breakpointsIn, editorBreakpoints, moveBreakpoints, removeBreakpoints, s
 import { analyzeMsh } from '../terminal/msh/analysis'
 import { toUi } from '../os/uiScale'
 import { useXedSymbols, XedSymbolsPanel } from './XedSymbols'
+import { ArtifactIcon } from './ArtifactIcon'
 import { newArtifact } from './newArtifact'
 import { artifactWindow, runVersion, runWindowProps } from './xedRun'
 import { useIsMobile } from '../os/useIsMobile'
@@ -1807,7 +1808,7 @@ function FileDot({ name }: { name: string }) {
 
 // --- Pickers -------------------------------------------------------------------------------------
 
-type PickItem = { id: string; label: string; detail?: string; section?: string; checked?: boolean; run: () => void }
+type PickItem = { id: string; label: string; icon?: ReactNode; detail?: string; section?: string; checked?: boolean; run: () => void }
 
 /** A searchable list with keyboard navigation, for the project picker and the file finder. */
 function Palette({ placeholder, items, query, setQuery, onClose, className }: { placeholder: string; items: PickItem[]; query: string; setQuery: (q: string) => void; onClose: () => void; className: string }) {
@@ -1861,6 +1862,11 @@ function Palette({ placeholder, items, query, setQuery, onClose, className }: { 
             <div key={it.id}>
               {head && <div className="zed-palette-section">{head}</div>}
               <button className={`zed-palette-item ${i === sel ? 'is-sel' : ''}`} onPointerEnter={() => setSel(i)} onClick={it.run}>
+                {it.icon && (
+                  <span className="zed-palette-icon" aria-hidden>
+                    {it.icon}
+                  </span>
+                )}
                 <span>{it.label}</span>
                 {it.checked && <span className="zed-check">✓</span>}
                 {it.detail && <span className="zed-palette-detail">{it.detail}</span>}
@@ -1893,7 +1899,7 @@ function ProjectPicker({ root, onPick, onNewArtifact, onClose }: { root: string;
     const pick = (p: string, section: string): PickItem => ({ id: `${section}:${p}`, label: base(p), detail: prettyPath(p), section, checked: p === root, run: () => onPick(p) })
     // The account's artifacts, by title (each one's folder under ~/Artifacts).
     const artifacts = (artifactList() ?? []).map((a) => ({ a, dir: artifactFolder(a.id) })).filter((x): x is { a: typeof x.a; dir: string } => !!x.dir)
-    const artifactPick = ({ a, dir }: (typeof artifacts)[number]): PickItem => ({ id: `artifact:${a.id}`, label: `${a.icon ? `${a.icon} ` : ''}${a.title}`, detail: `v${a.currentVersion} · ${prettyPath(dir)}`, section: 'Artifacts', checked: dir === root, run: () => onPick(dir) })
+    const artifactPick = ({ a, dir }: (typeof artifacts)[number]): PickItem => ({ id: `artifact:${a.id}`, label: a.title, icon: <ArtifactIcon icon={a.icon} iconUrl={a.iconUrl} />, detail: `v${a.currentVersion} · ${prettyPath(dir)}`, section: 'Artifacts', checked: dir === root, run: () => onPick(dir) })
     const create: PickItem[] = onNewArtifact && 'new artifact…'.includes(q) ? [{ id: 'new-artifact', label: 'New artifact…', detail: 'a page to edit and run', section: 'Artifacts', run: onNewArtifact }] : []
     if (q || all) {
       const dirs = walk('/').filter((p) => lookup(p)?.type === 'dir' && !isArtifactPath(p))

@@ -37,7 +37,9 @@ export const CODEX_REDIRECT = 'http://localhost:1455/auth/callback'
 const CODEX_SCOPE = 'openid email profile offline_access'
 /** What CLIProxyAPI sends as the Codex client to the ChatGPT backend. */
 const CODEX_ORIGINATOR = 'codex-tui'
-const CODEX_USER_AGENT = 'codex-tui/0.154.0 (Mac OS 26.5.2; arm64) iTerm.app/3.6.11 (codex-tui; 0.154.0)'
+/** The Codex version requests name. The backend leaves out models that need a newer one (minimal_client_version in Codex's own models.json), so an old number hides new models. */
+export const CODEX_VERSION = '0.180.0'
+const CODEX_USER_AGENT = `codex-tui/${CODEX_VERSION} (Mac OS 26.5.2; arm64) iTerm.app/3.6.11 (codex-tui; ${CODEX_VERSION})`
 /** The chat model the Codex backend's Responses API runs the image_generation tool with, when the direct images route is not there. */
 const CODEX_MAIN_MODEL = 'gpt-5.4-mini'
 

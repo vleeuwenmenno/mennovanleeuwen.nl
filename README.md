@@ -772,7 +772,7 @@ model or a note can show a diagram instead of describing one ([`src/data/visual/
   sideways runs down instead. Charts have a hover (or tap) tooltip, a legend for two or more series
   and a *Table* view. Bar charts whose category labels would not fit under the bars (a week of
   budgets, a phone screen) draw as horizontal bars with the labels on the left instead of hiding
-  every other label; line charts keep their vertical layout. *Spec* and *Copy* show and copy the JSON.
+  every other label; line charts keep their vertical layout. *Spec* and *Copy* show and copy the JSON; they show on hover on the block's top border, and always on touch, in a row under the visual, so they cover none of it.
 - **Elsewhere.** The terminal's `agents` and shared answer links (`/s/<token>`) show a text
   version: `a → b` lines, grids as `[slots] ─ via ─▶ result`, trees with branches, charts as bars,
   a scene as its title, caption and `(drawing: its labels)`, a list as numbered lines with its
@@ -3161,6 +3161,8 @@ tasks, memory, settings, sharing, the model and effort pickers, attachments and 
   the right. An empty thread is a greeting with the message box under it and a few ideas to start
   from; once it has messages, the box sits at the bottom. The thin top bar has the title, the
   thread's chips (folder, images, permissions, permission mode), the context ring, Share and the menu.
+  Steps, cards, code, results, visuals and what waits for your answer are rounded here; the window keeps
+  them square.
 - Settings and Tasks are the window's own panes in the page's look: a centred column with
   the same type and room, rounded cards, lists, fields and switches (`.agp-panel` in `page.css`; the
   window keeps its dense look).
@@ -4463,7 +4465,8 @@ pnpm check:agents-mcp     # OAuth (discovery, path insertion, PKCE, CIMD vs DCR,
 **ChatGPT and OpenAI models** ([`server/agentChatGPT.ts`](server/agentChatGPT.ts)). With *Sign in
 with ChatGPT* (Settings → Agents → Providers) the picker also lists the ChatGPT plan's models,
 from the Codex backend's own list (`GET chatgpt.com/backend-api/codex/models?client_version=…`, the
-ones marked to list), with their display names, context windows and reasoning levels; an OpenAI API
+ones marked to list; it leaves out models that need a newer Codex than the version asked with, `CODEX_VERSION` in
+[`server/agentOpenAI.ts`](server/agentOpenAI.ts), so raise that when new models are missing), with their display names, context windows and reasoning levels; an OpenAI API
 key adds the public API's chat models (`/v1/models`, filtered to GPT and o-series chat models). Their
 ids carry the provider (`chatgpt/gpt-5.5`, `openai/gpt-5-mini`), and a thread runs on whichever its
 id names; Ollama stays the default. Both go through the Responses API, streamed, in the shape
@@ -5579,7 +5582,8 @@ under your messages, left under answers, tool cards, images and summaries), in t
 own actions where it has them (**Share** on an answer; **Save to Files…** and **Generate another**
 on an image), then **Options** last, a menu with hints for the rest. On a desktop a row shows only
 while the pointer is over its own message or something in it has keyboard focus; it keeps its
-space, so nothing moves. On touch it is always shown. Your messages' **Options** has **Copy**, **Edit & resend** and **Rewind to
+space, so nothing moves. On touch it is always shown, its words right under what they
+belong to and their 40 px targets reaching down into the gap below. Your messages' **Options** has **Copy**, **Edit & resend** and **Rewind to
 here** (also in their right-click menu): after a desktop dialog that says how many
 messages go, it and everything after it leave the thread (`POST …/rewind`; a running turn is
 stopped first, the queue stays) and it comes back into the message box with its files. What the
@@ -5933,7 +5937,7 @@ still open the web page in a new tab.
 Artifacts are small web projects (HTML, CSS, JavaScript and assets) that you or an agent make, kept per version and shown in the **Artifacts** app. Think of a small game, a chart, a simulation or a three.js scene.
 
 - **Making one.** In Agents, the *Artifacts* tool group (on by default) gives the agent `artifact_list`, `artifact_read`, `artifact_create` and `artifact_update`, and, where the server has its browser set up, `artifact_view` ([Looking at artifacts](#looking-at-artifacts)). Every change is a new version, so nothing an agent does overwrites what was there. Plan mode refuses the writes; in every other mode they run without a card, since they only ever add a version within your own quota. In the app, **New** starts from a one-page template and **Import .zip** reads a zip with a root `index.html` (one wrapping folder is fine). By default agents keep something small in one `index.html` and start anything bigger, like a game, as a small `index.html` with `css/` and `js/` (plain ES modules, no build step), so a later change only touches the files concerned. An artifact that grew into one large file is not split unasked: the agent offers it, and does it when you say so. `artifact_read` gives a text file of up to 200,000 bytes whole and a larger one in parts of at most 50,000 bytes: exact lines, with which lines they are, how many there are and where to read on (`next`, with the version, so a change in between doesn't mix two versions). The agent can also ask for lines itself with `offset` and `limit`, as with `read_file`; a single line longer than a part goes on with `skip`, its characters already read. The parts in order are the file, byte for byte. A [Python run](#python-runner) (`python_run`) keeps the files its script wrote as an artifact too, or as a new version of an existing one, which is how an agent can split a large file without writing it all out again.
-- **Viewing and editing.** The viewer shows a version in a sandboxed frame, with a version picker. **Edit** (in its ≡ menu) opens a minimal editor (file list, text editing, uploads, delete) that saves a new version, with an optional note. In Agents, a finished artifact step shows a card under it with its title, version, **Open** and a menu button (≡): **Open** shows it [beside the chat](#beside-the-chat), and the menu has **Open in Artifacts** (the viewer above, as a pane of the app) and then the same actions as the viewer's menu below, from one builder ([`src/apps/artifactMenu.tsx`](src/apps/artifactMenu.tsx)). The viewer's **Back** returns to the chat it was opened from, where it was scrolled to and with what was in the message box, and so does the browser's Back or swipe, also after a reload. The sidebar's **Artifacts** button opens the gallery as a pane of the app (`/agents/artifacts`), with **← Agents** back to the thread, and Back from an artifact opened there goes to the gallery.
+- **Viewing and editing.** The viewer shows a version in a sandboxed frame, with a version picker. **Edit** (in its ≡ menu) opens a minimal editor (file list, text editing, uploads, delete) that saves a new version, with an optional note. In Agents, a finished artifact step shows a card under it with its icon (as in the gallery), title, version, **Open** and a menu button (≡): **Open** shows it [beside the chat](#beside-the-chat), and the menu has **Open in Artifacts** (the viewer above, as a pane of the app) and then the same actions as the viewer's menu below, from one builder ([`src/apps/artifactMenu.tsx`](src/apps/artifactMenu.tsx)). The viewer's **Back** returns to the chat it was opened from, where it was scrolled to and with what was in the message box, and so does the browser's Back or swipe, also after a reload. The sidebar's **Artifacts** button opens the gallery as a pane of the app (`/agents/artifacts`), with **← Agents** back to the thread, and Back from an artifact opened there goes to the gallery.
 - <a id="beside-the-chat"></a>**Beside the chat** ([`src/apps/AgentsArtifactPanel.tsx`](src/apps/AgentsArtifactPanel.tsx)). **Open** on a card, or a link in an answer to `/?open=artifacts&artifact=<id>`, shows the artifact in a panel on the right of the chat, which stays usable. Its bar is one row at any width, about 48 px on a touch screen and 40 px with a mouse: the title (which gives way first), the version (`v5 ▾`), full screen, the ≡ menu (Page size, Reload, Open in Artifacts and the actions above) and Close.
   - **Width.** Drag the left edge (mouse, finger or pen), or focus it and use the arrow keys (Shift for bigger steps, Home and End for the narrowest and widest). Double click or Enter gives the usual width, half of the room. The width is remembered in this browser; the chat keeps at least 320 px and the panel 300 px.
   - **Size.** From 580 px of panel, the bar also has the page's size in CSS pixels, the size picker and Rotate; on a narrower one they are in the ≡ menu, under **Page size**, with the current one marked. There, a size other than Fit shows in the bar (`Phone ×`, or the page's shape under 360 px), and a tap on it goes back to Fit. The panel's own width decides (a container query in [`AgentsArtifactPanel.css`](src/apps/AgentsArtifactPanel.css)), and the other buttons stay where they are. **Fit** fills the panel; **Phone** 390×844, **Tablet** 820×1180, **Desktop** 1440×900 and **Square** 1000×1000 (the sizes of `artifact_view`, [`src/data/viewSizes.ts`](src/data/viewSizes.ts)) give the page that viewport, scaled down where it is larger than the panel (the size says by how much). **Rotate** swaps width and height.
@@ -6128,7 +6132,8 @@ heavy 3D scene is slow there.
    result says they were blocked, and that this is the viewer's limit), WebSockets, WebRTC (there
    is no interface), downloads, popups and leaving the page.
 
-`pnpm check:agents-artifact-panel` runs the panel and Back in a muted headless Chromium against its
+`pnpm check:agents-artifact-panel` runs the panel, Back, the artifact cards' icons and the files of a
+Python run (`--files`: only those two) in a muted headless Chromium against its
 own Vite server, a test account and a stand-in model (`ARTIFACT_PANEL_PORT`, default 5283;
 `ARTIFACT_PANEL_SHOTS=<folder>` for screenshots).
 
@@ -6147,8 +6152,8 @@ Agents can write a Python script and run it in a locked-down sandbox to make fil
 (reportlab, fpdf2, pypdf), Word (python-docx), PowerPoint (python-pptx), Excel (openpyxl), charts
 (matplotlib) and data work (pandas, numpy, pillow), much like file creation in Claude.ai. The
 script writes what the user should get into `./out/`; those files come back as an
-[artifact](#artifacts), shown under the step as download chips and an artifact card (**Open**
-shows the set in the Artifacts view, with a page listing every file, pictures shown).
+[artifact](#artifacts), shown under the step as a list of downloads and an artifact card (**Open**
+shows the set, with a page listing every file, pictures shown).
 
 **Who can use it.** Nobody, until an admin says so: **Settings → Users → (an account) → Python
 runner** switches it on per account, admins' own included (an admin isn't switched on by being an
@@ -6162,20 +6167,27 @@ runs don't get it (yet). Each account has an hourly limit of runs (*Python runs 
 Settings → Users → Limits; 120, admins 1,200) and one run at a time, and the site sends the runner one
 run at a time with at most 8 waiting; the count is kept in memory, so a restart forgets it.
 
-**The tool.** `python_run({ description?, code, files?, timeout_s?, title?, artifact_id? })`
+**The tool.** `python_run({ description?, code, files?, timeout_s?, title?, artifact_id?, remove? })`
 ([`server/agentPython.ts`](server/agentPython.ts)). `description` is a few words for the user on
 what the run does ("Find where belts are placed"), which is the step's name in the thread. `files` puts input files in the working
 folder: inline text or base64, a file of one of the user's artifacts (`artifact_id`,
-`artifact_path`, `version?`), or a file the user attached in the thread (`attachment`, by name), up
-to 20 MB together. The result is the exit code, whether it timed out, the time it took, stdout and
-stderr (12,000 characters each for the model), and the saved files. `title` names the new
-artifact; `artifact_id` saves the run's files as a new version of an existing artifact instead (files
-the script doesn't write to `./out/` are left out of that version, so a script that changes one file
-gets the others as `files` and copies them). So that a working artifact is never replaced by a broken
-version, such a run saves nothing, and its result says that the artifact stayed at its version and
-why, when the run failed, when any of its files could not be kept, or when it wrote no `index.html`
-while the artifact's is a page of its own (not the list of files a run without one gets). Without
-`artifact_id` a failed run's files are still kept as a new artifact. The tool's description tells the model the
+`artifact_path`, `version?`), all files of one (`artifact_id` alone, each at its own path), or a file
+the user attached in the thread (`attachment`, by name), up to 50 files and 20 MB together. The result
+is the exit code, whether it timed out, the time it took, stdout and stderr (12,000 characters each for
+the model), and the saved files. `title` names the new artifact.
+
+`artifact_id` saves the run's files into an existing artifact instead, as its new version. The script
+writes only what it changes: every other file stays as it is, and `remove` (a list of paths) deletes
+files. A file written just as it was counts as unchanged, and when nothing changed no version is made
+and the result says so. The result lists the new and changed files, each with its `status`, the
+`removed` ones and how many are `unchanged`. Only when the artifact's page is the list of files an
+earlier run got (`isOutputIndex`) do the run's files replace the whole set, with a new list; a run that
+writes its own `index.html` gives it a page of its own. If you edit the artifact while the script runs,
+your edit stays: the run's files go over the version there is now, and when you changed a file the
+script changed too (or the artifact is a replaced list), nothing is saved and the result says which. So that a
+working artifact is never replaced by a broken version, a run also saves nothing, and its result says
+that the artifact stayed at its version and why, when it failed or when any of its files could not be
+kept. Without `artifact_id` a failed run's files are still kept as a new artifact. The tool's description tells the model the
 libraries, that there is no network, the limits and to write into `./out/`. A file of over 10 MB
 (the artifact store's limit per file) or with a path the artifact store refuses is not kept, and the
 result says so. Saving checks the account's room (`server/quota.ts`) and the artifact store's own
@@ -6188,7 +6200,10 @@ that is the model's text, shown as one plain line of at most 100 characters
 ([`src/data/agentSteps.ts`](src/data/agentSteps.ts)). A run that went well adds only its time, from a
 second up, and the number of files; one that didn't looks failed and says why in plain words:
 *failed*, *out of time*, *stopped: too much memory*, *stopped*, *the sandbox failed* or *files not
-saved*. The exact exit code, signal and time are in the opened step. A shared thread names neither
+saved*. The exact exit code, signal and time are in the opened step. Under the
+step is the list of files ([`src/apps/AgentsPythonResult.tsx`](src/apps/AgentsPythonResult.tsx)): each folder
+with its files, a row downloads its file, and *new*, *changed*, *removed* and *+N unchanged* say what a run
+did to an artifact. More than three are one line (*15 files · 296 KB · 2 changed*) that opens. A shared thread names neither
 the description nor the title.
 
 **Running it.** The runner is a separate container, not part of the site's image: [`runner/`](runner)
@@ -6270,7 +6285,8 @@ longer reaches the host's kernel. It isn't on by default because most hosts don'
 **Checks.** `pnpm check:agents-python` (no Docker: a stand-in runner) checks that the tool is
 offered only with the runner configured, the account switched on and the group on, never in Plan
 mode, that a call is refused on the server without the switch, the inputs, the artifact the files
-become, and the budget. `pnpm check:python-runner` starts the runner image with compose.yml's
+become, what a run changes, removes and leaves in an existing one (also when it is edited
+meanwhile), and the budget. `pnpm check:python-runner` starts the runner image with compose.yml's
 hardening (`RUNNER_IMAGE`, default the released tag; it skips with a message when Docker or the
 image is missing, or uses `RUNNER_SOCKET` to test a runner already running) and checks that a PDF,
 a Word file, a workbook and a chart come back; that there is no network or DNS; that nothing
