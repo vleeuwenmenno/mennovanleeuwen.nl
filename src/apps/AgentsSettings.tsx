@@ -10,7 +10,10 @@ import { isOff, NOTIFY_SOURCES, useNotifyPrefs } from '../os/notifyPrefs'
 import { PluginsSettings } from './AgentsPlugins'
 import { endBankTrust, getPluginGrants, listPlugins, PLUGIN_GRANTS_EVENT, pluginGrantsChanged, revokePluginGrants, revokeThreadPluginGrant, type PluginGrants } from '../data/agentPlugins'
 import { getOpenAIImages } from '../data/openaiImages'
-import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
+import { searchPages, SettingsSearchBox, SettingsSearchResults, useSettingsSearch } from './SettingsSearch'
+import { revealSetting } from './revealSetting'
+import type { Setting } from '../data/settingsSearch'
 import { AGENTS_MD } from '../data/agentsPrompt'
 import { allowSite, getMailReads, installSkills, listSites, listSkills, MAIL_READS_EVENT, removeSite, removeSkill, setMailReads, setSkillEnabled, type AllowedSite, type MailReadsMode, type Skill } from '../data/agents'
 import { ask } from '../os/Dialogs'
@@ -82,7 +85,8 @@ export function usePromptLocation() {
 
 /**
  * The sections, each a page of its own, in groups (GROUPS). To add one: its id here, a line in
- * SECTIONS, its id in a group, its page in `pages` and, if it fits, an Overview card.
+ * SECTIONS, its id in a group, its page in `pages`, its settings in src/data/settingsIndex.ts (the
+ * search) and, if it fits, an Overview card.
  */
 export type SectionId = 'overview' | 'providers' | 'models' | 'threads' | 'sidebar' | 'prompt' | 'memory' | 'archived' | 'plugins' | 'images' | 'search' | 'skills' | 'bank' | 'dictation' | 'tasks' | 'permissions' | 'shares' | 'notifications' | 'assistant'
 /** Older section ids that still arrive (addresses, links, showAgentsSection callers): where they land now. */
@@ -154,6 +158,12 @@ export function showAgentsMemory(scope: number | null = null) {
   showAgentsSection('memory')
 }
 
+/** Where a setting found by the search is, in words: "New threads › Long jobs". */
+export const agentsSettingPath = (s: Setting) => [SECTIONS.find((x) => x.id === s.section)?.label, s.group].filter(Boolean).join(' › ')
+const isAgentsSetting = (s: Setting) => s.pane === 'agents'
+/** The page of a section in the Agents settings inside `root`, once it is the one on screen (revealSetting.ts). */
+export const agentsSectionPage = (root: Element | null, section: string | undefined) => root?.querySelector<HTMLElement>(`.agt-set-body[data-section="${section}"]`) ?? null
+
 /**
  * The settings, by category: a sidebar of their own in the Agents window, tabs inside Settings
  * (which has its sidebar already). A narrow window shows the sidebar as tabs too.
@@ -165,13 +175,43 @@ export function AgentsSettings({ layout = 'tabs', onSection }: { layout?: 'sideb
   // section is open over that list (drilled in). Overview is a tab of its own and always open.
   const [tab, setTab] = useState(() => groupOf(section).label)
   const [drilled, setDrilled] = useState(section !== 'overview')
+  const root = useRef<HTMLDivElement>(null)
+  const search = useSettingsSearch({
+    mine: isAgentsSetting,
+    path: agentsSettingPath,
+    pick: (s) => {
+      leftAt.current = null
+      pick(s.section as SectionId)
+      revealSetting(() => agentsSectionPage(root.current, s.section), s)
+    },
+    around: (q) => ({ before: { label: 'Sections', results: searchPages(q, SECTIONS).named.map(({ page, ranges }) => ({ key: page.id, title: page.label, ranges, icon: <span className="sfind-icon">{page.icon}</span>, pick: () => pick(page.id) })) } }),
+    // In the Settings app / is for its own box, unless that is off screen.
+    slash: () => layout === 'sidebar' || !root.current?.closest('.settings')?.querySelector('.set-side')?.getClientRects().length,
+  })
+  const clearSearch = search.setQuery
+  const pick = (id: SectionId) => (clearSearch(''), setSection(id), setDrilled(true))
+  // Clearing the search goes back to where the page was scrolled to.
+  const searching = !!search.typed
+  const leftAt = useRef<[Element, number][] | null>(null)
+  useLayoutEffect(() => {
+    if (!searching) return
+    for (const [e] of leftAt.current ?? []) e.scrollTop = 0
+    return () => {
+      for (const [e, top] of leftAt.current ?? []) e.scrollTop = top
+      leftAt.current = null
+    }
+  }, [searching])
+  const type = (e: React.FormEvent) => {
+    if (searching || !(e.target as HTMLElement).closest('.sfind-box')) return
+    leftAt.current = [...(root.current?.querySelectorAll('.agt-set-body, .agt-set-list') ?? []), root.current?.closest('.set-main')].flatMap((x) => (x ? [[x, x.scrollTop] as [Element, number]] : []))
+  }
   // A section asked for from elsewhere opens drilled in, under its own group's tab.
   useEffect(() => setTab(groupOf(section).label), [section])
   useEffect(() => {
-    const on = (e: Event) => (setSection((e as CustomEvent<SectionId>).detail), setDrilled(true))
+    const on = (e: Event) => (clearSearch(''), setSection((e as CustomEvent<SectionId>).detail), setDrilled(true))
     window.addEventListener(SECTION_EVENT, on)
     return () => window.removeEventListener(SECTION_EVENT, on)
-  }, [])
+  }, [clearSearch])
   useEffect(() => onSection?.(section), [section, onSection])
   const [memoryScope, setMemoryScope] = useState<number | null>(() => {
     const s = pendingScope
@@ -183,7 +223,6 @@ export function AgentsSettings({ layout = 'tabs', onSection }: { layout?: 'sideb
     window.addEventListener(SCOPE_EVENT, on)
     return () => window.removeEventListener(SCOPE_EVENT, on)
   }, [])
-  const pick = (id: SectionId) => (setSection(id), setDrilled(true))
   const wm = useWM()
   const account = useAccount()
   const { accounts: mailAccounts } = useMailAccounts()
@@ -599,7 +638,10 @@ export function AgentsSettings({ layout = 'tabs', onSection }: { layout?: 'sideb
   const tabGroup = GROUPS.find((g) => g.label === tab) ?? GROUPS[0]
 
   return (
-    <div className={`agt-set is-${layout} ${shown ? 'is-drilled' : ''}`}>
+    <div ref={root} className={`agt-set is-${layout} ${shown ? 'is-drilled' : ''} ${searching ? 'is-searching' : ''}`} onInputCapture={type}>
+      <div className="agt-set-search">
+        <SettingsSearchBox search={search} label="Search the Agents settings" placeholder="Search Agents settings" />
+      </div>
       {/* Wide: the sections as a grouped list on the left. Narrow (a phone, a small window): the
           groups as tabs, a group's sections listed under them, and a section opened over the list. */}
       <div className="agt-set-frame">
@@ -629,7 +671,7 @@ export function AgentsSettings({ layout = 'tabs', onSection }: { layout?: 'sideb
                 role="tab"
                 aria-selected={on}
                 className={on ? 'is-on' : ''}
-                onClick={() => (g.label ? (setTab(g.label), setDrilled(false)) : (setSection('overview'), setTab('')))}
+                onClick={() => (g.label ? (clearSearch(''), setTab(g.label), setDrilled(false)) : (clearSearch(''), setSection('overview'), setTab('')))}
               >
                 {g.label || 'Overview'}
               </button>
@@ -657,7 +699,8 @@ export function AgentsSettings({ layout = 'tabs', onSection }: { layout?: 'sideb
             })}
           </ul>
         )}
-        <div className="agt-set-body">
+        <SettingsSearchResults search={search} label="Agents settings found" />
+        <div className="agt-set-body" data-section={section}>
           {section !== 'overview' && (
             <button type="button" className="btn btn-small agt-set-back" onClick={() => setDrilled(false)} aria-label={`Back to ${group.label}`}>
               ‹ {group.label}

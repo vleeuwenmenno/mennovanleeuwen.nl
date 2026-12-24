@@ -884,6 +884,39 @@
 .agp-panel .agt-settings-host {
   padding: 0 var(--agp-pad);
 }
+/* The search: a soft rounded field over the list and the page, and rounded results. */
+.agp-panel .agt-set.is-sidebar .agt-set-search {
+  padding: 2px 0 14px;
+  border-bottom: 0;
+  background: transparent;
+}
+.agp-panel .agt-set.is-sidebar .sfind {
+  padding: 0 4px 48px;
+}
+.agp-panel .agt-set .sfind > * {
+  max-width: 720px;
+}
+.agp-panel .agt-set.is-sidebar .agt-set-search .sfind-box input[role='combobox'] {
+  min-height: 40px;
+  padding-inline: 36px 44px;
+  border-radius: 12px;
+}
+.agp-panel .sfind-box svg {
+  left: 13px;
+}
+.agp-panel .sfind-clear {
+  width: 44px;
+}
+.agp-panel .sfind-item {
+  padding: 10px 14px;
+  border-radius: 12px;
+}
+.agp-panel .sfind mark {
+  border-radius: 3px;
+}
+.agp-panel [data-found] {
+  border-radius: 12px;
+}
 .agp-panel .agt-set.is-sidebar .agt-set-tabs {
   padding: 4px 0 14px;
   border-bottom: 0;
@@ -1470,6 +1503,19 @@
 }
 .agp.is-phone .agp-panel .agt-settings-host {
   padding: 0 var(--ph-gutter);
+}
+.agp.is-phone .agp-panel .agt-set.is-sidebar .agt-set-search {
+  padding: 4px 0 8px;
+}
+.agp.is-phone .agp-panel .agt-set.is-sidebar .agt-set-search .sfind-box input[role='combobox'] {
+  min-height: 44px;
+  font-size: 16px;
+}
+.agp.is-phone .agp-panel .agt-set.is-sidebar .sfind {
+  padding: 0 0 40px;
+}
+.agp.is-phone .agp-panel .sfind-item {
+  padding: 10px 12px;
 }
 .agp.is-phone .agp-panel .agt-set.is-sidebar .agt-set-tabs {
   gap: 6px;
