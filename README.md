@@ -4154,14 +4154,31 @@ DATA_DIR=/tmp/mvlos-tasks AGENT_TASKS=on ./node_modules/.bin/vite --port 5251 --
 pnpm check:agents-tasks   # schedules and DST, the policy table and caps, the scheduler with a fake clock, restarts, the new-mail trigger against a stand-in JMAP server, the thread-made policy, runs that continue their thread, the model per task
 ```
 
-**Subagents.** An agent in a chat thread can start helpers that work on their own, alongside it
-([`src/data/agentSubagents.ts`](src/data/agentSubagents.ts), [`src/apps/AgentsSubagents.tsx`](src/apps/AgentsSubagents.tsx)):
-`spawn_agent` (a name, a complete instruction, optionally a model and fewer tools, and whether it
+**Subagents.** Helpers that work on a task of their own beside a chat
+([`src/data/agentSubagents.ts`](src/data/agentSubagents.ts), [`src/apps/AgentsSubagents.tsx`](src/apps/AgentsSubagents.tsx)).
+The thread's agent starts them when it helps, or you do. Its tools: `spawn_agent` (a name, a
+complete instruction, optionally a model and fewer tools, and whether it
 may change files in the work folder) starts one at once, without asking; `message_agent` writes to
 one; `list_agents` and `agent_status` look; `stop_agent` stops one. In Plan mode only the looking
 ones are offered, and task runs never start subagents. Each subagent is a hidden child thread
 (`quick = 4`) of its parent, run through the same turn loop.
 
+- *Starting one yourself*: **Give to a subagent…** in the message box's **+** menu and under the top
+  bar's subagents button, or `/subagent <task>` in the box (it starts at once with the usual
+  choices; alone it asks for a task), also in the terminal's `agents`. It works while the agent
+  answers and at rest. The box's text is the task and its attachments go along; both stay in the box
+  until it has started. You can pick its model and leave out **Include this chat** (on: the last
+  summary and the latest messages, at most about 6,000 tokens, as data) and, with a work folder,
+  let it change files there. The route is `POST /api/agents/threads/<id>/subagents`, down the same path as
+  `spawn_agent`: the same limits at once, tools, mode, cards and bank rules, but not the agent's 8
+  per message. In Plan mode it can only look, as the agent does then, and stays that way after the plan.
+- *What yours answers* lands in the chat, open to read, and starts no turn of the agent: it has it
+  from your next message on. While the agent answers, it reads it at its next step. Meanwhile the
+  agent is told you started it, so it does not do the same job; it can write to it (that answer it
+  does go on from), not stop it. Nobody looking: a push, as for an answer.
+- *Its model*: Settings → Agents → Models → **Subagents**, for the ones you start and the ones the
+  agent names no model for; by default the chat's own. A model that is gone, or may not see the
+  thread's bank data, is passed over for the chat's own.
 - *What it may do*: the parent's tool groups or fewer (checked again each round against the
   parent's as they are now), under the stricter of the mode it was started with and the parent's
   current one, each round. Never forms, plans, the terminal, task or subagent tools (one level
@@ -4177,28 +4194,42 @@ ones are offered, and task runs never start subagents. Each subagent is a hidden
   subagents it starts afterwards. When it finishes, its overview (state, time, tokens, tool calls by name) and its
   final answer go into the parent's inbox (`agent_inbox`): nobody writes into a running thread. A
   working parent reads it at its next round boundary, after its tool results are saved, as data
-  (role `subagent`); a parent at rest starts a turn for it a moment later (results finishing close
+  (role `subagent`); a parent at rest starts a turn for it a moment later, for the ones its agent started (results finishing close
   together go as one), tried again while all your chat turns are busy. Such a turn adds no message of
   yours and sends no "answered" push. A message to a busy subagent waits for its next step the same
   way; to one at rest it starts a turn.
 - *Limits*: 4 working per thread, 6 per account and 24 on the server, a pool of their own (never
-  your two chat turns); per message of yours at most 8 started and 6 turns from results, so a
+  your two chat turns); per message of yours at most 8 started by the agent and 6 turns from results, so a
   parent → result → message loop stops; per subagent turn 60 tool calls, 20 minutes and 1.5M tokens.
   A thread keeps its last 30.
-- *Stop, delete, rewind, restart*: Stop in the parent stops its subagents (their overviews come in
-  with your next message); deleting it deletes them; archiving keeps them; a rewind drops the ones
-  started for the messages it removes, with their results still on the way, and so does Retry (which
-keeps the budget that message used); a restart marks working
+- *Stop, delete, rewind, restart*: Stop in the parent stops the subagents its agent started (their overviews come in
+  with your next message); yours go on, each with a Stop of its own. Deleting the thread deletes them all; archiving keeps them; a rewind drops the ones
+  started after the message it goes back to, yours too, with their results still on the way. Retry drops the agent's (it
+  keeps the budget that message used) and keeps yours, whose answers come back into the chat. A branch
+  copies what they answered, not them. A restart marks working
   ones interrupted and the parent still gets an overview saying so (nothing starts by itself then).
-- *In the window*: a Subagents strip above the message box, each with its state and usage, its work
-  live, a box to write to it, Stop, and **Open as thread** (a branch of its work). Their changes and
-  cards also come while the thread is at rest (`GET /api/agents/threads/<id>/subagents/watch`). Chat
+- *Above the message box*: a card about now. One at work is a row (state, name, what it does now,
+  how long); several get a line that counts them and folds the rows, on a phone about three rows high and only
+  that line while the keyboard is up. One that asks stands first; a wide window shows the whole
+  question there, a phone opens it. When all are done it is one line with a **×**. × puts the finished ones away, on all
+  your devices (`agent_subagents.dismissed`), and so does your next message, except one that failed
+  and that you have not opened. A new one, or one put to work again, brings the card back for itself only.
+- *The button in the top bar* is there once the thread has any: how many work, yellow when one asks,
+  quiet at rest. It opens all of them (a sheet on a phone, a panel under the bar elsewhere):
+  Working and Earlier, each with its first real sentence, when, tokens and time. One opens to its
+  whole work, live, with a box to go on with it there (its answer comes back to this chat) and
+  **Open as thread** (a branch of its work, a chat that goes its own way). Below 375 px wide Share is in ⋯ only
+  while the button is there. A step that started one says so by name and opens it.
+- *Behind it*: lists, cards and landed answers also come while the thread is at rest
+  (`GET /api/agents/threads/<id>/subagents/watch`, watched again after a dropped connection). What one does now comes as a small `subagentStep` that only its
+  row renders ([`src/data/subagentLive.ts`](src/data/subagentLive.ts)). The thread list shows a thread as working while its subagents do. Chat
   routes never write to a subagent's thread; it can be read, followed and branched.
-- *In the terminal*: `/subagents` lists them, `show <id>`, `msg <id> <text>` and `stop <id>` (an id,
+- *In the terminal*: `/subagent <task>` starts one, `/subagents` lists them, `show <id>`, `msg <id> <text>` and `stop <id>` (an id,
   the start of one, or a name); their cards come up on the thread's stream, labelled.
 
 ```sh
-pnpm check:agents-subagents   # the /subagents command, then against a stand-in model: spawning, tools a subset, the stricter mode, agent messages, inherited addresses, cards in the parent, message_agent, results at a round boundary, continuations (merged, retried on 429), the caps, Stop, delete, rewind, a restart, closed chat routes, isolation
+pnpm check:agents-subagents   # the /subagents command, then against a stand-in model: spawning, tools a subset, the stricter mode, agent messages, inherited addresses, cards in the parent, message_agent, results at a round boundary, continuations (merged, retried on 429), the caps, Stop, delete, rewind, a restart, closed chat routes, isolation; the ones the user starts, their results, model setting, bank rules, and putting finished ones away
+pnpm check:agents-subagents-ui   # in a browser, 320 and 390 px and the desktop: the card (one, four, asking, done, ×), the keyboard, the button, the list, one with its work, giving a task from +, the button and /subagent (needs port 5247)
 pnpm check:agents-terminal-exec   # the agents' terminal tool: fresh shell per call, stdout/stderr/exit/duration, loops, huge output, cancel, the write-check-run-fix script, nested bypass attempts (redirects, eval, source, msh -c, variables, globs), confinement, delete/network/steering grants, help --json and terminal_capabilities against the registry, both windows
 ```
 

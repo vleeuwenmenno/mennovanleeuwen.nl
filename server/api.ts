@@ -34,7 +34,7 @@ import { setSttAdmin, sttAdminView, testStt } from './stt.ts'
 import { handleAgentTasksApi } from './agentTasks.ts'
 import { handleArtifactsApi } from './artifactApi.ts'
 import { chatProviderReady } from './agentChatGPT.ts'
-import { addMemory, allowSite, listSites, removeSite, agentsPrompt, messagePicture, messagePictureSource, messagePagePicture, messagePagePictureSource, gptPreview, answer, approve, retryTurn, rewind, branchThread, generateAnother, upscaleImage, inpaintImage, enqueue, override, editQueued, removeQueued, moveQueued, sendQueued, automaticModels, clientResult, claimClientCall, mentionTools, skillInfo, skillsInstall, skillsList, skillsRemove, createProject, deleteProject, followThread, listProjects, orderProjects, renameProject, updateMemory, contextOf, threadStats, createThread, listQuick, clearQuick, suggestTitle, regenerateTitle, deleteMemory, deleteThread, getMessage, getThread, getMailReads, revokeMailReads, revokePluginGrantInThread, setMailReads, listMemories, listThreads, allModels, ollamaSource, removeOllamaKey, ollamaPlan, runTurn, setOllamaKey, testOllamaKey, stopThread, updateThread, listSubagents, messageSubagentAsUser, stopSubagentAsUser, watchSubagents } from './agents.ts'
+import { addMemory, allowSite, listSites, removeSite, agentsPrompt, messagePicture, messagePictureSource, messagePagePicture, messagePagePictureSource, gptPreview, answer, approve, retryTurn, rewind, branchThread, generateAnother, upscaleImage, inpaintImage, enqueue, override, editQueued, removeQueued, moveQueued, sendQueued, automaticModels, clientResult, claimClientCall, mentionTools, skillInfo, skillsInstall, skillsList, skillsRemove, createProject, deleteProject, followThread, listProjects, orderProjects, renameProject, updateMemory, contextOf, threadStats, createThread, listQuick, clearQuick, suggestTitle, regenerateTitle, deleteMemory, deleteThread, getMessage, getThread, getMailReads, revokeMailReads, revokePluginGrantInThread, setMailReads, listMemories, listThreads, allModels, ollamaSource, removeOllamaKey, ollamaPlan, runTurn, setOllamaKey, testOllamaKey, stopThread, updateThread, listSubagents, messageSubagentAsUser, startSubagentAsUser, dismissSubagents, stopSubagentAsUser, watchSubagents } from './agents.ts'
 import { adminStats, adminUser, banUser, listUsers, removeUser, setArtifactViewer, setPythonRunner, signOutUser, unbanUser, updateSettings } from './admin.ts'
 import { browserHealth } from './agentArtifactView.ts'
 import { pythonAllowed, runnerHealth } from './agentPython.ts'
@@ -507,12 +507,14 @@ export async function handleApi(req: IncomingMessage, res: ServerResponse): Prom
     }
     const againImage = /^\/api\/agents\/threads\/([0-9a-f-]{36})\/images\/([0-9a-f-]{36})\/again$/.exec(path)
     if (againImage && method === 'POST') return await generateAnother(res, requireUser(req), againImage[1], againImage[2]), true
-    // A thread's subagents: the list, a stream of their cards and changes, the user's message to one, Stop.
-    const subagents = /^\/api\/agents\/threads\/([0-9a-f-]{36})\/subagents(?:\/(watch)|\/([0-9a-f-]{36})\/(message|stop))?$/.exec(path)
+    // A thread's subagents: the list, starting one, putting the finished ones away, a stream of their cards and changes, the user's message to one, Stop.
+    const subagents = /^\/api\/agents\/threads\/([0-9a-f-]{36})\/subagents(?:\/(watch|dismiss)|\/([0-9a-f-]{36})\/(message|stop))?$/.exec(path)
     if (subagents) {
       const [, tid, watch, child, action] = subagents
       if (!watch && !child && read) return json(res, 200, listSubagents(requireUser(req), tid)), true
-      if (watch && read) return watchSubagents(res, requireUser(req), tid), true
+      if (!watch && !child && method === 'POST') return json(res, 200, await startSubagentAsUser(requireUser(req), tid, await readJson(req, 16 * 1024 * 1024))), true
+      if (watch === 'dismiss' && method === 'POST') return json(res, 200, dismissSubagents(requireUser(req), tid, await readJson(req, 1024))), true
+      if (watch === 'watch' && read) return watchSubagents(res, requireUser(req), tid), true
       if (action === 'message' && method === 'POST') return json(res, 200, messageSubagentAsUser(requireUser(req), tid, child, await readJson(req, 64 * 1024))), true
       if (action === 'stop' && method === 'POST') return json(res, 200, stopSubagentAsUser(requireUser(req), tid, child)), true
     }

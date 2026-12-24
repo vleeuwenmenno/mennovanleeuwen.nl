@@ -28,7 +28,7 @@ export const SetGroup = ({ title, children }: { title: string; children: ReactNo
 )
 
 export function Toggle({ on, onChange, label }: { on: boolean; onChange: (on: boolean) => void; label: string }) {
-  return <button role="switch" aria-checked={on} aria-label={label} className={`set-toggle ${on ? 'is-on' : ''}`} onClick={() => onChange(!on)} />
+  return <button type="button" role="switch" aria-checked={on} aria-label={label} className={`set-toggle ${on ? 'is-on' : ''}`} onClick={() => onChange(!on)} />
 }
 
 /** One choice of a few, as segmented buttons. */

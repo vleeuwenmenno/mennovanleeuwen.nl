@@ -24,7 +24,7 @@ export function subagentLines(m: AgentMessage, cols: number): Line[] {
 }
 
 function listLines(list: SubagentInfo[], cols: number): Line[] {
-  if (!list.length) return [[seg('No subagents in this thread yet: the agent starts them itself (spawn_agent) when parts of a job can run side by side.', 'muted')], []]
+  if (!list.length) return [[seg('No subagents in this thread yet: the agent starts them when parts of a job can run side by side, or you do with /subagent <task>.', 'muted')], []]
   const out: Line[] = [[seg('Subagents', 'bold'), seg(` · ${list.filter((s) => s.status === 'running').length} working · ${SUBAGENTS_HELP}`, 'muted')]]
   for (const s of list.slice(-20)) {
     out.push(clipLine([seg(`  ${s.id.slice(0, 8)} `, 'muted'), seg(`${SUBAGENT_STATUS_LABEL[s.status].padEnd(11)}`, tone(s)), seg(s.name, 'bold'), seg(` · ${shortCount(s.tokensIn + s.tokensOut)} tokens · ${s.toolCalls} calls · ${shortDuration(s.activeMs)}`, 'muted')], cols))

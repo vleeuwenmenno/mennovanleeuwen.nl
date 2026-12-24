@@ -6,8 +6,11 @@ import type { SideCtx } from './ctx'
 /** Pinned first, then the newest. */
 export const pinnedFirst = (list: Thread[]) => [...list].sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.updatedAt - a.updatedAt)
 
+/** Something works in it: its own answer, or subagents while it rests. */
+export const working = (t: Thread) => t.running || !!t.helpers?.working
+
 /** A thread that stopped on an error (or was cut short) and waits for you to look at it. */
-export const needsAttention = (t: Thread) => !t.running && !!t.interrupted && t.interrupted.reason !== 'stopped'
+export const needsAttention = (t: Thread) => !working(t) && !!t.interrupted && t.interrupted.reason !== 'stopped'
 
 /**
  * What every style shows, worked out once: the loose threads (pinned, then by day), each project's
@@ -27,7 +30,7 @@ export function useSidebarModel(ctx: SideCtx, options: { filter?: (t: Thread) =>
       loosePinned: loose.filter((t) => t.pinned),
       looseByDay: byDay(loose.filter((t) => !t.pinned)),
       projectThreads: (p: Project) => pinnedFirst(kept.filter((t) => t.projectId === p.id)),
-      running: kept.filter((t) => t.running),
+      running: kept.filter(working),
       unread: kept.filter(isUnread),
     }
   }, [kept, flat, inProject, isUnread])
@@ -36,7 +39,7 @@ export type SidebarModel = ReturnType<typeof useSidebarModel>
 
 export type Status = 'running' | 'attention' | 'unread' | null
 /** What a thread wants you to know, most pressing first (the styles that show it). */
-export const statusOf = (ctx: SideCtx, t: Thread): Status => (t.running ? 'running' : needsAttention(t) ? 'attention' : ctx.isUnread(t) ? 'unread' : null)
+export const statusOf = (ctx: SideCtx, t: Thread): Status => (working(t) ? 'running' : needsAttention(t) ? 'attention' : ctx.isUnread(t) ? 'unread' : null)
 /** The words for a status, as a tooltip or a label. */
 export const STATUS_LABEL = { running: 'Running', attention: 'Needs a look', unread: 'New answer' } as const
 

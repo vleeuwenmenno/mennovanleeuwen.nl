@@ -830,7 +830,7 @@ export function Transcript({ thread, messages, live, model, asking, userLabel = 
     if (m.role === 'compact' && m.compact?.seed)
       out.push(
         <details key={m.id} className="agt-tk-msg agt-tk-seed">
-          <summary className="muted">Context from the thread it continues</summary>
+          <summary className="muted">{m.compact.helper ? 'The part of the chat it was given' : 'Context from the thread it continues'}</summary>
           <pre>{m.content}</pre>
         </details>,
       )

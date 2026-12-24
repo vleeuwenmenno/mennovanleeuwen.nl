@@ -4,7 +4,7 @@ import type { Project, Thread } from '../../data/agents'
 import { openContextMenu } from '../../os/ContextMenu'
 import { Icon, NEW_TITLE } from './bits'
 import type { SideCtx } from './ctx'
-import { pinnedFirst, STATUS_LABEL, statusOf } from './model'
+import { pinnedFirst, STATUS_LABEL, statusOf, working } from './model'
 import { ArtifactsIcon, TaskBadge } from './shared'
 import { AssistantRailChip } from '../AgentsAssistant'
 
@@ -22,7 +22,7 @@ const MAX_CHIPS = 100
 const initialOf = (t: Thread) => (t.title === NEW_TITLE ? null : (t.title.match(/[\p{L}\p{N}]/u)?.[0] ?? null)?.toUpperCase() ?? null)
 
 /** Running first, then pinned, then the newest. */
-const railOrder = (list: Thread[]) => [...list].sort((a, b) => Number(b.running) - Number(a.running) || Number(b.pinned) - Number(a.pinned) || b.updatedAt - a.updatedAt)
+const railOrder = (list: Thread[]) => [...list].sort((a, b) => Number(working(b)) - Number(working(a)) || Number(b.pinned) - Number(a.pinned) || b.updatedAt - a.updatedAt)
 
 /** Up and Down (and Home, End) move between the rail's buttons, in the order they are on screen. */
 function railKeys(e: React.KeyboardEvent<HTMLElement>) {
@@ -83,8 +83,8 @@ export function Rail({ ctx, onContextMenu }: { ctx: SideCtx; onContextMenu: Reac
     )
   } else {
     const ordered = railOrder(threads).slice(0, MAX_CHIPS)
-    const top = ordered.filter((t) => t.running || t.pinned)
-    const rest = ordered.filter((t) => !t.running && !t.pinned)
+    const top = ordered.filter((t) => working(t) || t.pinned)
+    const rest = ordered.filter((t) => !working(t) && !t.pinned)
     body = (
       <>
         {top.map(chip)}
