@@ -70,7 +70,7 @@ export function pythonTools(): ToolDef[] {
       function: {
         name: 'python_run',
         description:
-          `Run a Python 3.12 script in a locked-down sandbox to make files or crunch data: PDFs (reportlab, fpdf2, pypdf), Word (python-docx), PowerPoint (python-pptx), Excel (openpyxl, pandas), charts (matplotlib, Agg backend), data work (pandas, numpy) and pictures (pillow). There is no network (no pip install, no downloads, no API calls), nothing from an earlier run is kept, and each run starts in an empty folder. Always say what the run does in \`description\`: the user sees it as this step's name while they wait. Write every file the user should get into ./out/ (for example out/report.pdf): those are saved as an artifact the user can open and download; anything else is thrown away. Input files from \`files\` appear in the working folder under their path. Limits: ${PYTHON_LIMITS.timeoutS} s by default (timeout_s up to ${PYTHON_LIMITS.maxTimeoutS}), about 512 MB of memory, 32 processes, 50 MB per file, 25 MB and 50 files of output; stdout and stderr are cut to ${PYTHON_LIMITS.stdioChars} characters. Fonts: DejaVu Sans, Serif and Mono. Print a short summary rather than whole files.`,
+          `Run a Python 3.12 script in a locked-down sandbox to make files or crunch data: PDFs (reportlab, fpdf2, pypdf), Word (python-docx), PowerPoint (python-pptx), Excel (openpyxl, pandas), charts (matplotlib, Agg backend), data work (pandas, numpy) and pictures (pillow). There is no network (no pip install, no downloads, no API calls), nothing from an earlier run is kept, and each run starts in an empty folder that holds only what this call's \`files\` puts there: pass the inputs again on every run, also when you retry. Always say what the run does in \`description\`: the user sees it as this step's name while they wait. Write every file the user should get into ./out/ (for example out/report.pdf): those are saved as an artifact the user can open and download; anything else is thrown away. Input files appear in the working folder under their full path, folders included: an artifact's js/save.js is opened as js/save.js, not save.js. Limits: ${PYTHON_LIMITS.timeoutS} s by default (timeout_s up to ${PYTHON_LIMITS.maxTimeoutS}), about 512 MB of memory, 32 processes, 50 MB per file, 25 MB and 50 files of output; stdout and stderr are cut to ${PYTHON_LIMITS.stdioChars} characters. Fonts: DejaVu Sans, Serif and Mono. Print a short summary rather than whole files.`,
         parameters: {
           type: 'object',
           properties: {
@@ -79,11 +79,11 @@ export function pythonTools(): ToolDef[] {
             code: str('The whole Python script'),
             files: {
               type: 'array',
-              description: "Optional input files, put in the working folder: inline content, a file of one of the user's artifacts (artifact_id alone: all its files, each at its own path), or a file the user attached in this thread (by its name)",
+              description: "Input files, put in the working folder; the script finds no others. To work on an artifact pass just [{artifact_id}]: all its files, each at its own path. Or a single file of an artifact, inline content, or a file the user attached in this thread (by its name)",
               items: {
                 type: 'object',
                 properties: {
-                  path: str('Where it goes in the working folder, relative (like data/sales.csv); defaults to the source file name'),
+                  path: str('Where it goes in the working folder, relative (like data/sales.csv). Leave it out for an artifact file to keep its full path (js/save.js stays js/save.js) or for an attachment to keep its name'),
                   content: str('Inline content: UTF-8 text, or base64 when encoding is base64'),
                   encoding: { type: 'string', enum: ['text', 'base64'], description: "How content is encoded (default 'text')" },
                   artifact_id: str("An artifact's id (from artifact_list or an earlier python_run) to copy a file from"),
@@ -95,7 +95,7 @@ export function pythonTools(): ToolDef[] {
             },
             timeout_s: { type: 'integer', minimum: 1, maximum: PYTHON_LIMITS.maxTimeoutS, description: `Seconds before the run is killed (default ${PYTHON_LIMITS.timeoutS})` },
             title: str("The output artifact's title (default: Python output); make it say what the files are"),
-            artifact_id: str("Optional: an artifact to save this run's files to as its new version, instead of making a new artifact. Write only new and changed files into ./out/: the rest of the artifact stays as it is. (Only where its page is the list of files python_run made does the run replace all files.)"),
+            artifact_id: str("Optional: an artifact to save this run's files to as its new version, instead of making a new artifact. It does not put the artifact's files in the working folder: `files` does. Write only new and changed files into ./out/, at their path in the artifact (out/js/save.js), and never copy the others there: they stay as they are. (Only where its page is the list of files python_run made does the run replace all files.)"),
             remove: { type: 'array', items: { type: 'string' }, description: 'With artifact_id: paths to delete from that artifact' },
           },
           required: ['code'],
@@ -107,7 +107,7 @@ export function pythonTools(): ToolDef[] {
 
 /** A paragraph for the system prompt while python_run is offered. */
 export function pythonPrompt(): string {
-  return 'When the user asks for a file (a PDF, Word or Excel document, a slide deck, a chart picture, a converted or cleaned-up data file), write a Python script and run it with python_run, saving the result into ./out/. The sandbox has no network, so put every bit of data the script needs into the script or its input files. Check stdout and stderr: fix the script and run it again when it fails. Then tell the user what you made; the files are shown under the step, ready to open and download. To split or change files of an artifact without resending them, put its id alone in `files` ({artifact_id}: all its files), set `artifact_id` and write only the new and changed files into ./out/ (`remove` deletes files).'
+  return 'When the user asks for a file (a PDF, Word or Excel document, a slide deck, a chart picture, a converted or cleaned-up data file), write a Python script and run it with python_run, saving the result into ./out/. The sandbox has no network, so put every bit of data the script needs into the script or its input files. Check stdout and stderr: fix the script and run it again when it fails. Then tell the user what you made; the files are shown under the step, ready to open and download. To split or change files of an artifact without resending them, put its id alone in `files` ({artifact_id}: all its files), set `artifact_id` to it as well, and write only the new and changed files into ./out/ (`remove` deletes files). Do that on every run, a retry too: nothing is left from the run before. Never copy unchanged files into ./out/, they stay in the artifact by themselves.'
 }
 
 // --- limits on the site's side -------------------------------------------------------------------
@@ -414,6 +414,30 @@ async function saveOutputs(user: User, result: RunnerResult, title: string | und
   }
 }
 
+// --- a file the script didn't find ---------------------------------------------------------------
+
+/**
+ * For a script that failed on a file that isn't there: what was there, and how to get the file. The
+ * traceback alone only says that the path is wrong, and a model then guesses again.
+ */
+export function missingFileHint(stderr: string, given: string[], target?: { id: string; files: ReadonlyMap<string, unknown> }): string | undefined {
+  // The last line that says so: earlier ones may be errors the script handled.
+  const raw = [...stderr.matchAll(/^FileNotFoundError: .*?(['"])(.+?)\1/gm)].at(-1)?.[2]
+  if (!raw) return undefined
+  const path = raw.replace(/^(\.\/)+/, '')
+  if (path === 'out' || path.startsWith('out/')) return `${raw} could not be opened. ./out/ starts empty: make a file's folder first, with os.makedirs(os.path.dirname(path), exist_ok=True). Unchanged files of an artifact don't belong there.`
+  const base = path.split('/').at(-1)
+  const near = given.filter((p) => p !== path && p.split('/').at(-1) === base)
+  const had = given.length ? `The input files of this run were: ${given.slice(0, 30).join(', ')}${given.length > 30 ? ` and ${given.length - 30} more` : ''}.` : 'This run had no input files: each run starts in an empty folder, also a retry.'
+  const there = target && [...target.files.keys()].filter((p) => p === path || p.split('/').at(-1) === base)
+  const fix = near.length
+    ? `Did you mean ${some(near)}? Use the full path.`
+    : target && there?.length
+      ? `The artifact has ${some(there)}: pass files: [{"artifact_id": "${target.id}"}] to have all its files in the working folder at those paths.`
+      : 'Pass the files the script needs in `files`: [{"artifact_id": …}] alone gives all files of an artifact, at their own paths.'
+  return `${raw} was not in the working folder. ${had} ${fix}`
+}
+
 // --- the tool ----------------------------------------------------------------------------------
 
 const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n)}\n… (${s.length - n} more characters cut)` : s)
@@ -456,6 +480,7 @@ export async function runPythonTool(user: User, thread: string, args: Record<str
     }
     const saved = await saveOutputs(user, result, title, target, remove)
     const skipped = saved.skipped
+    const hint = result.exit_code ? missingFileHint(result.stderr ?? '', files.map((f) => f.path), target) : undefined
     return JSON.stringify({
       exit_code: result.exit_code,
       ...(result.signal !== null && result.signal !== undefined ? { signal: result.signal } : {}),
@@ -471,6 +496,7 @@ export async function runPythonTool(user: User, thread: string, args: Record<str
       ...(saved.artifact ? { artifact: saved.artifact } : {}),
       ...(skipped.length ? { skipped } : {}),
       ...(saved.error ? { error: saved.error } : {}),
+      ...(hint ? { hint } : {}),
       ...(result.timed_out ? { note: `Killed after ${timeoutS} s. Make the script faster, or raise timeout_s (at most ${PYTHON_LIMITS.maxTimeoutS}).` } : result.signal === 9 ? { note: 'Killed, most likely for using too much memory.' } : saved.note ? { note: saved.note } : !saved.saved.length && !saved.removed && !saved.error && result.exit_code === 0 ? { note: 'No files were written to ./out/.' } : {}),
     })
   } catch (err) {

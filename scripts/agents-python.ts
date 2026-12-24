@@ -221,6 +221,20 @@ try {
   await keeps('A file the runner skipped', { out: whole, skipped: ['b.bin: over the 25 MB of output'] }, /would miss files/, 'files not saved')
   await keeps('A path the store refuses', { out: { ...whole, '../evil.txt': 'x' } }, /would miss files/, 'files not saved')
   await keeps('A file over the store’s limit', { out: { ...whole, 'big.bin': 10 * 1024 * 1024 + 1 } }, /would miss files/, 'files not saved')
+  // A file the script didn't find: the model is told what was there.
+  const lost = async (path: string, files: J[], more: J = { artifact_id: game.id }) => (await call(guard, { code: reply({ exit_code: 1, stderr: `Traceback (most recent call last):\n  File "/code/main.py", line 5, in <module>\nFileNotFoundError: [Errno 2] No such file or directory: '${path}'\n` }), files, ...more })).hint as string | undefined
+  const bare = await lost('a.js', [])
+  check('A missing file without inputs: says so, and how to pass the artifact', !!bare && /^a\.js was not in/.test(bare) && /no input files/.test(bare) && bare.includes('has js/a.js') && bare.includes(`[{"artifact_id": "${game.id}"}]`), bare)
+  const flat = await lost('./a.js', [{ artifact_id: game.id }])
+  check('…without its folder: the inputs, and the right path', !!flat && /were: index\.html, js\/a\.js\./.test(flat) && /Did you mean js\/a\.js\?/.test(flat), flat)
+  const partly = await lost('js/a.js', [{ artifact_id: game.id, artifact_path: 'index.html' }])
+  check('…one that was not passed', !!partly && /were: index\.html\./.test(partly) && /The artifact has js\/a\.js: pass/.test(partly), partly)
+  const folder = await lost('out/js/a.js', [{ artifact_id: game.id }])
+  check('…a folder in out/ that was not made', !!folder && /os\.makedirs/.test(folder) && !/input files/.test(folder), folder)
+  const unknown = await lost('zz.csv', [], {})
+  check('…a file nobody has', !!unknown && /Pass the files the script needs/.test(unknown), unknown)
+  check('Another failure has no hint', (await call(guard, { code: reply({ exit_code: 1, stderr: "KeyError: 'a.js'" }) })).hint === undefined)
+  check('Nor has a good run that handled a missing file', (await call(guard, { code: reply({ stderr: "FileNotFoundError: [Errno 2] No such file or directory: 'a.js'\n" }) })).hint === undefined)
   await keeps('A failed script on an earlier output', { exit_code: 1, out: { 'a.txt': 'x' } }, /the script failed/, 'failed', list)
 
   // Into a page of its own a run only writes what it changes.
