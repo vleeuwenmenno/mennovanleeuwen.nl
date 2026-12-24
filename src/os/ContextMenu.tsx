@@ -8,14 +8,16 @@ export type MenuItem =
   | { separator: true }
   | { label: string; onSelect?: () => void; disabled?: boolean; /** Looks disabled but still takes a click (a checked item that can only be turned off) */ muted?: boolean; shortcut?: string; danger?: boolean; submenu?: MenuItem[]; swatch?: string; checked?: boolean; /** One of a few to choose between (`checked` says which): read out as such */ radio?: boolean; /** A second, smaller line under the label */ hint?: string; /** Drawn instead of the label, and read out as the item's name */ content?: ReactNode }
 
-/** `up`: the menu's bottom sits at y (a dropdown above its button); `altY`: where to flip up to when it doesn't fit below; `from`: the button it was opened from with the keyboard; `end`: its right edge sits at x; `keepFocus`: using it leaves the focus (and a phone's keyboard) where it is. */
-type OpenMenu = { x: number; y: number; items: MenuItem[]; up?: boolean; altY?: number; from?: HTMLElement; end?: boolean; keepFocus?: boolean } | null
+/** `up`: the menu's bottom sits at y (a dropdown above its button); `altY`: where to flip up to when it doesn't fit below; `from`: the button it was opened from with the keyboard; `end`: its right edge sits at x; `keepFocus`: using it leaves the focus (and a phone's keyboard) where it is; `anchor`: the button it hangs from, marked `data-menu-open` meanwhile. */
+type OpenMenu = { x: number; y: number; items: MenuItem[]; up?: boolean; altY?: number; from?: HTMLElement; end?: boolean; keepFocus?: boolean; anchor?: Element } | null
 
 // One menu open at a time, app-wide, so any component can open it from a contextmenu event.
 let current: OpenMenu = null
 const listeners = new Set<() => void>()
 const set = (m: OpenMenu) => {
+  current?.anchor?.removeAttribute('data-menu-open')
   current = m
+  m?.anchor?.setAttribute('data-menu-open', '')
   listeners.forEach((l) => l())
 }
 
@@ -465,7 +467,7 @@ export function openMenuAt(anchor: Element, items: MenuItem[], place: 'below' | 
   const r = anchor.getBoundingClientRect()
   const from = keys && anchor instanceof HTMLElement ? anchor : undefined
   const x = o.end ? r.right : r.left
-  set(place === 'above' ? { x, y: r.top - 4, items, up: true, from, ...o } : { x, y: r.bottom + 4, items, altY: r.top - 4, from, ...o })
+  set(place === 'above' ? { x, y: r.top - 4, items, up: true, from, anchor, ...o } : { x, y: r.bottom + 4, items, altY: r.top - 4, from, anchor, ...o })
 }
 
 /** A menu opened with the keyboard: the arrows, Home and End step through it, Tab leaves it. */

@@ -361,6 +361,10 @@
 .agp .vis .vis-table :is(tbody tr:last-child > *) {
   border-bottom: 0;
 }
+/* The highlight of Options, Share and the like. */
+.agp .agt-actions > .agt-act {
+  border-radius: 8px;
+}
 .agp .agt-tk-chip {
   border-radius: 99px;
 }
