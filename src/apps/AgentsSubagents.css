@@ -4,35 +4,10 @@
 .agt-sub-strip {
   margin: 0 12px 6px;
   border: 1px solid var(--line);
-  border-radius: 6px;
   background: var(--bg-dark);
   max-height: 45vh;
   overflow: hidden auto;
   overscroll-behavior: contain;
-}
-.agt-sub-strip.is-phone {
-  margin: 0 6px 6px;
-  max-height: 55vh;
-}
-.agt-sub-head {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  width: 100%;
-  min-height: 34px;
-  padding: 4px 10px;
-  border: 0;
-  background: none;
-  color: var(--fg);
-  font: inherit;
-  font-size: 13px;
-  text-align: left;
-  cursor: pointer;
-}
-.agt-sub-head:focus-visible,
-.agt-sub-row:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: -2px;
 }
 .agt-sub-list {
   list-style: none;
@@ -66,7 +41,13 @@
   cursor: pointer;
 }
 .agt-sub-row:hover {
-  background: var(--bg);
+  background: color-mix(in srgb, var(--fg) 5%, transparent);
+}
+.agt-sub-row:focus-visible,
+.agt-sub-head:focus-visible,
+.agt-home-new:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
 }
 .agt-sub-row strong {
   white-space: nowrap;
@@ -82,42 +63,420 @@
   white-space: nowrap;
   font-size: 12px;
 }
-.agt-sub-panel {
-  padding: 4px 10px 8px;
+.agt-sub-row .agt-tk-chip {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
 }
-.agt-sub-meta {
-  margin: 0 0 6px;
+.agt-sub-row.is-asking .agt-sub-line {
+  color: var(--yellow);
+}
+.agt-sub-time {
+  flex: none;
+  color: var(--muted);
   font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+/* At work: a dot that breathes, still when less motion is asked for. */
+.agt-sub-pulse {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+  animation: agt-pulse 1.2s ease-in-out infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .agt-sub-pulse {
+    animation: none;
+  }
+}
+
+/* ---------- The card above the message box: only about now ---------- */
+
+.agt-sub-card-now {
+  display: flex;
+  flex-direction: column;
+  flex: none;
+  overflow: hidden;
+}
+.agt-sub-bar {
+  flex: none;
+  display: flex;
+  align-items: center;
+}
+.agt-sub-head {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  min-height: 34px;
+  padding: 4px 10px;
+  border: 0;
+  background: none;
+  color: var(--fg);
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+.agt-sub-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.agt-sub-count {
+  flex: none;
+}
+.agt-sub-card-now.has-ask .agt-sub-count {
+  color: var(--yellow);
+}
+.agt-sub-now {
+  min-height: 0;
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+}
+.agt-sub-card-now .agt-sub-list {
+  padding-bottom: 2px;
+}
+/* One at work is just its row. */
+.agt-sub-card-now.is-one.is-active .agt-sub-bar {
+  display: none;
+}
+.agt-sub-x {
+  color: var(--muted);
+}
+.agt-sub-strip.is-phone {
+  margin: 0 6px 6px;
+}
+/* A phone shows three rows and the top of a fourth; the rest scrolls. */
+.agt-sub-card-now.is-phone .agt-sub-now {
+  max-height: min(156px, 26vh);
+}
+@media (pointer: coarse) {
+  .agt-sub-head {
+    min-height: 40px;
+  }
+  .agt-sub-bar .agt-sub-x.agt-icon {
+    width: 44px;
+    height: 40px;
+  }
+}
+/* With the keyboard up only one line of it stays: who works, or that one asks. */
+:root.keyboard-open .agt-sub-card-now.is-phone:not(.is-one) .agt-sub-now,
+:root.keyboard-open .agt-sub-card-now.is-phone .agt-chev {
+  display: none;
+}
+
+/* ---------- The top bar's button ---------- */
+
+.agt-sub-btn.agt-icon {
+  gap: 4px;
+  width: auto;
+  min-width: 28px;
+  height: 28px;
+  padding: 0 6px;
+  border-radius: 6px;
+  color: var(--muted);
+}
+.agt-sub-btn.is-busy {
+  color: var(--accent);
+}
+.agt-sub-btn.is-ask {
+  color: var(--yellow);
+  background: color-mix(in srgb, var(--yellow) 14%, transparent);
+}
+.agt-sub-btn.is-on {
+  background: color-mix(in srgb, var(--fg) 9%, transparent);
+}
+.agt-sub-btn.is-busy .agt-svg {
+  animation: agt-pulse 1.2s ease-in-out infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .agt-sub-btn.is-busy .agt-svg {
+    animation: none;
+  }
+}
+.agt-sub-n {
+  font-size: 12.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+@media (pointer: coarse) {
+  .agt-toolbar .agt-sub-btn.agt-icon {
+    min-width: 40px;
+    height: 40px;
+  }
+}
+
+/* ---------- The home: a sheet on a phone, a panel under the top bar elsewhere ---------- */
+
+.agt-sub-at {
+  position: relative;
+  z-index: 6;
+  flex: none;
+  height: 0;
+}
+.agt-sub-pop {
+  position: absolute;
+  top: 0;
+  right: 10px;
+  display: flex;
+  flex-direction: column;
+  width: min(460px, calc(100% - 20px));
+  max-height: 60vh;
+  border: 1px solid var(--line-strong);
+  background: var(--bg);
+  color: var(--fg);
+  box-shadow: 0 12px 36px -12px color-mix(in srgb, var(--bg-darker) 80%, transparent);
+  font-size: 13px;
+  outline: 0;
+}
+.agt-home .agt-home-head {
+  flex: none;
+}
+/* The dialog itself has the focus when it opens: its title says so, not a ring around it all. */
+.agt-home:focus-visible {
+  outline: 0;
+}
+.agt-sub-pop .agt-home-head {
+  min-height: 42px;
+  padding: 0 6px 0 14px;
+  border-bottom: 1px solid var(--line);
+}
+.agt-sub-pop .ash-back {
+  width: 34px;
+  height: 34px;
+}
+.agt-home-x {
+  min-width: 34px;
+  height: 34px;
+  color: var(--muted);
+}
+.agt-home-new {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 44px;
+  padding: 6px 14px;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.agt-home-new:hover {
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+}
+.agt-home-group {
+  margin: 0;
+  padding: 12px 14px 4px;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+.agt-home-help,
+.agt-home-error {
+  margin: 0;
+  padding: 10px 14px 0;
   overflow-wrap: anywhere;
 }
-.agt-sub-transcript {
+/* In the list: state and name, what it is about, and when and how much, each on its line. */
+.agt-sub-row.is-full {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: 2px 8px;
+  padding: 9px 14px;
+}
+.agt-sub-row.is-full strong {
+  max-width: none;
+}
+.agt-sub-row.is-full .agt-sub-line {
+  grid-column: 1 / -1;
+  grid-row: 2;
+}
+.agt-sub-row.is-full .agt-sub-took {
+  grid-column: 1 / -1;
+  grid-row: 3;
+  font-size: 12px;
+}
+.agt-sub-row.is-full .agt-sub-time {
+  grid-column: 3;
+  grid-row: 1;
+}
+.agt-sub-panel {
+  padding: 8px 14px 12px;
+}
+.agt-sub-meta {
+  margin: 0 0 8px;
+  font-size: 12px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+/* A task's run, in its strip, scrolls in a box of its own; in the home the whole body scrolls. */
+.agt-task-strip .agt-sub-transcript {
   max-height: 30vh;
   overflow: hidden auto;
   border-left: 2px solid var(--line);
   padding-left: 8px;
 }
+.agt-sub-transcript {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
 .agt-sub-say {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
-  margin-top: 8px;
+  margin: 0;
 }
-.agt-sub-say input {
-  flex: 1 1 200px;
+.agt-sub-say input,
+.agt-give textarea {
   min-width: 0;
-  min-height: 32px;
-  padding: 4px 8px;
+  padding: 6px 10px;
   border: 1px solid var(--line-strong);
   border-radius: 4px;
-  background: var(--bg);
+  background: var(--bg-light);
   color: var(--fg);
   font: inherit;
 }
+.agt-sub-say input {
+  flex: 1 1 160px;
+  min-height: 34px;
+}
+.agt-sub-ways {
+  flex: 1 0 100%;
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.5;
+}
+.agt-sub-link {
+  padding: 4px 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+.agt-give {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0 0 14px;
+}
+.agt-give textarea {
+  margin: 0 14px;
+  min-height: 92px;
+  max-height: 32vh;
+  resize: vertical;
+  line-height: 1.45;
+}
+.agt-give-options {
+  margin: 0;
+  padding: 0 14px;
+  list-style: none;
+}
+.agt-give-options > li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 44px;
+}
+.agt-give-options > li > span:first-child {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.agt-give-options small {
+  font-size: 12px;
+}
+.agt-give-options .amp-select {
+  min-width: 0;
+  max-width: 68%;
+}
+.agt-give-go {
+  align-self: stretch;
+  margin: 0 14px;
+  min-height: 40px;
+  justify-content: center;
+}
+@media (pointer: coarse) {
+  .agt-home .agt-home-x {
+    min-width: 44px;
+    height: 44px;
+  }
+  .agt-home .btn {
+    min-height: 40px;
+  }
+  /* 16px keeps iOS from zooming in on them. */
+  .agt-sub-say input,
+  .agt-give textarea {
+    min-height: 40px;
+    font-size: 16px;
+  }
+  .agt-sub-link {
+    margin: -10px 0;
+    padding: 10px 0;
+  }
+}
+
+/* A question of one: in the card (a wide window) and in the home. */
 .agt-sub-card {
   margin: 4px 10px 8px;
 }
+.agt-home .agt-sub-card {
+  margin: 0 0 10px;
+}
 .agt-sub-card .agt-ask-actions .btn {
   min-height: 32px;
+}
+@media (pointer: coarse) {
+  .agt-sub-card .agt-ask-actions .btn {
+    min-height: 40px;
+  }
+}
+.agt-sub-news {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* The Agents page is round; MvL OS's own window stays square. */
+.agp-conv .agt-sub-strip .agt-tk-chip,
+.agp-conv .agt-sub-result .agt-tk-chip,
+:root.is-agents-page .agt-home .agt-tk-chip {
+  padding-inline: 8px;
+  border-radius: 99px;
+}
+:root.is-agents-page .agt-sub-pop {
+  border-radius: 16px;
+  overflow: hidden;
+}
+.agp-conv .agt-sub-strip .btn,
+:root.is-agents-page .agt-home :is(.btn, input, textarea, .amp-select) {
+  border-radius: 12px;
+}
+:root.is-agents-page .agt-home .set-toggle,
+:root.is-agents-page .agt-home .set-toggle::after {
+  border-radius: 99px;
+}
+.agp-conv .agt-sub-btn.agt-icon {
+  border-radius: 99px;
+}
+.agp-conv .agt-sub-card-now .agt-sub-row {
+  padding-inline: 14px;
 }
 
 /* A finished subagent's result in the parent's thread (role 'subagent'): data, folded. */
@@ -133,6 +492,42 @@
   min-height: 32px;
   cursor: pointer;
   font-size: 13px;
+}
+/* The user's own: the answer they asked for, as open as the agent's. */
+.agt-sub-result.is-mine {
+  border-left-color: var(--accent);
+}
+.agt-sub-task {
+  margin: 2px 0 6px;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  max-height: 6em;
+  overflow-y: auto;
+}
+.agt-sub-result summary strong {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.agt-sub-open {
+  flex: none;
+  margin-left: 8px;
+  padding: 2px 8px;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+@media (pointer: coarse) {
+  .agt-sub-open {
+    min-width: 44px;
+    min-height: 40px;
+    margin-block: -8px;
+  }
 }
 .agt-sub-parent .agt-sub-from {
   margin: 0 0 2px;

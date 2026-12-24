@@ -30,10 +30,20 @@ export type SubagentInfo = {
   /** The end of its last answer (clipped), or null before it answered */
   lastOutput: string | null
   error: string | null
+  /** Who started it: the thread's agent, or the user themselves */
+  by: 'agent' | 'user'
+  /** Finished, and put away from the card above the message box (still in the list) */
+  dismissed: boolean
+  /** The step it is on now, its long texts cut (null: thinking or writing, or at rest) */
+  doing: { name: string; arguments: Record<string, unknown> } | null
+  /** How long it has been at it this time (0 at rest) */
+  runMs: number
 }
+/** What changes while one works: said on its parent's streams at every step. */
+export type SubagentStep = Pick<SubagentInfo, 'doing' | 'runMs' | 'toolCalls'> & { tokens: number }
 
 /** What a finished subagent hands its parent: shown in the parent thread as its own kind of message. */
-export type SubagentOverview = { id: string; name: string; status: SubagentStatus; ms: number; tokens: number; toolCalls: number; tools: Record<string, number> }
+export type SubagentOverview = { id: string; name: string; status: SubagentStatus; ms: number; tokens: number; toolCalls: number; tools: Record<string, number>; /** The user started it themselves, with this task (its start) */ by?: 'user'; task?: string }
 
 /** How many may run at once: per thread, per account and on the server. */
 export const SUBAGENTS_PER_THREAD = 4
@@ -44,6 +54,8 @@ export const SPAWNS_PER_MESSAGE = 8
 export const CONTINUATIONS_PER_MESSAGE = 6
 /** Per turn of a subagent: tool calls, minutes and tokens (like a task run's caps). */
 export const SUBAGENT_CAPS = { toolCalls: 60, minutes: 20, tokens: 1_500_000 }
+/** The latest part of the chat a subagent the user starts may get, at most (about 4 characters a token). */
+export const SUBAGENT_CHAT_TOKENS = 6000
 /** Subagents kept per thread (the oldest finished ones go). */
 export const SUBAGENTS_KEPT = 30
 
@@ -105,4 +117,39 @@ export function findSubagent<T extends Pick<SubagentInfo, 'id' | 'name'>>(list: 
   const prefixed = r.length >= 4 ? list.filter((s) => s.id.startsWith(r)) : []
   if (prefixed.length === 1) return prefixed[0]
   return prefixed.length > 1 ? `"${ref}" matches ${prefixed.length} subagents: give more of the id` : `No subagent "${ref}" in this thread`
+}
+
+/**
+ * What an answer says, as one line of plain text for a row: its first real sentence, without
+ * Markdown's marks; a heading, a title in bold, a table or code only when there is nothing else.
+ */
+export function plainGist(markdown: string, max = 160): string {
+  const plain = (l: string) =>
+    l
+      .replace(/!\[([^\]]*)\]\([^)]*\)/g, '$1')
+      .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
+      .replace(/^\s*(?:#{1,6}\s+|>\s?|[-*+]\s+(?:\[[ xX]\]\s+)?|\d+[.)]\s+)+/, '')
+      .replace(/(\*\*|__|~~|`)/g, '')
+      .replace(/(^|[^\w*])\*(?=\S)([^*]*\S)\*(?![\w*])/g, '$1$2')
+      .replace(/(^|\W)_(?=\S)([^_]*\S)_(?!\w)/g, '$1$2')
+      .replace(/\s+/g, ' ')
+      .trim()
+  let fence = false
+  let title = ''
+  for (const line of markdown.split('\n')) {
+    const l = line.trim()
+    if (/^(```|~~~)/.test(l)) {
+      fence = !fence
+      continue
+    }
+    if (fence || !l || /^\||^[-*_=\s]{3,}$/.test(l)) continue
+    const text = plain(l)
+    if (!text) continue
+    if (/^#{1,6}\s/.test(l) || /^(\*\*|__).*\1:?$/.test(l)) {
+      title ||= text
+      continue
+    }
+    return text.length > max ? `${text.slice(0, max - 1)}…` : text
+  }
+  return title.slice(0, max)
 }

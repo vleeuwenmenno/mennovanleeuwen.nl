@@ -26,6 +26,7 @@ import {
   groupOffered,
   USUAL_TOOLS,
   usualOn,
+  startSubagent,
   watchSubagents,
   ALWAYS_ON_TOOLS,
   choosableTools,
@@ -162,7 +163,8 @@ import { PythonFiles, PythonResult } from './AgentsPythonResult'
 import { TurnWaiting, useWriting, writingNow, type WritingNow } from './AgentsWaiting'
 import { pythonAnswer, pythonFailure, pythonStatus, pythonStep } from '../data/agentSteps'
 import { useTaskBadge, useTasksChanged, type TasksChange } from '../data/agentTasks'
-import { ParentMessage, SubagentResult, SubagentStrip, TaskQuietLine, TaskRunBlock, TaskRunStrip } from './AgentsSubagents'
+import { OpenSubagent, OpenSubagentButton, ParentMessage, SubagentCard, SubagentNews, SubagentResult, SubagentsButton, SubagentsHome, subagentOfStep, TaskQuietLine, TaskRunBlock, TaskRunStrip, type GiveOptions, type HomeView } from './AgentsSubagents'
+import { noteStep, noteSubagents } from '../data/subagentLive'
 import type { TaskSpec } from '../data/agentTaskPolicy'
 import { accountStorage } from '../os/accountSpace'
 import { localPref } from '../os/localPref'
@@ -472,7 +474,7 @@ function AgentsApp({ win, page }: { win: WinState; page: boolean }) {
   // the titles are in and nothing is running.
   useEffect(() => {
     const titling = threads.some((t) => t.titling || t.checkingTitle || t.suggestingReply)
-    if (!titling && !threads.some((t) => t.running)) return
+    if (!titling && !threads.some((t) => t.running || t.helpers)) return
     const timer = setTimeout(refresh, titling ? 1500 : 3000)
     return () => clearTimeout(timer)
   }, [threads, refresh])
@@ -1180,6 +1182,11 @@ export function Conversation({ embedded, id, draftProject, projects, listThread,
   const [picking, setPicking] = useState(false)
   // The phone composer's "+" sheet (attach, mode, tools, work folder, images, permissions).
   const [plusOpen, setPlusOpen] = useState(false)
+  // The thread's subagents, all in one place (AgentsSubagents.tsx): the list, one, or a new one. Null: closed.
+  const [home, setHome] = useState<HomeView | null>(null)
+  const openHelper = useCallback((id: string | null) => setHome(id ? { at: 'one', id } : { at: 'list' }), [])
+  useEffect(() => setHome((h) => (h?.at === 'one' ? null : h)), [thread?.id])
+  useLayoutEffect(() => noteSubagents(thread?.subagents), [thread?.subagents])
   const modelPill = useRef<HTMLButtonElement>(null)
   const boxBar = useRef<HTMLDivElement>(null)
   const [draftWorkdir, setDraftWorkdir] = useState<Workdir | null>(embedded?.workdir ?? null)
@@ -1451,6 +1458,7 @@ export function Conversation({ embedded, id, draftProject, projects, listThread,
       onChanged()
     } else if (e.type === 'queue') setThread((t) => (t ? { ...t, queue: e.queue, sending: e.sending ?? null } : t))
     else if (e.type === 'subagents') setThread((t) => (t ? { ...t, subagents: e.subagents } : t))
+    else if (e.type === 'subagentStep') noteStep(e.id, e.step)
     else if (e.type === 'child') onChildEvent(e)
     // A failed turn: the thread's `interrupted` says so when it ends, with Retry (see below).
   }
@@ -1537,25 +1545,36 @@ export function Conversation({ embedded, id, draftProject, projects, listThread,
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id, opening, busy, thread?.running, rejoin])
 
+  const runningNow = useRef(false)
+  runningNow.current = !!thread?.running
   // Its subagents, while it has any: their changes and cards, and a turn starting from their results,
   // also while this thread is at rest (the turn itself is then followed above).
   const hasSubagents = !!thread?.subagents?.length
   useEffect(() => {
     if (!id || !hasSubagents) return
     const ctl = new AbortController()
-    void watchSubagents(
-      id,
-      (e) => {
-        if (e.type === 'subagents') setThread((t) => (t && t.id === id ? { ...t, subagents: e.subagents } : t))
-        else if (e.type === 'child') onChildEvent(e)
-        // A turn from their results: followed while it runs; one already over (a quick one) is read again.
-        else if (e.type === 'thread' && e.thread.id === id && !sending.current) {
-          if (e.thread.running) setThread(e.thread)
-          else getThread(id, OPEN_PAGE).then((r) => !sending.current && (setThread(r.thread), take(r), setApprovals(r.pending)), () => {})
-        }
-      },
-      ctl.signal,
-    ).catch(() => {})
+    const heard = (e: TurnEvent) => {
+      if (e.type === 'subagents') setThread((t) => (t && t.id === id ? { ...t, subagents: e.subagents } : t))
+      else if (e.type === 'subagentStep') noteStep(e.id, e.step)
+      else if (e.type === 'child') onChildEvent(e)
+      // One you started landed its answer while the thread is at rest: nothing else comes with it.
+      else if (e.type === 'message') setMessages((ms) => (ms.some((m) => m.id === e.message.id) ? ms : [...ms, e.message]))
+      // A turn from their results: followed while it runs; one already over (a quick one) is read again.
+      else if (e.type === 'thread' && e.thread.id === id && !sending.current) {
+        if (e.thread.running) setThread(e.thread)
+        else getThread(id, OPEN_PAGE).then((r) => !sending.current && (setThread(r.thread), take(r), setApprovals(r.pending)), () => {})
+      }
+    }
+    // A phone that slept, or a server that restarted, drops the stream: watched again, and what came meanwhile is read.
+    void (async () => {
+      for (let tries = 0; !ctl.signal.aborted; tries++) {
+        const since = Date.now()
+        if (tries) reread()
+        await watchSubagents(id, heard, ctl.signal).catch(() => {})
+        if (Date.now() - since > 30_000) tries = 0
+        await new Promise((go) => setTimeout(go, Math.min(15_000, 1000 * 2 ** tries)))
+      }
+    })()
     return () => ctl.abort()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id, hasSubagents])
@@ -1573,7 +1592,7 @@ export function Conversation({ embedded, id, draftProject, projects, listThread,
   // The assistant stays open for weeks: read again when it started fresh, or when the list shows
   // something newer than what is here (a task's report, a message from another device).
   const reread = useCallback(() => {
-    if (!id || sending.current) return
+    if (!id || sending.current || runningNow.current) return
     getThread(id, OPEN_PAGE).then((r) => !sending.current && (setThread(r.thread), take(r), setApprovals(r.pending)), () => {})
   }, [id])
   useEffect(() => {
@@ -1586,6 +1605,10 @@ export function Conversation({ embedded, id, draftProject, projects, listThread,
     if (thread?.assistant && listThread && !thread.running && !listThread.running && listThread.updatedAt > thread.updatedAt) reread()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [listThread?.updatedAt])
+
+  // A subagent started from another window or device: the list says so first.
+  const helpersThere = !!listThread?.helpers
+  useEffect(() => { if (helpersThere && !hasSubagents) reread() }, [helpersThere, hasSubagents, reread])
 
   // Earlier messages come well before the top is reached, and what you were reading stays where it is.
   const loadingOlder = useRef(false)
@@ -1860,6 +1883,13 @@ export function Conversation({ embedded, id, draftProject, projects, listThread,
     let attached = asked === undefined ? files : []
     const toQueue = asked === undefined && (!!editingQ || (answering && !!thread))
     if ((!typed && !attached.length) || (toQueue ? queueing.current : sending.current) || reading) return
+    // /subagent <task> gives it away at once, also while the agent answers; without a task it asks for one.
+    const given = asked === undefined && !editingQ ? /^\/subagent(?:\s+([\s\S]*))?$/i.exec(typed) : null
+    if (given) {
+      if (!given[1]) return setText(''), setHome({ at: 'new' })
+      setError(null)
+      return give(given[1], { model: null, chat: hasConversation, writeFiles: false }).catch((e: Error) => setError(e.message))
+    }
     if (asked === undefined) learnFromSent(text)
     // Too long to send as typed text: it goes along as a file instead.
     let message = typed
@@ -1949,6 +1979,33 @@ export function Conversation({ embedded, id, draftProject, projects, listThread,
       setCompacting(null)
       setApprovals([])
       onChanged()
+    }
+  }
+
+  // A task for a new subagent: the message box's own text and files, which stay there until it has started.
+  const giving = useRef(false)
+  const give = async (task: string, o: GiveOptions) => {
+    if (giving.current) return
+    giving.current = true
+    try {
+      if (files.length && reading) throw new Error('Still reading a file: try again in a moment')
+      let target = thread
+      if (!target) {
+        target = await createThread({ mode: draftMode, tools: draftTools, projectId: draftProject, workdir: draftWorkdir, permission: draftPermission, skillsOff: draftSkillsOff, ...(draftModel ? { model: draftModel } : {}), ...(draftEffort ? { effort: draftEffort } : {}) })
+        streamed.current = target.id
+        setThread(target)
+        onCreated(target)
+      }
+      const r = await startSubagent(target.id, { task, attachments: files, ...o })
+      setThread(r.thread)
+      setText('')
+      setFiles([])
+      dropDraft('new')
+      dropDraft(target.id)
+      setHome(null)
+      onChanged()
+    } finally {
+      giving.current = false
     }
   }
 
@@ -2441,7 +2498,7 @@ export function Conversation({ embedded, id, draftProject, projects, listThread,
     ? (loras ?? []).map((l) => ({ name: l.name, hint: l.title, lora: l }))
     : completion.sigil === '@'
       ? mentionTools.map((t) => ({ name: t.name, hint: `${TOOL_GROUPS.find((g) => g.id === t.group)?.name ?? 'Always available'} · ${!t.group || ALWAYS_ON_TOOLS.includes(t.group) || tools.includes(t.group) ? 'on' : 'off'}` }))
-      : [...(completion.sigil === '/' && hasConversation ? [{ name: 'compact', hint: 'Summarise the conversation to free context' }] : []), ...skills.filter((sk) => sk.enabled).map((sk) => ({ name: sk.name, hint: sk.description }))])
+      : [{ name: 'subagent', hint: 'Give a task to a helper that works beside this chat' }, ...(completion.sigil === '/' && hasConversation ? [{ name: 'compact', hint: 'Summarise the conversation to free context' }] : []), ...skills.filter((sk) => sk.enabled).map((sk) => ({ name: sk.name, hint: sk.description }))])
     .filter((s: { name: string; hint: string; lora?: LoraDetail }) => (s.lora ? `${s.name} ${s.lora.title}` : s.name).toLowerCase().includes(completion!.query)).slice(0, 50)
   const showSuggestions = !!completion && !suggestionsDismissed
   const acceptSuggestion = (name: string) => {
@@ -2596,6 +2653,7 @@ export function Conversation({ embedded, id, draftProject, projects, listThread,
     ...(account.seafile ? [{ label: 'Files', hint: 'From Seafile', icon: <Icon name="folder" size={18} />, disabled: answering, onSelect: () => void pickFiles({ title: 'Attach files' }).then((p) => void (p?.length && fromPaths(p))) }] : []),
     { label: 'Photos', hint: 'From your photo library in MvL OS', icon: <Icon name="studio" size={18} />, disabled: answering, onSelect: () => setPhotoPicker(true) },
     { label: 'This device', hint: 'A file or picture from this phone', icon: <Icon name="clip" size={18} />, disabled: answering, onSelect: () => pcFiles.current?.click() },
+    { label: 'Give to a subagent…', hint: 'A helper works on it beside this chat', icon: <Icon name="compose" size={18} />, disabled: !!editingQ, onSelect: () => setHome({ at: 'new' }) },
     { separator: true },
     ...(fixed ? [] : [{ label: 'Mode', icon: <Icon name={mode === 'deep' ? 'deep' : 'bolt'} size={18} />, shortcut: mode === 'deep' ? 'Deep research' : 'Quick', disabled: answering, submenu: (['quick', 'deep'] as Mode[]).map((m) => ({ label: m === 'quick' ? 'Quick' : 'Deep research', hint: MODE_HELP[m], checked: mode === m, onSelect: () => setMode(m) })) }]),
     { label: 'Tools', icon: <Icon name="tools" size={18} />, shortcut: `${usualOn(tools)} of ${USUAL_TOOLS.length}${tools.includes('bank') ? ' and bank' : ''}`, disabled: answering, submenu: toolItems() },
@@ -2684,9 +2742,11 @@ export function Conversation({ embedded, id, draftProject, projects, listThread,
   const fromComputer = (list: FileList | File[]) => addFiles(() => [...list].map((f) => toAttachment(f, f.name, 'This computer', setReadingNote)))
   const attachMenu = (e: React.MouseEvent) =>
     openMenuAt(e.currentTarget, [
-      ...(account.seafile ? [{ label: 'From Files (Seafile)…', onSelect: () => void pickFiles({ title: 'Attach files' }).then((p) => void (p?.length && fromPaths(p))) }] : []),
-      { label: 'From Photos…', onSelect: () => setPhotoPicker(true) },
-      { label: 'From this computer…', onSelect: () => pcFiles.current?.click() },
+      ...(account.seafile ? [{ label: 'From Files (Seafile)…', disabled: answering, onSelect: () => void pickFiles({ title: 'Attach files' }).then((p) => void (p?.length && fromPaths(p))) }] : []),
+      { label: 'From Photos…', disabled: answering, onSelect: () => setPhotoPicker(true) },
+      { label: 'From this computer…', disabled: answering, onSelect: () => pcFiles.current?.click() },
+      { separator: true },
+      { label: 'Give to a subagent…', hint: 'A helper works on it beside this chat', disabled: !!editingQ, onSelect: () => setHome({ at: 'new' }) },
     ], 'above')
 
   const sessionImages = async () => {
@@ -2703,6 +2763,28 @@ export function Conversation({ embedded, id, draftProject, projects, listThread,
     } catch (e) { setError((e as Error).message) } finally { setOpeningImages(false) }
   }
 
+  const childAsks = new Set(approvals.flatMap((a) => (a.child && a.kind === 'approval' ? [a.child.id] : []))).size
+  const canWrite = !!workdir && tools.includes('files') && permission !== 'plan'
+  const subagentsHome = home && (
+    <SubagentsHome
+      thread={thread}
+      view={home}
+      onView={setHome}
+      onClose={() => setHome(null)}
+      approvals={approvals}
+      onDecide={(callId, allow) => decide(callId, allow)}
+      onOpenThread={onOpenThread}
+      task={text}
+      onTask={setText}
+      files={files.map((f) => f.name)}
+      models={modelOptions}
+      usual={{ model: settingsNow.subagentModel ?? (model || resolvedUsual || null), set: !!settingsNow.subagentModel }}
+      hasChat={hasConversation}
+      canWrite={canWrite}
+      planning={permission === 'plan'}
+      onGive={(o) => give(text.trim().replace(/^\/subagent\s+/i, ''), o)}
+    />
+  )
   const body = (
     <>
       {photoPicker && <PhotoPicker limit={Math.max(0, 10 - files.length)} onClose={() => setPhotoPicker(false)} onAttach={(added) => {
@@ -2749,6 +2831,7 @@ export function Conversation({ embedded, id, draftProject, projects, listThread,
           </button>
         )}
         </div>
+        {thread && <SubagentsButton list={thread.subagents ?? []} asks={childAsks} open={!!home} onToggle={() => setHome((h) => (h ? null : { at: 'list' }))} />}
         {thread && <ContextMeter thread={thread} models={models} open={ctxOpen} panelId={ctxId} onToggle={() => (setCtxOpen((o) => !o), setCtxTab('context'))} />}
         {page && thread && hasAnswer && (
           <button type="button" className="agt-chip agp-share" onClick={() => void openShareDialog(thread)} title="Share this thread as a link">
@@ -2788,6 +2871,8 @@ export function Conversation({ embedded, id, draftProject, projects, listThread,
         )}
       </div>
       </div>
+      <div className="agt-sub-at"><HoldPictures.Provider value={!!thread?.bank}>{subagentsHome}</HoldPictures.Provider></div>
+      {thread && <SubagentNews thread={thread} approvals={approvals} />}
 
       {thread && ctxOpen && <ContextPanel panelId={ctxId} id={thread.id} version={messages.at(-1)?.id ?? 0} tab={ctxTab} onTab={setCtxTab} onClose={() => setCtxOpen(false)} onCompact={hasConversation ? () => void compactDialog() : undefined} />}
 
@@ -2841,6 +2926,7 @@ export function Conversation({ embedded, id, draftProject, projects, listThread,
           </div>
         )}
         <HoldPictures.Provider value={!!thread?.bank}>
+        <OpenSubagent.Provider value={openHelper}>
         <MoneyThread currencies={threadCurrencies}>
           <Messages newFrom={newFrom} onOpenThread={onOpenThread} switches={switches} models={models} days={!!thread?.assistant} mailAlways={!!thread?.mailReadsAlways} threadId={thread?.id ?? null} messages={messages} pending={pendingUser} answering={answering} approvals={approvals.filter((a) => !a.child)} onOpenRun={(task, run) => onOpenRun({ task, run })} onOpenArtifact={onOpenArtifact} onOpenArtifactFull={onOpenArtifactFull} onDecide={decide} onAnswer={respond} onRewind={(m, edit) => void rewindTo(m, edit)} onShare={(m) => thread && void openShareDialog(thread, m)} retry={retryAt !== null && !answering && !reconnecting && !dropped && !thread?.interrupted ? { at: retryAt, onRetry: () => void retry() } : undefined} actions={messageActions} onInpaint={(input) => void again(input.source_image_id, input)} onRefine={(input) => void again(input.source_image_id, input)} onUpscale={(input) => void again(input.source_image_id, input)} onAgain={(imageId) => void again(imageId)} imagesOn={tools.includes('images')} onEditPicture={tools.includes('gpt_images') ? (name, ref) => void editPicture(name, ref) : undefined} onEditImage={(name, sourceId) => {
             if (files.filter((f) => f.source !== 'Image-to-image source').length >= 10) { setError('Remove an attachment before selecting an image source (10 attachments maximum).'); return }
@@ -2858,6 +2944,7 @@ export function Conversation({ embedded, id, draftProject, projects, listThread,
             input.current?.focus()
           }} />
         </MoneyThread>
+        </OpenSubagent.Provider>
         {reconnecting ? (
           <p className="agt-wait muted">Reconnecting… the connection dropped, or the server is restarting for an update.</p>
         ) : compacting ? (
@@ -2908,7 +2995,7 @@ export function Conversation({ embedded, id, draftProject, projects, listThread,
       </div>
 
       {thread && <TaskRunStrip thread={thread} onOpenRun={(task, run) => onOpenRun({ task, run })} onError={setError} />}
-      {thread && <HoldPictures.Provider value={!!thread.bank}><SubagentStrip thread={thread} approvals={approvals} onDecide={(callId, allow) => decide(callId, allow)} onOpenThread={onOpenThread} onError={setError} /></HoldPictures.Provider>}
+      {thread && <HoldPictures.Provider value={!!thread.bank}><SubagentCard thread={thread} approvals={approvals} onDecide={(callId, allow) => decide(callId, allow)} onOpen={openHelper} onError={setError} /></HoldPictures.Provider>}
       {!!thread?.todos.length && (
         <TodoChip
           todos={thread.todos}
@@ -3026,8 +3113,8 @@ export function Conversation({ embedded, id, draftProject, projects, listThread,
                 <Icon name="plus" size={20} />
               </button>
             ) : (
-              <button type="button" className="agt-icon" onClick={attachMenu} disabled={answering} aria-label="Attach files" title="Attach files">
-                <Icon name="clip" />
+              <button type="button" className="agt-icon" onClick={attachMenu} aria-label="Attach files" title="Attach files, or give a task to a subagent">
+                <Icon name="plus" />
               </button>
             )}
             {!compact && <>
@@ -3458,6 +3545,7 @@ function ToolCard({ tag, whole, call: shortCall, result: shortResult, checked, p
   const viewed = call.name === 'artifact_view' && parsed && typeof parsed === 'object' && Array.isArray((parsed as { screenshots?: unknown }).screenshots) ? (parsed as { screenshots: { size?: unknown }[] }).screenshots.flatMap((s) => (typeof s?.size === 'string' ? [s.size] : [])) : []
   const artifactId = (call.name === 'artifact_create' || call.name === 'artifact_update') && !pending && parsed && typeof parsed === 'object' && !Array.isArray(parsed) && !('error' in parsed) && typeof (parsed as { id?: unknown }).id === 'string' && /^[0-9a-f]{16}$/.test((parsed as { id: string }).id) ? (parsed as { id: string }).id : python?.artifact && /^[0-9a-f]{16}$/.test(python.artifact.id) ? python.artifact.id : ''
   const readFailed = !!failedWebRead(call, result)
+  const helper = subagentOfStep(call.name, result)
   const step = call.name === 'python_run' ? pythonStep(call) : null
   const hits = call.name === 'web_search' && Array.isArray(parsed) ? (parsed as SearchHit[]) : null
   const events = call.name === 'calendar_list_events' && parsed && typeof parsed === 'object' && Array.isArray((parsed as { events?: unknown }).events) ? (parsed as { events: CalendarHit[]; more?: number }) : null
@@ -3521,6 +3609,7 @@ function ToolCard({ tag, whole, call: shortCall, result: shortResult, checked, p
         <span className="agt-tool-label" title={call.name === 'web_fetch' && typeof call.arguments?.url === 'string' ? call.arguments.url : undefined}>{step?.python ? step.label : pending ? toolNow(call) : toolLabel(call, result)}</span>
         {step?.python && <span className="muted"> · Python</span>}
         {inTerminal && <span className="muted"> · running…</span>}
+        {helper && <OpenSubagentButton id={helper.id} name={helper.name} />}
         {checked && (
           <span className="muted agt-tool-checked" title={checked}>
             {' '}

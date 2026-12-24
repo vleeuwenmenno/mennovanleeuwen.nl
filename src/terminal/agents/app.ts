@@ -25,6 +25,7 @@ import {
   editQueued,
   expiryText,
   followThread,
+  startSubagent,
   watchSubagents,
   interruptionText,
   isDropped,
@@ -171,6 +172,7 @@ const SLASH: [string, string][] = [
   ['/summary', 'what the last compaction kept: the summary the agent works from'],
   ['/memory', 'what the agent remembers (add, rm)'],
   ['/tasks', 'background tasks: list, show, runs, run, dry, pause, resume; a run: log, approve, deny, cancel'],
+  ['/subagent', 'give a task to a new subagent: /subagent <task>'],
   ['/subagents', "this thread's subagents: list, show, msg, stop"],
   ['/status', 'account, model, folder, mode'],
   ['/export', 'save the thread as Markdown'],
@@ -2348,8 +2350,20 @@ export class Session {
         this.out([...compactLines(last, w, true), []])
         return true
       }
+      case '/subagent': {
+        if (!arg.trim()) return this.say('Give it a task: /subagent <task>'), true
+        if (!this.thread) return this.say('No thread yet: ask something first.'), true
+        try {
+          this.thread = (await startSubagent(this.thread.id, { task: arg.trim() })).thread
+          this.watchChildren()
+          this.say('Started a subagent: its answer lands here · /subagents to look')
+        } catch (e) {
+          this.say(`Not started: ${(e as Error).message}`, 'red')
+        }
+        return true
+      }
       case '/subagents': {
-        if (!this.thread) return this.say('No thread yet: ask something first, the agent starts subagents itself.'), true
+        if (!this.thread) return this.say('No thread yet: ask something first, then the agent starts them, or you do with /subagent <task>.'), true
         try {
           this.out(await subagentsCommand(this.thread, `/subagents ${arg}`.trim(), Math.max(20, this.ctx.size.cols - 1)))
         } catch (e) {

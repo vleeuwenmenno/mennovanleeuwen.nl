@@ -2,7 +2,7 @@ import './Compact.css'
 import type { Thread } from '../../data/agents'
 import { Icon, Scramble, shortWhen, titlePending } from './bits'
 import type { SideCtx } from './ctx'
-import { STATUS_LABEL, statusOf, useSidebarModel } from './model'
+import { STATUS_LABEL, statusOf, useSidebarModel, working } from './model'
 import { HideButton, List, ProjectsSection, SearchBox, SideFoot, StudioLink, ThreadRow, ThreadsSection } from './shared'
 
 // Compact: one dense line per thread, thin sticky group headers (one per day, no "Threads" header
@@ -14,7 +14,7 @@ export function CompactSidebar({ ctx }: { ctx: SideCtx }) {
     const status = statusOf(ctx, t)
     return (
       <ThreadRow key={t.id} ctx={ctx} t={t} itemClass={status ? `is-${status}` : ''}>
-        <span className={`agt-dot-mode is-${t.mode} ${t.running ? 'is-running' : ''}`} role="img" aria-label={status ? STATUS_LABEL[status] : t.mode === 'deep' ? 'Deep research' : 'Quick'} />
+        <span className={`agt-dot-mode is-${t.mode} ${working(t) ? 'is-running' : ''}`} role="img" aria-label={status ? STATUS_LABEL[status] : t.mode === 'deep' ? 'Deep research' : 'Quick'} />
         <span className="agt-item-title">
           <Scramble text={t.title} pending={titlePending(t)} />
         </span>
@@ -23,7 +23,7 @@ export function CompactSidebar({ ctx }: { ctx: SideCtx }) {
             <Icon name="pin" size={10} />
           </span>
         )}
-        <span className="agt-item-when">{t.running ? '…' : status === 'attention' ? '!' : shortWhen(t.updatedAt)}</span>
+        <span className="agt-item-when">{working(t) ? '…' : status === 'attention' ? '!' : shortWhen(t.updatedAt)}</span>
       </ThreadRow>
     )
   }

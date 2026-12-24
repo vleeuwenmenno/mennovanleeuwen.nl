@@ -169,7 +169,7 @@ waits('ask_user', { title: WORD }, {
 waits('generate_image', { prompt: WORD }, { kind: 'image', width: 1024, height: 768 })
 const childCard = { callId: randomUUID(), messageId: 9999, index: 0, kind: 'approval', child: { id: 'child-1', name: WORD }, call: { name: 'web_fetch', arguments: { url: ADDRESS } }, summary: { title: `Read ${ADDRESS}`, rows: [[WORD, ADDRESS]] }, check: ADDRESS }
 
-const subagent = { id: 'child-1', parent: '', name: WORD, status: 'idle', instruction: WORD, model: `made-up-${WORD}`, permission: 'default', tools: ['web', WORD], writeFiles: true, createdAt: now, startedAt: now, endedAt: now, activeMs: 9000, tokensIn: 900, tokensOut: 300, toolCalls: 3, lastOutput: WORD, error: WORD }
+const subagent = { id: 'child-1', parent: '', name: WORD, status: 'idle', instruction: WORD, model: `made-up-${WORD}`, permission: 'default', tools: ['web', WORD], writeFiles: true, createdAt: now, startedAt: now, endedAt: now, activeMs: 9000, tokensIn: 900, tokensOut: 300, toolCalls: 3, by: 'agent', dismissed: false, doing: null, runMs: 0, lastOutput: WORD, error: WORD }
 const run = {
   id: 'run-1', taskId: 'task-1', status: 'waiting', trigger: 'schedule', dry: false, quiet: false, reported: true, reportReason: WORD, summary: MARKDOWN, verdict: null, policyVersion: 1, queuedAt: now, startedAt: now, endedAt: null, tokensIn: 1, tokensOut: 1, toolCalls: 2, threadId: 'child-1', error: `Failed on ${ADDRESS}`,
   fallback: { from: WORD, fromName: WORD, to: WORD, toName: WORD }, mail: null, deadline: now + 3600_000, delivered: [WORD], model: WORD, number: 3, originThread: null, originMessage: null,
@@ -228,7 +228,7 @@ if (!log.includes('ready') || vite.exitCode !== null) {
 }
 for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) process.on(sig, () => (stopVite(), process.exit(1)))
 
-const SCROLLERS = '.agt-scroll, .agt-sub-strip, .agt-sub-transcript, .agt-todo-list'
+const SCROLLERS = '.agt-scroll, .agt-sub-strip, .agt-sub-now, .agt-sub-transcript, .agt-todo-list, .agt-home, .agt-home .ash-body'
 let browser: Awaited<ReturnType<typeof launch>> | null = null
 try {
   const made = await fetch(`${origin}/api/artifacts`, { method: 'POST', headers: { Cookie: `mvlos_sid=${U.sid}`, Origin: origin, 'Content-Type': 'application/json', 'X-MvL-Account': String(U.id) }, body: JSON.stringify({ title: WORD.slice(0, 60), files: [{ path: 'index.html', text: '<p>Made up</p>' }] }) })
@@ -407,13 +407,21 @@ window.__past = (root) => {
   const chatReady = (page: P) => page.waitFor(`document.querySelectorAll('.agt-chat .agt-scroll > *').length > 3`, 30_000)
   const openStrips = async (page: P) => {
     await page.eval(`(() => {
-      const head = document.querySelector('.agt-sub-head')
-      if (head?.getAttribute('aria-expanded') === 'false') head.click()
+      document.querySelectorAll('.agt-task-strip .agt-sub-row[aria-expanded="false"]').forEach((b) => b.click())
       document.querySelector('.agt-todos:not(.is-open) .agt-todo-bar')?.click()
     })()`)
-    await sleep(200)
-    await page.eval(`document.querySelectorAll('.agt-sub-row[aria-expanded="false"]').forEach((b) => b.click())`)
-    await page.waitFor(`document.querySelectorAll('.agt-sub-transcript .agt-tk-msg').length > 5`, 10_000)
+    await page.waitFor(`document.querySelectorAll('.agt-task-strip .agt-sub-transcript .agt-tk-msg').length > 5`, 10_000)
+  }
+  /** All the thread's subagents (the top bar's button), then one with its whole work. */
+  const openHome = async (page: P, where: string) => {
+    await page.eval(`document.querySelector('.agt-sub-btn').click()`)
+    await page.waitFor(`!!document.querySelector('.agt-home .agt-sub-row')`, 5000)
+    await audit(page, `${where}, its subagents`)
+    await page.eval(`document.querySelector('.agt-home .agt-sub-row').click()`)
+    await page.waitFor(`document.querySelectorAll('.agt-home .agt-tk-msg').length > 5`, 10_000)
+    await page.eval(`document.querySelectorAll('.agt-home details:not([open])').forEach((d) => (d.open = true))`)
+    await sleep(500)
+    await audit(page, `${where}, a subagent`)
   }
   /** The conversation as a phone shows it, pushed sideways as far as it goes (up to 60 px). */
   const shots = async (page: P, theme: string) => {
@@ -458,7 +466,8 @@ window.__past = (root) => {
     await chatReady(strips)
     await openStrips(strips)
     await unfold(strips)
-    await audit(strips, `${where}, subagent, task run and plan`)
+    await audit(strips, `${where}, subagents’ card, task run and plan`)
+    await openHome(strips, where)
     if (width === 390) await shot(strips, 'subagent-390-dark')
     await strips.close()
 
@@ -518,7 +527,9 @@ window.__past = (root) => {
   const narrow = `narrow window (${await desk.eval<number>(`document.querySelector('.agt-chat .agt-scroll').clientWidth`)} px)`
   await openStrips(desk)
   await unfold(desk)
-  await audit(desk, `${narrow}, chat, subagent, task run and plan`)
+  await audit(desk, `${narrow}, chat, subagents’ card, task run and plan`)
+  await openHome(desk, narrow)
+  await desk.eval(`document.querySelector('.agt-home-x').click()`)
   await inner(desk, narrow)
   check('window: no page errors', desk.errors.length === 0, desk.errors)
   await desk.close()

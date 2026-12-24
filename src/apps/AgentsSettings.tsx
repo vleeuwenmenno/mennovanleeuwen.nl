@@ -15,6 +15,7 @@ import { AGENTS_MD } from '../data/agentsPrompt'
 import { allowSite, getMailReads, installSkills, listSites, listSkills, MAIL_READS_EVENT, removeSite, removeSkill, setMailReads, setSkillEnabled, type AllowedSite, type MailReadsMode, type Skill } from '../data/agents'
 import { ask } from '../os/Dialogs'
 import { EFFORT_NAMES, effortFor, modelName, type Effort } from '../data/agentModelNames'
+import { SubagentModelRow } from './AgentsSubagentSetting'
 import { ModelSelect } from './AgentsModelPicker'
 import { ShownModels } from './AgentsShownModels'
 import { showShownModels } from '../data/agentHidden'
@@ -322,6 +323,7 @@ export function AgentsSettings({ layout = 'tabs', onSection }: { layout?: 'sideb
         {modelRow({ title: 'Deep research', help: 'Many rounds of searching and reading: a strong reasoner', about: 'Deep threads', model: 'deepModel', effort: 'deepEffort', auto: auto?.deep, mode: 'deep', usual: null })}
         {modelRow({ title: 'Thread titles', help: 'Names new threads, suggests names when renaming, and suggests replies', about: 'thread titles', model: 'titleModel', effort: 'titleEffort', auto: auto?.title, mode: 'quick', usual: 'none' })}
         {modelRow({ title: 'Safety check', help: 'In Auto, looks at web addresses the agent built itself and says whether they are safe to read. It sees only the address and the addresses the thread was given, never your memories or files', about: 'the safety check', model: 'checkModel', effort: 'checkEffort', auto: auto?.check, mode: 'quick', usual: 'none' })}
+        <SubagentModelRow models={models} onManage={showShownModels} />
       </ul>
       <p className="muted set-help">Every model of the providers you set up in Providers, by provider, with their context window. The second choice is how hard the model thinks, for models that can be told; Automatic is Low for Quick, High for Deep research, and as little as the model can for titles and the safety check. A thread keeps the model it started with, and follows the thinking effort set here unless you pick one in its composer. Automatic titles and safety checks use a quick Ollama model and need an Ollama key; without one, pick a model for them here.</p>
 

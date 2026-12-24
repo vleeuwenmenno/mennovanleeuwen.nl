@@ -11,7 +11,7 @@ import { EFFORTS, effortFor, type Effort } from './agentModelNames'
 import type { AnsweredBy } from './modelSwitch'
 import type { CheckinMeta } from './checkinPrefs'
 import type { ThreadStats } from './agentStats'
-import type { SubagentInfo, SubagentOverview } from './agentSubagents'
+import type { SubagentInfo, SubagentOverview, SubagentStep } from './agentSubagents'
 import { labelUrl } from './agentWebRecovery'
 import { artifactReadLabel, pythonStep, terminalStep, type CallWriting } from './agentSteps'
 import { isHeifFile, isRawFile, stillPicture } from './stillPicture'
@@ -23,7 +23,7 @@ import { whisperLanguage } from './vocabulary'
 export type Mode = 'quick' | 'deep'
 /** A step in the agent's plan for a long job. */
 export type Todo = { text: string; status: 'pending' | 'active' | 'done' }
-export type Thread = { /** A queued message on its way: off the queue, not yet saved */ sending?: QueuedMessage | null; /** The account's assistant (server/agentAssistant.ts) */ assistant?: boolean; /** The model of the turn answering now: a model picked meanwhile is for the turns after it */ answeringModel?: string | null; /** It answers this once instead of the thread's model, which could not be reached: that model */ answeringInsteadOf?: string | null; id: string; title: string; mode: Mode; model: string; archived: boolean; createdAt: number; updatedAt: number; running: boolean; titling: boolean; contextTokens: number | null; tools: ToolGroup[]; projectId: number | null; pinned: boolean; todos: Todo[]; quick: boolean; workdir: Workdir | null; permission: Permission; queue: QueuedMessage[]; interrupted: Interruption | null; titleSource: 'auto' | 'user'; aliases: TitleAlias[]; checkingTitle: boolean; /** A short answer you could give to what the agent's last message asked (null: none, or the message is no longer the last) */ suggestedReply?: string | null; /** A suggested reply is being thought of, in the background */ suggestingReply?: boolean; /** Until when (server time) mail reads run without asking in this thread, while the user allowed them for a while */ mailReadsUntil?: number | null; /** The user allows mail reads always, in every thread (Settings → Agents → Permissions) */ mailReadsAlways?: boolean; /** Plugin tools allowed in this thread for a while, and until when (server time) */ pluginGrants?: { pluginId: string; server: string; tool: string; until: number }[]; /** Always-on skills (by name) and rule instructions (rule:<id>) switched off in this thread, with its chips */ skillsOff?: string[]; /** The thinking effort picked for this thread (null: as the mode has it) */ effort?: Effort | null; /** The subagents its agent started (server/agents.ts) */ subagents?: SubagentInfo[]; /** Runs of tasks that continue this thread, going now */ taskRuns?: ThreadTaskRun[]; /** A subagent's own thread: its parent thread and name */ child?: { parent: string; name: string } | null; /** It has bank data in it (null: none), and whether its model may see that */ bank?: { allowed: boolean } | null }
+export type Thread = { /** Its subagents at work now, and their questions waiting (null: none) */ helpers?: { working: number; asks: number } | null; /** A queued message on its way: off the queue, not yet saved */ sending?: QueuedMessage | null; /** The account's assistant (server/agentAssistant.ts) */ assistant?: boolean; /** The model of the turn answering now: a model picked meanwhile is for the turns after it */ answeringModel?: string | null; /** It answers this once instead of the thread's model, which could not be reached: that model */ answeringInsteadOf?: string | null; id: string; title: string; mode: Mode; model: string; archived: boolean; createdAt: number; updatedAt: number; running: boolean; titling: boolean; contextTokens: number | null; tools: ToolGroup[]; projectId: number | null; pinned: boolean; todos: Todo[]; quick: boolean; workdir: Workdir | null; permission: Permission; queue: QueuedMessage[]; interrupted: Interruption | null; titleSource: 'auto' | 'user'; aliases: TitleAlias[]; checkingTitle: boolean; /** A short answer you could give to what the agent's last message asked (null: none, or the message is no longer the last) */ suggestedReply?: string | null; /** A suggested reply is being thought of, in the background */ suggestingReply?: boolean; /** Until when (server time) mail reads run without asking in this thread, while the user allowed them for a while */ mailReadsUntil?: number | null; /** The user allows mail reads always, in every thread (Settings → Agents → Permissions) */ mailReadsAlways?: boolean; /** Plugin tools allowed in this thread for a while, and until when (server time) */ pluginGrants?: { pluginId: string; server: string; tool: string; until: number }[]; /** Always-on skills (by name) and rule instructions (rule:<id>) switched off in this thread, with its chips */ skillsOff?: string[]; /** The thinking effort picked for this thread (null: as the mode has it) */ effort?: Effort | null; /** The subagents its agent started (server/agents.ts) */ subagents?: SubagentInfo[]; /** Runs of tasks that continue this thread, going now */ taskRuns?: ThreadTaskRun[]; /** A subagent's own thread: its parent thread and name */ child?: { parent: string; name: string } | null; /** It has bank data in it (null: none), and whether its model may see that */ bank?: { allowed: boolean } | null }
 /** A run of a task that continues a thread, going now: shown as a strip in that thread (live view, Cancel, its questions). */
 export type ThreadTaskRun = { run: string; task: string; title: string; status: 'queued' | 'running' | 'waiting'; number: number | null; asks: number }
 /**
@@ -93,7 +93,7 @@ export type MessageMeta =
  * or by itself, when the context passed the threshold or the model said it was too long; how many
  * messages it stands in for, and roughly how many tokens they took against the summary's.
  */
-export type Compaction = { /** Start fresh (the assistant): a boundary with no summary */ fresh?: boolean; /** Start fresh moved what came before, which had bank data, to this thread */ moved?: string; /** A task run's seed: the thread it continues */ seed?: string; auto: boolean; reason?: 'threshold' | 'overflow'; instructions?: string; messages: number; before: number; after: number; model: string; request?: string; files?: string[]; todos?: Todo[] }
+export type Compaction = { /** The seed is the latest part of the chat a subagent was started from */ helper?: boolean; /** Start fresh (the assistant): a boundary with no summary */ fresh?: boolean; /** Start fresh moved what came before, which had bank data, to this thread */ moved?: string; /** A task run's seed: the thread it continues */ seed?: string; auto: boolean; reason?: 'threshold' | 'overflow'; instructions?: string; messages: number; before: number; after: number; model: string; request?: string; files?: string[]; todos?: Todo[] }
 /** "Compacted by itself: the context was nearly full" and the like, for the divider. */
 export const compactionText = (c: Compaction | undefined) =>
   c?.fresh ? 'Started fresh' : !c?.auto ? 'Conversation compacted' : c.reason === 'overflow' ? 'Conversation compacted by itself: the model said it was too long' : 'Conversation compacted by itself: the context was nearly full'
@@ -246,6 +246,8 @@ export type TurnEvent =
   | { type: 'child'; child: { id: string; name: string }; event: TurnEvent }
   /** In a parent thread: its subagents changed */
   | { type: 'subagents'; subagents: SubagentInfo[] }
+  /** In a parent thread: what one of them does now */
+  | { type: 'subagentStep'; id: string; step: SubagentStep }
   /** First on a follow stream: the thread as it is, with the reply being written so far (null when not running) */
   | { type: 'snapshot'; more?: boolean; by?: AnsweredBy | null; turn?: Older['turn']; thread: Thread; messages: AgentMessage[]; pending: PendingApproval[]; live: LiveReply | null; /** The server's clock (a server from before this has none) */ now?: number }
 
@@ -386,6 +388,8 @@ export type AgentSettings = {
   titleModel: string | null
   /** The safety check model: checks web addresses the agent built itself, in Auto (null: the usual one) */
   checkModel: string | null
+  /** What subagents run on when nobody names a model (null: their thread's own) */
+  subagentModel: string | null
   /** The model a new Quick or Deep thread gets (null: the usual one) */
   quickModel: string | null
   deepModel: string | null
@@ -472,12 +476,13 @@ export const TITLE_EVERY = [3, 4, 6, 10]
 /** How full the context may get before a thread is compacted by itself, as Settings offers it (server/agents.ts has the same). */
 export const COMPACT_AT = [60, 70, 80, 85, 90, 95]
 const effortOf = (v: unknown): Effort | null => EFFORTS.find((e) => e === v) ?? null
-const settingsStore = synced<AgentSettings>('agents', { titleModel: null, checkModel: null, quickModel: null, deepModel: null, quickEffort: null, deepEffort: null, titleEffort: null, checkEffort: null, mode: 'quick', promptFile: null, tools: USUAL_TOOLS, seenTools: ALL_TOOLS, skillsFolder: null, skillsOff: [], titleRefresh: true, titleEvery: 3, autoCompact: true, compactAt: 85, replySuggestions: true, favoriteModels: [], sidebarStyle: 'classic', taskModel: null, taskReport: TASK_REPORT_DEFAULTS, taskKeep: 100, taskMailRuns: DEFAULT_BUDGET_RUNS, taskMailTokens: DEFAULT_BUDGET_TOKENS, dictationLanguage: '' }, {
+const settingsStore = synced<AgentSettings>('agents', { titleModel: null, checkModel: null, subagentModel: null, quickModel: null, deepModel: null, quickEffort: null, deepEffort: null, titleEffort: null, checkEffort: null, mode: 'quick', promptFile: null, tools: USUAL_TOOLS, seenTools: ALL_TOOLS, skillsFolder: null, skillsOff: [], titleRefresh: true, titleEvery: 3, autoCompact: true, compactAt: 85, replySuggestions: true, favoriteModels: [], sidebarStyle: 'classic', taskModel: null, taskReport: TASK_REPORT_DEFAULTS, taskKeep: 100, taskMailRuns: DEFAULT_BUDGET_RUNS, taskMailTokens: DEFAULT_BUDGET_TOKENS, dictationLanguage: '' }, {
   normalize: (v) => {
     const s = (v ?? {}) as Partial<AgentSettings>
     return {
       titleModel: typeof s.titleModel === 'string' ? s.titleModel : null,
       checkModel: typeof s.checkModel === 'string' ? s.checkModel : null,
+      subagentModel: typeof s.subagentModel === 'string' ? s.subagentModel : null,
       quickModel: typeof s.quickModel === 'string' ? s.quickModel : null,
       deepModel: typeof s.deepModel === 'string' ? s.deepModel : null,
       quickEffort: effortOf(s.quickEffort),
@@ -668,6 +673,11 @@ export async function retryTurn(id: string, onEvent: (e: TurnEvent) => void, sig
 
 // Subagents (server/agents.ts): helpers a thread's agent started, each in a thread of its own.
 export const listSubagents = (thread: string) => api<{ subagents: SubagentInfo[] }>(`/api/agents/threads/${thread}/subagents`)
+/** The user gives a task to a new subagent of a thread (made to work beside it): `model` null for the usual one. */
+export const startSubagent = (thread: string, o: { task: string; attachments?: Attachment[]; model?: string | null; chat?: boolean; writeFiles?: boolean }) =>
+  api<{ id: string; thread: Thread }>(`/api/agents/threads/${thread}/subagents`, { method: 'POST', json: { ...o, client: { timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone } } })
+/** Puts the finished ones away from the card above the message box (or one), on every device; they stay in the list. */
+export const dismissSubagents = (thread: string, id?: string) => api(`/api/agents/threads/${thread}/subagents/dismiss`, { method: 'POST', json: id ? { id } : {} })
 /** The user writes to one of a thread's subagents: a busy one reads it at its next step, one at rest starts on it. */
 export const messageSubagent = (thread: string, child: string, text: string) => api<{ delivered: string; note: string }>(`/api/agents/threads/${thread}/subagents/${child}/message`, { method: 'POST', json: { text, client: { timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone } } })
 export const stopSubagent = (thread: string, child: string) => api(`/api/agents/threads/${thread}/subagents/${child}/stop`, { method: 'POST' })
@@ -797,6 +807,11 @@ function linkOutcome(result: string | undefined): { event: string; when: string 
   return null
 }
 
+/** The name of the subagent a step was about, from its answer (which may be cut short: not parsed whole). */
+export function subagentName(result: string | undefined): string {
+  const quoted = /^\{"id":"[^"]*","name":("(?:[^"\\]|\\.)*")/.exec(result ?? '')?.[1]
+  return quoted ? String(JSON.parse(quoted)).slice(0, 80) : ''
+}
 /** What a tool call did, in a few words, for its card; `result`, when it is in, can say more (a calendar event's title). */
 export function toolLabel(call: ToolCall, result?: string): string {
   const a = call.arguments ?? {}
@@ -978,6 +993,16 @@ export function toolLabel(call: ToolCall, result?: string): string {
       return terminalStep(call)
     case 'terminal_capabilities':
       return s('command') ? `Checked what ${s('command')} can do` : 'Checked what the terminal can do'
+    case 'spawn_agent':
+      return `${result?.startsWith('{"error"') ? 'Start subagent' : 'Started subagent'} ${subagentName(result) || s('name') || s('instruction').split('\n')[0].slice(0, 60)}`.trimEnd()
+    case 'message_agent':
+      return `Messaged subagent ${subagentName(result) || s('id')}`.trimEnd()
+    case 'stop_agent':
+      return `${result?.startsWith('{"error"') ? 'Stop' : 'Stopped'} subagent ${subagentName(result) || s('id')}`.trimEnd()
+    case 'agent_status':
+      return `Looked at subagent ${subagentName(result) || s('id')}`.trimEnd()
+    case 'list_agents':
+      return 'Looked at its subagents'
     case 'exit_plan_mode':
       return 'Presented a plan'
     case 'list_tasks':
@@ -997,7 +1022,7 @@ export function toolLabel(call: ToolCall, result?: string): string {
 /** The first word of a label above, as said of a step still under way. */
 const NOW: Record<string, string> = {
   Searched: 'Searching', Looked: 'Looking', Listed: 'Listing', Read: 'Reading', Ran: 'Running', Found: 'Finding', Checked: 'Checking', Made: 'Making', Make: 'Making',
-  Refreshed: 'Refreshing', Started: 'Starting', Stopped: 'Stopping', Renamed: 'Renaming', Rename: 'Renaming', Archived: 'Archiving', Restored: 'Restoring', Pinned: 'Pinning', Unpinned: 'Unpinning',
+  Refreshed: 'Refreshing', Started: 'Starting', Messaged: 'Messaging', Stopped: 'Stopping', Renamed: 'Renaming', Rename: 'Renaming', Archived: 'Archiving', Restored: 'Restoring', Pinned: 'Pinning', Unpinned: 'Unpinning',
   Deleted: 'Deleting', Delete: 'Deleting', Moved: 'Moving', Move: 'Moving', Copy: 'Copying', Saved: 'Saving', Save: 'Saving', Updated: 'Updating', Changed: 'Changing', Change: 'Changing',
   Write: 'Writing', Replace: 'Replacing', Edit: 'Editing', Add: 'Adding', Link: 'Linking', Unlink: 'Unlinking', Render: 'Rendering',
 }
