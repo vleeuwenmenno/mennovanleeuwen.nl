@@ -891,6 +891,13 @@ export function toolLabel(call: ToolCall, result?: string): string {
       }
       return title ? `Looked at “${title.slice(0, 80)}”` : 'Looked at an artifact'
     }
+    case 'artifact_console': {
+      // From the start of the answer, which may be cut short.
+      const read = /^\{"artifact":\{"id":"[0-9a-f]{16}","title":("(?:[^"\\]|\\.)*")[^}]*\},"counts":\{"errors":(\d+)/.exec(result ?? '')
+      if (!read) return 'Read the console of an artifact'
+      const errors = Number(read[2])
+      return `Read the console of ${(JSON.parse(read[1]) as string).slice(0, 80)} · ${errors === 0 ? 'no errors' : errors === 1 ? '1 error' : `${errors} errors`}`
+    }
     case 'python_run': {
       const step = pythonStep(call)
       return step.python ? `${step.label} (Python)` : step.label

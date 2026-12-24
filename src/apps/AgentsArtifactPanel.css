@@ -44,6 +44,12 @@
 @container artpanel (width >= 380px) {
   .agt-artpanel .agt-artpanel-back span { display: inline; }
 }
+/* The console's button where there is room; else its count of errors is on the menu, which has it too. */
+.agt-artpanel .agt-artpanel-console { display: none; }
+@container artpanel (width >= 460px) {
+  .agt-artpanel .agt-artpanel-console { display: inline-flex; }
+  .agt-artpanel .art-con-host > .art-con-badge { display: none; }
+}
 @container artpanel (width >= 580px) {
   .agt-artpanel .agt-artpanel-wide { display: inline-flex; }
   .agt-artpanel .agt-artpanel-chip { display: none; }

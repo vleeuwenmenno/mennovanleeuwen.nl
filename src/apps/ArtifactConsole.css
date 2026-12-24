@@ -1,0 +1,109 @@
+/* The console docked under or beside an artifact's frame (src/apps/ArtifactConsole.tsx). Theme colours only. */
+.art-dock { position: relative; display: flex; flex: 1; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; }
+.art-dock.is-side { flex-direction: row; }
+.art-dock > :first-child { flex: 1; min-width: 0; min-height: 0; }
+.art-dock.is-dragging { user-select: none; }
+.art-dock.is-dragging iframe { pointer-events: none; }
+
+.art-con { --con-h: 28px; position: relative; container: artcon / size; display: flex; flex: none; flex-direction: column; min-width: 0; min-height: 0; border-top: 1px solid var(--line-strong); background: var(--bg); color: var(--fg); font-size: 12.5px; line-height: 1.5; text-align: left; }
+.is-side > .art-con { border-top: 0; border-left: 1px solid var(--line-strong); }
+
+/* A wide hit area over the edge, a thin accent line on it. */
+.art-con-resize { position: absolute; inset: -6px 0 auto; z-index: 2; height: 10px; cursor: row-resize; touch-action: none; }
+.art-con-resize::after { content: ''; position: absolute; inset: 5px 0 auto; height: 2px; background: transparent; }
+.is-side > .art-con > .art-con-resize { inset: 0 auto 0 -6px; width: 10px; height: auto; cursor: col-resize; }
+.is-side > .art-con > .art-con-resize::after { inset: 0 auto 0 5px; width: 2px; height: auto; }
+.art-con-resize:is(:hover, :focus-visible)::after, .art-dock.is-dragging .art-con-resize::after { background: var(--accent); }
+.art-con-resize:focus-visible { outline: none; }
+
+.art-con-head, .art-con-filter, .art-con-input { display: flex; flex: none; align-items: center; gap: 4px; min-width: 0; padding: 3px 6px; background: var(--bg-dark); }
+.art-con-head { padding-left: 10px; }
+.art-con-title { flex: 1; align-self: stretch; display: flex; align-items: center; min-width: 0; overflow: hidden; color: var(--fg-bright); font-weight: 600; white-space: nowrap; }
+/* The head's free part drags it too: a finger can't hit the edge alone. */
+.art-con-title.is-grab { cursor: row-resize; touch-action: none; user-select: none; -webkit-user-select: none; }
+/* No room for its name beside the buttons: a grip. */
+@container artcon (width < 340px) {
+  .art-con-head:has(.art-con-hand) .is-grab > span { display: none; }
+  .art-con-head:has(.art-con-hand) .is-grab::before { content: ''; width: 32px; height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--fg) 45%, transparent); }
+}
+.art-con .art-btn { flex: none; min-height: var(--con-h); padding: 2px 8px; }
+.art-con .art-btn:disabled { opacity: 0.4; cursor: default; }
+.art-con .art-con-icon { min-width: var(--con-h); padding: 2px; border-color: transparent; background: transparent; }
+.art-con .art-con-icon:not(:disabled):hover { border-color: var(--line-strong); }
+.art-con-hand { color: var(--red); }
+
+.art-con-filter { padding-top: 0; border-bottom: 1px solid var(--line); }
+.art-con-levels { display: flex; flex: none; border: 1px solid var(--line-strong); }
+.art-con-levels button { min-height: calc(var(--con-h) - 2px); padding: 0 8px; border: 0; background: transparent; color: var(--fg); font: inherit; font-size: 12px; cursor: pointer; }
+.art-con-levels button[aria-checked='true'] { background: color-mix(in srgb, var(--accent) 22%, transparent); color: var(--fg-bright); font-weight: 600; }
+.art-con .art-con-filter input { flex: 1; width: 0; min-width: 0; min-height: var(--con-h); box-sizing: border-box; padding: 2px 8px; border: 1px solid var(--line-strong); background: var(--bg); color: var(--fg-bright); font: inherit; font-size: 12px; }
+/* Little height (a phone with its keyboard up): the entries and the input line come first. */
+@container artcon (height < 230px) {
+  .art-con-filter { display: none; }
+}
+
+.art-con-body { position: relative; display: flex; flex: 1; min-height: 0; }
+.art-con-list { flex: 1; min-width: 0; margin: 0; padding: 0 0 4px; overflow: hidden auto; overscroll-behavior: contain; list-style: none; font-family: var(--mono); font-size: 12px; user-select: text; -webkit-user-select: text; }
+/* The browser keeps what you read in place only when you scrolled up to it. */
+.art-con-list:not(.is-behind) { overflow-anchor: none; }
+.art-con-list:focus-visible { outline: 1px solid var(--accent); outline-offset: -1px; }
+.art-con-row { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 12px; padding: 3px 10px; border-bottom: 1px solid color-mix(in srgb, var(--line) 60%, transparent); border-left: 3px solid transparent; }
+.art-con-row.is-warn { border-left-color: var(--yellow); background: color-mix(in srgb, var(--yellow) 9%, transparent); }
+.art-con-row.is-error { border-left-color: var(--red); background: color-mix(in srgb, var(--red) 9%, transparent); }
+.art-con-row.is-debug { opacity: 0.8; }
+.art-con-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.art-con-text { flex: 1 1 min(100%, 220px); min-width: 0; color: var(--fg-bright); white-space: pre-wrap; overflow-wrap: anywhere; unicode-bidi: isolate; }
+.art-con-text > * { margin-right: 0.6em; }
+.is-input > .art-con-text::before { content: '› '; color: var(--accent); }
+.is-result > .art-con-text::before { content: '‹ '; color: var(--accent); }
+.art-con-loc { max-width: 100%; margin-left: auto; color: var(--fg); overflow-wrap: anywhere; opacity: 0.85; }
+.art-con-count { display: inline-block; min-width: 1.5em; padding: 0 5px; border-radius: 99px; background: color-mix(in srgb, var(--fg) 22%, transparent); font-size: 11px; font-weight: 600; text-align: center; }
+.art-con-acts { display: flex; flex-basis: 100%; flex-wrap: wrap; gap: 0 14px; }
+.art-con-act, .art-con-branch { min-height: 22px; padding: 0; border: 0; background: none; color: var(--accent); font: inherit; text-align: left; cursor: pointer; }
+.art-con-act:hover, .art-con-branch:hover { text-decoration: underline; }
+.art-con-stack { flex-basis: 100%; min-width: 0; margin: 2px 0 4px; padding: 0; color: var(--fg); font: inherit; white-space: pre-wrap; overflow-wrap: anywhere; }
+.art-con-v.is-n { color: var(--accent); }
+.art-con-v:is(.is-u, .is-x) { color: var(--fg); opacity: 0.85; }
+.art-con-v:is(.is-f, .is-d) { font-style: italic; }
+.art-con-tree { display: inline; }
+.art-con-tree.is-open { display: inline-block; max-width: 100%; vertical-align: top; }
+.art-con-branch { max-width: 100%; color: inherit; white-space: pre-wrap; overflow-wrap: anywhere; }
+.art-con-items { display: block; padding-left: 14px; }
+.art-con-item { display: block; }
+.art-con-key { color: var(--accent); }
+.art-con-empty, .art-con-more { padding: 6px 13px; }
+.art-con-divider { display: flex; align-items: center; gap: 10px; padding: 4px 10px; color: var(--fg); font-size: 11px; }
+.art-con-divider::before, .art-con-divider::after { content: ''; flex: 1; height: 1px; background: var(--line-strong); }
+.art-con .art-con-latest { position: absolute; bottom: 8px; left: 50%; border-color: var(--accent); background: var(--bg); transform: translateX(-50%); }
+.art-con-note { position: absolute; top: 8px; right: 8px; max-width: calc(100% - 16px); box-sizing: border-box; padding: 4px 10px; border: 1px solid var(--accent); background: var(--bg); color: var(--fg-bright); font-size: 12px; pointer-events: none; }
+.art-con-note:empty { display: none; }
+
+.art-con-input { align-items: flex-end; padding: 4px 6px 4px 10px; border-top: 1px solid var(--line); }
+.art-con-input > span { align-self: center; color: var(--accent); font-family: var(--mono); font-weight: 700; }
+.art-con .art-con-input textarea { flex: 1; min-width: 0; min-height: var(--con-h); max-height: 40cqh; box-sizing: border-box; margin: 0; padding: 4px 6px; border: 1px solid transparent; border-radius: 0; background: transparent; color: var(--fg-bright); font-family: var(--mono); font-size: 12.5px; line-height: 1.5; resize: none; }
+.art-con .art-con-input textarea:focus { border-color: var(--accent); outline: none; }
+
+/* The button in a viewer's bar, and the count of errors on it or on the menu's. */
+.art-con-toggle, .art-con-host { position: relative; }
+.art-con-toggle[aria-pressed='true'] { border-color: var(--accent); color: var(--fg-bright); }
+.art-con-badge { position: absolute; top: -5px; right: -5px; min-width: 15px; box-sizing: border-box; padding: 0 4px; border-radius: 99px; background: var(--red); color: var(--bg-darker, var(--bg)); font-size: 10px; font-weight: 700; line-height: 15px; text-align: center; pointer-events: none; }
+:root[data-mode='light'] .art-con-badge { color: var(--bg); }
+
+@media (pointer: coarse) {
+  .art-con { --con-h: 44px; }
+  .art-con-resize { inset: -12px 0 auto; height: 18px; }
+  .art-con-resize::after { inset: 11px 0 auto; }
+  .is-side > .art-con > .art-con-resize { inset: 0 auto 0 -22px; width: 44px; }
+  .is-side > .art-con > .art-con-resize::after { inset: 0 auto 0 21px; }
+  .art-con-levels button { min-width: 44px; min-height: 44px; }
+  .art-con-act, .art-con-branch { min-width: 44px; min-height: 44px; }
+  /* 16 px, so a phone doesn't zoom in on them. */
+  .art-con .art-con-filter input, .art-con .art-con-input textarea { font-size: 16px; }
+  .art-con .art-con-input textarea { padding-block: 9px; }
+  :root .art-dock .art-con .art-btn { min-width: 44px; min-height: 44px; }
+  :root .art-btn.art-btn.art-con-toggle { min-width: 44px; min-height: 44px; }
+}
+
+/* The Agents page: rounded, like its fields and buttons. */
+:is(.agp, .agp-panel) .art-con :is(.art-btn, .art-con-levels, .art-con-note, input, textarea) { border-radius: 10px; }
+:is(.agp, .agp-panel) .art-con .art-con-levels { overflow: hidden; }

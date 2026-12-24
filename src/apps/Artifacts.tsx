@@ -10,6 +10,7 @@ import { artifactMenuItems, MenuIcon, openMenuButton } from './artifactMenu'
 import { useAccount } from '../os/account'
 import { tell } from '../os/Dialogs'
 import { newArtifact } from './newArtifact'
+import { ConsoleButton, ConsoleDock, consoleMenuItem, useArtifactConsole } from './ArtifactConsole'
 import { ArtifactIcon } from './ArtifactIcon'
 import { ArtifactsEditor } from './ArtifactsEditor'
 import { AutoHideBar, BackIcon, FullIcon, OpenIcon, ReloadIcon, useFullWindow } from './ArtifactBar'
@@ -150,6 +151,12 @@ export function Artifacts({ win, onBack, returnTo }: { win: WinState; /** When s
   }, [installedId, win.props.t, asked])
 
   const { render, again } = useArtifactRender(openId, version)
+  const cons = useArtifactConsole(openId)
+  // Xed's Run window has the console too, an installed artifact's doesn't: its page runs as it is. Once
+  // it had it, it keeps it, since the frame would load again without.
+  const ran = useRef(false)
+  if (runMode) ran.current = true
+  const log = installedId === null || ran.current ? cons.log : undefined
 
   // The run window's title names the version on show (titleOf in src/os/apps.tsx).
   const shownNow = runMode && detail.detail && version !== null ? String(version) : null
@@ -211,6 +218,7 @@ export function Artifacts({ win, onBack, returnTo }: { win: WinState; /** When s
   /** The viewer's ≡ menu: its own Reload and Edit, then what the Agents card offers too (artifactMenu.tsx). */
   const menuItems = (d: ArtifactDetail, v: number): MenuItem[] => [
     { label: 'Reload', onSelect: reload },
+    ...(editing ? [] : [consoleMenuItem(cons)]),
     { label: editing ? 'Preview' : 'Edit', hint: editing ? 'Back to the running artifact' : 'Files, uploads and a new version on save', onSelect: () => setEditing((e) => !e) },
     ...artifactMenuItems({
       d,
@@ -270,6 +278,7 @@ export function Artifacts({ win, onBack, returnTo }: { win: WinState; /** When s
     )
     const buttons = (
       <>
+        {log && <ConsoleButton c={cons} className="art-bar-btn" />}
         <button
           type="button"
           className="art-btn art-bar-btn"
@@ -332,29 +341,31 @@ export function Artifacts({ win, onBack, returnTo }: { win: WinState; /** When s
               {buttons}
             </AutoHideBar>
           )}
-          <div className="art-frame">
-            {d ? (
-              <ViewerFrame d={d} render={render} tick={`${frameTick}:${runTick}`} onRetry={again} />
-            ) : !detail.error ? (
-              <div className="art-frame-state muted">Loading…</div>
-            ) : /not found|404/i.test(detail.error) ? (
-              <div className="art-frame-state">
-                <p className="muted">This artifact was deleted.</p>
-                <button type="button" className="art-btn" onClick={() => wm.open('artifacts')}>
-                  Open Artifacts
-                </button>
-              </div>
-            ) : (
-              <div className="art-frame-state">
-                <p className="art-error" role="alert">
-                  {detail.error}
-                </p>
-                <button type="button" className="art-btn" onClick={() => setDetailTick((n) => n + 1)}>
-                  Retry
-                </button>
-              </div>
-            )}
-          </div>
+          <ConsoleDock c={cons} about={d ? { id: d.id, title: d.title, version: shown } : null}>
+            <div className="art-frame">
+              {d ? (
+                <ViewerFrame d={d} render={render} tick={`${frameTick}:${runTick}`} onRetry={again} log={log} />
+              ) : !detail.error ? (
+                <div className="art-frame-state muted">Loading…</div>
+              ) : /not found|404/i.test(detail.error) ? (
+                <div className="art-frame-state">
+                  <p className="muted">This artifact was deleted.</p>
+                  <button type="button" className="art-btn" onClick={() => wm.open('artifacts')}>
+                    Open Artifacts
+                  </button>
+                </div>
+              ) : (
+                <div className="art-frame-state">
+                  <p className="art-error" role="alert">
+                    {detail.error}
+                  </p>
+                  <button type="button" className="art-btn" onClick={() => setDetailTick((n) => n + 1)}>
+                    Retry
+                  </button>
+                </div>
+              )}
+            </div>
+          </ConsoleDock>
         </div>
       </div>
     )
@@ -405,26 +416,29 @@ export function Artifacts({ win, onBack, returnTo }: { win: WinState; /** When s
           <h2 className="art-title" title={d.title}>
             {d.title}
           </h2>
+          {!editing && <ConsoleButton c={cons} className="art-bar-btn" />}
           <button type="button" className="art-btn art-bar-btn" aria-label="Menu" aria-haspopup="menu" title="Menu" onClick={(e) => openMenuButton(e, menuItems(d, version ?? d.currentVersion))}>
             <MenuIcon />
           </button>
         </div>
-        <div className="art-frame">
-          {editing ? (
-            <ArtifactsEditor
-              artifact={d}
-              version={version ?? d.currentVersion}
-              onSaved={(next) => {
-                setDetail((s) => ({ ...s, detail: next }))
-                setVersion(next.currentVersion)
-                setEditing(false)
-              }}
-              onClose={() => setEditing(false)}
-            />
-          ) : (
-            <ViewerFrame d={d} render={render} tick={String(frameTick)} onRetry={again} />
-          )}
-        </div>
+        <ConsoleDock c={editing ? { ...cons, open: false } : cons} about={{ id: d.id, title: d.title, version: version ?? d.currentVersion }}>
+          <div className="art-frame">
+            {editing ? (
+              <ArtifactsEditor
+                artifact={d}
+                version={version ?? d.currentVersion}
+                onSaved={(next) => {
+                  setDetail((s) => ({ ...s, detail: next }))
+                  setVersion(next.currentVersion)
+                  setEditing(false)
+                }}
+                onClose={() => setEditing(false)}
+              />
+            ) : (
+              <ViewerFrame d={d} render={render} tick={String(frameTick)} onRetry={again} log={log} />
+            )}
+          </div>
+        </ConsoleDock>
       </div>
     )
   }

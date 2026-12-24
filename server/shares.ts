@@ -89,6 +89,7 @@ export function stepLabel(name: string, args: Record<string, unknown>): string {
     case 'artifact_create':
     case 'artifact_update':
     case 'artifact_view':
+    case 'artifact_console':
       return 'Worked on an artifact'
     case 'spawn_agent':
       return 'Started a subagent'

@@ -14,6 +14,7 @@ import { useBackLayer } from '../os/backLayers'
 import { localPref } from '../os/localPref'
 import { toUi } from '../os/uiScale'
 import { useWM } from '../os/wm'
+import { ConsoleBadge, ConsoleButton, ConsoleDock, consoleMenuItem, useArtifactConsole } from './ArtifactConsole'
 import { artifactMenuItems, MenuIcon, openMenuButton } from './artifactMenu'
 import { useArtifactRender, VersionPicker, ViewerFrame } from './ArtifactViewer'
 import './AgentsArtifactPanel.css'
@@ -59,11 +60,15 @@ type Props = {
   phone: boolean
   onClose: () => void
   onOpenInArtifacts: (id: string) => void
+  /** The thread it is beside (null: not started yet) */
+  chat: string | null
   /** Whether it covers the chat (too narrow for both) */
   onCover: (cover: boolean) => void
+  /** Puts text (the page's errors) in the chat's message box as a file; says why when it can't */
+  onAddToMessage: (text: string) => string | null
 }
 
-export function AgentsArtifactPanel({ id, root, phone, onClose, onOpenInArtifacts, onCover }: Props) {
+export function AgentsArtifactPanel({ id, root, phone, onClose, onOpenInArtifacts, onCover, chat, onAddToMessage }: Props) {
   const wm = useWM()
   const launchers = useLaunchers()
   const account = useAccount()
@@ -108,6 +113,7 @@ export function AgentsArtifactPanel({ id, root, phone, onClose, onOpenInArtifact
   }, [note])
 
   const { render, again } = useArtifactRender(d ? d.id : null, version)
+  const cons = useArtifactConsole(id, chat)
   // The network switch needs a new address.
   const network = useRef<boolean | null>(null)
   useEffect(() => {
@@ -270,6 +276,7 @@ export function AgentsArtifactPanel({ id, root, phone, onClose, onOpenInArtifact
       },
       { separator: true },
       { label: 'Reload', onSelect: () => (render.url ? setTick((n) => n + 1) : again()) },
+      consoleMenuItem(cons),
       { label: 'Open in Artifacts', hint: 'Its own view: edit, all versions', onSelect: () => onOpenInArtifacts(d.id) },
       { separator: true },
       ...artifactMenuItems({
@@ -338,13 +345,16 @@ export function AgentsArtifactPanel({ id, root, phone, onClose, onOpenInArtifact
             <Icon d="M7 7l10 10M17 7L7 17" size={12} />
           </button>
         )}
+        {/* On a narrow panel it is in the menu, which then shows its count (CSS); it comes before the rest, which stays put. */}
+        <ConsoleButton c={cons} className="agt-artpanel-icon agt-artpanel-console" />
         {d && version !== null && <VersionPicker d={d} version={version} onPick={(v) => (setNote(''), setPicked(v === d.currentVersion ? null : v))} />}
         <button type="button" className="art-btn agt-artpanel-icon" onClick={() => setFull((f) => !f)} aria-pressed={full} aria-label={full ? 'Leave full screen' : 'Full screen'} title={full ? 'Leave full screen (Esc)' : 'Full screen'}>
           <Icon d={full ? 'M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5' : 'M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5'} />
         </button>
         {d && version !== null && (
-          <button ref={menuButton} type="button" className="art-btn agt-artpanel-icon" aria-label="Menu" aria-haspopup="menu" title="Menu" onClick={(e) => menu(e, d, version)}>
+          <button ref={menuButton} type="button" className="art-btn agt-artpanel-icon art-con-host" aria-label="Menu" aria-haspopup="menu" title="Menu" onClick={(e) => menu(e, d, version)}>
             <MenuIcon />
+            <ConsoleBadge n={cons.unseen} />
           </button>
         )}
         {!cover && (
@@ -353,27 +363,29 @@ export function AgentsArtifactPanel({ id, root, phone, onClose, onOpenInArtifact
           </button>
         )}
       </div>
-      <div className={`agt-artpanel-stage${named ? ' is-preset' : ''}`} ref={stageRef}>
-        <span className="agt-artpanel-note" role="status">
-          {note}
-        </span>
-        <div className="agt-artpanel-page art-frame" style={named ? { width: size.w, height: size.h, transform: `translate(-50%, -50%) scale(${scale})` } : undefined}>
-          {d ? (
-            <ViewerFrame d={d} render={render} tick={String(tick)} onRetry={again} />
-          ) : detail.error ? (
-            <div className="art-frame-state">
-              <p className="art-error" role="alert">
-                {detail.error}
-              </p>
-              <button type="button" className="art-btn" onClick={() => setReread((n) => n + 1)}>
-                Retry
-              </button>
-            </div>
-          ) : (
-            <div className="art-frame-state muted">Loading…</div>
-          )}
+      <ConsoleDock c={cons} about={d && version !== null ? { id: d.id, title: d.title, version } : null} onAdd={onAddToMessage}>
+        <div className={`agt-artpanel-stage${named ? ' is-preset' : ''}`} ref={stageRef}>
+          <span className="agt-artpanel-note" role="status">
+            {note}
+          </span>
+          <div className="agt-artpanel-page art-frame" style={named ? { width: size.w, height: size.h, transform: `translate(-50%, -50%) scale(${scale})` } : undefined}>
+            {d ? (
+              <ViewerFrame d={d} render={render} tick={String(tick)} onRetry={again} log={cons.log} />
+            ) : detail.error ? (
+              <div className="art-frame-state">
+                <p className="art-error" role="alert">
+                  {detail.error}
+                </p>
+                <button type="button" className="art-btn" onClick={() => setReread((n) => n + 1)}>
+                  Retry
+                </button>
+              </div>
+            ) : (
+              <div className="art-frame-state muted">Loading…</div>
+            )}
+          </div>
         </div>
-      </div>
+      </ConsoleDock>
     </aside>
   )
 }

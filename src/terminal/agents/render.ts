@@ -234,6 +234,11 @@ export function toolLines(call: ToolCall, result: string, w: number, verbose: bo
       const sizes = shots.map((s) => `${String(s.size)}${s.overflows && s.overflows !== 'no' ? ` · overflows ${String(s.overflows)}` : ''}`)
       return ok([under(head), ...[...sizes, ...found.slice(0, max)].flatMap((l) => wrap([seg(`     ${oneLine(l)}`, 'muted')], w))])
     }
+    case 'artifact_console': {
+      const found = Array.isArray(obj?.console) ? (obj.console as { level?: unknown; text?: unknown; at?: unknown; count?: unknown }[]) : []
+      const lines = found.map((e) => `${String(e.level)}: ${String(e.text)}${e.count ? ` (×${String(e.count)})` : ''}${e.at ? ` · ${String(e.at)}` : ''}`)
+      return ok([under(toolLabel(call, result)), ...lines.slice(-max).flatMap((l) => wrap([seg(`     ${oneLine(l)}`, 'muted')], w))])
+    }
     case 'generate_image': {
       // Learning evidence shown instead of a job: one plain line, not the raw evidence.
       if (isImageReview(result)) return [header(call, 'yellow', w), under(IMAGE_REVIEW_LABEL)]

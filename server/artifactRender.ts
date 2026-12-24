@@ -1,5 +1,6 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { checkArtifactPath } from '../src/data/artifactPaths.ts'
+import { consoleEtag, withConsole } from './artifactConsole.ts'
 import { readBlob } from './artifactBlobs.ts'
 import { artifactsOrigin, contentTypeFor, renderHeaders } from './artifactHeaders.ts'
 import { renderFile, renderInfo } from './artifactStore.ts'
@@ -14,7 +15,10 @@ import { publicOrigin } from './http.ts'
 
 // A render token (server/artifactTokens.ts), or `s-<share token>` for a public share's frame, with
 // `.<day>.<mac>` after it when the share shows the latest version (server/artifactShares.ts).
-const TOKEN_SHAPE = /^(?:[0-9a-f]{16}\.[1-9][0-9]{0,8}\.[0-9a-f]{32}|s-[A-Za-z0-9_-]{32}(?:\.[1-9][0-9]{4,5}\.[0-9a-f]{32})?)$/
+// `.c` after a render token (never a share's): the viewer's console wants to hear from the pages, so
+// they come with its script in them (server/artifactConsole.ts). In the token and not a query, so
+// the pages it links to have it too and location.search stays the page's own.
+const TOKEN_SHAPE = /^(?:[0-9a-f]{16}\.[1-9][0-9]{0,8}\.[0-9a-f]{32}(?:\.c)?|s-[A-Za-z0-9_-]{32}(?:\.[1-9][0-9]{4,5}\.[0-9a-f]{32})?)$/
 
 /** Decodes the path after the token; null for a malformed escape or an encoded slash/backslash. */
 function decodeFilePath(rest: string): string | null {
@@ -162,7 +166,8 @@ export async function handleArtifactRender(req: IncomingMessage, res: ServerResp
     return true
   }
 
-  const target = token.startsWith('s-') ? shared : verifyRenderToken(token, (id) => renderInfo(id)?.epoch ?? null)
+  const listening = !token.startsWith('s-') && token.endsWith('.c')
+  const target = token.startsWith('s-') ? shared : verifyRenderToken(listening ? token.slice(0, -2) : token, (id) => renderInfo(id)?.epoch ?? null)
   if (!target) {
     text(404, 'Not found\n')
     return true
@@ -190,14 +195,24 @@ export async function handleArtifactRender(req: IncomingMessage, res: ServerResp
     text(404, 'Not found\n')
     return true
   }
-  const blob = await readBlob(file.hash)
-  if (!blob) {
+  const stored = await readBlob(file.hash)
+  if (!stored) {
     text(404, 'Not found\n')
     return true
   }
 
   const type = contentTypeFor(checked.path) ?? 'application/octet-stream'
-  const etag = `"${file.hash}"`
+  // Only the page the frame loads gets the script: one the artifact fetches itself is as it is stored.
+  const dest = req.headers['sec-fetch-dest']
+  const page = listening && type.startsWith('text/html')
+  const scripted = page && (dest === undefined || dest === 'iframe')
+  if (page) headers.Vary = 'Sec-Fetch-Dest'
+  // The console asks for a page's classic scripts with CORS after the browser has already preloaded them
+  // without: the second time, moments later, comes from its cache. A version's files never change.
+  else if (listening && dest === 'script') headers['Cache-Control'] = 'private, max-age=10'
+  // Everything below (size, ranges, ETag) is of the body as it is sent.
+  const blob = scripted ? withConsole(stored) : stored
+  const etag = scripted ? consoleEtag(file.hash) : `"${file.hash}"`
   const size = blob.length
 
   if (req.headers['if-none-match'] === etag) {
