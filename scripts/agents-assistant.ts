@@ -192,9 +192,9 @@ try {
   await agents({ autoCompact: false, compactAt: 60, replySuggestions: false })
   await api('PATCH', `/api/agents/threads/${me}`, { model: SMALL })
   const plain = await newThread({ model: SMALL })
-  const big = `filler ${'word '.repeat(9000)}`
-  await say(me, big)
-  await say(plain, big)
+  // (A message may be 20,000 characters at most.)
+  const big = `filler ${'word '.repeat(3900)}`
+  for (const id of [me, me, plain, plain]) await say(id, big)
   await say(me, 'and after all that')
   await say(plain, 'and after all that')
   check('the assistant still compacts itself with compacting off', (await thread(me)).messages.some((m) => m.role === 'compact' && m.compact.auto))

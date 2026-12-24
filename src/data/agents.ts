@@ -894,7 +894,7 @@ export function toolLabel(call: ToolCall, result?: string): string {
     case 'recall': {
       if (s('find')) return `Searched this thread for “${s('find').slice(0, 80)}”`
       // "[#812: the result of read_file js/save.js, from Tue 22 Dec…"
-      const what = /^\[#\d+: (?:the result of )?(.{1,120}?), from /.exec(result ?? '')?.[1]
+      const what = /^\[#\d+: (?:the result of (?:[\w-]+ (?=\S)(?!from ))?)?(.{1,120}?), from /.exec(result ?? '')?.[1]
       return `Looked back at ${what ? what.replace(/^your own reply.*/, 'an earlier reply').replace(/^the user's message/, 'your message') : 'something earlier in this thread'}`
     }
     case 'read_image_learnings': return 'Read image learning evidence'

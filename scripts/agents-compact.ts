@@ -460,7 +460,7 @@ try {
 
   // 14. The placeholder, written as if it were the text: refused before anything runs.
   const marked = String(pyCall!.code)
-  const mk = await newThread(MID)
+  const mk = await newThread(MID, { tools: ['memory'] })
   await say(mk, `CALL remember ${JSON.stringify({ text: `Keep this ${marked.slice(-90)}`, items: [{ text: marked }] })}`)
   const refusal = lastMain().messages.findLast((m) => m.role === 'tool')!.content
   check(`marker in a call: refused with what to do instead (${refusal.slice(0, 60)}…)`, /Not run, nothing was changed/.test(refusal) && /recall/.test(refusal) && !(db.prepare('SELECT COUNT(*) AS n FROM agent_memories').get() as { n: number }).n)
