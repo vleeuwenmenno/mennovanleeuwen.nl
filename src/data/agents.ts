@@ -693,15 +693,26 @@ export async function sendMessage(id: string, text: string, attachments: Attachm
 }
 
 /**
- * Retry: the thread's last turn again (its partial, failed or finished reply goes), streamed like
- * sendMessage. Queued messages run after it.
+ * Whether the last turn has steps to carry on from (a tool's result since your last message), as the
+ * server counts them. `mine`: your last message is further back than what is loaded.
  */
-export async function retryTurn(id: string, onEvent: (e: TurnEvent) => void, signal: AbortSignal, opts: { terminal?: boolean; exec?: boolean; /** Another model for this turn only */ model?: string } = {}) {
+export function stepsLeft(messages: AgentMessage[], mine = false): boolean {
+  const at = messages.map((m) => m.role).lastIndexOf('user')
+  if (at < 0 ? !mine : messages[at].checked?.startsWith('image-')) return false
+  return messages.slice(at + 1).some((m) => m.role === 'tool')
+}
+
+/**
+ * Retry: the thread's last turn again (its partial, failed or finished reply goes), streamed like
+ * sendMessage. Queued messages run after it. `goOn`: nothing goes, the turn carries on from its last
+ * saved step (when stepsLeft says there are any).
+ */
+export async function retryTurn(id: string, onEvent: (e: TurnEvent) => void, signal: AbortSignal, opts: { terminal?: boolean; exec?: boolean; /** Another model for this turn only */ model?: string; goOn?: boolean } = {}) {
   const res = await fetch(`/api/agents/threads/${id}/retry`, {
     method: 'POST',
     credentials: 'same-origin',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ ...(opts.model ? { model: opts.model } : {}), client: { timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone, ...(opts.terminal ? { terminal: true } : opts.exec ? { exec: true } : {}) } }),
+    body: JSON.stringify({ ...(opts.model ? { model: opts.model } : {}), ...(opts.goOn ? { continue: true } : {}), client: { timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone, ...(opts.terminal ? { terminal: true } : opts.exec ? { exec: true } : {}) } }),
     signal,
   })
   await readEvents(res, onEvent)

@@ -30,6 +30,7 @@ import {
   interruptionText,
   isDropped,
   retryTurn,
+  stepsLeft,
   branchThread,
   rewindThread,
   getContext,
@@ -182,7 +183,7 @@ const SLASH: [string, string][] = [
   ['/status', 'account, model, folder, mode'],
   ['/export', 'save the thread as Markdown'],
   ['/copy', 'copy the last reply'],
-  ['/retry', 'run your last message again (also ctrl+r)'],
+  ['/retry', 'carry on a turn that was cut short, or run your last message again (also ctrl+r); /retry over always starts over'],
   ['/backup', "when the thread's model can't be reached: answer with your backup model, this time"],
   ['/branch', 'continue in a new thread from the last message, or /branch <message id>'],
   ['/rewind', 'go back to one of your messages and edit it'],
@@ -647,7 +648,7 @@ export class Session {
         ['@./path', 'add a file (Tab completes)'],
         ['ctrl+o', 'show thinking and full tool output'],
         ['ctrl+t', 'show or hide the plan'],
-        ['ctrl+r', 'retry: run your last message again'],
+        ['ctrl+r', 'retry: carry on a turn cut short, or run your last message again'],
         ['ctrl+l', 'clear the screen'],
         ['ctrl+c twice, ctrl+d', 'leave'],
       ]
@@ -1527,35 +1528,36 @@ export class Session {
         await new Promise((ok) => setTimeout(ok, wait))
       }
     }
-    if (!this.closed) this.say('The connection dropped and the server did not come back · /retry (ctrl+r) runs your last message again', 'red')
+    if (!this.closed) this.say('The connection dropped and the server did not come back · /retry (ctrl+r) tries again', 'red')
   }
 
   /** How the last turn was cut short, when it was, with the way to run it again. */
   private showInterrupted() {
     const cut = this.thread?.interrupted
-    if (cut && !this.thread?.running) this.say(`${interruptionText(cut)} · ctrl+r or /retry runs it again${cut.unreachable?.backup ? ` · /backup answers with ${shortModelName(cut.unreachable.backup)} this time` : ''}`, cut.reason === 'stopped' ? 'yellow' : 'red')
+    if (cut && !this.thread?.running) this.say(`${interruptionText(cut)} · ctrl+r or /retry ${!cut.compact && stepsLeft(this.messages) ? 'carries on, /retry over starts over' : 'runs it again'}${cut.unreachable?.backup ? ` · /backup answers with ${shortModelName(cut.unreachable.backup)} this time` : ''}`, cut.reason === 'stopped' ? 'yellow' : 'red')
   }
 
-  /** Retry: the last turn again; what the agent wrote for it goes, and your message is answered anew. */
-  private async retry(model?: string) {
+  /** Retry: a turn cut short after some steps carries on (not with `over`), else the last turn again: what the agent wrote for it goes, and your message is answered anew. */
+  private async retry(model?: string, over = false) {
     if (!this.thread) return this.say('Nothing to retry yet')
     if (this.turn) return this.say('Wait for the agent to finish (esc stops it)', 'yellow')
     // A /compact cut short is compacted again: nothing goes.
     const compact = !!this.thread.interrupted?.compact
     const last = [...this.messages].reverse().find((m) => m.role === 'user')
     if (!last && !compact) return this.say('Nothing to retry yet')
-    this.say(compact ? 'Compacting again' : model ? `Answering with ${shortModelName(model)}, this time` : 'Retrying your last message')
+    const carriesOn = !over && !model && !compact && !!this.thread.interrupted && stepsLeft(this.messages)
+    this.say(compact ? 'Compacting again' : carriesOn ? 'Carrying on after the last step' : model ? `Answering with ${shortModelName(model)}, this time` : 'Retrying your last message')
     // The server sends the message again: it shows again, under what went before.
     this.echo = null
     const ctl = new AbortController()
     this.turn = { ctl, started: Date.now(), content: '', thinking: '', chars: 0, verb: compact ? 'Compacting the conversation' : VERBS[Math.floor(Math.random() * VERBS.length)] }
     // Another model goes on from what already ran (server/agents.ts retryTurn), so that stays.
-    const goesOn = !!model && !!last && this.messages.some((m) => m.id > last.id && m.role === 'tool')
+    const goesOn = carriesOn || (!!model && !!last && this.messages.some((m) => m.id > last.id && m.role === 'tool'))
     if (!compact && last && !goesOn) this.messages = this.messages.filter((m) => m.id < last.id || outlivesRewind(m, last.id))
     this.draw()
     let dropped = false
     try {
-      await retryTurn(this.thread.id, (e) => this.onEvent(e), ctl.signal, { terminal: true, ...(model ? { model } : {}) })
+      await retryTurn(this.thread.id, (e) => this.onEvent(e), ctl.signal, { terminal: true, goOn: carriesOn, ...(model ? { model } : {}) })
     } catch (e) {
       if (ctl.signal.aborted) {
         /* stopped */
@@ -1771,7 +1773,7 @@ export class Session {
         this.imageJobs.delete(e.callId)
         break
       case 'error':
-        this.out([...wrap([seg(`Error: ${e.error}`, 'red'), seg(' · ctrl+r or /retry runs it again', 'muted')], w, [seg('  ⎿  ', 'muted')], [seg('     ')]), []])
+        this.out([...wrap([seg(`Error: ${e.error}`, 'red'), seg(' · ctrl+r or /retry tries again', 'muted')], w, [seg('  ⎿  ', 'muted')], [seg('     ')]), []])
         break
       case 'compact':
         // A compaction under way (asked for, or by itself when the context is nearly full).
@@ -2463,7 +2465,7 @@ export class Session {
         return true
       }
       case '/retry':
-        await this.retry()
+        await this.retry(undefined, /^over$/i.test(arg.trim()))
         return true
       case '/backup': {
         const backup = this.thread?.interrupted?.unreachable?.backup

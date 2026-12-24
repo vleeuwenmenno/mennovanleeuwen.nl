@@ -79,6 +79,7 @@ import {
   type QueuedMessage,
   isDropped,
   retryTurn,
+  stepsLeft,
   branchThread,
   generateAnother,
   rewindThread,
@@ -2073,8 +2074,9 @@ export function Conversation({ embedded, id, draftProject, projects, listThread,
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ask, opening])
 
-  // Retry: the last turn again (what it left goes), streamed into this window like a message.
-  const retry = async (other?: string) => {
+  // Retry: the last turn again (what it left goes), streamed into this window like a message. `goOn`:
+  // it carries on after its last step instead, and nothing goes.
+  const retry = async (other?: string, goOn = false) => {
     // Another model is checked by the server: the thread's own is not the one asked.
     if (!thread || sending.current || (!other && !(await mayRunWithBank()))) return
     sending.current = true
@@ -2087,14 +2089,14 @@ export function Conversation({ embedded, id, draftProject, projects, listThread,
     // Your message is further back than what is loaded: all of this is its reply.
     if (at < 0 && !thread.interrupted?.compact && older?.turn === 'user') at = 0
     // Another model goes on from what already ran, so nothing runs twice (server/agents.ts retryTurn).
-    if (other && at >= 0 && messages.slice(at).some((m) => m.role === 'tool')) at = -1
+    if (goOn || (other && at >= 0 && messages.slice(at).some((m) => m.role === 'tool'))) at = -1
     setMessages((ms) => (at >= 0 ? [...ms.slice(0, at), ...(ms[at]?.role === 'user' ? ms.slice(at).filter((m) => outlivesRewind(m, ms[at].id)) : [])] : ms))
     setThread((t) => (t ? { ...t, interrupted: null } : t))
     setLive({ content: '', thinking: '' })
     const ctl = new AbortController()
     abort.current = ctl
     try {
-      await retryTurn(thread.id, onEvent, ctl.signal, { exec: true, ...(other ? { model: other } : {}) })
+      await retryTurn(thread.id, onEvent, ctl.signal, { exec: true, goOn, ...(other ? { model: other } : {}) })
     } catch (e) {
       if (isDropped(e) && !ctl.signal.aborted) lose()
       else if ((e as Error).name !== 'AbortError') {
@@ -2143,6 +2145,8 @@ export function Conversation({ embedded, id, draftProject, projects, listThread,
   const lastAsk = [...messages].reverse().find((m) => m.role === 'user' || m.compact?.fresh)
   const freshSince = lastAsk ? lastAsk.role === 'compact' : older?.turn === 'fresh'
   const asked = messages.some((m) => m.role === 'user') || older?.turn === 'user'
+  // A turn cut short after some steps can carry on from there.
+  const canGoOn = !thread?.interrupted?.compact && stepsLeft(messages, older?.turn === 'user')
   const retryAt = (() => {
     if (messages.at(-1)?.role === 'compact') return null
     let at: number | null = null
@@ -3000,12 +3004,17 @@ export function Conversation({ embedded, id, draftProject, projects, listThread,
         {/* Not under a compaction that went well: Retry would answer the message before it again. A
             turn that ended well has Retry in its last answer's (or image's) row; this line is for
             a dropped or interrupted turn, or one that left nothing to put it under. */}
-        {!answering && !reconnecting && thread && !freshSince && !dropped && !opening && thread.interrupted?.unreachable && asked && <UnreachableCut what={thread.interrupted.unreachable} error={thread.interrupted.error} models={models} onRetry={(model) => void retry(model)} />}
+        {!answering && !reconnecting && thread && !freshSince && !dropped && !opening && thread.interrupted?.unreachable && asked && <UnreachableCut what={thread.interrupted.unreachable} error={thread.interrupted.error} models={models} goesOn={canGoOn} onRetry={(model) => void retry(model, !model && canGoOn)} />}
         {!answering && !reconnecting && thread && !freshSince && !(thread.interrupted?.unreachable && !dropped) && !opening && asked && (dropped || !!thread.interrupted || (messages.at(-1)?.role !== 'compact' && retryAt === null)) && (
           <div className={`agt-cut ${dropped || thread.interrupted ? 'is-error' : ''}`}>
             {dropped ? <span>The connection dropped</span> : thread.interrupted && <span>{interruptionText(thread.interrupted)}</span>}
+            {(dropped || thread.interrupted) && canGoOn && (
+              <button type="button" className="btn btn-small btn-primary" onClick={() => void retry(undefined, true)} title="Carry on after the last step; everything it did stays">
+                Continue
+              </button>
+            )}
             <button type="button" className={dropped || thread.interrupted ? 'btn btn-small' : 'agt-retry'} onClick={() => void retry()} title="Run your last message again; what the agent wrote for it goes">
-              ↻ Retry
+              ↻ {(dropped || thread.interrupted) && canGoOn ? 'Start over' : 'Retry'}
             </button>
             {dropped && (
               <button type="button" className="btn btn-small" onClick={() => (lose(), setRejoin((n) => n + 1))} title="Look for the turn again">

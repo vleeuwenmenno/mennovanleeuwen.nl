@@ -5599,7 +5599,9 @@ gets when it joins a turn halfway.
 
 A turn that does not end with an answer says how it ended, with **Retry**: *Interrupted: the
 server restarted (an update)*, *Interrupted: the server stopped unexpectedly*, an error, or
-*Stopped* (the thread's `interrupted`, saved with it). On SIGTERM (a deploy; Docker waits about 10
+*Stopped* (the thread's `interrupted`, saved with it). When it had taken steps already, the button is
+**Continue**: it carries on after the last one, with everything it did kept, and **Start over** beside
+it is the Retry described below (`/retry` and `/retry over` in the `agents` command). On SIGTERM (a deploy; Docker waits about 10
 seconds) the server keeps the reply each running turn was writing, answers its unfinished tool calls
 with "the server restarted", and marks the thread; a thread still marked as running when the server
 starts (`turn_at`) was cut off by a crash or a kill and is marked that way. Queued messages wait
