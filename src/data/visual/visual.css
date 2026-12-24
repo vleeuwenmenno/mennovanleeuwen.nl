@@ -21,7 +21,6 @@
 }
 .vis .vis-title {
   margin: 0 0 8px;
-  padding-right: 96px;
   color: var(--fg-bright);
   font-size: 13px;
   font-weight: 700;
@@ -37,10 +36,11 @@
   min-height: 60px;
 }
 
-/* The Spec and Copy buttons: top right, shown on hover (always on touch screens). */
+/* The Spec and Copy buttons, shown on hover: over the top border, in the margins on both sides of it,
+   so they cover nothing. On touch screens they always show, in a row of their own under the visual. */
 .vis .vis-tools {
   position: absolute;
-  top: 6px;
+  top: -13px;
   right: 6px;
   display: flex;
   gap: 4px;
@@ -1027,11 +1027,25 @@
   .vis .vis-chart-toggle {
     opacity: 1;
   }
+  .vis .vis-tools {
+    position: static;
+    justify-content: flex-end;
+    margin-top: 8px;
+  }
   .vis .vis-tools button,
   .vis .vis-zoom button,
   .vis .vis-chart-toggle {
     min-width: 32px;
     min-height: 28px;
+  }
+  /* 40 px to hit, in the row's own room. */
+  .vis .vis-tools button {
+    position: relative;
+  }
+  .vis .vis-tools button::after {
+    content: '';
+    position: absolute;
+    inset: -6px -2px;
   }
 }
 

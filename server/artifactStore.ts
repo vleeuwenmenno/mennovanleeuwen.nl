@@ -382,11 +382,16 @@ async function createNow(userId: number, input: { title: string; icon?: string |
  * A new version (max existing version + 1): the files of `base` (default: current), `files`
  * written over them (paths canonicalised first), `remove` (canonical paths, each must exist in
  * base) taken out. Same checks as createArtifact. It becomes the current version; then pruneVersions.
+ * `expect`: 409 when that is not the current version any more, up to the moment it is written.
  */
-async function addVersionNow(userId: number, id: string, input: { title?: string; icon?: string | null; kind?: ArtifactKind; base?: number; files?: ArtifactFileInput[]; remove?: string[]; note?: string; author: ArtifactAuthor }): Promise<ArtifactDetail> {
+async function addVersionNow(userId: number, id: string, input: { title?: string; icon?: string | null; kind?: ArtifactKind; base?: number; expect?: number; files?: ArtifactFileInput[]; remove?: string[]; note?: string; author: ArtifactAuthor }): Promise<ArtifactDetail> {
   ensureArtifactTables()
   const db = database()
   const row = requireArtifact(userId, id)
+  const asExpected = () => {
+    if (input.expect !== undefined && Number(requireArtifact(userId, id).current_version) !== input.expect) throw new HttpError(409, 'The artifact has another current version now')
+  }
+  asExpected()
   const base = input.base ?? Number(row.current_version)
   if (!Number.isInteger(base) || !db.prepare('SELECT 1 FROM artifact_versions WHERE artifact_id = ? AND version = ?').get(id, base)) {
     throw new HttpError(404, 'No such version')
@@ -431,6 +436,7 @@ async function addVersionNow(userId: number, id: string, input: { title?: string
   let version = 0
   db.exec('BEGIN IMMEDIATE')
   try {
+    asExpected()
     const next = db.prepare('SELECT COALESCE(MAX(version), 0) + 1 AS v FROM artifact_versions WHERE artifact_id = ?').get(id) as { v: number }
     version = Number(next.v)
     db.prepare(`INSERT INTO artifact_versions

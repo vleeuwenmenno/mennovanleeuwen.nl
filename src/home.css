@@ -488,7 +488,8 @@
   padding: 16px 20px 24px;
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  --agt-gap: 10px;
+  gap: var(--agt-gap);
 }
 .agt-empty {
   margin: auto;
@@ -510,7 +511,8 @@
    takes its height, so showing it moves nothing, and it sits in its own space, so it never covers
    what is behind. On a desktop it shows only while the pointer is over its own message or card,
    or something in it has keyboard focus (opacity, not visibility, so Tab still reaches it); with
-   a touch pointer it is always shown, with 44 px targets. */
+   a touch pointer it is always shown, with 40 px targets: their words sit at the top, under what they
+   belong to, and the rest reaches down through the gap to what comes next. */
 .agt-act-host {
   min-width: 0;
 }
@@ -553,12 +555,16 @@
   cursor: default;
 }
 @media (pointer: coarse) {
-  .agt-act-host > .agt-actions {
+  .agt-act-host.agt-act-host > .agt-actions {
+    margin-top: 0;
+    margin-bottom: calc(-1 * var(--agt-gap, 0px));
     opacity: 1;
   }
   .agt-actions > .agt-act {
-    min-height: 44px;
-    padding: 0 10px;
+    display: inline-flex;
+    align-items: flex-start;
+    min-height: 40px;
+    padding: 5px 10px;
   }
 }
 @media (prefers-reduced-motion: reduce) {

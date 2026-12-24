@@ -10,6 +10,7 @@ import { artifactMenuItems, MenuIcon, openMenuButton } from './artifactMenu'
 import { useAccount } from '../os/account'
 import { tell } from '../os/Dialogs'
 import { newArtifact } from './newArtifact'
+import { ArtifactIcon } from './ArtifactIcon'
 import { ArtifactsEditor } from './ArtifactsEditor'
 import { AutoHideBar, BackIcon, FullIcon, OpenIcon, ReloadIcon, useFullWindow } from './ArtifactBar'
 import { useArtifactRender, VersionPicker, ViewerFrame } from './ArtifactViewer'
@@ -26,13 +27,6 @@ function formatBytes(n: number) {
   if (n < 1024) return `${n} B`
   if (n < 1024 * 1024) return `${(n / 1024).toFixed(1).replace(/\.0$/, '')} KB`
   return `${(n / (1024 * 1024)).toFixed(1).replace(/\.0$/, '')} MB`
-}
-
-/** An artifact's picture, or its emoji; the default mark when it has neither or the picture won't load. */
-function GalleryIcon({ icon, url }: { icon: string | null; url: string | null }) {
-  const [broken, setBroken] = useState<string>()
-  if (url && broken !== url) return <img src={url} alt="" onError={() => setBroken(url)} />
-  return <>{(icon && !/^icon:|\.\w+$/.test(icon) && icon) || '◈'}</>
 }
 
 // The Artifacts app: the gallery of the account's artifacts and the read-only viewer (a sandboxed
@@ -489,7 +483,7 @@ export function Artifacts({ win, onBack, returnTo }: { win: WinState; /** When s
               <li key={a.id}>
                 <button type="button" className="art-card" onClick={() => setOpenId(a.id)}>
                   <span className="art-icon" aria-hidden>
-                    <GalleryIcon icon={a.icon} url={a.iconUrl} />
+                    <ArtifactIcon icon={a.icon} iconUrl={a.iconUrl} />
                   </span>
                   <span className="art-card-text">
                     <span className="art-card-title">{a.title}</span>

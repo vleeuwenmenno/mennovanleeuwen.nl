@@ -8440,6 +8440,21 @@ ruby > rt {
   text-align: left;
   cursor: pointer;
 }
+.zed-palette-icon {
+  display: grid;
+  align-self: center;
+  flex: none;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.zed-palette-icon img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
 .zed-palette-item.is-sel {
   background: var(--selection);
   color: var(--fg-bright);

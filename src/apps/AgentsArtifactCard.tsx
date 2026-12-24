@@ -12,6 +12,7 @@ import { useLaunchers } from '../data/launchers'
 import { useAccount } from '../os/account'
 import { useWM } from '../os/wm'
 import { artifactMenuItems, MenuIcon, openMenuButton } from './artifactMenu'
+import { ArtifactIcon } from './ArtifactIcon'
 import './AgentsArtifactCard.css'
 
 type DetailState = { detail: ArtifactDetail | null; loading: boolean; gone: boolean }
@@ -50,7 +51,7 @@ export function AgentsArtifactCard({ id, onOpen, onOpenFull }: { /** 16 hex: the
     <div className="agt-art">
       <div className="agt-art-head">
         <span className="agt-art-icon" aria-hidden>
-          {d.icon || '◈'}
+          <ArtifactIcon icon={d.icon} iconUrl={d.iconUrl} />
         </span>
         <span className="agt-art-title" title={d.title}>
           {d.title}

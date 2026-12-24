@@ -404,6 +404,17 @@ window.__past = (root) => {
     check(`${where}: focus far to the right does not leave it pushed aside`, left === 0, left)
     await page.eval(`document.querySelector('#too-wide').remove()`)
   }
+  /** The Spec and Copy buttons of every visual lie over nothing: not the visual, not what is above it. */
+  const tools = async (page: P, where: string) => {
+    await page.waitFor(`document.querySelectorAll('.agt-chat .vis > .vis-tools').length >= ${VISUALS.length}`, 20_000)
+    const r = await page.eval<{ blocks: number; over: string[] }>(`(() => {
+      const box = (e) => e.getBoundingClientRect(), over = [], blocks = [...document.querySelectorAll('.agt-chat .vis:has(> .vis-tools)')]
+      const hits = (a, b) => a.left < b.right - 0.5 && b.left < a.right - 0.5 && a.top < b.bottom - 0.5 && b.top < a.bottom - 0.5
+      for (const v of blocks) for (const t of v.querySelectorAll('.vis-tools button')) for (const e of [...v.querySelectorAll('.vis-one, .vis-source'), v.previousElementSibling, v.nextElementSibling]) if (e && hits(box(t), box(e))) over.push(t.textContent + ' over ' + e.className)
+      return { blocks: blocks.length, over }
+    })()`)
+    check(`${where}: Spec and Copy cover nothing of ${r.blocks} visuals`, !r.over.length, r)
+  }
   const chatReady = (page: P) => page.waitFor(`document.querySelectorAll('.agt-chat .agt-scroll > *').length > 3`, 30_000)
   const openStrips = async (page: P) => {
     await page.eval(`(() => {
@@ -417,7 +428,7 @@ window.__past = (root) => {
   }
   /** The conversation as a phone shows it, pushed sideways as far as it goes (up to 60 px). */
   const shots = async (page: P, theme: string) => {
-    for (const [name, sel, block] of [['messages', '.agt-user-wrap', 'start'], ['steps', '.agt-tool-checked', 'center'], ['answer', '.agt-answer', 'start'], ['cards', '.is-asking', 'start'], ['form', '.agt-form', 'start'], ['questions', '.agt-q.is-choice', 'start'], ['scale', '.agt-q.is-scale', 'center'], ['plan', '.agt-plan-card', 'start']]) {
+    for (const [name, sel, block] of [['messages', '.agt-user-wrap', 'start'], ['steps', '.agt-tool-checked', 'center'], ['answer', '.agt-answer', 'start'], ['visual-table', '.vis:has(.vis-kind-table)', 'start'], ['visual-stats', '.vis:has(.vis-kind-stats)', 'start'], ['visual-flow', '.vis:has(.vis-kind-flow)', 'start'], ['cards', '.is-asking', 'start'], ['form', '.agt-form', 'start'], ['questions', '.agt-q.is-choice', 'start'], ['scale', '.agt-q.is-scale', 'center'], ['plan', '.agt-plan-card', 'start']]) {
       await page.eval(`(() => { const s = document.querySelector('.agt-scroll'); s.scrollLeft = 0; s.querySelector('${sel}').scrollIntoView({ block: '${block}', inline: 'nearest' }); s.scrollLeft = 60 })()`)
       await shot(page, `${name}-390-${theme}`)
     }
@@ -437,6 +448,9 @@ window.__past = (root) => {
       await shots(page, 'light')
       await toggle()
     }
+    await tools(page, where)
+    await page.eval(`document.querySelectorAll('.vis-tools button:first-child').forEach((b) => b.click())`)
+    await tools(page, `${where}, with the specs open`)
     await unfold(page)
     await audit(page, `${where}, chat`)
     await inner(page, `${where}, chat`)
@@ -497,6 +511,7 @@ window.__past = (root) => {
   await desk.eval(`window.dispatchEvent(new CustomEvent('mvlos:open', { detail: { app: 'agents', props: { thread: ${JSON.stringify(T.strips)}, t: String(Date.now()) } } }))`)
   await chatReady(desk)
   await unfold(desk)
+  await tools(desk, 'window')
   await audit(desk, 'window, chat')
   await inner(desk, 'window, chat')
   await desk.waitFor(`[...document.querySelectorAll('.agt-art-head .btn')].some((b) => b.textContent.includes('Open'))`, 10_000)
