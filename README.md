@@ -3184,6 +3184,14 @@ tasks, memory, settings, sharing, the model and effort pickers, attachments and 
   still new) and the sidebar's right-click menu have **Open in full page**, which opens the thread on
   screen at `/agents/<thread>` (or `/agents`) in a new tab.
 
+**Nothing in a conversation runs off sideways.** A conversation (in the window, on the Agents page,
+in the assistant, a subagent's panel and the task pages) only scrolls up and down. Text wraps, also
+an address, path or word with no place to break, in messages, steps and their notes, cards, forms,
+buttons and plans; a file's chip shortens its name. What needs its width (code blocks, tables,
+visuals) scrolls inside itself. `pnpm check:agents-overflow` opens made-up threads with all of these
+in a muted headless Chromium against its own Vite dev server (port 5284, `AGENTS_OVERFLOW_PORT` to
+change), on phones of 320, 390 and 430 px and in the window, narrow and beside an artifact.
+
 **Agents as an app of its own.** The Agents page installs separately from MvL OS, with its own
 name, icon (a chat bubble in MvL OS's colours) and window: its pages link
 [`public/agents.webmanifest`](public/agents.webmanifest) (id, start and scope `/agents`, standalone,
