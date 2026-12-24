@@ -5464,7 +5464,12 @@ finished stays saved) and sends that message next, ahead of the rest. While the 
 (changes to allow, a plan, a form), the composer says *Tell it what to do instead…* and *Send
 instead*: the message declines every waiting change with it as the reason, or answers the form
 with it, and the turn goes on with the model reading it; *Send now* on a queued message does the
-same then. A message with files can't be an answer, so it stops the turn and goes next. Windows and
+same then. A message with files can't be an answer, so it stops the turn and goes next. A picture
+being drawn does not wait on you: a message then is queued, and *Send now* stops the drawing. A turn
+that ends before its message is saved (Stop, another *Send now* or a restart while the conversation
+is compacted for it) puts the message back at the front of the queue, so none is lost. After *Send
+now* a window whose stream stays silent (a phone that slept) joins the turn again after a few
+seconds. `check:agents-queue` sends queued messages in each of these states. Windows and
 terminals on the same thread see the same queue (`queue` events on the turn's stream). The
 endpoints are `POST /api/agents/threads/:id/queue` and `/override`, `PATCH` and `DELETE
 …/queue/:qid` (`editing: true` holds the queue and returns the whole message) and `POST

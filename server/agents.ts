@@ -661,6 +661,23 @@ function depart(thread: string, q: Queued | null) {
   if (q && !compactAsk(askOf(q))) departing.set(thread, { id: q.id, text: q.text, attachments: fileInfo(q.attachments), createdAt: q.createdAt, editing: false })
   else departing.delete(thread)
 }
+/**
+ * The message each running turn starts from, until it is saved: a turn can end before that (Stop, or
+ * another message sent now, while the conversation is compacted for it), and then it goes back.
+ */
+const unsaved = new Map<string, Ask>()
+/** Puts a message that was off the queue but never got into the thread back at the queue's front. */
+function putBack(thread: string, ask: Ask) {
+  setQueue(thread, [{ id: randomUUID(), text: ask.text, attachments: ask.files, zone: ask.zone, createdAt: Date.now() }, ...queueOf(thread)])
+}
+function putBackUnsaved(thread: string) {
+  const ask = unsaved.get(thread)
+  if (!ask) return
+  unsaved.delete(thread)
+  // (The one on its way is by now the message sent now that stopped this turn, if there is one.)
+  if (!sendNext.has(thread)) departing.delete(thread)
+  putBack(thread, ask)
+}
 /** How a running chain of turns tells its windows something outside a turn (the queue changed). */
 const sinks = new Map<string, (e: TurnEvent) => void>()
 onUserGone((id) => {
@@ -705,8 +722,8 @@ function checkTurnRoom(user: User) {
   if (runningFor.size >= TURNS_TOTAL) throw new HttpError(429, 'The server is busy answering others: try again in a minute')
 }
 
-/** Whether the turn waits on the user: a change to allow, a plan, or a form (not the terminal running a command). */
-const waitsOnUser = (thread: string) => (pending.get(thread) ?? []).some((p) => p.kind !== 'client')
+/** Whether the turn waits on the user: a change to allow, a plan, or a form (not the terminal running a command, or a picture being drawn). */
+const waitsOnUser = (thread: string) => (pending.get(thread) ?? []).some((p) => p.kind === 'approval' || p.kind === 'question')
 
 /** A reply typed in the message box instead of an answer to a form the agent asked. */
 class Said {
@@ -739,7 +756,7 @@ function deliver(user: User, thread: string, ask: Ask, queued: Queued | null = n
   // Sent now twice before the turn stopped: the later one goes first, the earlier one right after.
   const earlier = sendNext.get(thread)
   depart(thread, queued)
-  if (earlier) setQueue(thread, [{ id: randomUUID(), text: earlier.text, attachments: earlier.files, zone: earlier.zone, createdAt: Date.now() }, ...queueOf(thread)])
+  if (earlier) putBack(thread, earlier)
   sendNext.set(thread, ask)
   running.get(thread)?.abort()
 }
@@ -1333,7 +1350,7 @@ export function stopThread(user: User, id: string) {
   if (next) {
     sendNext.delete(row.id)
     departing.delete(row.id)
-    setQueue(row.id, [{ id: randomUUID(), text: next.text, attachments: next.files, zone: next.zone, createdAt: Date.now() }, ...queueOf(row.id)])
+    putBack(row.id, next)
   }
   running.get(row.id)?.abort()
   // Stop stops its subagents too; their overviews wait for the next message, nothing continues by itself.
@@ -4545,6 +4562,8 @@ async function chain(user: User, thread: string, first: Ask, res: ServerResponse
     while (ask) {
       const ctl = new AbortController()
       running.set(thread, ctl)
+      // Only a message of the user's own: a continuation, a subagent's job, a picture's button or /compact has none.
+      if (!ask.role && !ask.continuation && !ask.resume && !ask.again && !ask.upscale && !ask.inpaint && !compactAsk(ask)) unsaved.set(thread, ask)
       try {
         ;({ outcome, error, compact, unreachable } = await withPrivateOperation(() => turn(user, thread, ask!, ctl, send, fromTerminal && ask === first), ctl.signal))
       } catch {
@@ -4555,6 +4574,7 @@ async function chain(user: User, thread: string, first: Ask, res: ServerResponse
         // Send now is an explicit handoff. Select it outside the ended operation, so the next
         // turn gets fresh provider authority; nextAsk also rejects banned/removed accounts.
       }
+      putBackUnsaved(thread)
       ask = nextAsk(user, thread, outcome)
       presence.delete(thread)
       if (ask && !ask.continuation) onlyContinuations = false
@@ -4672,7 +4692,7 @@ async function turn(user: User, thread: string, ask: Ask, ctl: AbortController, 
     const mentionFile = plain ? [] : await mentionContext(user, toThread(row), text, ctl.signal)
     suggested.delete(row.id)
     const asked = ask.continuation || ask.resume ? null : addMessage(row.id, { role: ask.role ?? 'user', content: text }, [...files, ...(skillFile ? [skillFile] : []), ...mentionFile])
-    if (asked) (departing.delete(row.id), send({ type: 'message', message: asked }))
+    if (asked) (unsaved.delete(row.id), departing.delete(row.id), send({ type: 'message', message: asked }))
     // A new thread gets its title from the title model, alongside the answer; the first prose
     // line of the question stands in if that fails. Once the answer is in, it is named again from
     // both (refineFirstTitle), at the end of the first turn that answers: title_source 'first' marks
@@ -5348,6 +5368,10 @@ function shutdownTurns() {
   shutdownChildren()
   for (const thread of running.keys()) {
     try {
+      // A message still on its way waits in the queue after the restart, like the rest of it.
+      putBackUnsaved(thread)
+      const next = sendNext.get(thread)
+      if (next) (sendNext.delete(thread), departing.delete(thread), putBack(thread, next))
       const p = partial.get(thread)
       if (p && (p.content.trim() || p.thinking.trim())) addMessage(thread, { role: 'assistant', content: p.content, thinking: p.thinking })
       else closeOpenCalls(thread, 'The server restarted before this finished')

@@ -70,6 +70,7 @@
     "check:artifacts-mount": "node scripts/artifacts-mount.ts",
     "check:artifacts-storage": "node scripts/artifacts-storage.ts",
     "check:agents-threads": "node scripts/agents-threads.ts",
+    "check:agents-queue": "node scripts/agents-queue.ts",
     "check:agents-thread-open": "node scripts/agents-thread-open.ts",
     "check:agents-image-files": "node scripts/agents-image-files.ts",
     "check:agents-context-bar": "node scripts/agents-context-bar.ts",
