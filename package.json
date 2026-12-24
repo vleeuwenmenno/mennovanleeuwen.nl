@@ -61,6 +61,7 @@
     "check:artifacts-app": "node scripts/artifacts-app.ts",
     "check:artifacts-api": "node scripts/artifacts-api.ts",
     "check:artifacts-shares": "node scripts/artifacts-shares.ts",
+    "check:artifacts-share-ui": "node scripts/artifacts-share-ui.ts",
     "check:artifacts-agent": "node scripts/artifacts-agent.ts",
     "check:agents-artifact-view": "node scripts/agents-artifact-view.ts",
     "check:artifact-browser": "node scripts/artifact-browser.ts",
