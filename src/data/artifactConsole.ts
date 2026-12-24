@@ -118,6 +118,46 @@ const MUTED = 'Script error. (The browser hides what happened: the script came f
 
 export type ConsoleState = { entries: Entry[]; /** Errors that came in while nobody was looking */ unseen: number; /** The input line's earlier lines */ history: string[] }
 
+/** An open viewer, for the agent's artifact_console (src/apps/artifactConsoleCalls.ts). `chat`: the thread it is beside. */
+type Viewer = { artifact: string; chat: string | null; log: ConsoleLog }
+const viewers = new Set<Viewer>()
+export function addViewer(v: Viewer) {
+  viewers.add(v)
+  return () => void viewers.delete(v)
+}
+
+/** Characters of entries sent to the server, which picks from them: half for errors and warnings first. */
+const SENT = 240_000
+
+/** What the console of an artifact open in this tab holds, the one beside `chat` first; null when it isn't open. */
+export function readConsole(artifact: string, chat: string | null) {
+  const open = [...viewers].reverse().filter((v) => v.artifact === artifact && v.log.page())
+  const v = open.find((x) => chat !== null && x.chat === chat) ?? open[0]
+  const page = v?.log.page()
+  if (!v || !page) return null
+  const now = Date.now()
+  const { entries } = v.log.get()
+  const said = entries.filter((e) => e.kind !== 'divider' && e.kind !== 'more')
+  const kept = new Set<Entry>()
+  let room = SENT / 2
+  for (const serious of [true, false]) {
+    for (const e of [...said].reverse()) {
+      if ((e.level === 'error' || e.level === 'warn') !== serious) continue
+      room -= Math.min(e.text.length, 2000) + Math.min(e.stack.length, 2000) + 200
+      if (room < 0) break
+      kept.add(e)
+    }
+    room = Math.max(0, room) + SENT / 2
+  }
+  return {
+    version: page.version,
+    started: now - page.at,
+    ...(page.cleared ? { cleared: now - page.cleared } : {}),
+    dropped: page.dropped + entries.reduce((n, e) => n + (e.kind === 'more' ? e.count : 0), 0) + said.length - kept.size,
+    entries: said.filter((e) => kept.has(e)).map((e) => ({ kind: e.kind, level: e.level, text: e.text.slice(0, 2000), at: e.loc, stack: e.stack.slice(0, 2000), count: e.count, age: Math.max(0, now - e.time) })),
+  }
+}
+
 export type ConsoleLog = ReturnType<typeof createConsoleLog>
 
 /** One viewer's console: it outlives the frames in it (a reload, a new version). */
@@ -128,6 +168,8 @@ export function createConsoleLog() {
   let frame: { version: number; send: (message: unknown) => void } | null = null
   /** The page that spoke last: a start after it is a reload, another version or another page. */
   let was: { version: number; page: string } | null = null
+  /** When the page now in the frame started, when the user last cleared it, and how many old entries went. */
+  let life = { at: 0, cleared: 0, dropped: 0 }
   const waiting = new Map<number, ReturnType<typeof setTimeout> | null>()
   let second = 0
   let heard = 0
@@ -163,6 +205,7 @@ export function createConsoleLog() {
       chars += list[i].text.length + list[i].stack.length
       if (chars > LIMITS.chars) from = i + 1
     }
+    life.dropped += from
     return from > 0 ? list.slice(from) : list
   }
 
@@ -170,6 +213,7 @@ export function createConsoleLog() {
     const now = { version: frame?.version ?? 0, page }
     const label = !was ? '' : was.version !== now.version ? `v${now.version}` : was.page !== now.page ? now.page : 'Reloaded'
     was = now
+    life = { at: Date.now(), cleared: 0, dropped: 0 }
     waiting.forEach((t) => t && clearTimeout(t))
     waiting.clear()
     return label ? [entry({ kind: 'divider', text: label })] : []
@@ -216,6 +260,7 @@ export function createConsoleLog() {
     /** The frame that is there now, at this version (null: none). */
     connect(next: { version: number; send: (message: unknown) => void } | null) {
       frame = next
+      if (!next) life.at = 0
     },
     /** One `message` event: only counted when it is from that very frame. */
     message(event: { source: unknown; data: unknown }, window: unknown) {
@@ -259,7 +304,12 @@ export function createConsoleLog() {
       change({ entries: bound(list), history })
       frame.send({ mvl: 'console', op: 'run', id, code })
     },
-    clear: () => change({ entries: [], unseen: 0 }),
+    clear() {
+      life.cleared = Date.now()
+      change({ entries: [], unseen: 0 })
+    },
+    /** The page in the frame now, once it has said hello; null: none. */
+    page: () => (frame && life.at ? { version: frame.version, ...life } : null),
     /** The console is open: what comes in is seen. */
     look(on: boolean) {
       looking = on

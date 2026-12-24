@@ -21,7 +21,7 @@ export const BANK_FREE: ReadonlySet<string> = new Set([
   'mail_list_accounts', 'mail_search', 'mail_read',
   'seafile_list', 'seafile_search', 'seafile_read',
   'read_file', 'list_dir', 'glob', 'grep',
-  'artifact_list', 'artifact_read',
+  'artifact_list', 'artifact_read', 'artifact_console',
   'use_skill', 'read_skill_file',
   'list_icons', 'list_generated_images', 'list_image_attachments', 'list_image_masks', 'view_generated_image', 'read_image_learnings',
   'ask_user', 'update_todos', 'view_attachment', 'recall', 'exit_plan_mode', 'task_report',

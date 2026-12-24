@@ -1,3 +1,4 @@
+import { answerConsoleCall, isConsoleCall } from '../../apps/artifactConsoleCalls'
 import { ClientCalls } from './lifecycle'
 import { generatedImage } from '../../data/agentImages'
 import { agentSettings, answerApproval, claimClientCall, answerForm, createThread, getThread, listProjects, listThreads, sendClientResult, sendMessage, threadMatches, type Permission, type Thread, type Workdir } from '../../data/agents'
@@ -196,6 +197,7 @@ async function printMode(ctx: Ctx, prompt: string, o: { workdir: Workdir | null;
           if (ctx.tty) for (const c of e.message.toolCalls ?? []) ctx.print(toMarkup([[seg('● ', 'muted'), seg(toolTitle(c).filter(Boolean).join(' '), 'muted')]]))
         } else if (e.type === 'approval') void answerApproval(thread.id, e.callId, false, { feedback: 'This runs non-interactively (agents -p), with nobody to allow changes: say what you would change instead.' })
         else if (e.type === 'question') void answerForm(thread.id, e.callId, null)
+        else if (e.type === 'client' && isConsoleCall(e.call)) void answerConsoleCall(thread.id, e.callId, e.call)
         else if (e.type === 'client') {
           void calls.run(e.callId, () => claimClientCall(thread.id, e.callId), (signal) =>
             runAgentCall({ name: e.call.name, arguments: e.call.arguments ?? {}, workdir: o.workdir, fallbackDir: ctx.cwd, grant: e.grant, signal }),

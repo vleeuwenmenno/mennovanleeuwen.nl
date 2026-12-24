@@ -5,7 +5,7 @@
 // in the page, which would load the artifact again.
 
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
-import { bare, createConsoleLog, entryText, errorsText, valueText, type Branch, type ConsoleLog, type Entry, type Value } from '../data/artifactConsole'
+import { addViewer, bare, createConsoleLog, entryText, errorsText, valueText, type Branch, type ConsoleLog, type Entry, type Value } from '../data/artifactConsole'
 import type { MenuItem } from '../os/ContextMenu'
 import { jsonPref } from '../os/localPref'
 import { useIsMobile } from '../os/useIsMobile'
@@ -25,12 +25,13 @@ const clamp = (n: number, min: number, max: number) => Math.min(Math.max(n, min)
 
 export type ArtifactConsole = { log: ConsoleLog; open: boolean; setOpen: (open: boolean) => void; toggle: () => void; /** Errors that came in while it was closed */ unseen: number }
 
-/** The console of the artifact on show; another artifact starts another one, closed or open as it was. */
-export function useArtifactConsole(id: string | null): ArtifactConsole {
+/** The console of the artifact on show; another artifact starts another one, closed or open as it was. `chat`: the thread it is shown beside. */
+export function useArtifactConsole(id: string | null, chat: string | null = null): ArtifactConsole {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const log = useMemo(createConsoleLog, [id])
   const [open, setOpen] = useState(false)
   useEffect(() => log.look(open), [log, open])
+  useEffect(() => (id === null ? undefined : addViewer({ artifact: id, chat, log })), [id, chat, log])
   const unseen = useSyncExternalStore(log.subscribe, () => log.get().unseen)
   return { log, open, setOpen, toggle: () => setOpen((o) => !o), unseen }
 }

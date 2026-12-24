@@ -53,6 +53,7 @@ import { webSearch } from './websearch.ts'
 import { deferredPrompt, LOAD_TOOLS, loadTools, parseLoaded, splitTools, unloadedCall } from './agentToolLoad.ts'
 import { bankTrustOf, dropThreadPluginGrants, grantPluginAlways, grantPluginFor, isPluginToolName, neverTrusted, PLUGIN_PROMPT, pluginAsk, pluginDecision, pluginGrant, pluginToolOf, pluginToolset, revokeThreadPluginGrant, runPluginCall, threadPluginGrants, TRUSTED_NOTE, type PluginAsk, type ThreadPluginGrant } from './agentPlugins.ts'
 import { ARTIFACT_TOOLS, ARTIFACT_WRITES, artifactPrompt, artifactTools, runArtifactTool } from './agentArtifacts.ts'
+import { ARTIFACT_CONSOLE, CONSOLE_LIMITS, consoleAnswer, consoleAsked, consoleClosed, consoleNobody, consoleTools, NO_APP } from './agentArtifactConsole.ts'
 import { ARTIFACT_VIEW, browserSocket, runViewTool, viewerAllowed, viewerTools, type ViewResult } from './agentArtifactView.ts'
 import { PYTHON_TOOLS, pythonAllowed, pythonPrompt, pythonTools, runPythonTool } from './agentPython.ts'
 import { CALENDAR_TOOLS, CALENDAR_WRITES, calendarConnected, calendarLines, calendarTools, NOT_CONNECTED, prepareCalendarCall, sentStamp, zoneOf, type CallSummary, type Prepared } from './agentCalendar.ts'
@@ -376,6 +377,7 @@ const GROUP_OF: Record<string, ToolGroup> = {
   use_skill: 'skills',
   ...Object.fromEntries([...ARTIFACT_TOOLS].map((t) => [t, 'artifacts'])),
   [ARTIFACT_VIEW]: 'artifacts',
+  [ARTIFACT_CONSOLE]: 'artifacts',
   ...Object.fromEntries([...PYTHON_TOOLS].map((t) => [t, 'python'])),
   read_skill_file: 'skills',
   ...Object.fromEntries([...BANK_TOOLS].map((t) => [t, 'bank'])),
@@ -1247,6 +1249,7 @@ export function clientResult(user: User, id: string, body: { callId?: string; ou
   const row = ownThread(user, id)
   const p = (pending.get(row.id) ?? []).find((x) => x.callId === body.callId && x.kind === 'client')
   if (!p) throw new HttpError(404, 'Nothing is waiting for that')
+  if (p.call?.name === ARTIFACT_CONSOLE) return p.resolve(body.result)
   const answer: ClientAnswer = { output: String(body.output ?? '').slice(0, 200_000), status: Number.isInteger(body.status) ? Number(body.status) : 1 }
   const r = body.result as Partial<TerminalAnswer> | null | undefined
   if (r && typeof r === 'object' && p.call?.name === 'terminal') {
@@ -2374,7 +2377,7 @@ function toolsFor(user: User, groups: readonly ToolGroup[] = TOOL_GROUPS, inProj
     tool('search_code', "Search the user's code hosts (GitHub and linked Gitea/Forgejo): repositories by name, and issues and pull requests. `repo#text` searches one repository's issues, `repo@text` its branches.", { query: str('The search') }, ['query']),
   ]
   if (calendarConnected(user)) tools.push(...calendarTools(), ...noteLinkTools())
-  tools.push(...artifactTools())
+  tools.push(...artifactTools(), ...consoleTools())
   // Looking at one (server/agentArtifactView.ts): only with BROWSER_SOCKET set, for admins and switched-on accounts.
   if (viewerAllowed(user)) tools.push(...viewerTools())
   // The Python runner (server/agentPython.ts): only with RUNNER_SOCKET set and the account switched on by an admin.
@@ -2606,7 +2609,7 @@ function givenUrls(thread: string, pages = true): Set<string> {
   return given
 }
 
-const PRIVATE_TOOLS = new Set(['search_threads', 'read_thread', 'search_notes', 'search_code', 'seafile_list', 'seafile_search', 'seafile_read', 'list_generated_images', 'save_generated_image', 'create_note', 'update_note', 'read_file', 'list_dir', 'glob', 'grep', 'terminal', 'terminal_capabilities', ...CALENDAR_TOOLS, ...NOTE_LINK_TOOLS, ...MAIL_TOOLS, ...BANK_TOOLS])
+const PRIVATE_TOOLS = new Set(['search_threads', 'read_thread', 'search_notes', 'search_code', 'seafile_list', 'seafile_search', 'seafile_read', 'list_generated_images', 'save_generated_image', 'create_note', 'update_note', 'read_file', 'list_dir', 'glob', 'grep', 'terminal', 'terminal_capabilities', ARTIFACT_CONSOLE, ...CALENDAR_TOOLS, ...NOTE_LINK_TOOLS, ...MAIL_TOOLS, ...BANK_TOOLS])
 /** Whether the model has anything private in front of it: memories, private tool results, attachments. */
 function holdsPrivate(user: User, thread: string, seeded = true): boolean {
   if (listMemories(user).length) return true
@@ -4629,6 +4632,47 @@ function askClient(thread: string, messageId: number, index: number, call: ToolC
   })
 }
 
+/**
+ * Asks the windows on a thread for an artifact's console. The one that has the artifact open claims
+ * the call and answers; the others say they don't have it. Null when nobody has, or nobody said
+ * anything in time; NO_APP when there is no window to ask.
+ */
+function askConsole(thread: string, child: boolean, messageId: number, index: number, call: ToolCall, signal: AbortSignal, send: (e: TurnEvent) => void): Promise<unknown> {
+  // The parent of a subagent can be at rest: its windows then only watch its subagents.
+  const streams = () => (executors.get(thread) ?? 0) + (child ? (childWatchers.get(thread)?.size ?? 0) : 0)
+  const tell = (e: TurnEvent) => (child ? tellParent(thread, e) : send(e))
+  // A window that just saw the parent's turn end is about to watch the subagents: it is told then (watchSubagents).
+  if (!streams() && !child) return Promise.resolve(NO_APP)
+  return new Promise((resolve) => {
+    const callId = randomUUID()
+    const without = new Set<string>()
+    const done = (r: unknown) => {
+      clearTimeout(timer)
+      signal.removeEventListener('abort', onAbort)
+      const left = (pending.get(thread) ?? []).filter((p) => p.callId !== callId)
+      if (left.length) pending.set(thread, left)
+      else pending.delete(thread)
+      tell({ type: 'clientDone', callId })
+      resolve(r)
+    }
+    const onAbort = () => done(null)
+    const timer = setTimeout(() => done(streams() ? null : NO_APP), CONSOLE_LIMITS.waitMs)
+    signal.addEventListener('abort', onAbort)
+    const grant: ClientGrant = { mode: 'default', write: false, delete: false, network: false, steering: false }
+    const entry: Pending = {
+      callId, messageId, index, kind: 'client', call, grant,
+      resolve: (a) => {
+        const none = (a as { without?: unknown } | null | undefined)?.without
+        if (typeof none !== 'string') return done(a)
+        if (without.size < 100) without.add(none.slice(0, 40))
+        if (!entry.claimed && without.size >= streams()) done(null)
+      },
+    }
+    pending.set(thread, [...(pending.get(thread) ?? []), entry])
+    tell({ type: 'client', callId, messageId, index, call, grant })
+  })
+}
+
 /** What a window sends back for a terminal call: the plain text, the exit status and the structured answer. */
 type ClientAnswer = { output: string; status: number; result?: TerminalAnswer; capabilities?: string }
 type TerminalAnswer = { exit_code: number; stdout: string; stderr: string; duration_ms: number; truncated: { stdout: number; stderr: number }; terminated: string | null; cwd: string }
@@ -5567,6 +5611,17 @@ async function turn(user: User, thread: string, ask: Ask, ctl: AbortController, 
             }
           }
           if (c.name === 'list_icons') return JSON.stringify({ icons: listIcons(user).map((i) => ({ slug: i.slug, reference: `icon:${i.slug}`, shows: i.prompt.slice(0, 160) })) })
+          if (c.name === ARTIFACT_CONSOLE) {
+            try {
+              const asked = consoleAsked(user, c.arguments ?? {})
+              // A subagent has no windows of its own: its parent's answer.
+              const said = await askConsole(childRow?.parent_thread ?? row.id, !!childRow, assistant, index, { name: c.name, arguments: { id: asked.id } }, ctl.signal, send)
+              return JSON.stringify(said === NO_APP ? consoleNobody(viewerAllowed(user)) : (consoleAnswer(asked, said) ?? consoleClosed(asked.title, viewerAllowed(user))))
+            } catch (e) {
+              if (ctl.signal.aborted) throw e
+              return JSON.stringify({ error: (e as Error).message })
+            }
+          }
           if (c.name === ARTIFACT_VIEW) {
             const r = await runViewTool(user, c.arguments ?? {}, ctl.signal)
             if (r.pictures.length) callFiles[index] = r.pictures
@@ -7145,6 +7200,7 @@ export function watchSubagents(res: ServerResponse, user: User, parent: string) 
   const send = (e: TurnEvent) => void (!res.writableEnded && !res.destroyed && res.write(`${JSON.stringify(e)}\n`))
   send({ type: 'subagents', subagents: subagentsOf(row.id) })
   for (const c of subagentRows(row.id)) for (const p of pending.get(c.id) ?? []) if (p.kind === 'approval') send({ type: 'child', child: { id: c.id, name: c.name }, event: { type: 'approval', callId: p.callId, messageId: p.messageId, index: p.index, ...(p.call ? { call: p.call } : {}), ...(p.summary ? { summary: p.summary } : {}), ...(p.check ? { check: p.check } : {}) } })
+  for (const p of pending.get(row.id) ?? []) if (p.kind === 'client' && p.call?.name === ARTIFACT_CONSOLE && p.grant) send({ type: 'client', callId: p.callId, messageId: p.messageId, index: p.index, call: p.call, grant: p.grant })
   const watcher = { send, close: () => res.end() }
   const set = childWatchers.get(row.id) ?? new Set()
   childWatchers.set(row.id, set.add(watcher))

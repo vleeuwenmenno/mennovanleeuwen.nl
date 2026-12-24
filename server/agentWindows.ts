@@ -114,7 +114,7 @@ const cutDeep = (v: unknown, list: number, key = ''): unknown => {
 /** Tools whose cards show all of what came back without being opened: never cut. */
 const AS_IT_IS = new Set(['ask_user', 'generate_image', 'gpt_image', 'make_image_mask', 'list_image_masks', 'plan_video', 'render_video'])
 /** Tools whose closed cards say how many entries came back, or list them: only their texts are cut. */
-const COUNTED = new Set(['web_search', 'calendar_list_events', 'mail_search', 'find_image', 'model_details', 'python_run', 'artifact_view'])
+const COUNTED = new Set(['web_search', 'calendar_list_events', 'mail_search', 'find_image', 'model_details', 'python_run', 'artifact_view', 'artifact_console'])
 
 function cutResult(tool: string, content: string): string {
   if (content.length <= SHORT || AS_IT_IS.has(tool)) return content

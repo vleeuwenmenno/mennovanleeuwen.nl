@@ -163,6 +163,7 @@ import { TaskEditDialog, TasksView, type TasksFocus } from './AgentsTasks'
 import { Artifacts } from './Artifacts'
 import { AgentsArtifactCard } from './AgentsArtifactCard'
 import { AgentsArtifactPanel } from './AgentsArtifactPanel'
+import { answerConsoleCall, isConsoleCall } from './artifactConsoleCalls'
 import { artifactHistory, artifactInLink, parseArtifactReturn, type ArtifactReturn, type ChatScroll } from './agentsArtifacts'
 import { PythonFiles, PythonResult } from './AgentsPythonResult'
 import { TurnWaiting, useWriting, writingNow, type WritingNow } from './AgentsWaiting'
@@ -1018,7 +1019,7 @@ function AgentsApp({ win, page }: { win: WinState; page: boolean }) {
       <Artifacts win={{ ...win, props: main.focus ? { artifact: main.focus, t: String(artifactsT) } : {} }} returnTo={from ? backToChat : undefined} onBack={() => (setMain({ kind: 'thread' }), setPane('list'), page && phone && setDrawer(true))} />
     ) : null
   const panel = panelId && (
-    <AgentsArtifactPanel key={`${panelKey}:${panelId}`} id={panelId} root={root} phone={phone} onClose={closePanel} onCover={setPanelCovering} onOpenInArtifacts={openInArtifacts} onAddToMessage={(text) => (attachText.current ? attachText.current(text, 'Console errors', 'Artifact console') : 'The chat is not open')} />
+    <AgentsArtifactPanel key={`${panelKey}:${panelId}`} id={panelId} chat={selected} root={root} phone={phone} onClose={closePanel} onCover={setPanelCovering} onOpenInArtifacts={openInArtifacts} onAddToMessage={(text) => (attachText.current ? attachText.current(text, 'Console errors', 'Artifact console') : 'The chat is not open')} />
   )
   if (page)
     return (
@@ -1420,6 +1421,7 @@ export function Conversation({ embedded, id, draftProject, projects, listThread,
     const snapshot = execThread.current
     if (!snapshot) return
     const { id, workdir } = snapshot
+    if (isConsoleCall(e.call)) return answerConsoleCall(id, e.callId, e.call)
     const calls = execCalls
     calls.select(id)
     await calls.run(e.callId, () => claimClientCall(id, e.callId), async (signal) => {
@@ -1598,6 +1600,8 @@ export function Conversation({ embedded, id, draftProject, projects, listThread,
       if (e.type === 'subagents') setThread((t) => (t && t.id === id ? { ...t, subagents: e.subagents } : t))
       else if (e.type === 'subagentStep') noteStep(e.id, e.step)
       else if (e.type === 'child') onChildEvent(e)
+      // A subagent reads an artifact's console while this thread is at rest.
+      else if (e.type === 'client' && isConsoleCall(e.call)) void answerConsoleCall(id, e.callId, e.call)
       // One you started landed its answer while the thread is at rest: nothing else comes with it.
       else if (e.type === 'message') setMessages((ms) => (ms.some((m) => m.id === e.message.id) ? ms : [...ms, e.message]))
       // A turn from their results: followed while it runs; one already over (a quick one) is read again.

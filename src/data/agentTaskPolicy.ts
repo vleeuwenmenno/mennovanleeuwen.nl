@@ -89,6 +89,7 @@ export const TASK_TOOLS: Record<string, TaskTool> = {
   artifact_create: { group: 'chat', class: 'lasting', label: 'Make an artifact', default: 'block', unavailable: 'Not in task runs (yet): artifacts are made in chat threads' },
   artifact_update: { group: 'chat', class: 'write', label: 'Change an artifact (a new version)', default: 'block', unavailable: 'Not in task runs (yet): artifacts are made in chat threads' },
   artifact_view: { group: 'chat', class: 'private', label: 'Look at an artifact running', default: 'block', unavailable: 'Not in task runs (yet): artifacts are made in chat threads' },
+  artifact_console: { group: 'chat', class: 'private', label: 'Read the console of an open artifact', default: 'block', unavailable: 'Not in task runs: nobody is there with the artifact open' },
   python_run: { group: 'chat', class: 'lasting', label: 'Run a Python script in the sandbox', default: 'block', unavailable: 'Not in task runs (yet): Python scripts run only in chat threads' },
   save_generated_image: { group: 'seafile_write', class: 'write', label: 'Save a generated picture to Seafile', default: 'block', unavailable: NO_IMAGES },
   remember: { group: 'memory', class: 'lasting', label: 'Remember facts', default: 'block' },

@@ -60,13 +60,15 @@ type Props = {
   phone: boolean
   onClose: () => void
   onOpenInArtifacts: (id: string) => void
+  /** The thread it is beside (null: not started yet) */
+  chat: string | null
   /** Whether it covers the chat (too narrow for both) */
   onCover: (cover: boolean) => void
   /** Puts text (the page's errors) in the chat's message box as a file; says why when it can't */
   onAddToMessage: (text: string) => string | null
 }
 
-export function AgentsArtifactPanel({ id, root, phone, onClose, onOpenInArtifacts, onCover, onAddToMessage }: Props) {
+export function AgentsArtifactPanel({ id, root, phone, onClose, onOpenInArtifacts, onCover, chat, onAddToMessage }: Props) {
   const wm = useWM()
   const launchers = useLaunchers()
   const account = useAccount()
@@ -111,7 +113,7 @@ export function AgentsArtifactPanel({ id, root, phone, onClose, onOpenInArtifact
   }, [note])
 
   const { render, again } = useArtifactRender(d ? d.id : null, version)
-  const cons = useArtifactConsole(id)
+  const cons = useArtifactConsole(id, chat)
   // The network switch needs a new address.
   const network = useRef<boolean | null>(null)
   useEffect(() => {

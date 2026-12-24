@@ -1,3 +1,4 @@
+import { answerConsoleCall, isConsoleCall } from '../../apps/artifactConsoleCalls'
 import { ClientCalls } from './lifecycle'
 import { hiddenNames } from '../../data/agentHidden'
 import { shownModels } from '../../data/agentModelSet'
@@ -1905,6 +1906,7 @@ export class Session {
   private async runClient(callId: string, messageId: number, index: number, call: ToolCall, grant?: ClientGrant) {
     const id = this.thread?.id
     if (!id) return
+    if (isConsoleCall(call)) return answerConsoleCall(id, callId, call)
     const workdir = this.workdir, fallbackDir = this.ctx.cwd
     this.clientCalls.select(id)
     await this.clientCalls.run(callId, () => claimClientCall(id, callId), async (signal) => {

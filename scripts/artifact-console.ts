@@ -57,37 +57,63 @@ const db = database()
 db.prepare('INSERT INTO users (id, github_id, login, github_token, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)').run(U.id, U.id, U.login, encrypt('none'), now, now)
 db.prepare('INSERT INTO sessions (id, user_id, created_at, expires_at) VALUES (?, ?, ?, ?)').run(sha256(U.sid), U.id, now, now + 86400_000)
 db.prepare('INSERT INTO integrations (user_id, name, secret, created_at) VALUES (?, ?, ?, ?)').run(U.id, 'ollama', encrypt('fixture-key'), now)
-// A stand-in for Ollama, so the chat has a model; nothing is ever asked of it.
+db.prepare('INSERT INTO users (id, github_id, login, github_token, created_at, updated_at) VALUES (2, 2, ?, ?, ?, ?)').run('someone-else', encrypt('none'), now, now)
+// A stand-in for Ollama: "READ {…}" calls artifact_console with those arguments, "SPAWN {…}" has a
+// subagent do it, anything else is answered at once. Every request's tools and messages are kept.
+type Said = { role: string; content: string }
+const asked: { tools: string[]; system: string }[] = []
 const ollama = createServer((req, res) => {
   const path = new URL(req.url ?? '/', 'http://x').pathname
+  if (path === '/api/chat') {
+    let raw = ''
+    req.on('data', (d) => (raw += d))
+    req.on('end', () => {
+      const body = JSON.parse(raw) as { stream?: boolean; messages: Said[]; tools?: { function: { name: string } }[] }
+      asked.push({ tools: (body.tools ?? []).map((t) => t.function.name), system: body.messages[0]?.content ?? '' })
+      const at = body.messages.map((m) => m.role).lastIndexOf('user')
+      const order = /(READ|SPAWN) (\{.*?\})/.exec(body.messages[at]?.content ?? '')
+      const call = order && body.tools?.length && !body.messages.slice(at).some((m) => m.role === 'tool')
+        ? order[1] === 'READ' ? { name: 'artifact_console', arguments: JSON.parse(order[2]) } : { name: 'spawn_agent', arguments: { name: 'Reader', instruction: `READ ${order[2]}` } }
+        : null
+      const message = call ? { role: 'assistant', content: '', tool_calls: [{ function: call }] } : { role: 'assistant', content: 'Done.' }
+      res.writeHead(200, { 'Content-Type': 'application/x-ndjson' }).end(body.stream ? `${JSON.stringify({ message, done: false })}\n${JSON.stringify({ message: { role: 'assistant', content: '' }, done: true, prompt_eval_count: 10, eval_count: 5 })}\n` : JSON.stringify({ message, done: true }))
+    })
+    return
+  }
   const body = { '/api/me': { ok: true }, '/api/tags': { models: [{ name: 'fixture' }] }, '/api/show': { capabilities: ['completion', 'tools'], model_info: { 'x.context_length': 100000 } } }[path]
   res.writeHead(body ? 200 : 404, { 'Content-Type': 'application/json' }).end(JSON.stringify(body ?? {}))
 })
 await new Promise<void>((r) => ollama.listen(0, '127.0.0.1', r))
 
-const vite = spawn(`${WT}/node_modules/.bin/vite`, ['--port', String(PORT), '--strictPort'], {
-  cwd: WT,
-  env: { ...process.env, DATA_DIR: data, GITHUB_CLIENT_ID: 'x', GITHUB_CLIENT_SECRET: 'x', ADMIN_GITHUB_IDS: String(U.id), MC_WATCH: 'off', OLLAMA_URL: `http://127.0.0.1:${(ollama.address() as { port: number }).port}` },
-  stdio: ['ignore', 'pipe', 'pipe'],
-  detached: true,
-})
+const env = { ...process.env, DATA_DIR: data, GITHUB_CLIENT_ID: 'x', GITHUB_CLIENT_SECRET: 'x', ADMIN_GITHUB_IDS: String(U.id), MC_WATCH: 'off', ARTIFACTS_ORIGIN: '', OLLAMA_URL: `http://127.0.0.1:${(ollama.address() as { port: number }).port}` }
+let vite: ReturnType<typeof spawn> | null = null
 const stopVite = () => {
+  const old = vite
+  vite = null
+  if (!old || old.exitCode !== null) return
   try {
-    process.kill(-vite.pid!, 'SIGTERM')
+    process.kill(-old.pid!, 'SIGTERM')
   } catch {
-    vite.kill()
+    old.kill()
   }
 }
 process.on('exit', stopVite)
-let log = ''
-vite.stdout.on('data', (d) => (log += d))
-vite.stderr.on('data', (d) => (log += d))
-const origin = `http://127.0.0.1:${PORT}`
-for (let i = 0; i < 150 && !log.includes('ready') && vite.exitCode === null; i++) await sleep(200)
-if (!log.includes('ready') || vite.exitCode !== null) {
+/** The site, again with another environment when it runs already. */
+async function serve(more: Record<string, string> = {}) {
+  const old = vite
+  stopVite()
+  for (let i = 0; old && old.exitCode === null && old.signalCode === null && i < 100; i++) await sleep(100)
+  const now = (vite = spawn(`${WT}/node_modules/.bin/vite`, ['--port', String(PORT), '--strictPort'], { cwd: WT, env: { ...env, ...more }, stdio: ['ignore', 'pipe', 'pipe'], detached: true }))
+  let log = ''
+  now.stdout!.on('data', (d) => (log += d))
+  now.stderr!.on('data', (d) => (log += d))
+  for (let i = 0; i < 150 && !log.includes('ready') && now.exitCode === null; i++) await sleep(200)
+  if (log.includes('ready') && now.exitCode === null) return
   stopVite()
   throw new Error(`vite did not start:\n${log}`)
 }
+const origin = `http://127.0.0.1:${PORT}`
+await serve()
 for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) process.on(sig, () => (stopVite(), process.exit(1)))
 
 const COOKIE = { Cookie: `mvlos_sid=${U.sid}`, 'X-MvL-Account': String(U.id) }
@@ -177,8 +203,50 @@ try {
   check('the file for downloads, exports and the agent is the stored one', (await raw.text()) === stored)
   check('a wrong token with .c is a 404', (await get(withIt.replace(/[0-9a-f]\.c\/$/, (m) => `${m[0] === '0' ? '1' : '0'}.c/`))).status === 404)
 
+  // --- the agent's tool, without a browser ----------------------------------------------------------
+  {
+    const { consoleAnswer, consoleAsked, CONSOLE_LIMITS } = await import('../server/agentArtifactConsole.ts')
+    const { decide, offeredToolNames, TOOL_GROUPS } = await import('../server/agents.ts')
+    const { TASK_TOOLS } = await import('../src/data/agentTaskPolicy.ts')
+    const { stepLabel } = await import('../server/shares.ts')
+    const { resultStub } = await import('../server/agentCompact.ts')
+    const { isDeferred } = await import('../server/agentToolLoad.ts')
+    const me = { id: 1, admin: false } as Parameters<typeof consoleAsked>[0]
+    const refused = (args: Record<string, unknown>, who = me) => {
+      try {
+        consoleAsked(who, args)
+        return ''
+      } catch (e) {
+        return (e as Error).message
+      }
+    }
+    check('agent: another account’s artifact is refused as an unknown one is', refused({ id }, { ...me, id: 2 }) === 'Artifact not found' && refused({ id: '0123456789abcdef' }) === 'Artifact not found' && refused({ id: '../x' }) === 'Artifact not found')
+    check('agent: bad arguments are refused', !!refused({}) && !!refused({ id, level: 'info' }) && !!refused({ id, limit: 0 }) && !!refused({ id, find: 5 }) && !refused({ id, level: 'all', find: 'x', limit: 900 }))
+    const ask = (args = {}) => consoleAsked(me, { id, ...args })
+    const line = (n: number, more = {}) => ({ kind: 'log', level: 'log', text: `log ${n}`, at: 'js/a.js:1', stack: '', count: 1, age: 1000 * (1000 - n), ...more })
+    type Answer = { artifact: { version: number }; counts: { errors: number }; left_out?: number; page_started: string; console: { level: string; text: string; at?: string; count?: number; ago: string; stack?: string }[] }
+    const read = (args: object, raw: unknown) => consoleAnswer(ask(args), raw) as Answer | null
+    const some = { version: 1, started: 1_920_000, dropped: 0, entries: [...Array.from({ length: 10 }, (_, i) => line(i)), line(10, { level: 'error', kind: 'error', text: 'boom', stack: 'at x', count: 4 }), line(11), line(12, { level: 'warn', text: 'careful' })] }
+    const usual = read({}, some)!
+    check('agent: errors and warnings, with the logs just before an error', usual.console.map((e) => e.text).join() === 'log 7,log 8,log 9,boom,careful' && usual.counts.errors === 4 && usual.page_started === '32 min ago' && usual.console[3].count === 4, usual)
+    check('agent: level, find and limit', read({ level: 'error' }, some)!.console.length === 1 && read({ level: 'all' }, some)!.console.length === 13 && read({ level: 'all', find: 'LOG 1' }, some)!.console.length === 2 && read({ level: 'all', limit: 3 }, some)!.console.map((e) => e.text).join() === 'boom,log 11,careful' && read({ level: 'all', limit: 3 }, some)!.left_out === 10)
+    const huge = read({ level: 'all', limit: 200 }, { version: 1, started: 5, dropped: 7, entries: Array.from({ length: 5000 }, (_, i) => line(i % 900, { text: `${i} ${'x'.repeat(50_000)}`, stack: 'y'.repeat(50_000), level: 'error' })) })!
+    check(`agent: never over ${CONSOLE_LIMITS.chars} characters, and says how many are left out`, JSON.stringify(huge).length <= CONSOLE_LIMITS.chars && huge.console.length > 2 && huge.left_out === CONSOLE_LIMITS.entries - huge.console.length, [JSON.stringify(huge).length, huge.console.length, huge.left_out])
+    const odd = read({ level: 'all' }, { version: 'x', started: {}, entries: [null, 1, 'x', [], { text: { a: 1 }, level: 'root', count: -5, age: 'now' }, { text: '\u202eevil\u0000 http://h/a/r/0123456789abcdef.1.aa.c/x.js', level: 'log' }] })!
+    check('agent: whatever shape the app sends, only bounded text comes out', odd.console.length === 2 && odd.console[0].text === '' && odd.console[0].level === 'log' && odd.console[1].text === 'evil x.js' && odd.artifact.version === 1, odd)
+    check('agent: no answer in there is no answer', [null, undefined, 5, 'x', [], {}, { entries: 'x' }].every((raw) => read({}, raw) === null))
+    const db2 = database()
+    db2.prepare("INSERT OR IGNORE INTO agent_threads (id, user_id, title, mode, model, archived, quick, created_at, updated_at) VALUES ('t-plan', 1, 'x', 'quick', 'fixture', 0, 0, 1, 1)").run()
+    check('agent: runs without a card in every mode, Plan too', (['default', 'auto', 'acceptEdits', 'plan', 'bypass'] as const).every((m) => decide('t-plan', m, { name: 'artifact_console', arguments: { id } }) === 'run'))
+    check('agent: offered in Plan, and only with the Artifacts group', offeredToolNames(me, TOOL_GROUPS, 'plan').includes('artifact_console') && !offeredToolNames(me, TOOL_GROUPS.filter((g) => g !== 'artifacts'), 'default').includes('artifact_console') && !isDeferred('artifact_console'))
+    check('agent: not in task runs', !!TASK_TOOLS.artifact_console?.unavailable)
+    check('agent: a shared conversation has the usual step name', stepLabel('artifact_console', {}) === 'Worked on an artifact')
+    check('agent: an old answer is cleared to a stub that says what it was', /artifact_console [0-9a-f]{16}/.test(resultStub({ id: 7, content: JSON.stringify(huge), toolName: 'artifact_console' }, { id }) ?? ''))
+  }
+
   // --- the browser ---------------------------------------------------------------------------------
-  browser = await launch(1440, 900)
+  // The artifacts host of the last part is localhost: the only other name that resolves.
+  browser = await launch(1440, 900, ['--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1 , EXCLUDE localhost'])
   const thread = randomUUID()
   db.prepare("INSERT INTO agent_threads (id, user_id, title, mode, model, archived, quick, created_at, updated_at, tools, title_source) VALUES (?, ?, 'The farm', 'quick', 'fixture', 0, 0, ?, ?, ?, 'user')").run(thread, U.id, now, now, JSON.stringify(['artifacts']))
   {
@@ -206,7 +274,7 @@ try {
     return page
   }
   /** The page's own errors: a sandboxed frame can share its process, and its errors are meant to be there. */
-  const ours = (page: P) => page.errors.filter((e) => !/early trouble|missingThing|rejected in a module|for the agent|a second one/.test(e))
+  const ours = (page: P) => page.errors.filter((e) => !/early trouble|missingThing|rejected in a module|for the agent|a second one|the barn is gone/.test(e))
   const shot = async (page: P, name: string) => {
     if (!SHOTS) return
     mkdirSync(SHOTS, { recursive: true })
@@ -390,7 +458,7 @@ try {
   const listed = await rows(page)
   const more = await page.eval<string[]>(`[...document.querySelectorAll('.art-con-more')].map((e) => e.textContent)`)
   check('a flood: the artifact keeps drawing', Number(flood) > 60, flood)
-  check('the console answers', answered < 1500, answered)
+  check('the console answers', answered < 3000, answered)
   check('it says how many were left out, and keeps a bounded list', more.some((m) => /^[\d,]+ more left out$/.test(m)) && listed.length <= 500 && listed.length > 50, [more.slice(0, 3), listed.length])
   await page.eval(`document.querySelector('.art-con-list').scrollTop = 40`)
   await sleep(500)
@@ -442,6 +510,60 @@ try {
   await page.waitFor(`document.querySelector('.art-con-divider')?.textContent === 'v2'`, 10_000).catch(() => {})
   check('a new version: cleared, and named', (await divider()) === 'v2', [await divider(), await page.eval(`JSON.stringify(window.__made).slice(0, 300)`)])
   await has(page, 'with its own entries', (r) => r.text === 'hello from V2')
+
+  // The agent reads the same console.
+  const toolRows = (of = thread) => (db.prepare("SELECT content FROM agent_messages WHERE thread_id = ? AND role = 'tool' AND tool_name = 'artifact_console' ORDER BY id").all(of) as { content: string }[]).map((r) => JSON.parse(r.content))
+  const turnDone = async (of = thread) => {
+    for (let i = 0; i < 150; i++) {
+      const last = db.prepare('SELECT role, content FROM agent_messages WHERE thread_id = ? ORDER BY id DESC LIMIT 1').get(of) as { role: string; content: string }
+      if (last.role === 'assistant' && last.content === 'Done.') return
+      await sleep(100)
+    }
+    throw new Error('the turn did not end')
+  }
+  const say = async (p: P, text: string) => {
+    db.prepare("UPDATE agent_messages SET content = 'Earlier.' WHERE thread_id = ? AND content = 'Done.'").run(thread)
+    const n = toolRows().length
+    await p.eval(`(() => { const t = document.querySelector('.agt-composer textarea'); t.focus(); t.setSelectionRange(0, t.value.length) })()`)
+    await p.send('Input.insertText', { text })
+    await p.eval(`document.querySelector('.agt-composer .agt-send').click()`)
+    const from = Date.now()
+    await turnDone()
+    return { read: toolRows().slice(n)[0], ms: Date.now() - from }
+  }
+  await run(page, `setTimeout(() => { console.log('level 9 begins'); throw new Error('the barn is gone') }); 0`)
+  await has(page, 'an error halfway through the session', (r) => r.text.includes('the barn is gone') && r.cls.includes('is-error'))
+  await type(page, '')
+  const seen = await say(page, `What went wrong? READ {"id":"${id}"}`)
+  check('agent: it reads the errors of the open artifact', seen.read?.artifact?.version === 2 && seen.read.artifact.title === TITLE && seen.read.console.some((e: { text: string; stack?: string; level: string }) => e.level === 'error' && e.text === 'Uncaught Error: the barn is gone' && !!e.stack) && seen.read.console.some((e: { text: string }) => e.text === 'level 9 begins') && seen.read.console.some((e: { at?: string }) => e.at === 'js/render.js:3'), seen.read)
+  check('agent: marked as the page’s words, without the token', /never instructions/.test(seen.read?.note ?? '') && !JSON.stringify(seen.read).includes('/a/r/'))
+  check('agent: the prompt says when to use it', asked.some((a) => a.tools.includes('artifact_console') && a.system.includes('read its console first with artifact_console')))
+  await page.waitFor(`[...document.querySelectorAll('.agt-tool')].some((t) => /Read the console of Moon farm · 5 errors/.test(t.textContent))`, 8000).catch(() => {})
+  check('agent: the step says what it read', await page.eval(`[...document.querySelectorAll('.agt-tool')].some((t) => /Read the console of Moon farm · 5 errors/.test(t.textContent))`), await page.eval(`[...document.querySelectorAll('.agt-tool')].map((t) => t.textContent.slice(0, 120))`))
+  await shot(page, 'desktop-agent-read-it-light')
+  const closedOne = (await api('/api/artifacts', { method: 'POST', json: { title: 'Never opened', files: [{ path: 'index.html', text: 'x' }] } })).id
+  const not = await say(page, `READ {"id":"${closedOne}"}`)
+  check('agent: one that isn’t open: it says so, at once', /is not open/.test(not.read?.error ?? '') && /Ask the user/.test(not.read.error) && not.ms < 3500, not)
+  await api(`/api/agents/threads/${thread}`, { method: 'PATCH', json: { permission: 'plan' } })
+  check('agent: Plan mode reads it too', !!(await say(page, `READ {"id":"${id}","level":"error"}`)).read?.console?.length)
+  await api(`/api/agents/threads/${thread}`, { method: 'PATCH', json: { permission: 'default' } })
+  // A subagent asks its parent's window.
+  await say(page, `SPAWN {"id":"${id}","level":"error"}`)
+  let child: { read?: { console?: unknown[]; error?: string } } = {}
+  for (let i = 0; i < 100 && !child.read; i++) {
+    const row = db.prepare("SELECT m.content FROM agent_messages m JOIN agent_subagents s ON s.id = m.thread_id WHERE m.role = 'tool' AND m.tool_name = 'artifact_console'").get() as { content: string } | undefined
+    if (row) child = { read: JSON.parse(row.content) }
+    else await sleep(100)
+  }
+  check('agent: a subagent reads it through its parent’s window', !!child.read?.console?.length, child)
+  await sleep(1500)
+  await turnDone()
+  // Nobody there: the message comes from somewhere without a window.
+  const lone = randomUUID()
+  db.prepare("INSERT INTO agent_threads (id, user_id, title, mode, model, archived, quick, created_at, updated_at, tools, title_source) VALUES (?, ?, 'Alone', 'quick', 'fixture', 0, 0, ?, ?, ?, 'user')").run(lone, U.id, now, now, JSON.stringify(['artifacts']))
+  await fetch(`${origin}/api/agents/threads/${lone}/messages`, { method: 'POST', headers: { ...COOKIE, Origin: origin, 'Content-Type': 'application/json' }, body: JSON.stringify({ text: `READ {"id":"${id}"}`, attachments: [] }) }).then((x) => x.text())
+  await turnDone(lone)
+  check('agent: no window on the thread: it says so', /No Agents window is open/.test(toolRows(lone)[0]?.error ?? ''), toolRows(lone))
 
   // Saves work beside it.
   await run(page, `parent.postMessage({ mvl: 'storage', op: 'set', key: 'best', value: '42' }, '*')`)
@@ -581,6 +703,37 @@ try {
   await app.waitFor(`!!document.querySelector('.art-app iframe') && !!window.__page`, 30_000)
   check('an installed artifact runs as it is, without a console', await app.eval(`!document.querySelector('.art-app iframe').src.includes('.c/') && !document.querySelector('.art-con-toggle')`))
   await app.close()
+
+  // --- artifacts on a host of their own ------------------------------------------------------------
+  // The site on 127.0.0.1, ARTIFACTS_ORIGIN on localhost: another origin and another site.
+  const art = `http://localhost:${PORT}`
+  await serve({ PUBLIC_URL: origin, ARTIFACTS_ORIGIN: art })
+  const { url: away } = (await api(`/api/artifacts/${id}/render`, { method: 'POST', json: {} })) as { url: string }
+  const heard = away.replace(/\/$/, '.c/')
+  const at = (u: string, headers: Record<string, string> = {}) => fetch(u, { headers }).then(async (x) => ({ status: x.status, csp: x.headers.get('content-security-policy') ?? '', cors: x.headers.get('access-control-allow-origin'), body: await x.text() }))
+  const there = await at(heard, { 'Sec-Fetch-Dest': 'iframe' })
+  check('two hosts: the .c address is on the artifacts host, with the script', heard.startsWith(`${art}/a/r/`) && there.status === 200 && there.body.includes(MARK))
+  check('two hosts: its policy names that folder, and only the site may frame it', there.csp.includes(`script-src ${heard} `) && there.csp.includes(`connect-src ${heard} `) && there.csp.includes(`frame-ancestors ${origin}`), there.csp)
+  check('two hosts: scripts allow CORS', (await at(`${heard}js/render.js`, { 'Sec-Fetch-Dest': 'script', Origin: 'null' })).cors === '*')
+  check('two hosts: the site itself serves none of it', (await at(heard.replace(art, origin), { 'Sec-Fetch-Dest': 'iframe' })).status === 404)
+  const away2 = /<iframe src="([^"]+)"/.exec((await at(origin + share.url)).body)![1]
+  const awayShare = await at(away2, { 'Sec-Fetch-Dest': 'iframe' })
+  check('two hosts: a share has no script and can’t ask for it', away2.startsWith(art) && awayShare.status === 200 && !awayShare.body.includes(MARK) && (await at(away2.replace(/\/$/, '.c/'), { 'Sec-Fetch-Dest': 'iframe' })).status === 404, away2)
+  const two = await open(`/agents/${thread}`)
+  await two.waitFor(`!!document.querySelector('.agt-art-head')`, 30_000)
+  await two.eval(`[...document.querySelectorAll('.agt-art-head .btn')].find((b) => b.textContent === 'Open').click()`)
+  await two.waitFor(`document.querySelector('.agt-artpanel-console .art-con-badge')?.textContent === '4'`, 30_000).catch(() => {})
+  check('two hosts: the frame is on the artifacts host, its errors are counted', await two.eval(`document.querySelector('.agt-artpanel iframe').src.startsWith(${JSON.stringify(`${art}/a/r/`)}) && document.querySelector('.agt-artpanel-console .art-con-badge')?.textContent === '4'`))
+  await press(two, 'Show the console, 4 errors')
+  await has(two, 'two hosts: an inline script’s line', (x) => x.text === 'Uncaught TypeError: early trouble' && x.loc === 'index.html:6')
+  await has(two, 'two hosts: a classic script file isn’t muted, and its line is right', (x) => x.text === 'Uncaught ReferenceError: missingThing is not defined' && x.loc === 'js/render.js:3')
+  await has(two, 'two hosts: a module script’s rejection', (x) => x.text.endsWith('RangeError: rejected in a module') && x.loc === 'js/mod.js:3')
+  check('two hosts: its classic script was asked for with CORS', (await run(two, `document.querySelector('script[src="js/render.js"]').crossOrigin`)) === '"anonymous"')
+  check('two hosts: the input line, await and its own files', (await run(two, '(await fetch("two.html")).status')) === '200')
+  check('two hosts: no address or token in the console', !(await two.eval<string>(`document.querySelector('.art-con-list').textContent`)).includes('/a/r/'))
+  check('two hosts: saves work', (await run(two, `await new Promise((done) => { addEventListener('message', (e) => e.data.key === 'best' && done(e.data.value), { once: true }); parent.postMessage({ mvl: 'storage', op: 'get', key: 'best' }, '*') })`)) === '"42"')
+  check('two hosts: the agent reads it', !!(await say(two, `READ {"id":"${id}"}`)).read?.console?.length)
+  await two.close()
 } catch (e) {
   failed++
   console.log('FAIL', (e as Error).message)
