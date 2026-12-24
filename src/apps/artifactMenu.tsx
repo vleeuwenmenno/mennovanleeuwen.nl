@@ -176,7 +176,7 @@ export function artifactMenuItems(ctx: ArtifactMenuCtx): MenuItem[] {
 /** Opens a ≡ menu under its button, right-aligned; from the keyboard, the first item takes focus. */
 export function openMenuButton(e: MouseEvent<HTMLElement>, items: MenuItem[]) {
   const r = e.currentTarget.getBoundingClientRect()
-  openContextMenu({ clientX: Math.max(8, r.right - 220 * uiScale()), clientY: r.bottom + 4, preventDefault() {}, stopPropagation() {} }, items)
+  openContextMenu({ clientX: Math.max(8, Math.min(r.right, window.innerWidth - 8) - 220 * uiScale()), clientY: r.bottom + 4, preventDefault() {}, stopPropagation() {} }, items)
   if (e.detail === 0) requestAnimationFrame(() => document.querySelector<HTMLButtonElement>('.ctx-menu .ctx-item:not(:disabled)')?.focus())
 }
 

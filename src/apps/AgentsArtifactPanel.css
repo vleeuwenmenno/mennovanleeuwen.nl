@@ -7,7 +7,7 @@
 .nb.agt.is-rail[data-art='side'] { grid-template-columns: 46px minmax(0, 1fr) var(--art-w); }
 .agp[data-art='side'] > .agp-main { margin-right: var(--art-w); }
 
-.agt-artpanel { position: absolute; top: 0; right: 0; bottom: 0; z-index: 30; display: flex; flex-direction: column; width: var(--art-w); min-width: 0; border-left: 1px solid var(--line-strong); background: var(--bg); color: var(--fg); }
+.agt-artpanel { position: absolute; top: 0; right: 0; bottom: 0; z-index: 30; container: artpanel / inline-size; display: flex; flex-direction: column; width: var(--art-w); min-width: 0; border-left: 1px solid var(--line-strong); background: var(--bg); color: var(--fg); }
 .agt-artpanel.is-cover, .agt-artpanel.is-full { left: 0; width: auto; border-left: 0; z-index: 45; }
 
 /* A wide hit area over the border, a thin accent line on hover. */
@@ -18,17 +18,36 @@
 .agt-artpanel.is-dragging { cursor: col-resize; user-select: none; }
 .agt-artpanel.is-dragging iframe { pointer-events: none; }
 
-.agt-artpanel-bar { display: flex; flex: none; align-items: center; gap: 6px; min-width: 0; padding: 5px 8px; background: var(--bg-dark); }
-.agt-artpanel-sizes { flex-wrap: wrap; padding-top: 0; border-bottom: 1px solid var(--line); font-size: 12px; }
-.agt-artpanel-title { flex: 1; min-width: 0; margin: 0; overflow: hidden; color: var(--fg-bright); font-size: 13px; text-overflow: ellipsis; white-space: nowrap; }
+/* One row, whatever the panel's width: the title gives way, nothing wraps. The page's size sits
+   between the title and the buttons, so those stay where they are when it comes and goes. */
+.agt-artpanel-bar { display: flex; flex: none; align-items: center; gap: 4px; min-width: 0; min-height: 40px; padding: 0 6px; border-bottom: 1px solid var(--line); background: var(--bg-dark); }
+.agt-artpanel-title { flex: 1; min-width: 0; margin: 0 2px; overflow: hidden; color: var(--fg-bright); font-size: 13px; text-overflow: ellipsis; white-space: nowrap; }
 .agt-artpanel .art-btn { flex: none; min-height: 28px; }
 .agt-artpanel-icon { min-width: 30px; padding: 4px 6px; }
 .agt-artpanel .art-btn:disabled { opacity: 0.4; cursor: default; }
 .agt-artpanel .art-btn[aria-pressed='true'] { border-color: var(--accent); color: var(--fg-bright); }
 .agt-artpanel .art-version { min-height: 28px; }
-.agt-artpanel-preset { min-height: 28px; max-width: 100%; padding: 2px 4px; border: 1px solid var(--line-strong); background: var(--bg); color: var(--fg-bright); font: inherit; font-size: 12px; }
-.agt-artpanel-dims { font-variant-numeric: tabular-nums; white-space: nowrap; }
-.agt-artpanel-note { color: var(--accent); }
+.agt-artpanel .agt-artpanel-chip { border-color: var(--accent); color: var(--fg-bright); }
+.agt-artpanel .agt-artpanel-shape { display: none; }
+.agt-artpanel .agt-artpanel-wide { display: none; }
+.agt-artpanel .agt-artpanel-back span { display: none; }
+.agt-artpanel-dims { margin-right: 4px; font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+/* Over the page for a moment, so the bar keeps its layout; it takes no clicks. */
+.agt-artpanel-note { position: absolute; top: 8px; right: 8px; z-index: 1; padding: 4px 10px; border: 1px solid var(--accent); background: var(--bg); color: var(--fg-bright); font-size: 12px; pointer-events: none; }
+.agt-artpanel-note:empty { padding: 0; border: 0; }
+.agp .agt-artpanel-note { border-radius: 99px; }
+
+@container artpanel (width < 360px) {
+  .agt-artpanel .agt-artpanel-chip > * { display: none; }
+  .agt-artpanel .agt-artpanel-chip > .agt-artpanel-shape { display: inline; }
+}
+@container artpanel (width >= 380px) {
+  .agt-artpanel .agt-artpanel-back span { display: inline; }
+}
+@container artpanel (width >= 580px) {
+  .agt-artpanel .agt-artpanel-wide { display: inline-flex; }
+  .agt-artpanel .agt-artpanel-chip { display: none; }
+}
 
 .agt-artpanel-stage { position: relative; flex: 1; min-height: 0; overflow: hidden; background: var(--bg-dark); }
 .agt-artpanel-page { position: absolute; inset: 0; }
@@ -36,8 +55,9 @@
 .agt-artpanel-stage.is-preset .agt-artpanel-page { inset: auto; top: 50%; left: 50%; outline: 1px solid var(--line-strong); }
 
 @media (pointer: coarse) {
-  .agt-artpanel .art-btn, .agt-artpanel .art-version, .agt-artpanel-preset { min-height: 40px; }
-  .agt-artpanel-icon { min-width: 40px; }
+  .agt-artpanel .art-btn, .agt-artpanel .art-version { min-height: 40px; }
+  .agt-artpanel-bar { min-height: 48px; }
+  .agt-artpanel-icon, .agt-artpanel-back { min-width: 40px; }
   .agt-artpanel-resize { left: -14px; width: 28px; }
   .agt-artpanel-resize::after { left: 13px; }
 }
