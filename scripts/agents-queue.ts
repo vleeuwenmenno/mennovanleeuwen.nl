@@ -580,7 +580,7 @@ try {
     await sees('Ask anything')
     await write('Step one')
     await sees('step by step')
-    const { id } = db.prepare("SELECT thread_id AS id FROM agent_messages WHERE content = 'Step one' ORDER BY id DESC LIMIT 1").get() as { id: string }
+    const { id } = db.prepare("SELECT thread_id AS id FROM agent_messages WHERE content = 'Step one' ORDER BY agent_messages.id DESC LIMIT 1").get() as { id: string }
     await write('later')
     await write('/steer go left')
     await until(() => queued(id).length === 2)
