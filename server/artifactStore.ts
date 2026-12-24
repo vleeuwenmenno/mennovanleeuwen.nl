@@ -24,7 +24,10 @@ onUserGone((id) => void deleteUserArtifacts(id).catch(() => {}))
 //   artifact_files     (artifact_id TEXT NOT NULL, version INTEGER NOT NULL, path TEXT NOT NULL, hash TEXT NOT NULL,
 //                       size INTEGER NOT NULL, PRIMARY KEY (artifact_id, version, path))
 //   artifact_shares    (token TEXT PRIMARY KEY, artifact_id TEXT NOT NULL, version INTEGER NOT NULL,
-//                       created_at INTEGER NOT NULL, expires_at INTEGER)
+//                       created_at INTEGER NOT NULL, expires_at INTEGER, kind TEXT NOT NULL DEFAULT 'version')
+//                      kind 'latest' or 'choose': opens at the current version, whatever `version`
+//                      says. `version` still follows it, so a release from before `kind`, which reads
+//                      only `version`, shows a version that exists and was public.
 // plus an index on artifact_files(hash) and artifacts(user_id).
 //
 // Errors are HttpError (server/http.ts): 400 for bad input (with the reason from
@@ -99,6 +102,8 @@ export function ensureArtifactTables(): void {
   `)
   // Databases from before games: the column, every artifact a normal one.
   if (!(database().prepare('PRAGMA table_info(artifacts)').all() as { name: string }[]).some((c) => c.name === 'kind')) database().exec("ALTER TABLE artifacts ADD COLUMN kind TEXT NOT NULL DEFAULT 'normal'")
+  // Databases from before shares had a kind: the column, every share fixed to its version.
+  if (!(database().prepare('PRAGMA table_info(artifact_shares)').all() as { name: string }[]).some((c) => c.name === 'kind')) database().exec("ALTER TABLE artifact_shares ADD COLUMN kind TEXT NOT NULL DEFAULT 'version'")
   tablesReady = true
 }
 
@@ -435,6 +440,7 @@ async function addVersionNow(userId: number, id: string, input: { title?: string
       (artifact_id, version, path, hash, size) VALUES (?, ?, ?, ?, ?)`)
     for (const [path, f] of finalFiles) insertFile.run(id, version, path, f.hash, f.size)
     db.prepare('UPDATE artifacts SET title = ?, icon = ?, kind = ?, current_version = ?, updated_at = ? WHERE id = ? AND user_id = ?').run(title, icon, kind, version, now, id, userId)
+    moveShares(id, version)
     db.exec('COMMIT')
   } catch (err) {
     db.exec('ROLLBACK')
@@ -450,6 +456,11 @@ export function requireArtifact(userId: number, id: string): Record<string, unkn
   const row = db.prepare('SELECT * FROM artifacts WHERE id = ? AND user_id = ?').get(id, userId) as unknown as Record<string, unknown> | undefined
   if (!row) throw new HttpError(404, 'No such artifact')
   return row
+}
+
+/** Keeps `version` of the shares not fixed to one at the current version (see the table above). */
+function moveShares(id: string, version: number): void {
+  database().prepare("UPDATE artifact_shares SET version = ? WHERE artifact_id = ? AND kind != 'version'").run(version, id)
 }
 
 function requireVersion(id: string, version: number): void {
@@ -482,6 +493,7 @@ export function updateArtifact(userId: number, id: string, patch: { title?: stri
   }
   db.prepare(`UPDATE artifacts SET title = ?, icon = ?, kind = ?, network = ?, current_version = ?, updated_at = ?
     WHERE id = ? AND user_id = ?`).run(title, icon, kind, network ? 1 : 0, current, Date.now(), id, userId)
+  if (current !== Number(row.current_version)) moveShares(id, current)
   return getArtifact(userId, id)!
 }
 

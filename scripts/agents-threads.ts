@@ -447,6 +447,53 @@ try {
   t = await turn(active.id, 'search_threads', { query: 'lentil' })
   check('Disabled group offers neither tool nor guidance and rejects stale calls', !chats.at(-1)?.tools?.some((t: J) => ['search_threads', 'read_thread'].includes(t.function.name)) && /switched off/.test(t.result.error) && !chats.at(-1)?.messages[0]?.content.includes('Past threads:'))
   check('Public shares use generic labels', stepLabel('search_threads', { query: 'private' }) === 'Looked through past threads' && stepLabel('read_thread', {}) === 'Looked through past threads')
+
+  // Windows of a thread, with its long texts short (server/agentWindows.ts).
+  {
+    const win = thread('A long one')
+    const page = 'x'.repeat(150_000)
+    const step = db.prepare('INSERT INTO agent_messages (thread_id, role, content, thinking, tool_calls, tool_name, meta, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+    const by = (model: string) => JSON.stringify({ kind: 'by', model })
+    for (let i = 0; i < 60; i++) {
+      step.run(win, 'user', `Ask ${i}`, null, null, null, null, stamp + i)
+      step.run(win, 'assistant', '', 'one two three '.repeat(500), JSON.stringify([{ name: 'artifact_update', arguments: { id: '0123456789abcdef', files: [{ path: 'index.html', content: page }] } }]), null, by('first'), stamp + i)
+      step.run(win, 'tool', JSON.stringify({ id: '0123456789abcdef', log: page }), null, null, 'artifact_update', null, stamp + i)
+      step.run(win, 'assistant', `Told ${i}`, null, null, null, by(i < 30 ? 'first' : 'second'), stamp + i)
+    }
+    const read = (id: string, q = '', who = sid) => api('GET', `/api/agents/threads/${id}${q}`, undefined, who)
+    const code = (path: string, who?: string) => fetch(server.origin + path, { headers: who ? { Cookie: `mvlos_sid=${who}` } : {} }).then((r) => r.status)
+    const entire = await read(win)
+    const same = (a: J, b: J) => JSON.stringify(a) === JSON.stringify(b)
+    check('Windows: a client that asks for none gets every message as it is', entire.messages.length === 240 && entire.more === undefined && !JSON.stringify(entire.messages).includes('"cut"'))
+    check('Windows: so does one from before threads had them', same((await read(win, '?tail=60')).messages, entire.messages))
+    let part = await read(win, '?tail=30&lean=1')
+    const size = JSON.stringify(part).length
+    check(`Windows: a lean one has the latest turns, small (${part.messages.length} messages, ${Math.round(size / 1024)} KB)`, part.messages.length >= 30 && part.messages.length < 40 && part.messages[0].role === 'user' && part.messages.at(-1).id === entire.messages.at(-1).id && part.more === true && part.by.model === 'second' && part.turn === 'user' && size < 60_000)
+    const seen: J[] = [...part.messages]
+    for (let n = 0; part.more && n < 50; n++) { part = await read(win, `?tail=60&lean=1&before=${seen[0].id}`); if (part.messages[0].role !== 'user') break; seen.unshift(...part.messages) }
+    check('Windows: going back reaches every message once', same(seen.map((m) => m.id) as never, entire.messages.map((m: J) => m.id)))
+    const short = seen.find((m) => m.toolCalls)!, full = entire.messages.find((m: J) => m.id === short.id)
+    check('Short texts: marked as such, with what the labels count', !!short.cut && short.cut.words === 1500 && !!short.toolCalls[0].cut && short.toolCalls[0].arguments.files[0].path === 'index.html' && JSON.parse(seen.find((m) => m.role === 'tool')!.content).id === '0123456789abcdef')
+    check('Short texts: the message itself is there in full', same(await api('GET', `/api/agents/threads/${win}/messages/${short.id}`), full))
+    const early = entire.messages[9].id
+    part = await read(win, `?tail=30&lean=1&to=${early}`)
+    check('Windows: one back to a message begins at its turn', part.messages[0].id === entire.messages[8].id && part.messages.at(-1).id === entire.messages.at(-1).id)
+    const lone = thread('One endless turn')
+    step.run(lone, 'user', 'Do it all', null, null, null, null, stamp)
+    for (let i = 0; i < 200; i++) step.run(lone, 'assistant', '', null, JSON.stringify([{ name: 'web_fetch', arguments: { url: 'https://example.org' } }, { name: 'web_search', arguments: { query: 'a' } }]), null, null, stamp), step.run(lone, 'tool', JSON.stringify({ text: page.slice(0, 3000) }), null, null, 'web_fetch', null, stamp), step.run(lone, 'tool', '[]', null, null, 'web_search', null, stamp)
+    part = await read(lone, '?tail=30&lean=1')
+    check(`Windows: a turn too long for one begins at a step, with its results (${part.messages.length} of 601)`, part.messages.length < 120 && part.messages[0].role === 'assistant' && part.messages.length % 3 === 0 && part.more && part.turn === 'user')
+    const other = thread('Not mine', { user: 2 }), theirs = message(other, 'user', 'secret')
+    const mine = entire.messages[0].id
+    const refused = await Promise.all([code(`/api/agents/threads/${win}?tail=30&lean=1`, otherSid), code(`/api/agents/threads/${win}/messages/${mine}`, otherSid), code(`/api/agents/threads/${win}/messages/${theirs}`, sid), code(`/api/agents/threads/${other}/messages/${theirs}`, sid), code(`/api/agents/threads/${win}/messages/${mine}`)])
+    check('One message is read by whoever may read its thread, and nobody else', same(refused as never, [404, 404, 404, 404, await code(`/api/agents/threads/${win}`)] as never) && refused[4] !== 200, refused as never)
+    const branched = await api('POST', `/api/agents/threads/${win}/branch`, { messageId: entire.messages.at(-1).id, lean: true })
+    part = await read(branched.thread.id, '?tail=30&lean=1')
+    check('A branch: opened light, and its windows know what wrote the replies before them', branched.messages.length < 10 && part.by?.model === 'second')
+    const follow = await fetch(`${server.origin}/api/agents/threads/${win}/follow?tail=1&lean=1`, { headers: { Cookie: `mvlos_sid=${sid}` } }).then((r) => r.text())
+    const snap = JSON.parse(follow.split('\n')[0])
+    check('Following joins with the last turn only, short', snap.type === 'snapshot' && snap.messages.length === 4 && snap.more === true && follow.length < 10_000)
+  }
 } catch (e) { check(`No errors: ${(e as Error).stack}`, false); console.error(server.log.slice(-2000)) }
 finally { await server.dispose(); await new Promise<void>((resolve) => ollama.close(() => resolve())) }
 finish()

@@ -251,7 +251,7 @@ try {
     ['GET', `/api/artifacts/${id}/render`],
     ['GET', `/api/artifacts/${id}/rotate`],
     ['DELETE', `/api/artifacts/${id}/shares`],
-    ['PATCH', `/api/artifacts/${id}/shares/token123`],
+    ['PUT', `/api/artifacts/${id}/shares/token123`],
   ]
   for (const [method, path] of wrong) {
     const r = await call(method, path)
@@ -298,10 +298,19 @@ try {
       assert.equal(typeof made.body.token, 'string')
       const after = await call('GET', `/api/artifacts/${id}/shares`)
       assert.ok(after.body.shares.some((s: { token: string }) => s.token === made.body.token))
-      const gone = await call('DELETE', `/api/artifacts/${id}/shares/${made.body.token}`)
+      const one = `/api/artifacts/${id}/shares/${made.body.token}`
+      for (const kind of ['latest', 'choose']) {
+        const to = await call('PATCH', one, { kind })
+        assert.deepEqual([to.status, to.body.kind, to.body.url], [200, kind, made.body.url])
+      }
+      for (const bad of [{}, { kind: 'all' }, { kind: true }, { kind: 'version' }, { kind: 'version', version: '1' }, { kind: 'latest', version: 1 }]) assert.equal((await call('PATCH', one, bad)).status, 400, JSON.stringify(bad))
+      for (const bad of [{ kind: 'all' }, { kind: 1 }, { kind: 'latest', version: 1 }]) assert.equal((await call('POST', `/api/artifacts/${id}/shares`, { ...bad, expiresIn: null })).status, 400, JSON.stringify(bad))
+      assert.equal((await call('PATCH', one, { kind: 'latest' }, 2)).status, 404)
+      assert.deepEqual((await call('PATCH', one, { kind: 'version', version: 1 })).body.kind, 'version')
+      const gone = await call('DELETE', one)
       assert.equal(gone.status, 200)
       assert.deepEqual(gone.body, { ok: true })
-      console.log('shares: create, list, delete')
+      console.log('shares: create, list, change kind, delete')
     }
   }
 

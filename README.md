@@ -3459,9 +3459,8 @@ the queue, subagents, plugins, stats, costs, sharing, notifications and the `age
   (`ASSISTANT_FIXED`), so those controls aren't shown and the server ignores them. Tools, model and
   thinking effort are there as in any thread.
 - **It lasts.** It always compacts itself, also with compaction switched off for other threads (at
-  the same percentage; a model that doesn't say its window size is taken as 128k). Its thread opens
-  on the latest part (`?tail=60`, from the start of a turn) and brings older messages as you scroll
-  up, or with *Earlier messages*; the server does this for the assistant only. Search, sharing,
+  the same percentage; a model that doesn't say its window size is taken as 128k). It opens on its
+  latest part, like every thread (*Opening a thread*, below). Search, sharing,
   stats and *Copy as Markdown* see the whole of it. Days are marked *Today*, *Yesterday* or the date,
   and each of your messages reaches the model with when it was sent.
 - **Its prompt** gets a short, unchanging paragraph (it is your standing assistant, it answers
@@ -5520,6 +5519,50 @@ YYYY-MM-DD`, using the selected message’s UTC date, with the original title ke
 It is treated as a manual title. Wait for a running thread to finish before branching. The terminal
 has `/branch [message id]`; omitting the id branches from its last message.
 
+**Opening a thread** works on a slow connection too. Straight after the tap the row is marked and the
+thread's title, model and tools show (the list knows them); in place of its messages comes a quiet
+outline after 0.15 s, never the new-thread screen
+([`src/apps/AgentsThreadLoading.tsx`](src/apps/AgentsThreadLoading.tsx)). After 8 s it says that it
+takes long, with *Try again*; when it fails or the device is offline it says so, with *Retry*, and it
+tries by itself once the browser is back online. You can type meanwhile (drafts are kept per thread),
+but nothing is sent until the thread is there. Going to another thread cancels what the last one was
+still loading.
+
+- **The latest messages come first** (`GET …/threads/<id>?tail=30&lean=1`,
+  [`server/agentWindows.ts`](server/agentWindows.ts)): about 30 messages, from the start of a turn, and
+  no more than about 48,000 characters. Only when the newest turn alone is longer does it begin inside
+  a turn, at a reply with the results of its calls. A window also says what the client needs to know
+  of what is before it: `more`, what wrote the last reply there (`by`, for the model lines), and
+  whether your last message or a fresh start is there (`turn`, for Retry). `to=<message>` makes it
+  reach back to a message; Back from an artifact uses that to find the place you were reading.
+- **Long texts come short** (`lean`): what a step was given and what it answered, and thoughts over 600
+  characters keep their beginning and end, marked `cut` with what the labels count (a written file's
+  size and lines, a thought's words). Opening the step or the thoughts, or copying them, reads the
+  whole message (`GET …/threads/<id>/messages/<message>`, for whoever may read the thread). A step
+  that waits for your answer always comes in full, and so do questions, pictures, masks and videos,
+  whose cards show everything. Transcripts of subagents and task runs have every message, with their
+  long texts short.
+- **Earlier messages** load by themselves well before you reach the top, 60 at a time, and what you
+  are reading stays where it is ([`src/apps/agentsScroll.ts`](src/apps/agentsScroll.ts)): also in
+  Safari, which has no scroll anchoring, and there they wait until a glide from your finger has ended.
+  At most three come without you scrolling up. The *Earlier messages* button is there for the
+  keyboard and screen readers, and becomes *Retry* when loading failed.
+- **Threads opened before** in this visit show at once as you left them and are then read again
+  ([`src/data/agentWindows.ts`](src/data/agentWindows.ts)). The last part of up to 12 threads, 3
+  million characters together, is kept in memory only, never in the browser's storage (a thread can
+  have bank data in it), and goes when you sign out.
+- A client that doesn't ask for `lean` (the terminal's `agents` command, an older tab) gets every
+  message in full, as before. The search in your browser (Ctrl+F) and *Select all* see what is loaded.
+
+The server doesn't compress these answers: they are small now, and they mix private text with text from
+web pages and mail, where the size of a compressed answer can give something away.
+
+```sh
+pnpm check:agents-threads       # windows, short texts, who may read them (among the history search's checks)
+pnpm check:agents-thread-open   # in headless Chromium, phone and desktop: the loader, a slow and a dead connection, scrolling up, fast switching, Rewind, Retry, branches
+node scripts/agents-thread-open.ts --measure --built   # times opening a 4 MB thread on 4G and 3G, from the build in dist/
+```
+
 **Generate another** sits in an image’s action row, before **Options**, and in its right-click menu.
 It draws another image in the same thread with the same prompt, components, LoRAs, sampling and
 size, without asking the model or showing an approval card. It uses the usual progress and Stop
@@ -5825,7 +5868,7 @@ Artifacts are small web projects (HTML, CSS, JavaScript and assets) that you or 
   - **Phones and narrow windows** (under 620 px beside the sidebar): the panel covers the chat, with **‹ Chat** back to it (only **‹** under 380 px); the chat keeps its place and your text.
 - **The viewer's bar** is one row, on phones too: Back, the version (`v2 ▾`, the system picker,
   each version with its note), the title, and a menu button (≡) with Reload, Open in new tab,
-  Add to home screen ([its own page](#own-page)), Edit/Preview, **Open in Xed**, Share (admins), Install as app, Download .zip, Save to Files,
+  Add to home screen ([its own page](#own-page)), Edit/Preview, **Open in Xed**, Share… (admins), Install as app, Download .zip, Save to Files,
   the network switch, Rename, Change icon, Mark as game and Delete. The menu is the OS's own (touch, keyboard, Escape or a
   tap outside closes it).
 - **In ~/Artifacts: Files, Xed and the terminal.** The account's artifacts are mounted on
@@ -5874,12 +5917,21 @@ Artifacts are small web projects (HTML, CSS, JavaScript and assets) that you or 
 
   Pictures are served to the signed-in owner only, from `/api/artifacts/<id>/icon?v=<tag>` on the site itself (never the render route or its tokens, which expire), with a `sandbox; default-src 'none'` policy, and shown only through `<img>`, so a script in an SVG never runs.
 - **Export.** *≡ → Download .zip* gives the files plus `mvlos-artifact.json` (title, icon, kind, network switch, version), so the zip imports back. Importing installs nothing; an icon that isn't there (another account's library picture) is left out. Saved data is left out of the zip and of *Save to Files…*. *Save to Files…* writes the plain files into a folder you pick, in Seafile or this browser's files. An imported manifest never turns the network on by itself.
-- **Sharing.** Admins can share one version publicly at `/a/s/<token>`, for a day, a week or until removed. The page has no script of its own and shows the version in a sandboxed frame under a "User-made content" bar.
+- **Sharing.** *≡ → Share…* (admins) makes public links, `/a/s/<token>`, for a day, a week or until removed, and lists the ones there are, with what each shows ([`src/apps/ArtifactShare.tsx`](src/apps/ArtifactShare.tsx), [`server/artifactShares.ts`](server/artifactShares.ts)). There are three kinds:
+  - **Only this version** (preselected): the version you had open, whatever comes after it.
+  - **Always the latest version**: the current version each time the link is opened. Every new version is public at once, also one an agent makes.
+  - **Let visitors choose a version**: opens at the latest, with a dropdown of all kept versions, older and future ones, all of them public. It shows version numbers only, never notes, authors or dates. The choice is in the address (`?v=80`), so it can be linked; a version that is not kept any more gives the latest, with a line saying so. The other kinds ignore `v`.
+
+  **Change…** gives an existing link another kind; its address and expiry stay. Links from before there were kinds show their one version until you change them. For your own phone, *Add to home screen…* ([below](#own-page)) is better than a public link: always the latest, and it keeps [saves](#saved-data), which public links don't.
+
+  The page shows the artifact in a sandboxed frame. For the first two kinds, a "User-made content" bar stays above it and the page has no script. With a choice of versions, the notice shares one line (36 px, 44 px on touch) with the dropdown, laid over the artifact without resizing it: it shows for 3 s on every load, once the page is in view, then slides away and leaves a small handle at the top centre. Hovering or focusing the handle, or tapping it, brings it back; it goes 1.5 s after the mouse or the focus left it (3 s after a tap), never while the dropdown has the focus. A short inline script does that, allowed by its hash alone; without it the bar stays.
+
+  A page keeps the version it opened with: all its files come from that one, also when a new version appears during the load, and the new one shows at the next load. After it was replaced, an open page can load further files of it that day and the next (UTC), then only after a reload. A link of the last two kinds works only while its owner is an admin. Versions shared on their own are always kept; the other kinds hold only the current one.
 - **Limits** (`src/data/artifacts.ts`): 300 files and 25 MB per version, 10 MB per file. How many artifacts an account may have (200) and how many versions each keeps (the newest 50, plus pinned, current and shared ones) are per-account limits (Settings → Users → Limits). Artifacts count toward the account's Storage with everything else, each distinct file content once, however many versions or artifacts use it; there is no separate artifacts quota. The app shows what artifacts use next to the account's storage.
 
 **How it is contained.** An artifact's files are served from `/a/r/<token>/…` (`server/artifactRender.ts`) on the site's own origin. Every response from that route, errors included, carries a `Content-Security-Policy` with a `sandbox` directive (scripts, forms, popups and pointer lock, never `allow-same-origin`, modals or top navigation), so the code runs in an opaque origin even when the URL is opened directly in a tab. It can't read the session cookie or call `/api`. The policy only lets the frame load from its own folder, the library CDNs (jsDelivr, cdnjs, unpkg, esm.sh) and Google Fonts. The per-artifact **network** switch adds `https:` for fetches and media. That switch is about privacy, not containment: a frame can always navigate itself. Set `PUBLIC_URL` in production: the policy names the site's address, which otherwise follows the request's Host headers. `Permissions-Policy` turns off the camera, microphone, location, screen capture, USB, payment and passkeys, and the OS frame adds `allow=""`. The route never reads cookies and never redirects (except adding the trailing slash).
 
-A render token is `<id>.<version>.<mac>`, an HMAC with the server's secret over the artifact's *epoch* (`server/artifactTokens.ts`). Rotating the epoch, or deleting the artifact, kills every old URL. A public share's frame loads through the share itself (`/a/r/s-<share token>/…`), so a removed or expired share stops at once and never exposes the owner's token. The service worker never caches `/a/`.
+A render token is `<id>.<version>.<mac>`, an HMAC with the server's secret over the artifact's *epoch* (`server/artifactTokens.ts`). Rotating the epoch, or deleting the artifact, kills every old URL. A public share's frame loads through the share itself (`/a/r/s-<share token>/…`), so a removed or expired share stops at once and never exposes the owner's token. Where a share can show more than one version, the address goes on with `.<day>.<mac>`, an HMAC of the share, its kind, the version and the day: it fixes the page to one version without naming it, and no version the share doesn't offer can be asked for. The service worker never caches `/a/`.
 
 ### Saved data
 
@@ -5904,7 +5956,7 @@ The places that show your artifact as part of MvL OS answer (the viewer, an inst
 
 **A separate host (optional).** Setting `ARTIFACTS_ORIGIN` (for example `https://artifacts.mennovanleeuwen.nl`) moves artifact files to a host of their own: only `/a/r/…` is served there (everything else, `/api` and share pages included, is a plain 404), the main host stops serving `/a/r/…`, and frames and share links point at the artifacts origin. It needs `PUBLIC_URL` set to the main site (the only page allowed to frame artifacts; the server refuses to start without it), and its own DNS name and Caddy site pointing at the same container. Any Host other than `PUBLIC_URL`'s gets the artifacts host's treatment, WebSocket upgrades included, so the app never answers under another name; `/healthz` answers everywhere for Docker's health check. It is optional defence in depth on top of the sandbox header; with it unset, everything behaves as above.
 
-**Storage.** File bytes are content-addressed blobs in `DATA_DIR/artifacts/blobs` (`server/artifactBlobs.ts`). The versions, file lists and shares live in SQLite (`server/artifactStore.ts`), and blobs nothing refers to any more are removed. Checks: `pnpm check:artifacts-paths`, `-headers`, `-tokens`, `-blobs`, `-store`, `-render`, `-api`, `-shares`, `-agent`, `-export`, `-storage` (saved data), `-app` (the artifact's own page, in a browser, after a build) and `-mount` (the `~/Artifacts` mount against a stand-in API: names, reads, pinned versions, every kind of write as one new version, Xed's batched save and its save-then-run, Files' changes and their refusals, umount and mount, a refused version, agents kept out).
+**Storage.** File bytes are content-addressed blobs in `DATA_DIR/artifacts/blobs` (`server/artifactBlobs.ts`). The versions, file lists and shares live in SQLite (`server/artifactStore.ts`), and blobs nothing refers to any more are removed. Checks: `pnpm check:artifacts-paths`, `-headers`, `-tokens`, `-blobs`, `-store`, `-render`, `-api`, `-shares`, `-share-ui` (the share dialog and the public page’s version bar, in a browser, after a build), `-agent`, `-export`, `-storage` (saved data), `-app` (the artifact's own page, in a browser, after a build) and `-mount` (the `~/Artifacts` mount against a stand-in API: names, reads, pinned versions, every kind of write as one new version, Xed's batched save and its save-then-run, Files' changes and their refusals, umount and mount, a refused version, agents kept out).
 
 ### Looking at artifacts
 

@@ -2,14 +2,15 @@ import type { MouseEvent } from 'react'
 import { artifactLauncher } from '../data/artifactApps'
 import { ARTIFACT_LIMITS, artifactIconType, type ArtifactDetail, type UpdateArtifactRequest } from '../data/artifacts'
 import { loadArtifactList } from '../data/artifactfs'
-import { createShare, deleteArtifact, updateArtifact } from '../data/artifactsClient'
+import { deleteArtifact, updateArtifact } from '../data/artifactsClient'
 import { downloadArtifact, exportToFolder } from '../data/artifactExport'
 import { addLauncher, type Launcher } from '../data/launchers'
 import { openContextMenu, type MenuItem } from '../os/ContextMenu'
-import { ask, askText, choose, tell } from '../os/Dialogs'
+import { ask, askText, tell } from '../os/Dialogs'
 import { uiScale } from '../os/uiScale'
 import type { useWM } from '../os/wm'
 import { clearSavedData, knownSavedBytes } from './ArtifactFrame'
+import { openArtifactShares } from './ArtifactShare'
 import './Artifacts.css'
 
 // What can be done with an artifact, as menu items: shared by the Artifacts viewer's ≡ menu
@@ -48,32 +49,6 @@ const act = (fn: () => unknown) => () =>
 export function openArtifactInXed(wm: WM, id: string, v?: number) {
   // Xed finds the folder itself (Zed.tsx), so this works from the Agents page too (/?open=zed&artifact=…).
   wm.openNew('zed', { artifact: id, ...(v ? { version: String(v) } : {}), t: String(Date.now()) })
-}
-
-async function share(d: ArtifactDetail, v: number) {
-  const pick = await choose({
-    title: `Share v${v} publicly?`,
-    body: 'Anyone with the link can open this version, in a sandbox, until the link expires or you remove it.',
-    buttons: [
-      { id: '86400', label: 'For a day' },
-      { id: '604800', label: 'For a week', primary: true },
-      { id: 'none', label: 'Until removed' },
-    ],
-  })
-  if (pick === null) return
-  const made = await createShare(d.id, { version: v, expiresIn: pick === 'none' ? null : Number(pick) })
-  const link = `${location.origin}${made.url}`
-  await navigator.clipboard?.writeText(link).catch(() => {})
-  await tell({
-    title: 'Share link',
-    body: (
-      <p className="art-link">
-        {link}
-        <br />
-        <span className="muted">Copied to the clipboard, where the browser allows it.</span>
-      </p>
-    ),
-  })
 }
 
 async function rename(d: ArtifactDetail, onDetail?: (next: ArtifactDetail) => void) {
@@ -145,7 +120,7 @@ export function artifactMenuItems(ctx: ArtifactMenuCtx): MenuItem[] {
     { label: 'Add to home screen…', onSelect: () => void window.open(pageUrl(d, v, true), '_blank', 'noopener') },
     { label: 'Open in Xed', hint: v === d.currentVersion ? 'Every save is a new version' : `v${v}: saving makes a new version on top of it`, onSelect: act(() => openArtifactInXed(wm, d.id, v)) },
     { separator: true },
-    ...(ctx.admin ? [{ label: `Share v${v}…`, onSelect: act(() => share(d, v)) }] : []),
+    ...(ctx.admin ? [{ label: 'Share…', hint: 'Public links: make, change, remove', onSelect: act(() => openArtifactShares(d, v)) }] : []),
     installed
       ? { label: 'Installed ✓ — open launchers', onSelect: () => wm.open('settings', { section: 'launchers', t: String(Date.now()) }) }
       : {
