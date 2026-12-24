@@ -11,6 +11,8 @@ import { AgentsSidebar } from '../agentsSidebar'
 import { useAgentSettings } from '../../data/agents'
 import { ArtifactsIcon, GroupHeader, List, ProjectsSection, SearchBox, TaskBadge, ThreadRow, ThreadsSection } from '../agentsSidebar/shared'
 import { sideKeys } from '../agentsSidebar'
+import { showAgentsSection } from '../AgentsSettings'
+import { usageMenu, useUsageAlert, useUsageRefresh } from './usage'
 
 // The Agents page's layout (/agents, src/apps/agentsPage/AgentsPage.tsx): the same app as the
 // window (Agents.tsx owns all the state and passes the sidebar's context in), drawn like a chat
@@ -88,10 +90,11 @@ type LayoutProps = {
 export const AgentsPageLayout = forwardRef<HTMLDivElement, LayoutProps>(function AgentsPageLayout({ ctx, phone, collapsed, drawer, onDrawer, onContextMenu, onSideMenu, children, panel }, ref) {
   const side = phone ? drawer : !collapsed
   const { sidebarStyle } = useAgentSettings()
+  useUsageRefresh([...ctx.threads, ...(ctx.assistant?.thread ? [ctx.assistant.thread] : [])].flatMap((t) => (t.running ? [t.id] : [])))
   // Esc closes the drawer (a field or menu that has Esc of its own keeps it).
   useEffect(() => {
     if (!phone || !drawer) return
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && !e.defaultPrevented && onDrawer(false)
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && !e.defaultPrevented && !document.querySelector('.ctx-menu') && onDrawer(false)
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
   }, [phone, drawer, onDrawer])
@@ -180,13 +183,14 @@ function PageSidebar({ ctx, phone, onClose }: { ctx: SideCtx; phone: boolean; on
       ) : (
         <AgentsSidebar style={sidebarStyle} ctx={{ ...ctx, page: true }} />
       )}
-      <AccountChip onSettings={ctx.openSettings} />
+      <AccountChip onSettings={ctx.openSettings} onProviders={() => (showAgentsSection('providers'), ctx.openSettings())} />
     </>
   )
 }
 
-/** The account at the bottom of the sidebar: Agents settings, light or dark, MvL OS itself, and signing out. */
-function AccountChip({ onSettings }: { onSettings: () => void }) {
+/** The account at the bottom of the sidebar: what is left of each provider, Agents settings, light or dark, MvL OS itself, and signing out. */
+function AccountChip({ onSettings, onProviders }: { onSettings: () => void; onProviders: () => void }) {
+  const alert = useUsageAlert()
   const account = useAccount()
   const theme = useTheme()
   const user = account.user
@@ -201,6 +205,7 @@ function AccountChip({ onSettings }: { onSettings: () => void }) {
           openMenuAt(
             e.currentTarget,
             [
+              ...usageMenu(onProviders),
               { label: 'Settings', hint: 'Models, memory, archived threads and more', onSelect: onSettings },
               { separator: true },
               { label: theme.palette.mode === 'light' ? 'Dark theme' : 'Light theme', hint: theme.label, onSelect: toggleMode },
@@ -209,12 +214,16 @@ function AccountChip({ onSettings }: { onSettings: () => void }) {
               { label: 'Sign out', onSelect: () => void signOut() },
             ],
             'above',
+            e.detail === 0,
           )
         }
-        aria-label={`${name}: account and settings`}
+        aria-label={`${name}: account and settings${alert ? `. ${alert.text}` : ''}`}
         aria-haspopup="menu"
       >
-        {user.avatar ? <img className="agp-avatar" src={user.avatar} alt="" /> : <span className="agp-avatar is-letter">{name.slice(0, 1).toUpperCase()}</span>}
+        <span className="agp-account-face">
+          {user.avatar ? <img className="agp-avatar" src={user.avatar} alt="" /> : <span className="agp-avatar is-letter">{name.slice(0, 1).toUpperCase()}</span>}
+          {alert && <span className={`agp-account-dot ${alert.out ? 'is-out' : ''}`} title={alert.text} />}
+        </span>
         <span className="agp-account-name">{name}</span>
         <Icon name="more" size={14} />
       </button>

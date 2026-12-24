@@ -1,0 +1,137 @@
+/* What is left of each provider, in the account menu (usage.tsx), and the dot on the account.
+   A row's height comes from its kind, not its numbers, so nothing moves when those arrive; and it
+   takes the menu's width without adding to it. */
+.agu {
+  flex: 1;
+  min-width: 0;
+  contain: inline-size;
+  position: relative;
+}
+.agu-seen {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  height: 20px;
+  font-variant-numeric: tabular-nums;
+}
+.agu.is-plan .agu-seen {
+  height: 32px;
+}
+:root.is-agents-page .ctx-item:has(> .agu) {
+  padding-block: 2px;
+  min-height: 30px;
+}
+.agu .provider-icon {
+  flex: none;
+}
+.agu-text {
+  flex: 1;
+  min-width: 0;
+}
+.agu-head,
+.agu-bars,
+.agu-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  white-space: nowrap;
+  line-height: 17px;
+}
+.agu-note {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-align: right;
+}
+.agu-note,
+.agu-bars {
+  font-size: 11px;
+  color: var(--muted);
+}
+.agu-bars,
+.agu-bar {
+  line-height: 14px;
+}
+.agu-bars {
+  gap: 12px;
+}
+.agu-bar {
+  flex: 1;
+  gap: 5px;
+}
+.agu-track {
+  flex: 1;
+  min-width: 12px;
+  height: 4px;
+  border-radius: 2px;
+  overflow: hidden;
+  background: color-mix(in srgb, var(--fg) 14%, transparent);
+}
+.agu-track > span {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+}
+.agu-bar.is-high .agu-track > span {
+  background: var(--yellow);
+}
+.agu-bar.is-out .agu-track > span {
+  background: var(--red);
+}
+.agu-note.is-high,
+.agu-bar.is-high .agu-fig {
+  color: var(--yellow);
+}
+.agu-note.is-out,
+.agu-bar.is-out .agu-fig {
+  color: var(--red);
+}
+/* Being asked for again: the figures breathe, quietly. */
+.agu.is-busy :is(.agu-note, .agu-bars) {
+  animation: agu-busy 1.4s ease-in-out infinite;
+}
+@keyframes agu-busy {
+  50% {
+    opacity: 0.55;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .agu.is-busy :is(.agu-note, .agu-bars) {
+    animation: none;
+  }
+}
+/* For screen readers only. */
+.agu-spoken {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+@media (pointer: coarse) {
+  :root.is-agents-page .ctx-item:has(> .agu) {
+    min-height: 40px;
+  }
+}
+
+.agp-account-face {
+  position: relative;
+  flex: none;
+  display: inline-flex;
+}
+.agp-account-dot {
+  position: absolute;
+  right: -1px;
+  bottom: -1px;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--yellow);
+  box-shadow: 0 0 0 2px var(--bg-dark);
+}
+.agp-account-dot.is-out {
+  background: var(--red);
+}

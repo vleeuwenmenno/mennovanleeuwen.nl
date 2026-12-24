@@ -38,8 +38,8 @@ export type Account = {
   /** CalDAV accounts (Fastmail, Nextcloud...) for calendars */
   caldav: CaldavInfo[]
   /** Third-party services with a key on the server: saved in Settings, set on the server, or none */
-  /** `openai`: signed in with ChatGPT or an OpenAI API key; `claude`: a Claude (Anthropic) API key; `customOpenAI`: number of custom OpenAI-compatible endpoints */
-  integrations: { updown: 'settings' | 'server' | null; ollama: 'settings' | 'server' | null; openai?: boolean; claude?: 'settings' | 'server' | null; customOpenAI?: number; /** Whether a bank is linked (server/bank.ts): the Bank app and the agents' bank tools show only then */ bank?: boolean }
+  /** `openai`: signed in with ChatGPT (`chatgpt`) or an OpenAI API key (`openaiKey`); `claude`: a Claude (Anthropic) API key; `customOpenAI`: number of custom OpenAI-compatible endpoints */
+  integrations: { updown: 'settings' | 'server' | null; ollama: 'settings' | 'server' | null; openai?: boolean; chatgpt?: boolean; openaiKey?: boolean; claude?: 'settings' | 'server' | null; customOpenAI?: number; /** Whether a bank is linked (server/bank.ts): the Bank app and the agents' bank tools show only then */ bank?: boolean }
   seafile: SeafileInfo | null
 }
 
@@ -109,8 +109,8 @@ export async function api<T>(path: string, init: RequestInit & { json?: unknown;
 export async function loadAccount() {
   try {
     await waitAccountSpace()
-    const me = await api<{ authEnabled: boolean; registration?: Registration | null; signIn?: SignInProviders; user: AccountUser | null; forges: ForgeInfo[]; googleEnabled?: boolean; google?: { email: string; canWrite?: boolean } | null; caldav?: CaldavInfo[]; integrations?: { updown: 'settings' | 'server' | null; ollama?: 'settings' | 'server' | null; openai?: boolean; claude?: 'settings' | 'server' | null; customOpenAI?: number; bank?: boolean }; seafile?: SeafileInfo | null }>('/api/me')
-    const next: Account = { resolved: true, status: me.user ? 'user' : me.authEnabled ? 'anon' : 'off', user: me.user, registration: me.registration ?? null, signIn: { github: !!me.signIn?.github, google: !!me.signIn?.google }, forges: me.forges, googleEnabled: !!me.googleEnabled, google: me.google ?? null, caldav: me.caldav ?? [], integrations: { updown: me.integrations?.updown ?? null, ollama: me.integrations?.ollama ?? null, openai: !!me.integrations?.openai, claude: me.integrations?.claude ?? null, customOpenAI: Number(me.integrations?.customOpenAI ?? 0), bank: !!me.integrations?.bank }, seafile: me.seafile ?? null }
+    const me = await api<{ authEnabled: boolean; registration?: Registration | null; signIn?: SignInProviders; user: AccountUser | null; forges: ForgeInfo[]; googleEnabled?: boolean; google?: { email: string; canWrite?: boolean } | null; caldav?: CaldavInfo[]; integrations?: { updown: 'settings' | 'server' | null; ollama?: 'settings' | 'server' | null; openai?: boolean; chatgpt?: boolean; openaiKey?: boolean; claude?: 'settings' | 'server' | null; customOpenAI?: number; bank?: boolean }; seafile?: SeafileInfo | null }>('/api/me')
+    const next: Account = { resolved: true, status: me.user ? 'user' : me.authEnabled ? 'anon' : 'off', user: me.user, registration: me.registration ?? null, signIn: { github: !!me.signIn?.github, google: !!me.signIn?.google }, forges: me.forges, googleEnabled: !!me.googleEnabled, google: me.google ?? null, caldav: me.caldav ?? [], integrations: { updown: me.integrations?.updown ?? null, ollama: me.integrations?.ollama ?? null, openai: !!me.integrations?.openai, chatgpt: !!me.integrations?.chatgpt, openaiKey: !!me.integrations?.openaiKey, claude: me.integrations?.claude ?? null, customOpenAI: Number(me.integrations?.customOpenAI ?? 0), bank: !!me.integrations?.bank }, seafile: me.seafile ?? null }
     // This tab took its account from the browser's cookie as it loaded (src/os/accountSpace.ts).
     // The server says otherwise (the session ran out, or the cookie was from before it was kept):
     // its answer has put the cookie right, so start again as that account, keeping this one's

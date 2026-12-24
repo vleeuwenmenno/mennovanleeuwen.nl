@@ -3135,8 +3135,8 @@ It is the same app as the window, not a copy:
 does works there: threads, projects, the queue, approvals and permission modes, todos, subagents,
 tasks, memory, settings, sharing, the model and effort pickers, attachments and mail chips.
 - The sidebar has the app's name, Search chats, New chat, Tasks and Artifacts, then Projects and Recents
-  (pinned first), with the account at the bottom: its menu has **Settings** (where Memory and the
-  archived threads are too), light or dark theme, *Open MvL OS ↗* and sign out. On a desktop it
+  (pinned first), with the account at the bottom: its menu has what is left of each provider
+  (see *Costs* below), **Settings** (where Memory and the archived threads are too), light or dark theme, *Open MvL OS ↗* and sign out. On a desktop it
   hides (the top bar's buttons bring it back); on a phone it is a drawer behind the ☰ button, and the
   phone's Back gesture closes the drawer rather than leaving the page under it. Search changes the
   sidebar's list, not the page, so it has no address of its own. The list follows Settings → Agents
@@ -3710,10 +3710,23 @@ worked out: **tokens × list price**, an estimate that your provider's invoice c
   the server's `OLLAMA_API_KEY` only admins do. Another key never shows the last one's numbers. An
   Ollama of your own (`OLLAMA_URL` not on `https://ollama.com`) has no balance: it isn't asked, nothing
   shows, and the key goes nowhere else.
+- **In the account menu** of the Agents page ([`usage.tsx`](src/apps/agentsPage/usage.tsx), worded by
+  [`agentUsage.ts`](src/data/agentUsage.ts)) each connected provider has one short row at the top; a
+  tap opens Settings → Providers. ChatGPT and Ollama show a small bar per limit (or the month's
+  credit in dollars), and from 80% when the fullest one resets. A limit that has reset since the
+  numbers were read says *reset* instead of its old percentage, and numbers over an hour old, or from
+  before Ollama stopped answering, say *as of* when. A Claude or OpenAI key has no limit to show: its
+  row says *about* what credit is left when you entered a balance, else about what this month cost. A
+  small dot on the account means a limit is at 90% or more, or credit is used up or under your own
+  *Warn me under*; the account button's name says which. The numbers are asked for as the page loads,
+  when the menu opens and when a reply ends, at most once a minute, and are only in the tab's memory:
+  signing out, another account or a changed key forgets them. The Agents window has no account menu,
+  so it has no such rows.
 
 ```sh
 pnpm check:agents-costs   # Against fake models.dev, Anthropic, OpenAI and Codex: price matching, tiers, cache reads and writes, unknown prices, a list that fails or makes no sense, saved costs against later prices, the ledger (helpers, compaction, subagent, task, stopped and failed calls, each once), deletion, account isolation, credit arithmetic and the plan's headers
 pnpm check:agents-ollama-usage   # Against a stand-in ollama.com: both kinds of plan, odd and broken answers, 401, 429, redirects, timeouts, one request a minute, who may see it, a changed key and a self-hosted Ollama
+pnpm check:agents-usage-menu   # The account menu's rows and dot: the wording on its own, then headless Chromium with made-up accounts on a desktop and a phone (none, all four, long numbers, a slow and a failing Ollama, the keyboard, how often it asks)
 ```
 
 **Prompt caching.** Providers reuse the work on a prompt prefix they saw before, up to the first
