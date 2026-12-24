@@ -13,6 +13,7 @@ import type { AnsweredBy } from './modelSwitch'
 import type { CheckinMeta } from './checkinPrefs'
 import type { ThreadStats } from './agentStats'
 import { keepLevelOf, type KeepLevel } from './compactKeep'
+import type { MessageSize } from './messageSize'
 import type { SubagentInfo, SubagentOverview, SubagentStep } from './agentSubagents'
 import { labelUrl } from './agentWebRecovery'
 import { artifactReadLabel, pythonStep, terminalStep, type CallWriting } from './agentSteps'
@@ -385,6 +386,9 @@ export type ContextPart = { label: string; tokens: number }
  * window, null when compacting by itself is off.
  */
 export type ContextInfo = { model: string; contextLength: number | null; measured: number | null; estimate: number; parts: ContextPart[]; compaction: { at: number; auto: boolean; hidden: number; times: number; /** Messages before it that stayed word for word */ kept: number; /** Your own messages from the rest that stayed */ said: number } | null; /** When old tool output was last cleared, while that still counts: how many results, and the context's tokens before and after */ cleared: { at: number; results: number; before: number; after: number } | null; autoCompact: number | null }
+/** What sending a message would first do to a thread on its model: room is made by clearing old tool output or by a summary, or not (`way` null). `estimate`: the thread without it; `limit`: the threshold (null: it never compacts by itself). */
+export type RoomAhead = { model: string; window: number | null; limit: number | null; vision: boolean; compacts: boolean; estimate: number; way: 'clear' | 'summary' | null; settings: { autoCompact: boolean; compactAt: number; compactKeep: KeepLevel } }
+export const getRoomAhead = (id: string, size: MessageSize) => api<RoomAhead>(`/api/agents/threads/${id}/room?chars=${size.chars}&pictures=${size.pictures}&pages=${size.pages}`)
 export const getContext = (id: string) => api<ContextInfo>(`/api/agents/threads/${id}/context`)
 /** The thread's stats for nerds: each model call and tool call, turn by turn (src/data/agentStats.ts adds them up). */
 export const getThreadStats = (id: string) => api<ThreadStats>(`/api/agents/threads/${id}/stats`)
@@ -679,14 +683,14 @@ export function agentModels(): Promise<ModelInfo[]> {
  * Sends the user's message and reads the answer as it streams: each JSON line is one event.
  * Aborting `signal` stops the turn on the server too.
  */
-export async function sendMessage(id: string, text: string, attachments: Attachment[], onEvent: (e: TurnEvent) => void, signal: AbortSignal, opts: { terminal?: boolean; exec?: boolean } = {}) {
+export async function sendMessage(id: string, text: string, attachments: Attachment[], onEvent: (e: TurnEvent) => void, signal: AbortSignal, opts: { terminal?: boolean; exec?: boolean; /** With /compact: Compact now, which clears old tool output when that is enough */ asNeeded?: boolean } = {}) {
   const res = await fetch(`/api/agents/threads/${id}/messages`, {
     method: 'POST',
     credentials: 'same-origin',
     headers: { 'Content-Type': 'application/json' },
     // From the terminal's agents command, which can run the terminal tool. The time zone gives the
     // agent today's date and the calendar tools' times where the user is.
-    body: JSON.stringify({ text, attachments, client: { timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone, ...(opts.terminal ? { terminal: true } : opts.exec ? { exec: true } : {}) } }),
+    body: JSON.stringify({ text, attachments, ...(opts.asNeeded ? { asNeeded: true } : {}), client: { timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone, ...(opts.terminal ? { terminal: true } : opts.exec ? { exec: true } : {}) } }),
     signal,
   })
   await readEvents(res, onEvent)

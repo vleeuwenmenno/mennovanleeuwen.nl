@@ -191,7 +191,8 @@ import { landsOnAssistant, useAssistant } from './useAssistant'
 import { shareArrived } from './agentsPage/share'
 import { ModelDivider, PendingModelDivider } from './AgentsModelDivider'
 import { QueuedMessages } from './AgentsQueued'
-import { otherWay, WHILE_WORKING, WorkingSendButton } from './AgentsSendButton'
+import { CompactSendButton, otherWay, WHILE_WORKING, WorkingSendButton } from './AgentsSendButton'
+import { roomLine, roomText, useRoomAhead } from './agentsRoom'
 import { latestTop, queuedBelow } from './agentsFollow'
 import { ASSISTANT_FRESH, useAssistantPrefs, bankWarning } from '../data/assistant'
 import { forgetWindow, keepWindow, lastWindow, mergeWindow, OLDER_PAGE, OPEN_PAGE, TURN_PAGE, WHOLE_LEAN, wholeMessage, type LastWindow } from '../data/agentWindows'
@@ -1757,9 +1758,13 @@ export function Conversation({ embedded, id, draftProject, projects, listThread,
     if (thread) updateThread(thread.id, { mode: m }).then((t) => (setThread(t), onChanged()), (e: Error) => setError(e.message))
     else (setDraftMode(m), setDraftModel(null))
   }
+  /** The model just picked, on its way to the server: what is sent right after waits for it, and does not go to the old one. */
+  const modelSaving = useRef<Promise<boolean> | null>(null)
   const setModel = (name: string) => {
-    if (thread) updateThread(thread.id, { model: name }).then((t) => (setThread(t), onChanged()), (e: Error) => setError(e.message))
-    else setDraftModel(name)
+    if (!thread) return setDraftModel(name)
+    const saving = updateThread(thread.id, { model: name }).then((t) => (setThread(t), onChanged(), true), (e: Error) => (setError(e.message), false))
+    modelSaving.current = saving
+    void saving.then(() => { if (modelSaving.current === saving) modelSaving.current = null })
   }
   const effortPicked = thread ? (thread.effort ?? null) : draftEffort
   const setEffort = (e: Effort | null) => {
@@ -1893,8 +1898,8 @@ export function Conversation({ embedded, id, draftProject, projects, listThread,
   // Pressed Send while the thread was still opening: it is not sent, and says so.
   const [early, setEarly] = useState(false)
   useEffect(() => { if (!opening) setEarly(false) }, [opening])
-  /** `how`: what it does while the agent works, when not as the button says. */
-  const send = async (asked?: string, how: WhileWorking | 'now' = whileWorking) => {
+  /** `how`: what it does while the agent works, when not as the button says; `asNeeded`: Compact now (the server clears old tool output when that is enough). */
+  const send = async (asked?: string, how: WhileWorking | 'now' = whileWorking, asNeeded = false) => {
     // Not known yet what is in this thread, or whether it is answering.
     if (opening) return setEarly(true)
     const typed = (asked ?? text).trim()
@@ -1974,7 +1979,8 @@ export function Conversation({ embedded, id, draftProject, projects, listThread,
       abort.current = ctl
       let accepted = false
       try {
-        await sendMessage(target.id, message, attached, (e) => ((accepted ||= (e.type === 'message' && e.message.role === 'user') || e.type === 'compact'), onEvent(e)), ctl.signal, { exec: true })
+        if ((await modelSaving.current) === false) throw new Error('The model you picked could not be set, so nothing was sent')
+        await sendMessage(target.id, message, attached, (e) => ((accepted ||= (e.type === 'message' && e.message.role === 'user') || e.type === 'compact'), onEvent(e)), ctl.signal, { exec: true, asNeeded })
       } catch (e) {
         // Dropped on the way, not refused: the turn may well go on (or the server is restarting).
         if (!isDropped(e) || ctl.signal.aborted) throw e
@@ -2629,10 +2635,15 @@ export function Conversation({ embedded, id, draftProject, projects, listThread,
   // Warned only when the model that will answer is known (the thread's, or the usual one from Settings) and has no vision.
   const visionless = files.some((f) => f.kind === 'image') && !!shownInfo && !shownInfo.vision
   const pretty = shownModel ? modelName(shownModel, shownInfo?.label) : null
+  // Whether sending first makes room in the thread, which the send button then says; with an empty box it does only that.
+  const room = useRoomAhead(thread, messages, { idle: !opening && !answering && !editingQ, text, files })
+  const nothingToSend = !text.trim() && !files.length
+  const roomId = useId()
   // The pill's compact form drops the family where the rest still says which model it is:
   // "DeepSeek V4.1 Flash" → "V4.1 Flash", "Claude Opus 5.5" → "Opus 5.5", but "GLM 5.3" stays.
   const rest = pretty && pretty.name.startsWith(`${pretty.family} `) ? pretty.name.slice(pretty.family.length + 1) : ''
   const shortName = pretty ? (/^[a-z].{3}/i.test(rest) ? rest : pretty.name) : ''
+  const roomNote = room.never || (room.way && touch) ? roomLine(room, (room.never ? pretty?.name : shortName) || 'this model', nothingToSend) : null
   const efforts = shownInfo?.efforts ?? []
   const effort = effectiveEffort(shownInfo, effortPicked, mode, settingsNow)
   const modeEffort = effectiveEffort(shownInfo, null, mode, settingsNow)
@@ -2659,7 +2670,7 @@ export function Conversation({ embedded, id, draftProject, projects, listThread,
     const ro = new ResizeObserver(fit)
     ro.observe(bar)
     return () => ro.disconnect()
-  }, [fitKey, !!effort, answering])
+  }, [fitKey, !!effort, answering, !!room.way])
   const effortMenu = (e: React.MouseEvent) =>
     openMenuAt(
       e.currentTarget,
@@ -3242,6 +3253,19 @@ export function Conversation({ embedded, id, draftProject, projects, listThread,
               <button className="agt-send has-label" disabled={(!text.trim() && !files.length) || reading > 0} title="Save the queued message (Enter)">
                 Save
               </button>
+            ) : !answering && room.way ? (
+              <CompactSendButton
+                now={nothingToSend}
+                short={compact}
+                disabled={reading > 0}
+                hint={roomText(room, pretty?.name ?? 'this model', nothingToSend)}
+                describedBy={roomNote ? roomId : undefined}
+                onNow={(keyboard) => {
+                  // Pressed with the keyboard, the box gets the focus the button loses; a phone's keyboard stays down.
+                  if (keyboard && !touch) input.current?.focus()
+                  void send('/compact', undefined, true)
+                }}
+              />
             ) : !answering ? (
               <button className="agt-send" disabled={(!text.trim() && !files.length) || reading > 0 || opening} aria-label="Send" title={opening ? 'The thread is still opening' : 'Send (Enter; Shift+Enter for a new line)'}>
                 <Icon name="send" size={16} />
@@ -3257,6 +3281,7 @@ export function Conversation({ embedded, id, draftProject, projects, listThread,
             )}
           </div>
         </div>
+        {roomNote && <p className="agt-room-note muted" id={roomId}>{roomNote}</p>}
         {early && <p className="agt-send-wait muted" role="status">This thread is still opening. What you wrote is kept: send it once the messages are here.</p>}
         {dictationNote && <p className="agt-dict-note muted" role="status">{dictationNote}</p>}
         {visionless && <p className="agt-warn">{pretty?.name ?? model} can't see pictures: pick a model that sees, or the pictures go as names only.</p>}

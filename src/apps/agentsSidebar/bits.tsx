@@ -106,6 +106,7 @@ export const ICONS: Record<string, ReactNode> = {
   tools: <path d="M14.7 6.3a4 4 0 0 0 5 5L22 14l-8 8-2.3-2.3a4 4 0 0 0-5-5L4 12l2.7-2.7a4 4 0 0 0 5-5L14 2z" />,
   chevron: <path d="M7 10l5 5 5-5" />,
   send: <path d="M12 19V5M6 11l6-6 6 6" />,
+  compact: <path d="M12 3v6M9 6.5l3 3 3-3M5 12h14M12 21v-6M9 17.5l3-3 3 3" />,
   stop: <rect x="7" y="7" width="10" height="10" fill="currentColor" />,
   pin: <path d="M9 4h6l-1 6 3 3H7l3-3zM12 13v7" />,
   edit: <path d="M4 20h4L19 9l-4-4L4 16zM14 6l4 4" />,

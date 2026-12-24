@@ -57,3 +57,48 @@
     display: none;
   }
 }
+
+/* Compact and send, or Compact now: the two labels lie on each other, so the button keeps its width. */
+.agt-compact-words {
+  display: grid;
+}
+.agt-compact-words > span {
+  grid-area: 1 / 1;
+  visibility: hidden;
+}
+.agt-compact-words > [data-on] {
+  visibility: visible;
+}
+@media (pointer: coarse) {
+  .agt-compact-send {
+    position: relative;
+  }
+  .agt-compact-send::after {
+    content: '';
+    position: absolute;
+    inset: 50% 0 auto;
+    height: max(100%, 44px);
+    transform: translateY(-50%);
+  }
+}
+.agp.is-phone .agp-conv .agt-send.agt-compact-send {
+  gap: 4px;
+  padding: 0 11px;
+}
+@media (max-width: 340px) {
+  .agt-compact-send > svg,
+  .agt-box-bar:has(.agt-compact-send) > .agt-model-pill > svg:last-child {
+    display: none;
+  }
+  .agp.is-phone .agp-conv .agt-send.agt-compact-send {
+    padding: 0 9px;
+  }
+  .agp.is-phone .agp-conv .agt-box-bar:has(.agt-compact-send) > .agt-model-pill {
+    padding: 0 4px;
+  }
+}
+.agt-room-note {
+  margin: 0 2px;
+  font-size: 11.5px;
+  line-height: 1.35;
+}

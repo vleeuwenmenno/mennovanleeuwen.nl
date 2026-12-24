@@ -5,7 +5,8 @@
 //
 // Then steering (a message read at the agent's next step) and the send button while it works: what it
 // says and does, its menu with a mouse, a finger and the keyboard, on wide and narrow screens. What the
-// models are sent is checked in agents-steer.ts.
+// models are sent is checked in agents-steer.ts. Then Compact and send, and Compact now: when the button
+// says so, that sending then does it, and that nothing else does.
 //
 //   pnpm check:agents-queue        (QUEUE_PORT=5271 by default; QUEUE_ONLY=<part of a name> for some;
 //                                   QUEUE_SHOTS=<folder> keeps pictures of the send button)
@@ -63,8 +64,8 @@ const standIn = createServer((req, res) => {
     const json = (body: unknown) => res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(body))
     if (path === '/api/me') return json({ ok: true })
     if (path === '/v1/models') return json({ data: [] })
-    if (path === '/api/tags') return json({ models: [{ name: 'fixture' }, { name: 'little' }] })
-    if (path === '/api/show') return json({ capabilities: ['completion', 'tools'], model_info: { 'x.context_length': raw.includes('little') ? 40_000 : 1_000_000 } })
+    if (path === '/api/tags') return json({ models: [{ name: 'fixture' }, { name: 'little' }, { name: 'deepseek-v4.1-flash' }] })
+    if (path === '/api/show') return json({ capabilities: ['completion', 'tools'], model_info: { 'x.context_length': /little|deepseek/.test(raw) ? 40_000 : 1_000_000 } })
     // Still working on it, until it is let go.
     if (path === '/api/web_search') return void holding.push(() => json({ results: [{ title: 'Found', url: 'https://found.example/', content: 'Something' }] }))
     if (path === '/v1/images/generations') return void holding.push(() => json({ data: [{ b64_json: DOT }] }))
@@ -142,10 +143,11 @@ const until = async (what: () => boolean | Promise<boolean>, ms = 8000) => {
 // phone that slept: nothing comes any more, and nothing says so) and __cut breaks them off.
 const INJECT = `
 document.addEventListener('DOMContentLoaded', () => { const s = document.createElement('style'); s.textContent = '.notices{display:none!important}'; document.head.append(s) })
-window.__late = 0; window.__streams = []
+window.__late = 0; window.__streams = []; window.__rooms = 0
 const fetch0 = window.fetch
 window.fetch = async (...a) => {
   const url = String(a[0]?.url ?? a[0])
+  if (url.includes('/room?')) window.__rooms++
   const res = await fetch0(...a)
   if (/\\/queue\\/[^/]+\\/send$/.test(url) && window.__late) await new Promise((r) => setTimeout(r, window.__late))
   if (!/\\/threads\\/[^/]+\\/(follow|messages|retry)(\\?|$)/.test(url) || !res.body) return res
@@ -723,6 +725,163 @@ try {
       await shot(page, `phone-${width}-bubble`)
       letGo()
     })
+
+  // --- Compact and send, Compact now -----------------------------------------------------------------
+  const NARROW = 'deepseek-v4.1-flash'
+  /** The button as it is: 'arrow', 'Compact and send', 'Compact now', 'Queue'…; its hint, the line under the box, how it fits. */
+  type Button = { says: string; off: boolean; width: number; high: number; hit: number; note: string; title: string; top: number; fits: boolean; model: number; seen: string }
+  const button = (page: Page) =>
+    page.eval<Button>(`(() => { const s = document.querySelector('.agt-composer .agt-send:not(.is-stop)'); const b = document.querySelector('.agt-box-bar'); const r = b.getBoundingClientRect(); const box = document.querySelector('.agt-box').getBoundingClientRect(); const kids = [...b.children].filter((k) => k.offsetWidth); const w = s.getBoundingClientRect()
+      return { says: s.getAttribute('aria-label') === 'Send' ? 'arrow' : s.getAttribute('aria-label') ?? s.textContent.trim(), off: s.disabled, width: w.width, high: w.height, hit: Math.max(w.height, parseFloat(getComputedStyle(s, '::after').height) || 0), note: document.querySelector('.agt-room-note')?.textContent ?? '', title: s.title, top: box.top, seen: [...s.querySelectorAll('[data-on]')].map((e) => e.textContent).join(),
+        fits: b.scrollWidth <= b.clientWidth + 1 && kids.every((k, i) => k.getBoundingClientRect().right <= box.right && (!i || k.getBoundingClientRect().left >= kids[i - 1].getBoundingClientRect().right - 1)) && document.documentElement.scrollWidth <= innerWidth, model: document.querySelector('.agt-model-pill').getBoundingClientRect().width } })()`)
+  const becomes = (page: Page, says: string, ms = 5000) => until(async () => (await button(page)).says === says, ms)
+  const pick = async (page: Page, model: string, phone: boolean) => {
+    const go = phone ? tap : click
+    await go(page, `document.querySelector('.agt-model-pill')`)
+    const ROW = `[...document.querySelectorAll('.amp-row, .amp-srow')].find((r) => r.textContent.toLowerCase().includes(${JSON.stringify(model === NARROW ? 'v4.1 flash' : model)}))`
+    if (phone && !(await page.eval<boolean>(`!!${ROW}`))) await tap(page, `[...document.querySelectorAll('.amp-srail-item')].find((r) => /ollama/i.test(r.getAttribute('aria-label') ?? r.title ?? r.textContent))`)
+    await page.waitFor(`!!${ROW}`, 5000)
+    await go(page, ROW)
+    await until(() => (db.prepare('SELECT model FROM agent_threads WHERE id = ?').get(idOf(page)) as { model: string }).model === model)
+  }
+  const ids = new Map<Page, string>()
+  const idOf = (page: Page) => ids.get(page)!
+  const roles = (id: string) => (db.prepare('SELECT role FROM agent_messages WHERE thread_id = ? ORDER BY id').all(id) as { role: string }[]).map((m) => m.role)
+  const LONG = { turns: 4, filler: 'lantern '.repeat(7_500) }
+  const opened = async (o: Parameters<typeof newThread>[1], phone: boolean) => {
+    const id = newThread('A long chat', o)
+    const page = await open(id, phone)
+    ids.set(page, id)
+    return { id, page }
+  }
+  const asks = (page: Page) => page.eval<number>(`window.__rooms`)
+
+  for (const width of [390, 320, 1280]) {
+    const phone = width < 1000
+    scenario(`compact and send at ${width} px`, async (name) => {
+      await settings({ autoCompact: true, compactAt: 85 })
+      const { id, page } = await opened(LONG, phone)
+      if (width === 320) await page.send('Emulation.setDeviceMetricsOverride', { width, height: 640, deviceScaleFactor: 2, mobile: true })
+      await sleep(700)
+      check(`${name}: an empty box on a model it fits is the arrow, off`, (await button(page)).says === 'arrow' && (await button(page)).off, await button(page))
+      await type(page, 'and what about the green ones')
+      await sleep(900)
+      check(`${name}: with text too`, (await button(page)).says === 'arrow' && !(await button(page)).off && !(await button(page)).note)
+      const before = await asks(page)
+      await type(page, 'and what about the blue ones')
+      await sleep(900)
+      check(`${name}: typing far under the threshold asks the server nothing`, before > 0 && (await asks(page)) === before, [before, await asks(page)])
+      await pick(page, NARROW, phone)
+      const label = await becomes(page, 'Compact and send')
+      await sleep(300)
+      const b = await button(page)
+      check(`${name}: picking the small model makes it Compact and send`, label && !b.off && b.seen === (phone ? 'Compact & send' : 'Compact and send'), b)
+      check(`${name}: it says what happens (${phone ? 'under the box' : 'in its tooltip'})`, (phone ? /long for V4.1 Flash: summarises older parts, deletes nothing/.test(b.note) : /DeepSeek V4.1 Flash: older parts are summarised first. Nothing is deleted/.test(b.title)) && (phone || !b.note), [b.note, b.title])
+      check(`${name}: it fits beside the model's name`, b.fits && b.model >= 56 && (!phone || b.hit >= 44), b)
+      await shot(page, `${width}-compact-and-send`)
+      await pick(page, 'fixture', phone)
+      check(`${name}: picking the big one makes it the arrow again`, (await becomes(page, 'arrow')) && !(await button(page)).note)
+      await pick(page, NARROW, phone)
+      await becomes(page, 'Compact and send')
+      // The box emptied: Compact now, in the same place, and Enter does nothing.
+      await page.eval(`document.querySelector('.agt-composer textarea').focus()`)
+      await page.eval(`document.querySelector('.agt-composer textarea').select()`)
+      await page.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Backspace', code: 'Backspace', windowsVirtualKeyCode: 8 })
+      const now_ = (await becomes(page, 'Compact now')) && (await button(page))
+      check(`${name}: with an empty box it is Compact now, as wide`, !!now_ && !now_.off && Math.abs(now_.width - b.width) < 1 && now_.fits && now_.seen === 'Compact now', [b.width, now_])
+      check(`${name}: and nothing moves`, !!now_ && now_.top === b.top && now_.note === b.note, [b, now_])
+      await shot(page, `${width}-compact-now`)
+      const was = roles(id).join()
+      await key(page, 'Enter')
+      await key(page, 'Enter', 2)
+      await sleep(500)
+      check(`${name}: Enter in the empty box does nothing`, roles(id).join() === was && row(id).turn_at === null && (await button(page)).says === 'Compact now')
+      await type(page, 'x')
+      check(`${name}: a letter makes it Compact and send at once`, (await button(page)).says === 'Compact and send')
+      await type(page, '/compact keep the red ones')
+      check(`${name}: typing /compact is the plain arrow`, (await button(page)).says === 'arrow' && !(await button(page)).off)
+      await type(page, 'go on then')
+      await becomes(page, 'Compact and send')
+      if (width === 1280) await key(page, 'Enter')
+      else await tap(page, `document.querySelector('.agt-compact-send')`)
+      await until(() => roles(id).at(-1) === 'assistant' && row(id).turn_at === null && yours(id).length === 1)
+      check(`${name}: sending makes room first, then sends`, roles(id).slice(-3).join() === 'compact,user,assistant' && yours(id).join() === 'go on then', roles(id).slice(-4))
+      check(`${name}: and after it the arrow is back`, (await becomes(page, 'arrow')) && !(await button(page)).note)
+      await shot(page, `${width}-after`)
+    })
+    scenario(`compact now at ${width} px`, async (name) => {
+      summaryMs = 1200
+      await settings({ autoCompact: true, compactAt: 85 })
+      const { id, page } = await opened(LONG, phone)
+      if (width === 320) await page.send('Emulation.setDeviceMetricsOverride', { width, height: 640, deviceScaleFactor: 2, mobile: true })
+      await page.eval(`document.activeElement?.blur()`)
+      await pick(page, NARROW, phone)
+      await becomes(page, 'Compact now')
+      await sleep(300)
+      await page.eval(`document.activeElement?.blur()`)
+      const had = roles(id)
+      await (phone ? tap : click)(page, `document.querySelector('.agt-compact-send')`)
+      check(`${name}: it says it compacts`, await until(() => page.eval<boolean>(`!!document.querySelector('.agt-compacting')`)))
+      await type(page, 'meanwhile')
+      check(`${name}: while it works, the button is Queue`, (await button(page)).says === 'Queue', await button(page))
+      await page.eval(`document.querySelector('.agt-composer textarea').select()`)
+      await page.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Backspace', code: 'Backspace', windowsVirtualKeyCode: 8 })
+      await page.eval(`document.activeElement?.blur()`)
+      await until(() => roles(id).length > had.length && row(id).turn_at === null)
+      check(`${name}: the thread is compacted and no message is added`, roles(id).join() === [...had, 'compact'].join() && !yours(id).length, roles(id))
+      check(`${name}: then the arrow, off, and no keyboard`, (await becomes(page, 'arrow')) && (await button(page)).off && !(await button(page)).note && !(await page.eval<boolean>(`document.activeElement?.tagName === 'TEXTAREA'`)), await button(page))
+    })
+  }
+  scenario('compact and send, by typing and by the settings', async (name) => {
+    await settings({ autoCompact: true, compactAt: 85 })
+    const { id, page } = await opened({ turns: 3, filler: 'lantern '.repeat(500), model: NARROW }, false)
+    const at = await api<{ estimate: number; limit: number }>('GET', `/api/agents/threads/${id}/room`)
+    // Up to 1,000 tokens under the threshold.
+    db.prepare("UPDATE agent_messages SET content = content || ? WHERE thread_id = ? AND content LIKE 'Earlier answer 1%'").run('x'.repeat((at.limit - at.estimate - 1000) * 4), id)
+    await page.send('Page.reload')
+    await sleep(500)
+    await page.waitFor(`!!document.querySelector('.agt-scroll [data-msg]')`, 40_000)
+    await sleep(1000)
+    await type(page, 'a short one')
+    await sleep(800)
+    check(`${name}: a short message fits`, (await button(page)).says === 'arrow', await button(page))
+    await type(page, 'much longer '.repeat(500))
+    check(`${name}: a long one does not`, await becomes(page, 'Compact and send'), await button(page))
+    await type(page, 'short again')
+    check(`${name}: made short again it does, at once`, (await button(page)).says === 'arrow')
+    await page.eval(`import('/src/data/agents.ts').then((m) => m.setAgentSettings({ compactAt: 60 }))`)
+    check(`${name}: a lower threshold in Settings changes it`, await becomes(page, 'Compact and send', 9000), await button(page))
+    await page.eval(`import('/src/data/agents.ts').then((m) => m.setAgentSettings({ autoCompact: false }))`)
+    check(`${name}: and so does switching it off`, await becomes(page, 'arrow'), await button(page))
+    db.prepare("UPDATE agent_messages SET content = content || ? WHERE thread_id = ? AND content LIKE 'Earlier answer 1%'").run('x'.repeat(60_000), id)
+    await page.send('Page.reload')
+    await sleep(500)
+    await page.waitFor(`!!document.querySelector('.agt-room-note')`, 40_000).catch(() => {})
+    const off = await button(page)
+    check(`${name}: off and past the whole window, it promises nothing and says so`, off.says === 'arrow' && /probably too long.*switched off: \/compact/.test(off.note), off)
+    await shot(page, '1280-switched-off')
+    await settings({ autoCompact: true, compactAt: 85 })
+  })
+  scenario('compact and send, without an answer, and in a new thread', async (name) => {
+    await settings({ autoCompact: true, compactAt: 85 })
+    const { id, page } = await opened({ ...LONG, model: NARROW }, false)
+    check(`${name}: on opening it says it`, await becomes(page, 'Compact now'))
+    await page.send('Network.enable')
+    await page.send('Network.setBlockedURLs', { urls: ['*/room?*'] })
+    await page.send('Page.reload')
+    await sleep(500)
+    await page.waitFor(`!!document.querySelector('.agt-scroll [data-msg]')`, 40_000)
+    await type(page, 'hello')
+    await sleep(900)
+    check(`${name}: without the server's answer it is the arrow`, (await button(page)).says === 'arrow' && !(await button(page)).off)
+    await page.send('Network.setBlockedURLs', { urls: [] })
+    await page.send('Page.navigate', { url: `${origin}/agents` })
+    await page.waitFor(`!!document.querySelector('.agt-composer textarea') && !document.querySelector('.agt-scroll [data-msg]')`, 40_000)
+    await type(page, 'hello')
+    await sleep(900)
+    check(`${name}: a new thread has the arrow, and asks nothing`, (await button(page)).says === 'arrow' && (await asks(page)) === 0, [await button(page), await asks(page)])
+    check(`${name}: nothing was done to the thread`, !roles(id).includes('compact'))
+  })
 
   for (const [name, run] of cases) {
     if (only && !name.includes(only)) continue

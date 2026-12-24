@@ -28,6 +28,7 @@ import { withEstimate } from './agentSpend.ts'
 import { boundedSummary, budgetFor, callsOf, clearingIsEnough, COMPACT_PROMPT, compactedNote, keepFrom, lengthLine, markerInCall, RECALL, resultStub, saidIn, shortArguments, sized, summaryIsWorth, transcript, type Budget, type UserSaid } from './agentCompact.ts'
 import { recallable, recallTool, runRecall } from './agentRecall.ts'
 import { keepLevelOf, type KeepLevel } from '../src/data/compactKeep.ts'
+import { incomingTokens, messageSize, NO_MESSAGE, type MessageSize } from '../src/data/messageSize.ts'
 import { STEER_NOTE, steered, steersFirst, turnRequest, turnStart, unsteered } from './agentSteer.ts'
 import { leanMessage, pageOf, type Older, type Page } from './agentWindows.ts'
 import { ASSISTANT_FIXED, assistantLines, assistantPrefs, assistantShown, assistantThreadId, BANK_NOTICE, isAssistant, keptFromAssistant, setAsideBank, syncAssistantTitle } from './agentAssistant.ts'
@@ -462,7 +463,7 @@ export type TitleAlias = { title: string; until: number }
  * A turn that did not end with an answer: the server restarted (a deploy) or stopped without a
  * word (a crash) while it ran, it failed, or it was stopped.
  */
-export type Interruption = { reason: 'restart' | 'crash' | 'failed' | 'stopped'; error?: string; at: number; /** It was a compaction (/compact) that was cut short: Retry compacts again, with the same instructions */ compact?: { instructions?: string }; unreachable?: Unreachable }
+export type Interruption = { reason: 'restart' | 'crash' | 'failed' | 'stopped'; error?: string; at: number; /** It was a compaction (/compact) that was cut short: Retry compacts again, the same way */ compact?: { instructions?: string; asNeeded?: boolean }; unreachable?: Unreachable }
 /** A turn whose model could not be reached, and the backup the window may offer to answer it with. */
 export type Unreachable = { model: string; backup?: string; /** The backup may not see this thread's bank data */ barred?: boolean }
 export type ToolCall = { name: string; arguments: Record<string, unknown>; /** Its long texts are short (server/agentWindows.ts): what those were */ cut?: Record<string, { bytes: number; lines: number }> }
@@ -647,7 +648,7 @@ type Verdict = { allow: boolean; always?: 'edits' | 'command' | 'domain' | 'mail
 type Queued = { id: string; text: string; attachments: Attachment[]; zone: string | null; createdAt: number; /** For the running turn to read at its next step (server/agentSteer.ts); such ones come first */ steer?: boolean }
 export type QueuedInfo = { id: string; text: string; attachments: AttachmentInfo[]; createdAt: number; /** A window is editing it: the queue waits */ editing: boolean; /** The running turn reads it at its next step */ steer?: boolean }
 /** What a turn starts from: the user's message, its files and the time zone they are in. */
-type Ask = { text: string; files: Attachment[]; zone: string; again?: string; upscale?: ImageInput; inpaint?: ImageInput; /** Saved as: the user's message (default), or in a subagent's thread its parent agent's */ role?: 'user' | 'agent'; /** No message: the turn goes on from what waits in the thread's inbox (subagent results, messages for a subagent) */ continuation?: boolean; /** "Answer with …": this turn only runs on that model, the thread keeps its own */ model?: string; effort?: Effort | null; /** No message: the turn goes on from the rounds already saved, so no call is run twice */ resume?: boolean }
+type Ask = { text: string; files: Attachment[]; zone: string; again?: string; upscale?: ImageInput; inpaint?: ImageInput; /** Saved as: the user's message (default), or in a subagent's thread its parent agent's */ role?: 'user' | 'agent'; /** No message: the turn goes on from what waits in the thread's inbox (subagent results, messages for a subagent) */ continuation?: boolean; /** "Answer with …": this turn only runs on that model, the thread keeps its own */ model?: string; effort?: Effort | null; /** No message: the turn goes on from the rounds already saved, so no call is run twice */ resume?: boolean; /** With /compact: only as much as an automatic one would do (CompactStep) */ asNeeded?: boolean }
 const MAX_QUEUE = 20
 /**
  * The queued message a window is editing, by thread. The queue waits while one is, so a message is
@@ -1985,7 +1986,7 @@ export async function regenerateTitle(user: User, id: string): Promise<{ thread:
  * was compacted; `cleared` when old tool output was last cleared and what that did, while it still
  * counts; and `autoCompact` the threshold (percent of the window; null when it is off).
  */
-export async function contextOf(user: User, id: string, terminal = terminals.has(id)) {
+export async function contextOf(user: User, id: string, terminal = terminals.has(id), /** The app is there to run the terminal tool, which is then offered too */ exec = false) {
   const row = ownThread(user, id)
   const mode = modeOf(row.mode)
   const prompt = await agentsPrompt(user)
@@ -1997,7 +1998,7 @@ export async function contextOf(user: User, id: string, terminal = terminals.has
   const tokens = (s: string) => Math.ceil(s.length / 4)
   const sum = (role: string, f: (m: ChatMessage) => string = (m) => m.content) => history.filter((m) => m.role === role).reduce((n, m) => n + tokens(f(m)), 0)
   const count = (role: string) => history.filter((m) => m.role === role).length
-  const allowed = withRecall(row.id, toolsFor(user, thread.tools, row.project_id !== null, { workdir: !!thread.workdir, terminal, permission: thread.permission, model: row.model, thread: row.id, ...(row.quick === 0 ? { subagents: thread.permission === 'plan' ? 'read' : 'all' } : {}) }))
+  const allowed = withRecall(row.id, toolsFor(user, thread.tools, row.project_id !== null, { workdir: !!thread.workdir, terminal: terminal || exec, permission: thread.permission, model: row.model, thread: row.id, ...(row.quick === 0 ? { subagents: thread.permission === 'plan' ? 'read' : 'all' } : {}) }))
   // What is sent whole, and the deferred tools listed in the system prompt (server/agentToolLoad.ts).
   const { sent, deferred } = splitTools(allowed, loadedOf(row.id))
   const offered = new Set(allowed.map((t) => t.function.name))
@@ -4190,19 +4191,21 @@ async function talk(user: User, key: string, thread: string | null, body: { mode
 // model call whose context would pass the threshold, and once after a call the model refused for
 // being too long, which is then tried again.
 
+/** What was asked of a /compact: what to focus on; or (`asNeeded`: Compact now on the app's send button) to make room as an automatic one would: clearing old tool output when that is enough. */
+type CompactStep = { instructions?: string; asNeeded?: boolean }
 /** Threads compacting now, and whether it was asked for (with its instructions), for a restart that cuts one short. */
-const compacting = new Map<string, { manual: boolean; instructions?: string }>()
+const compacting = new Map<string, { manual: boolean } & CompactStep>()
 
 /** A model's refusal of a request for being too long for its context window, as Ollama words it. */
 const TOO_LONG = /context (length|window|size)|too (long|many tokens)|maximum context|exceeds? (the )?(max|context|model)|input length|prompt is too long|num_ctx/i
 const tooLong = (e: unknown) => e instanceof HttpError && e.status === 502 && TOO_LONG.test(e.message)
 
 /** "/compact" or "/compact keep the API details": a compaction instead of a message (null when it is not one). */
-function compactAsk(ask: Ask): { instructions?: string } | null {
+function compactAsk(ask: Ask): CompactStep | null {
   const m = /^\/compact(?:\s+([\s\S]*))?$/i.exec(ask.text.trim())
   if (!m || ask.files.length) return null
   const instructions = m[1]?.trim().slice(0, 4000)
-  return instructions ? { instructions } : {}
+  return instructions ? { instructions } : ask.asNeeded ? { asNeeded: true } : {}
 }
 
 /** Rough tokens of a request: about 4 characters a token, a picture about 800. */
@@ -4319,27 +4322,71 @@ function saveClear(thread: string, plan: NonNullable<ReturnType<typeof clearPlan
   send({ type: 'thread', thread: toThread(database().prepare('SELECT * FROM agent_threads WHERE id = ?').get(thread) as ThreadRow) })
 }
 
-/**
- * Makes room in a thread past the threshold: old tool output is cleared when that is enough, else
- * the older part is summarised. Answers whether it changed what the model gets. Throws when the
- * summary failed (or was stopped); what clearing frees is then still taken.
- */
-async function makeRoom(user: User, key: string, thread: string, o: Room & { model: string; vision: boolean; request: boolean }, signal: AbortSignal, send: (e: TurnEvent) => void): Promise<boolean> {
+/** How room would be made in a thread past the threshold: by clearing old tool output when that is enough, else by a summary of the older part; null when neither frees enough to be worth it. */
+function roomPlan(user: User, thread: string, o: Room & { vision: boolean }): { way: 'clear' | 'summary' | null; now: number; clear: ReturnType<typeof clearPlan> } {
   const { window, limit, fixed } = o
   const history = requestTokens(chatHistory(thread, o.vision))
   const now = fixed + history
   const b = budgetFor(agentSettings(user).compactKeep, o)
-  const plan = clearPlan(thread, b, o.vision)
-  if (plan && clearingIsEnough({ window, limit, now, cleared: now - plan.frees })) {
-    saveClear(thread, plan, now, send)
-    return true
-  }
+  const clear = clearPlan(thread, b, o.vision)
+  if (clear && clearingIsEnough({ window, limit, now, cleared: now - clear.frees })) return { way: 'clear', now, clear }
   const { boundary, rest, after } = sinceCompaction(thread)
   const { at, sizes } = splitRest(thread, rest, after, b, history, o.vision)
   const goes = tokensIn(sizes.slice(0, at)) + (boundary ? requestTokens([summaryMessage(boundary)]) : 0)
-  if (!compactable(thread) || !summaryIsWorth({ window, limit, fixed, goes, stays: b.summary + b.said })) return false
+  return { way: compactable(thread) && summaryIsWorth({ window, limit, fixed, goes, stays: b.summary + b.said }) ? 'summary' : null, now, clear }
+}
+
+/** Where a thread compacts by itself on a model: past `limit` tokens of its `window` (null: never, or the window is not known). */
+async function compactsAt(user: User, assistant: boolean, model: string) {
+  const info = await modelInfo(user, model)
+  const settings = agentSettings(user)
+  // The assistant is one conversation for months: it compacts whatever Settings says for other
+  // threads, taking a window of 128k tokens when the model does not say its own.
+  const compacts = settings.autoCompact || assistant
+  const window = info?.contextLength ?? (assistant ? 128_000 : null)
+  return { info, settings, compacts, window, limit: compacts && window ? Math.floor((window * settings.compactAt) / 100) : null, vision: info?.vision ?? false }
+}
+
+/**
+ * Whether room is made before a message of this size goes in, and how: when it would take the
+ * context past the threshold and making room is worth it. The turn asks this, and the app for its
+ * send button (roomAhead), so what the button says is what happens. `fixed`: what is sent besides
+ * the conversation so far.
+ */
+async function roomBefore(user: User, thread: string, at: { window: number | null; limit: number | null; vision: boolean }, size: MessageSize, from: { terminal: boolean; exec: boolean }) {
+  const incoming = incomingTokens(size, at.vision)
+  const { estimate } = await contextOf(user, thread, from.terminal, from.exec)
+  const over = at.limit !== null && estimate + incoming > at.limit && compactable(thread)
+  const fixed = over ? Math.max(0, estimate - requestTokens(chatHistory(thread, at.vision))) + incoming : 0
+  return { estimate, incoming, fixed, way: over ? roomPlan(user, thread, { window: at.window!, limit: at.limit!, fixed, vision: at.vision }).way : null }
+}
+
+/** For the app's send button: what sending a message of this size (nothing: Compact now) would first do to the thread as it is now, on its model. */
+export async function roomAhead(user: User, id: string, query: URLSearchParams) {
+  const row = ownThread(user, id)
+  const n = (name: string) => Math.max(0, Math.min(100_000_000, Math.floor(Number(query.get(name)) || 0)))
+  const { settings, compacts, window, limit, vision } = await compactsAt(user, !!row.assistant, row.model)
+  const size: MessageSize = { chars: n('chars'), pictures: n('pictures'), pages: n('pages') }
+  const { estimate, way } = window ? await roomBefore(user, row.id, { window, limit, vision }, size, { terminal: false, exec: true }) : { estimate: 0, way: null }
+  // The settings it went by: a window that has just changed one asks again until they are the same.
+  return { model: row.model, window, limit, vision, compacts, estimate, way, settings: { autoCompact: settings.autoCompact, compactAt: settings.compactAt, compactKeep: settings.compactKeep } }
+}
+
+/**
+ * Makes room in a thread past the threshold (roomPlan). Answers whether it changed what the model
+ * gets. Throws when the summary failed (or was stopped); what clearing frees is then still taken.
+ * `asked`: with Compact now, not by itself.
+ */
+async function makeRoom(user: User, key: string, thread: string, o: Room & { model: string; vision: boolean; request: boolean; asked?: boolean }, signal: AbortSignal, send: (e: TurnEvent) => void): Promise<boolean> {
+  const { window } = o
+  const { way, now, clear: plan } = roomPlan(user, thread, o)
+  if (way === 'clear') {
+    saveClear(thread, plan!, now, send)
+    return true
+  }
+  if (!way) return false
   try {
-    await compactThread(user, key, thread, { auto: true, reason: 'threshold', request: o.request, model: o.model, room: o }, signal, send)
+    await compactThread(user, key, thread, { ...(o.asked ? { auto: false, asNeeded: true } : { auto: true, reason: 'threshold' }), request: o.request, model: o.model, room: o }, signal, send)
     return true
   } catch (e) {
     if (!signal.aborted && plan && plan.frees >= window * 0.1) saveClear(thread, plan, now, send)
@@ -4364,13 +4411,13 @@ function* saidBefore(thread: string, keep: number | null, not: number): Generato
  * messages from that part. `request` (in the middle of a turn) keeps the message being worked on
  * whole, when it is not in the part that stays. Answers the compaction message.
  */
-async function compactThread(user: User, key: string, thread: string, opts: { auto: boolean; reason?: Compaction['reason']; instructions?: string; request?: boolean; /** In a turn: the model it runs on, whatever the thread is set to meanwhile */ model?: string; room?: Room }, signal: AbortSignal, send: (e: TurnEvent) => void): Promise<AgentMessage> {
+async function compactThread(user: User, key: string, thread: string, opts: { auto: boolean; reason?: Compaction['reason']; instructions?: string; asNeeded?: boolean; request?: boolean; /** In a turn: the model it runs on, whatever the thread is set to meanwhile */ model?: string; room?: Room }, signal: AbortSignal, send: (e: TurnEvent) => void): Promise<AgentMessage> {
   const row = database().prepare('SELECT * FROM agent_threads WHERE id = ?').get(thread) as ThreadRow | undefined
   if (!row) throw new HttpError(404, 'No such thread')
   if (!compactable(thread)) throw new HttpError(409, sinceCompaction(thread).boundary ? 'Nothing new to compact since the last time' : 'There is nothing to compact yet')
   const model = opts.model ?? row.model
   const level = agentSettings(user).compactKeep
-  compacting.set(thread, { manual: !opts.auto, ...(opts.instructions ? { instructions: opts.instructions } : {}) })
+  compacting.set(thread, { manual: !opts.auto, ...(opts.instructions ? { instructions: opts.instructions } : {}), ...(opts.asNeeded ? { asNeeded: true } : {}) })
   send({ type: 'compact', state: 'start', auto: opts.auto })
   try {
     const info = await modelInfo(user, model)
@@ -4468,12 +4515,16 @@ async function compactThread(user: User, key: string, thread: string, opts: { au
 }
 
 /** A /compact as a step in a chain of turns (sent, or next in the queue). */
-async function compactTurn(user: User, thread: string, instructions: string | undefined, ctl: AbortController, send: (e: TurnEvent) => void): Promise<TurnResult> {
-  const step = instructions ? { instructions } : {}
+async function compactTurn(user: User, thread: string, step: CompactStep, ctl: AbortController, send: (e: TurnEvent) => void, fromTerminal: boolean): Promise<TurnResult> {
   try {
     const key = threadKey(user, thread)
     // Nothing new since the last boundary (a /compact queued twice): nothing to do.
-    if (compactable(thread)) await compactThread(user, key, thread, { auto: false, ...step }, ctl.signal, send)
+    if (step.asNeeded) {
+      const row = ownThread(user, thread)
+      const { window, limit, vision } = await compactsAt(user, !!row.assistant, row.model)
+      const before = await roomBefore(user, thread, { window, limit, vision }, NO_MESSAGE, { terminal: fromTerminal, exec: executors.has(thread) })
+      if (before.way) await makeRoom(user, key, thread, { window: window!, limit: limit!, fixed: before.fixed, model: row.model, vision, request: false, asked: true }, ctl.signal, send)
+    } else if (compactable(thread)) await compactThread(user, key, thread, { auto: false, ...step }, ctl.signal, send)
     send({ type: 'done' })
     return { outcome: 'answered' }
   } catch (e) {
@@ -4656,16 +4707,16 @@ export type TurnEvent =
 /** How a turn ended: with an answer, with an error, or stopped. */
 type Outcome = 'answered' | 'failed' | 'stopped'
 /** A turn's end, and (for a /compact) its instructions, so that Retry compacts again. */
-type TurnResult = { outcome: Outcome; error?: string; compact?: { instructions?: string }; unreachable?: Unreachable }
+type TurnResult = { outcome: Outcome; error?: string; compact?: CompactStep; unreachable?: Unreachable }
 
 /**
  * Adds the user's message and answers it, streaming JSON lines (TurnEvent) to the response. When
  * it is done and messages are queued, the next one is answered on the same stream, and so on. The
  * turn goes on when the window goes away; Stop ends it, and what was finished by then stays saved.
  */
-export async function runTurn(res: ServerResponse, user: User, id: string, body: { text?: string; attachments?: unknown; client?: { terminal?: unknown; exec?: unknown; timeZone?: unknown } }) {
+export async function runTurn(res: ServerResponse, user: User, id: string, body: { text?: string; attachments?: unknown; /** With /compact: Compact now, which does what an automatic one would */ asNeeded?: unknown; client?: { terminal?: unknown; exec?: unknown; timeZone?: unknown } }) {
   const row = ownThread(user, id)
-  const ask = askFrom(user, body)
+  const ask = { ...askFrom(user, body), ...(body.asNeeded === true ? { asNeeded: true } : {}) }
   if (running.has(row.id)) throw new HttpError(409, 'This thread is still answering')
   if (compactAsk(ask) && !compactable(row.id)) throw new HttpError(409, sinceCompaction(row.id).boundary ? 'Nothing new to compact since the last time' : 'There is nothing to compact yet')
   checkTurnRoom(user)
@@ -4838,7 +4889,7 @@ async function turn(user: User, thread: string, ask: Ask, ctl: AbortController, 
   if (ask.again || ask.upscale || ask.inpaint) return imageAgainTurn(user, thread, ask.again, ctl, send, ask.upscale ?? ask.inpaint)
   // /compact is no message for the model: the thread is compacted instead.
   const step = compactAsk(ask)
-  if (step) return compactTurn(user, thread, step.instructions, ctl, send)
+  if (step) return compactTurn(user, thread, step, ctl, send, fromTerminal)
   const { text, files, zone } = ask
   // A subagent's turn (its thread is quick = 4): its parent's tools and mode, never more, and none of
   // a chat's extras (titles, suggested replies, skills by /name, @mentions).
@@ -4857,15 +4908,8 @@ async function turn(user: User, thread: string, ask: Ask, ctl: AbortController, 
     if (turnModel !== row.model) turnInstead.set(thread, row.model)
     const isAssistant = !!row.assistant
     if (isAssistant) syncAssistantTitle(user.id)
-    const info = await modelInfo(user, turnModel)
     // Compacting by itself (Settings → Agents): past this many tokens, when the window's size is known.
-    const settings = agentSettings(user)
-    // The assistant is one conversation for months: it compacts whatever Settings says for other
-    // threads, taking a window of 128k tokens when the model does not say its own.
-    const compacts = settings.autoCompact || isAssistant
-    const contextWindow = info?.contextLength ?? (isAssistant ? 128_000 : null)
-    const limit = compacts && contextWindow ? Math.floor((contextWindow * settings.compactAt) / 100) : null
-    const vision = info?.vision ?? false
+    const { info, settings, compacts, window: contextWindow, limit, vision } = await compactsAt(user, isAssistant, turnModel)
     /** Old tool output cleared, or a summary (makeRoom): whether the model gets something else now. `fixed`: what is sent besides the conversation. A failure only goes to the log. */
     const roomFor = async (fixed: number, request: boolean) => {
       try {
@@ -4879,9 +4923,8 @@ async function turn(user: User, thread: string, ask: Ask, ctl: AbortController, 
     // Before the message goes in: when it would take the context past the threshold, what came
     // before is compacted first, so this turn starts fresh with the message and its files whole.
     if (limit && !childRow && compactable(row.id)) {
-      const incoming = Math.ceil((text.length + files.reduce((n, f) => n + (f.text?.length ?? 0), 0)) / 4) + (files.filter((f) => f.kind === 'image').length + (info?.vision ? inlinePages(files).length : 0)) * 800
-      const { estimate } = await contextOf(user, row.id, fromTerminal)
-      if (estimate + incoming > limit) await roomFor(Math.max(0, estimate - requestTokens(chatHistory(row.id, vision))) + incoming, !!ask.resume)
+      const before = await roomBefore(user, row.id, { window: contextWindow, limit, vision }, messageSize(text, files), { terminal: fromTerminal, exec: executors.has(row.id) })
+      if (before.way) await roomFor(before.fixed, !!ask.resume)
     }
     // /name for a skill: its instructions go along as an attachment the window shows.
     const extrasOf = async (t: Thread, said: string): Promise<Attachment[]> => {
@@ -4998,9 +5041,8 @@ async function turn(user: User, thread: string, ask: Ask, ctl: AbortController, 
       for (let q = dueSteer(row.id); q; q = dueSteer(row.id)) {
         // As before a turn's own message: one that would not fit has what came before it compacted first.
         if (limit && round - compactedAt > 1 && worthCompacting(row.id)) {
-          const incoming = Math.ceil((q.text.length + q.attachments.reduce((n, f) => n + (f.text?.length ?? 0), 0)) / 4) + (q.attachments.filter((f) => f.kind === 'image').length + (info?.vision ? inlinePages(q.attachments).length : 0)) * 800
-          const { estimate } = await contextOf(user, row.id, fromTerminal)
-          if (estimate + incoming > limit && (await roomFor(Math.max(0, estimate - requestTokens(chatHistory(row.id, vision))) + incoming, true))) compactedAt = round
+          const before = await roomBefore(user, row.id, { window: contextWindow, limit, vision }, messageSize(q.text, q.attachments), { terminal: fromTerminal, exec: executors.has(row.id) })
+          if (before.way && (await roomFor(before.fixed, true))) compactedAt = round
         }
         const more = await extrasOf(current(), q.text)
         ctl.signal.throwIfAborted()
@@ -5120,8 +5162,11 @@ async function turn(user: User, thread: string, ask: Ask, ctl: AbortController, 
       }
       const fixedNow = () => Math.max(0, requestTokens(messages, offer) - requestTokens(chatHistory(row.id, vision)))
       // Past the threshold: room is made first, in this turn's work so far too (the message it
-      // works on stays word for word).
-      if (limit && round - compactedAt > 1 && requestTokens(messages, offer) > limit && worthCompacting(row.id) && (await roomFor(fixedNow(), true))) {
+      // works on stays word for word). In the first round the count before the message (roomBefore)
+      // has the say, which the send button went by: the whole request is counted a little higher
+      // (the tags around a file, the app's note), and only what came on top of the message (a skill,
+      // an @mention, the folder's AGENTS.md) may still take it well past the threshold.
+      if (limit && round - compactedAt > 1 && requestTokens(messages, offer) > limit * (round === 0 ? 1.02 : 1) && worthCompacting(row.id) && (await roomFor(fixedNow(), true))) {
         compactedAt = round
         rebuild()
       }
@@ -5643,7 +5688,7 @@ function shutdownTurns() {
       else closeOpenCalls(thread, 'The server restarted before this finished')
       // A /compact cut short says so, for Retry to compact again (not to answer the last message anew).
       const c = compacting.get(thread)
-      const compact = c?.manual ? { compact: c.instructions ? { instructions: c.instructions } : {} } : {}
+      const compact = c?.manual ? { compact: { ...(c.instructions ? { instructions: c.instructions } : {}), ...(c.asNeeded ? { asNeeded: true } : {}) } } : {}
       database().prepare('UPDATE agent_threads SET turn_at = NULL, interrupted = ? WHERE id = ?').run(JSON.stringify({ reason: 'restart', at: now, ...compact } satisfies Interruption), thread)
     } catch (e) {
       console.error('[agents] could not mark a turn as interrupted:', (e as Error).message)
@@ -5803,7 +5848,7 @@ export async function retryTurn(res: ServerResponse, user: User, id: string, bod
   // Continue, and another model, go on from the rounds already saved, when there are any: what ran is not run again.
   const goesOn = !!model || (body.continue === true && !cut?.compact && !again && !upscale && !inpaint)
   const resume = goesOn && !!database().prepare("SELECT 1 FROM agent_messages WHERE thread_id = ? AND id > ? AND role = 'tool' LIMIT 1").get(row.id, last!.id)
-  const ask: Ask = cut?.compact ? { text: `/compact ${cut.compact.instructions ?? ''}`.trim(), files: [], zone } : resume ? { text: '', files: [], zone, resume, ...override } : { text: last!.content, files: filesOf(row.id, last!.id), zone, again, upscale, inpaint, ...override }
+  const ask: Ask = cut?.compact ? { text: `/compact ${cut.compact.instructions ?? ''}`.trim(), files: [], zone, ...(cut.compact.asNeeded ? { asNeeded: true } : {}) } : resume ? { text: '', files: [], zone, resume, ...override } : { text: last!.content, files: filesOf(row.id, last!.id), zone, again, upscale, inpaint, ...override }
   res.writeHead(200, { 'Content-Type': 'application/x-ndjson; charset=utf-8', 'Cache-Control': 'no-store', 'X-Accel-Buffering': 'no', ...SECURITY })
   // Commit point: only a session that is still good deletes the old reply and asks again.
   if (!bindResponse(res, user.id)) return
