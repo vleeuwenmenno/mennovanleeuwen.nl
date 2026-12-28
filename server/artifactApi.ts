@@ -18,7 +18,7 @@ import {
 } from './artifactStore.ts'
 import { artifactsOrigin, contentTypeFor } from './artifactHeaders.ts'
 import { renderToken } from './artifactTokens.ts'
-import { createShare, deleteShare, listShares, updateShare } from './artifactShares.ts'
+import { createShare, deleteShare, hideShares, listShares, updateShare } from './artifactShares.ts'
 import { APP_ICON_BODY, appIconInfo, putAppIcon } from './artifactApp.ts'
 import { clearSaves, listSaves, putSave, SAVE_BODY, saveStamps } from './artifactSaves.ts'
 import { commitGit, createFromGit, diffPart, gitStatus, linkGit, lookAtRepo, reviewGit, syncGit, unlinkGit } from './artifactGit.ts'
@@ -46,6 +46,7 @@ const R_SAVES = new RegExp(`^/api/artifacts/${ID}/saves$`)
 const R_APP_ICON = new RegExp(`^/api/artifacts/${ID}/app-icon$`)
 const R_GIT = new RegExp(`^/api/artifacts/${ID}/git$`)
 const R_GIT_ACT = new RegExp(`^/api/artifacts/${ID}/git/(sync|commit|review|diff)$`)
+const R_PUBLISH = new RegExp(`^/api/artifacts/${ID}/publish$`)
 const R_SHARE = new RegExp(`^/api/artifacts/${ID}/shares/([A-Za-z0-9_-]+)$`)
 
 function bad(): never {
@@ -327,11 +328,23 @@ export async function handleArtifactsApi(req: IncomingMessage, res: ServerRespon
     return json(res, 200, await syncGit(user, id, { take: b.take === 'git' })), true
   }
 
+  m = R_PUBLISH.exec(path)
+  if (m) {
+    if (method !== 'POST') throw new HttpError(405, 'Method not allowed')
+    const b = object(await readJson<unknown>(req, SMALL_BODY))
+    if (typeof b.hidden !== 'boolean') bad()
+    return json(res, 200, { shares: hideShares(user.id, user.admin, m[1], b.hidden) }), true
+  }
+
   m = R_SHARE.exec(path)
   if (m) {
     const id = m[1]
     if (method === 'PATCH') {
       const b = object(await readJson<unknown>(req, SMALL_BODY))
+      if (b.hidden !== undefined) {
+        if (typeof b.hidden !== 'boolean' || b.kind !== undefined || b.version !== undefined) bad()
+        return json(res, 200, hideShares(user.id, user.admin, id, b.hidden, m[2]).find((s) => s.token === m![2])), true
+      }
       // Fixing a share needs the version meant: the current one may have changed since it was read.
       if (!isShareKind(b.kind) || (b.kind === 'version' ? !isInt(b.version) : b.version !== undefined)) bad()
       needArtifact(user.id, id)

@@ -1,6 +1,6 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { COMMIT_MESSAGE_MAX, VISIBILITY, type ArtifactGitChange, type ArtifactGitReview, type ArtifactGitStatus, type CommitGitResponse, type LinkGitRequest, type LinkGitResponse, type RepoVisibility, type SecretFinding } from '../data/artifactGit'
-import type { ArtifactDetail } from '../data/artifacts'
+import type { ArtifactDetail, ArtifactSummary } from '../data/artifacts'
 import { loadArtifactList } from '../data/artifactfs'
 import { commitGit, createFromGit, getArtifact, gitStatus, linkGit, lookAtRepo, reviewGit, syncGit, unlinkGit } from '../data/artifactsClient'
 import type { GitBranch, GitRepoList } from '../data/gitTypes'
@@ -224,7 +224,7 @@ const STATE: Record<NonNullable<ArtifactGitStatus['state']>, string> = {
   diverged: 'Both sides changed',
 }
 
-function GitPanel({ d, onChanged, openSettings }: { d: ArtifactDetail; onChanged: () => void; openSettings: () => void }) {
+function GitPanel({ d, onChanged, openSettings }: { d: ArtifactSummary; onChanged: () => void; openSettings: () => void }) {
   const [s, setS] = useState<ArtifactGitStatus | null>(null)
   const [busy, setBusy] = useState('')
   const [error, setError] = useState('')
@@ -512,7 +512,7 @@ const settings = (wm: WM, dialog: AbortController) => () => {
 }
 
 /** The Git dialog of an artifact. */
-export async function openArtifactGit(d: ArtifactDetail, wm: WM, onDetail?: (next: ArtifactDetail) => void) {
+export async function openArtifactGit(d: ArtifactSummary, wm: WM, onDetail?: (next: ArtifactDetail) => void) {
   const dialog = new AbortController()
   const changed = () =>
     void (async () => {

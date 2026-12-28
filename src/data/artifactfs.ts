@@ -146,7 +146,7 @@ export function noteArtifactVersion(id: string, version: number, d?: ArtifactSum
 }
 
 function applyDetail(d: ArtifactDetail, ours: boolean) {
-  const summary: ArtifactSummary = { id: d.id, title: d.title, icon: d.icon, kind: d.kind, iconUrl: d.iconUrl, currentVersion: d.currentVersion, versions: d.versions, bytes: d.bytes, network: d.network, createdAt: d.createdAt, updatedAt: d.updatedAt }
+  const summary: ArtifactSummary = { id: d.id, title: d.title, icon: d.icon, kind: d.kind, iconUrl: d.iconUrl, currentVersion: d.currentVersion, versions: d.versions, bytes: d.bytes, network: d.network, links: d.links, savedBytes: d.savedBytes, ...(d.git ? { git: d.git } : {}), createdAt: d.createdAt, updatedAt: d.updatedAt }
   noteArtifactList([...(list ?? []).filter((a) => a.id !== d.id), summary], ours)
 }
 

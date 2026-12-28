@@ -78,6 +78,12 @@ export type ArtifactSummary = {
   bytes: number
   /** The frame may reach any https: address (off: only its own files and the library CDNs) */
   network: boolean
+  /** Its public links that work now, and the hidden ones that can be brought back; expired ones are in neither */
+  links: { live: number; hidden: number }
+  /** Bytes of the data its page saved */
+  savedBytes: number
+  /** The linked repository (src/data/artifactGit.ts), as text: `owner/repo@branch` */
+  git?: string
   createdAt: number
   updatedAt: number
 }
@@ -93,7 +99,7 @@ export type ArtifactVersion = {
   pinned: boolean
 }
 
-export type ArtifactDetail = ArtifactSummary & { versionList: ArtifactVersion[]; /** Bytes of the data its page saved */ savedBytes?: number; /** The linked repository (src/data/artifactGit.ts), as text: `owner/repo@branch` */ git?: string }
+export type ArtifactDetail = ArtifactSummary & { versionList: ArtifactVersion[] }
 
 export type ArtifactFile = {
   /** Canonical path, relative, '/'-separated, no leading slash (see src/data/artifactPaths.ts) */
@@ -125,6 +131,8 @@ export type ArtifactShare = {
   createdAt: number
   /** null: until removed */
   expiresAt: number | null
+  /** Kept but shut: visitors get the same 404 as for a removed one, until it is shown again */
+  hidden: boolean
   /** Path of the public page: /a/s/<token> */
   url: string
 }
@@ -147,6 +155,8 @@ export type ArtifactShare = {
 // GET    /api/artifacts/:id/shares                   -> { shares: ArtifactShare[] }
 // POST   /api/artifacts/:id/shares         CreateShareRequest     -> ArtifactShare   (admins only)
 // PATCH  /api/artifacts/:id/shares/:token  UpdateShareRequest     -> ArtifactShare   (admins only; the link stays the same)
+// PATCH  /api/artifacts/:id/shares/:token  { hidden: boolean }    -> ArtifactShare   (showing: admins only)
+// POST   /api/artifacts/:id/publish        { hidden: boolean }    -> { shares: ArtifactShare[] }  (all of them; showing: admins only)
 // DELETE /api/artifacts/:id/shares/:token            -> { ok: true }
 // GET    /api/artifacts/:id/saves                    -> ArtifactSaves
 // GET    /api/artifacts/:id/saves?stamps             -> { stamps }          (who wrote what, without the values)

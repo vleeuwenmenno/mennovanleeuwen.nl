@@ -35,3 +35,6 @@ export const reviewGit = (id: string) => api<ArtifactGitReview>(`${base(id)}/git
 export const diffPart = (r: Pick<ArtifactGitReview, 'id' | 'version' | 'base'>, path: string, from: number) =>
   api<DiffPart>(`${base(r.id)}/git/diff?${new URLSearchParams({ version: String(r.version), base: r.base, path, from: String(from) })}`)
 export const lookAtRepo = (at: { source: string; owner: string; repo: string }) => api<RepoLook>(`/api/artifacts/git/repo?${new URLSearchParams(at)}`)
+/** Hides or shows one public link, or all of them. */
+export const hideShare = (id: string, token: string, hidden: boolean) => api<ArtifactShare>(`${base(id)}/shares/${encodeURIComponent(token)}`, { method: 'PATCH', json: { hidden } })
+export const hideShares = (id: string, hidden: boolean) => api<{ shares: ArtifactShare[] }>(`${base(id)}/publish`, { method: 'POST', json: { hidden } })

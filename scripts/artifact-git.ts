@@ -383,6 +383,11 @@ for (const kind of ['github', 'gitea'] as const) {
   await call('POST', `/${id}/shares`, { kind: 'latest', expiresIn: null })
   it('a link that is always the latest is', ((await call('GET', `/${id}/git`)).body as J).liveShares === 1)
 
+  await call('POST', `/${id}/publish`, { hidden: true })
+  it('…but not while it is hidden', ((await call('GET', `/${id}/git`)).body as J).liveShares === 0)
+  it('another account can’t publish it', (await call('POST', `/${id}/publish`, { hidden: false }, 2)).status === 404 && ((await call('GET', `/${id}/git`)).body as J).liveShares === 0)
+  await call('POST', `/${id}/publish`, { hidden: false })
+
   // The name belongs to another repository now.
   r.id += 1000
   const other = await call('POST', `/${id}/git/sync`, { take: 'git' })
