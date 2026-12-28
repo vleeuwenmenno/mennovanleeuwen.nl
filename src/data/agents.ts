@@ -881,6 +881,9 @@ export function toolLabel(call: ToolCall, result?: string): string {
     case 'artifact_read': return s('path') ? artifactReadLabel(s('path'), a.offset, result) : 'Looked at an artifact'
     case 'artifact_create': return `Made the artifact “${s('title') || 'Untitled'}”`
     case 'artifact_update': return 'Changed an artifact'
+    case 'artifact_git_status': return 'Looked at an artifact’s Git link'
+    case 'artifact_git_sync': return 'Synced an artifact with Git'
+    case 'artifact_git_commit': return `${result?.startsWith('{"committed"') ? 'Committed' : 'Commit'} “${s('message').split('\n')[0].slice(0, 80)}”`
     case 'artifact_view': {
       const seen = /"artifact":\{"id":"[0-9a-f]{16}","title":("(?:[^"\\]|\\.)*")/.exec(result ?? '')
       let title = ''

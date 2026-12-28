@@ -10,6 +10,7 @@ import { ask, askText, tell } from '../os/Dialogs'
 import { uiScale } from '../os/uiScale'
 import type { useWM } from '../os/wm'
 import { clearSavedData, knownSavedBytes } from './ArtifactFrame'
+import { openArtifactGit } from './ArtifactGit'
 import { openArtifactShares } from './ArtifactShare'
 import './Artifacts.css'
 
@@ -121,6 +122,7 @@ export function artifactMenuItems(ctx: ArtifactMenuCtx): MenuItem[] {
     { label: 'Open in Xed', hint: v === d.currentVersion ? 'Every save is a new version' : `v${v}: saving makes a new version on top of it`, onSelect: act(() => openArtifactInXed(wm, d.id, v)) },
     { separator: true },
     ...(ctx.admin ? [{ label: 'Share…', hint: 'Public links: make, change, remove', onSelect: act(() => openArtifactShares(d, v)) }] : []),
+    { label: d.git ? 'Git…' : 'Link to Git…', hint: d.git ? `Sync and commit: ${d.git}` : 'Follow a branch, and commit to it', onSelect: act(() => openArtifactGit(d, wm, ctx.onDetail)) },
     installed
       ? { label: 'Installed ✓ — open launchers', onSelect: () => wm.open('settings', { section: 'launchers', t: String(Date.now()) }) }
       : {

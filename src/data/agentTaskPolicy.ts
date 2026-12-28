@@ -41,6 +41,8 @@ const NO_IMAGES = 'Image generation is not available in task runs yet'
 const NO_SUBAGENTS = 'Task runs do not start subagents (yet): a run in the background fanning out costs too much unseen'
 const NO_CHAT_THREADS = 'Not in task runs: a run never starts or manages chat threads (nobody is there to ask)'
 
+const NO_GIT = 'Not in task runs: commits are made from chat threads, where you approve each one'
+
 export const TASK_TOOLS: Record<string, TaskTool> = {
   web_search: { group: 'web', class: 'read', label: 'Search the web', default: 'allow', untrusted: true },
   web_fetch: { group: 'web', class: 'read', label: 'Read web pages (only on the sites you list without asking)', default: 'allow', untrusted: true },
@@ -90,6 +92,9 @@ export const TASK_TOOLS: Record<string, TaskTool> = {
   artifact_update: { group: 'chat', class: 'write', label: 'Change an artifact (a new version)', default: 'block', unavailable: 'Not in task runs (yet): artifacts are made in chat threads' },
   artifact_view: { group: 'chat', class: 'private', label: 'Look at an artifact running', default: 'block', unavailable: 'Not in task runs (yet): artifacts are made in chat threads' },
   artifact_console: { group: 'chat', class: 'private', label: 'Read the console of an open artifact', default: 'block', unavailable: 'Not in task runs: nobody is there with the artifact open' },
+  artifact_git_status: { group: 'chat', class: 'private', label: "Look at an artifact's Git link", default: 'block', untrusted: true, unavailable: NO_GIT },
+  artifact_git_sync: { group: 'chat', class: 'write', label: 'Take newer commits into an artifact', default: 'block', untrusted: true, unavailable: NO_GIT },
+  artifact_git_commit: { group: 'chat', class: 'egress', label: "Commit an artifact's changes to its repository", default: 'block', unavailable: NO_GIT },
   python_run: { group: 'chat', class: 'lasting', label: 'Run a Python script in the sandbox', default: 'block', unavailable: 'Not in task runs (yet): Python scripts run only in chat threads' },
   save_generated_image: { group: 'seafile_write', class: 'write', label: 'Save a generated picture to Seafile', default: 'block', unavailable: NO_IMAGES },
   remember: { group: 'memory', class: 'lasting', label: 'Remember facts', default: 'block' },

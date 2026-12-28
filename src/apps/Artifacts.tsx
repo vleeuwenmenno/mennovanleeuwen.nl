@@ -10,6 +10,7 @@ import { artifactMenuItems, MenuIcon, openMenuButton } from './artifactMenu'
 import { useAccount } from '../os/account'
 import { tell } from '../os/Dialogs'
 import { newArtifact } from './newArtifact'
+import { newArtifactFromGit } from './ArtifactGit'
 import { ConsoleButton, ConsoleDock, consoleMenuItem, useArtifactConsole } from './ArtifactConsole'
 import { ArtifactIcon } from './ArtifactIcon'
 import { ArtifactsEditor } from './ArtifactsEditor'
@@ -203,6 +204,11 @@ export function Artifacts({ win, onBack, returnTo }: { win: WinState; /** When s
     if (!made) return
     setOpenId(made.id)
     setEditing(true)
+  }
+
+  const fromGit = async () => {
+    const made = await newArtifactFromGit(wm)
+    if (made) setOpenId(made.id)
   }
 
   const importZip = async (file: File | undefined) => {
@@ -459,6 +465,9 @@ export function Artifacts({ win, onBack, returnTo }: { win: WinState; /** When s
           </button>
           <button type="button" className="art-btn" onClick={() => importRef.current?.click()}>
             Import .zip
+          </button>
+          <button type="button" className="art-btn" onClick={() => void fromGit()}>
+            From Git…
           </button>
           <input
             ref={importRef}

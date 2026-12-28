@@ -22,8 +22,8 @@ const EXPIRY: { value: Expiry; label: string }[] = [
   { value: 'none', label: 'Until removed' },
 ]
 
-/** The three kinds, each saying what becomes public. */
-function KindPicker({ v, value, onChange }: { v: number; value: ArtifactShareKind; onChange: (kind: ArtifactShareKind) => void }) {
+/** The three kinds, each saying what becomes public. `git`: the artifact is linked to a repository, whose commits are versions too. */
+function KindPicker({ v, git, value, onChange }: { v: number; git?: string; value: ArtifactShareKind; onChange: (kind: ArtifactShareKind) => void }) {
   const name = useId()
   const kinds: [ArtifactShareKind, string, string][] = [
     ['version', `Only this version (v${v})`, 'New versions stay private.'],
@@ -41,13 +41,14 @@ function KindPicker({ v, value, onChange }: { v: number; value: ArtifactShareKin
           </span>
         </label>
       ))}
+      {git && value !== 'version' && <p className="art-git-warn">This artifact is linked to {git}: every commit there becomes public at once too, by whoever made it.</p>}
     </div>
   )
 }
 
 type RowMode = 'show' | 'change' | 'remove'
 
-function ShareRow({ share, onChange, onRemoved }: { share: ArtifactShare; onChange: (s: ArtifactShare) => void; onRemoved: () => void }) {
+function ShareRow({ share, git, onChange, onRemoved }: { share: ArtifactShare; git?: string; onChange: (s: ArtifactShare) => void; onRemoved: () => void }) {
   const mobile = useIsMobile()
   const [copied, setCopied] = useState(false)
   const [mode, setMode] = useState<RowMode>('show')
@@ -114,7 +115,7 @@ function ShareRow({ share, onChange, onRemoved }: { share: ArtifactShare; onChan
       )}
       {mode === 'change' && (
         <>
-          <KindPicker v={share.version} value={kind} onChange={setKind} />
+          <KindPicker v={share.version} git={git} value={kind} onChange={setKind} />
           <div className="art-share-actions">
             <span>The link stays the same.</span>
             <button type="button" className="btn btn-small" autoFocus onClick={back}>
@@ -186,7 +187,7 @@ function SharePanel({ d, v }: { d: ArtifactDetail; v: number }) {
   return (
     <div className="art-share">
       <p>Anyone with the link can open it, in a sandbox, until it expires or you remove it.</p>
-      <KindPicker v={v} value={kind} onChange={setKind} />
+      <KindPicker v={v} git={d.git} value={kind} onChange={setKind} />
       <div className="art-share-row">
         <Select value={expiry} onChange={setExpiry} options={EXPIRY} aria-label="How long the link works" />
         <button type="button" className="btn btn-small btn-primary" disabled={busy || shares === null} onClick={() => void create()}>
@@ -201,7 +202,7 @@ function SharePanel({ d, v }: { d: ArtifactDetail; v: number }) {
       <p className="art-share-tip">For your own phone, use “Add to home screen…” in the menu instead: always the latest, and it keeps saves. Public links don’t save.</p>
       {!!shares?.length && <strong className="art-share-head">Links to this artifact</strong>}
       {shares?.map((s) => (
-        <ShareRow key={s.token} share={s} onChange={(next) => setShares((list) => list?.map((x) => (x.token === next.token ? next : x)) ?? null)} onRemoved={() => setShares((list) => list?.filter((x) => x.token !== s.token) ?? null)} />
+        <ShareRow key={s.token} share={s} git={d.git} onChange={(next) => setShares((list) => list?.map((x) => (x.token === next.token ? next : x)) ?? null)} onRemoved={() => setShares((list) => list?.filter((x) => x.token !== s.token) ?? null)} />
       ))}
     </div>
   )

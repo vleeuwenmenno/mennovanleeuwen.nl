@@ -4,6 +4,7 @@ import { stopTurnsOf } from './agents.ts'
 import { forgetAppCodes, isAdmin, signInProviders, type User } from './auth.ts'
 import { database, decrypt, userGone } from './db.ts'
 import { disconnectBank } from './bank.ts'
+import { sourceGone } from './forges.ts'
 import { disconnectGoogle } from './google.ts'
 import { HttpError } from './http.ts'
 import { endAccount } from './liveSessions.ts'
@@ -103,6 +104,7 @@ export async function unlinkIdentity(user: User, provider: string): Promise<{ si
     throw e
   }
   forgetAppCodes(user.id)
+  if (provider === 'github') sourceGone(user.id, 'github')
   const demoted = provider === 'github' && user.admin
   if (demoted) signOutEverywhere(user.id)
   if (provider === 'github') await withPrivateTarget(user, () => revokeGithub(user.githubToken))

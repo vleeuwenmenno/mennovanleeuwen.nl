@@ -4,6 +4,7 @@ import { ACTIVITY_KIND, activityWindowMs, allows, normalizePrefs, type SourceId 
 import { mergeActivity, normalizeGithubEvents, normalizeGithubReleases, type Activity } from '../src/data/normalize.ts'
 import { forgejoActivity } from './activity.ts'
 import { accounts, type User } from './auth.ts'
+import { checkLinks } from './artifactGit.ts'
 import { caldavLinkVersion, listCaldav, onCaldavLinkChanged } from './caldav.ts'
 import { allEvents } from './calendars.ts'
 import { googleAccount, googleLinkVersion, onGoogleLinkChanged } from './google.ts'
@@ -23,6 +24,8 @@ import { taskReminders } from './tasks.ts'
 //   each item once, back as far as the account's "how recent" setting.
 // - Calendar: reminders before events, for each account with a calendar connected.
 // - Tasks: reminders for due tasks (server/tasks.ts), for each account with tasks.
+// - Linked artifacts: newer commits on their branches (server/artifactGit.ts). It notifies nobody;
+//   it is here for the timer.
 
 const prefsOf = (user: User) => normalizePrefs(readState(user).notify?.value)
 /** Menno's own Minecraft server and activity: news for the admins only, not every account. */
@@ -204,5 +207,6 @@ export function startNotifications() {
   registerWatcher({ name: 'calendar', every: 60_000, run: calendar })
   registerWatcher({ name: 'tasks', every: 60_000, run: () => taskReminders() })
   registerWatcher({ name: 'bank consents', every: 3600_000, run: async () => bankReminders() })
+  registerWatcher({ name: 'linked artifacts', every: 60_000, run: checkLinks })
   startWatchers()
 }

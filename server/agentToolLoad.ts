@@ -46,6 +46,9 @@ export const DEFERRED_TOOLS: Record<string, string> = {
   notes_for_event: 'Notes and calendar events',
   make_meeting_note: 'Notes and calendar events',
   add_vocabulary_term: 'Dictation',
+  artifact_git_status: 'Artifacts linked to Git',
+  artifact_git_sync: 'Artifacts linked to Git',
+  artifact_git_commit: 'Artifacts linked to Git',
 }
 
 export const LOAD_TOOLS = 'load_tools'

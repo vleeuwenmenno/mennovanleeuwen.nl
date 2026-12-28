@@ -57,8 +57,8 @@ export const utf8Bytes = (s: string) => new TextEncoder().encode(s).length
  * (server/artifactHeaders.ts). Never allow-same-origin, allow-modals or allow-top-navigation. */
 export const ARTIFACT_SANDBOX = 'allow-scripts allow-forms allow-popups allow-pointer-lock allow-downloads'
 
-/** Who made a version. */
-export type ArtifactAuthor = 'user' | 'agent'
+/** Who made a version: `git`, one that came in from the linked repository (server/artifactGit.ts). */
+export type ArtifactAuthor = 'user' | 'agent' | 'git'
 
 export type ArtifactSummary = {
   /** 16 lowercase hex characters */
@@ -93,7 +93,7 @@ export type ArtifactVersion = {
   pinned: boolean
 }
 
-export type ArtifactDetail = ArtifactSummary & { versionList: ArtifactVersion[]; /** Bytes of the data its page saved */ savedBytes?: number }
+export type ArtifactDetail = ArtifactSummary & { versionList: ArtifactVersion[]; /** Bytes of the data its page saved */ savedBytes?: number; /** The linked repository (src/data/artifactGit.ts), as text: `owner/repo@branch` */ git?: string }
 
 export type ArtifactFile = {
   /** Canonical path, relative, '/'-separated, no leading slash (see src/data/artifactPaths.ts) */
@@ -152,6 +152,7 @@ export type ArtifactShare = {
 // GET    /api/artifacts/:id/saves?stamps             -> { stamps }          (who wrote what, without the values)
 // PUT    /api/artifacts/:id/saves          PutSaveRequest         -> PutSaveResponse
 // DELETE /api/artifacts/:id/saves                    -> { ok: true }
+// /api/artifacts/git and /api/artifacts/:id/git…     -> the linked repository: src/data/artifactGit.ts
 // GET    /api/artifacts/:id/app-icon                 -> ArtifactAppIcon      (server/artifactApp.ts)
 // PUT    /api/artifacts/:id/app-icon       { source, png }        -> { ok: true }
 

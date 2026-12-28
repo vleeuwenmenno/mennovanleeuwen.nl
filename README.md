@@ -6091,7 +6091,7 @@ expiry against local provider stand-ins. The
 list of sources and the rules for the choices are one file both sides import
 ([`src/data/notifySources.ts`](src/data/notifySources.ts)), so Settings lists exactly what the
 server can send. Signed out, a visitor's pop-ups and list stay in that browser, from the page's
-own watchers. `NOTIFY_WATCH=off` leaves the watchers off.
+own watchers. `NOTIFY_WATCH=off` leaves the watchers off, and with them the periodic check of [artifacts linked to Git](#linked-to-git), which shares their timer.
 
 The **Code inbox** widget lists pull requests waiting for your review, your own open pull requests
 and issues assigned to you, on GitHub and linked Gitea/Forgejo instances
@@ -6174,6 +6174,7 @@ Artifacts are small web projects (HTML, CSS, JavaScript and assets) that you or 
 - **Icon and games.** An artifact has an icon and a kind, *normal* or *game*, stored with the artifact rather than per version; changing them (or the title) makes no new version. Set them in the ≡ menu (*Change icon…*, *Mark as game* / *Not a game*) or let the agent do it (`artifact_create` and `artifact_update` take `kind` and `icon`; `artifact_list` and `artifact_read` show them). An icon is an emoji, `icon:<slug>` from the icon library, or a picture file in the artifact such as `icon.svg` or `icon.png` (SVG, PNG, JPEG, WebP, GIF, AVIF or ICO, at most 512 KB). A picture follows the current version; a missing or broken one shows the default icon. The gallery shows the icon and a *Game* badge. Marking something a game installs nothing.
 
   Pictures are served to the signed-in owner only, from `/api/artifacts/<id>/icon?v=<tag>` on the site itself (never the render route or its tokens, which expire), with a `sandbox; default-src 'none'` policy, and shown only through `<img>`, so a script in an SVG never runs.
+- **Git.** *≡ → Link to Git…* links an artifact to a branch of a repository, both ways, and **From Git…** in the gallery makes one from a repository: [Linked to Git](#linked-to-git).
 - **Export.** *≡ → Download .zip* gives the files plus `mvlos-artifact.json` (title, icon, kind, network switch, version), so the zip imports back. Importing installs nothing; an icon that isn't there (another account's library picture) is left out. Saved data is left out of the zip and of *Save to Files…*. *Save to Files…* writes the plain files into a folder you pick, in Seafile or this browser's files. An imported manifest never turns the network on by itself.
 - **Sharing.** *≡ → Share…* (admins) makes public links, `/a/s/<token>`, for a day, a week or until removed, and lists the ones there are, with what each shows ([`src/apps/ArtifactShare.tsx`](src/apps/ArtifactShare.tsx), [`server/artifactShares.ts`](server/artifactShares.ts)). There are three kinds:
   - **Only this version** (preselected): the version you had open, whatever comes after it.
@@ -6185,7 +6186,7 @@ Artifacts are small web projects (HTML, CSS, JavaScript and assets) that you or 
   The page shows the artifact in a sandboxed frame. For the first two kinds, a "User-made content" bar stays above it and the page has no script. With a choice of versions, the notice shares one line (36 px, 44 px on touch) with the dropdown, laid over the artifact without resizing it: it shows for 3 s on every load, once the page is in view, then slides away and leaves a small handle at the top centre. Hovering or focusing the handle, or tapping it, brings it back; it goes 1.5 s after the mouse or the focus left it (3 s after a tap), never while the dropdown has the focus. A short inline script does that, allowed by its hash alone; without it the bar stays.
 
   A page keeps the version it opened with: all its files come from that one, also when a new version appears during the load, and the new one shows at the next load. After it was replaced, an open page can load further files of it that day and the next (UTC), then only after a reload. A link of the last two kinds works only while its owner is an admin. Versions shared on their own are always kept; the other kinds hold only the current one.
-- **Limits** (`src/data/artifacts.ts`): 300 files and 25 MB per version, 10 MB per file. How many artifacts an account may have (200) and how many versions each keeps (the newest 50, plus pinned, current and shared ones) are per-account limits (Settings → Users → Limits). Artifacts count toward the account's Storage with everything else, each distinct file content once, however many versions or artifacts use it; there is no separate artifacts quota. The app shows what artifacts use next to the account's storage.
+- **Limits** (`src/data/artifacts.ts`): 300 files and 25 MB per version, 10 MB per file. How many artifacts an account may have (200) and how many versions each keeps (the newest 50, plus pinned, current and shared ones, and the one last synced with [Git](#linked-to-git)) are per-account limits (Settings → Users → Limits). Artifacts count toward the account's Storage with everything else, each distinct file content once, however many versions or artifacts use it; there is no separate artifacts quota. The app shows what artifacts use next to the account's storage.
 
 **How it is contained.** An artifact's files are served from `/a/r/<token>/…` (`server/artifactRender.ts`) on the site's own origin. Every response from that route, errors included, carries a `Content-Security-Policy` with a `sandbox` directive (scripts, forms, popups and pointer lock, never `allow-same-origin`, modals or top navigation), so the code runs in an opaque origin even when the URL is opened directly in a tab. It can't read the session cookie or call `/api`. The policy only lets the frame load from its own folder, the library CDNs (jsDelivr, cdnjs, unpkg, esm.sh) and Google Fonts. The per-artifact **network** switch adds `https:` for fetches and media. That switch is about privacy, not containment: a frame can always navigate itself. Set `PUBLIC_URL` in production: the policy names the site's address, which otherwise follows the request's Host headers. `Permissions-Policy` turns off the camera, microphone, location, screen capture, USB, payment and passkeys, and the OS frame adds `allow=""`. The route never reads cookies and never redirects (except adding the trailing slash).
 
@@ -6215,6 +6216,57 @@ The places that show your artifact as part of MvL OS answer (the viewer, an inst
 **A separate host (optional).** Setting `ARTIFACTS_ORIGIN` (for example `https://artifacts.mennovanleeuwen.nl`) moves artifact files to a host of their own: only `/a/r/…` is served there (everything else, `/api` and share pages included, is a plain 404), the main host stops serving `/a/r/…`, and frames and share links point at the artifacts origin. It needs `PUBLIC_URL` set to the main site (the only page allowed to frame artifacts; the server refuses to start without it), and its own DNS name and Caddy site pointing at the same container. Any Host other than `PUBLIC_URL`'s gets the artifacts host's treatment, WebSocket upgrades included, so the app never answers under another name; `/healthz` answers everywhere for Docker's health check. It is optional defence in depth on top of the sandbox header; with it unset, everything behaves as above.
 
 **Storage.** File bytes are content-addressed blobs in `DATA_DIR/artifacts/blobs` (`server/artifactBlobs.ts`). The versions, file lists and shares live in SQLite (`server/artifactStore.ts`), and blobs nothing refers to any more are removed. Checks: `pnpm check:artifacts-paths`, `-headers`, `-tokens`, `-blobs`, `-store`, `-render`, `-api`, `-shares`, `-share-ui` (the share dialog and the public page’s version bar, in a browser, after a build), `-agent`, `-export`, `-storage` (saved data), `-app` (the artifact's own page, in a browser, after a build), `pnpm check:artifact-console` (the [console](#artifact-console), in a browser: also with artifacts on a host of their own, and the agent's `artifact_console`) and `-mount` (the `~/Artifacts` mount against a stand-in API: names, reads, pinned versions, every kind of write as one new version, Xed's batched save and its save-then-run, Files' changes and their refusals, umount and mount, a refused version, agents kept out).
+
+### Linked to Git
+
+An artifact can follow a branch of a repository on a code host linked to your account (GitHub, Gitea or
+Forgejo, so Codeberg too), or one folder of it. It goes both ways: a commit made anywhere becomes a new
+version here, and what you or an agent change here can be committed to the branch. Every signed-in
+account can do this with its own artifacts ([`src/apps/ArtifactGit.tsx`](src/apps/ArtifactGit.tsx),
+[`server/artifactGit.ts`](server/artifactGit.ts)).
+
+- **Linking.** *≡ → Link to Git…*, or **From Git…** in the gallery for a new artifact: host, repository
+  (also one that isn't yours, as `owner/name`), branch and folder. The folder has to hold an `index.html`,
+  like every version. Nothing is built: for a project with a build step, link the branch or folder with the
+  built files. When the artifact's files are not the repository's, it asks whose to go on with: Git's (a
+  new version, yours is the one before it) or the artifact's (nothing changes; the difference is ready to
+  commit). **Unlink…** keeps the artifact and its versions.
+- **Pulling.** **Sync now**, or by itself: the server looks every ten minutes (less often for an account
+  with more than twenty linked artifacts, and less and less for a host that fails, up to once a day). However
+  many commits there are, they become one version, noted as `Git 1a2b3c4: ` and the newest one's first line. A
+  commit that leaves the folder alone makes no version. Only files that changed are fetched. All of it comes in
+  or nothing: a file list the host cut short, a symbolic link, a submodule, a Git LFS pointer, or
+  anything over an artifact's or the account's limits is refused with the reason. The network switch stays as
+  it was.
+- **Committing.** Versions made here (an agent, Xed, the editor, the terminal) wait until someone commits.
+  The dialog lists the changed files and takes a message; it makes one commit with all of them, additions and
+  deletions included, and nothing outside the folder. Files of the host's automation (`.github`, `.gitea`, `.forgejo`,
+  `.gitlab-ci.yml`) are marked: they can run there.
+- **When both sides changed** nothing is merged and nothing is lost. **Take Git's version** puts it on top as a
+  new version, with yours still in the history. Or commit yours to a new branch, made at the commit last
+  synced; the linked branch stays as it is. The same change on both sides counts as no change.
+- **Never forced.** A commit goes on top of the commit last synced (or a newer one that left the folder alone).
+  GitHub only moves the branch forward, so a commit that arrives in the same moment gets yours refused. Gitea
+  and Forgejo have no such check: they refuse only when one of the same files changed. When another commit got in
+  between with other files, yours is on top of it, the dialog says so, and the other one is taken in at once.
+  When a host doesn't answer a commit, the branch is read to see whether it arrived.
+- **Access.** GitHub needs "Allow private" in Settings → Code hosts to commit (the plain sign-in only reads); it never
+  asks for GitHub's `workflow` permission, so changes to `.github/workflows` have to be committed elsewhere. A
+  Gitea or Forgejo token needs `write:repository`, on version 1.20 or later. Unlinking a code host removes its
+  links; the artifacts stay. If a repository's name comes to belong to another repository, nothing is pulled from it or committed to
+  it.
+- **Public links.** *Always the latest version* and *Let visitors choose* make every synced commit public at once,
+  by whoever made it. Both dialogs warn about that.
+- **Agents.** With a linked artifact, the *Artifacts* group has `artifact_git_status`, `artifact_git_sync` and
+  `artifact_git_commit` ([`server/agentArtifactGit.ts`](server/agentArtifactGit.ts); loaded on demand). Status only
+  looks, in Plan mode too. A sync runs like any new version (with bank data in the thread it asks). A commit leaves this site, so it
+  asks in every mode, Bypass included, on a card with the host, repository, branch, message and files; if the artifact
+  or the link changes while the card is up, nothing is committed. An agent can't link or unlink, pick a side when both changed, or commit
+  CI files, and task runs and subagents have none of these tools. File names and commit messages reach the model as data.
+
+Tokens stay on the server, and every request goes through the same code host sources as the Git app
+([`server/forges.ts`](server/forges.ts)), with their address checks and rate limits. GitLab, plain Git addresses and webhooks
+are not supported. `pnpm check:artifact-git` runs all of this against a stand-in for the hosts.
 
 ### Looking at artifacts
 

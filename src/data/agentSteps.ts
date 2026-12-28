@@ -121,6 +121,7 @@ const WRITES: Record<string, string> = {
   multi_edit: 'Editing a file',
   artifact_create: 'Writing an artifact',
   artifact_update: 'Changing an artifact',
+  artifact_git_commit: 'Writing a commit',
   create_note: 'Writing a note',
   update_note: 'Changing a note',
   mail_draft: 'Writing an email',
