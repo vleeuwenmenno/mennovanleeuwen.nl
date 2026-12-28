@@ -6242,6 +6242,22 @@ account can do this with its own artifacts ([`src/apps/ArtifactGit.tsx`](src/app
   The dialog lists the changed files and takes a message; it makes one commit with all of them, additions and
   deletions included, and nothing outside the folder. Files of the host's automation (`.github`, `.gitea`, `.forgejo`,
   `.gitlab-ci.yml`) are marked: they can run there.
+- **What a commit holds** is shown before it is made, in the dialog and on an agent's card: a unified diff per
+  file, worked out on the server from the contents last synced and the version that is committed, in the Git
+  app's diff boxes and as plain text (control characters and the ones that turn text around are written out).
+  Binary files show their size before and after. At most 96 KB of a file's diff and 256 KB in all come at once;
+  a longer one says *Cut*, how many lines are missing, and **Show more** loads the rest. In the terminal, *Show the whole diff first* prints it.
+  A commit names the version, the last sync and the visibility it was shown with; if one of them changed,
+  nothing is committed and it is shown again.
+- **Who can see it.** The dialog (when linking and when committing) and the card say whether the repository is public,
+  internal or private, asked of the host at that moment; *unknown* when it doesn't say. If it became more open between showing
+  and committing, nothing is committed.
+- **Likely secrets** ([`server/secretScan.ts`](server/secretScan.ts)). Added and changed lines and the commit message are
+  searched for private keys, tokens in the formats of well-known services (GitHub, GitLab, AWS, Google, Slack, Stripe,
+  OpenAI, Anthropic and others), addresses with a password, `.env` files, and random-looking values for names like `api_key` or
+  `password`. It says the file, the line and the kind; the value is hidden in what it says, in the diffs and in answers to agents. An
+  agent's commit with a finding is refused; you can still commit after a second, separate yes. A value the file already had at the last sync
+  is not reported again. It is a help, not a guarantee: a secret in a form it doesn't know goes through.
 - **When both sides changed** nothing is merged and nothing is lost. **Take Git's version** puts it on top as a
   new version, with yours still in the history. Or commit yours to a new branch, made at the commit last
   synced; the linked branch stays as it is. The same change on both sides counts as no change.
@@ -6260,7 +6276,7 @@ account can do this with its own artifacts ([`src/apps/ArtifactGit.tsx`](src/app
 - **Agents.** With a linked artifact, the *Artifacts* group has `artifact_git_status`, `artifact_git_sync` and
   `artifact_git_commit` ([`server/agentArtifactGit.ts`](server/agentArtifactGit.ts); loaded on demand). Status only
   looks, in Plan mode too. A sync runs like any new version (with bank data in the thread it asks). A commit leaves this site, so it
-  asks in every mode, Bypass included, on a card with the host, repository, branch, message and files; if the artifact
+  asks in every mode, Bypass included, on a card with the host, repository, visibility, branch, message and the whole diff; if the artifact
   or the link changes while the card is up, nothing is committed. An agent can't link or unlink, pick a side when both changed, or commit
   CI files, and task runs and subagents have none of these tools. File names and commit messages reach the model as data.
 

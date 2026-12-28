@@ -1,11 +1,13 @@
 import { createHash } from 'node:crypto'
 import { ARTIFACT_LIMITS } from '../src/data/artifacts.ts'
 import { checkArtifactPath, checkFileSet } from '../src/data/artifactPaths.ts'
+import type { RepoVisibility } from '../src/data/artifactGit.ts'
 import type { User } from './auth.ts'
 import type { Source } from './forges.ts'
 import { canWriteGithub } from './git.ts'
 import { HttpError } from './http.ts'
 import { list } from './search.ts'
+import { maskIn, scanText } from './secretScan.ts'
 
 // What artifacts linked to Git (server/artifactGit.ts) ask of a code host, through its API and the
 // account's `Source` (server/forges.ts), with no git here: a branch's newest commit, the files of
@@ -34,18 +36,30 @@ export const shortSha = (sha: string) => sha.slice(0, 7)
 
 /** Text someone else wrote (a commit message, a file name) for one line of plain text: no control characters, nothing that turns the direction of what follows. */
 export const plain = (s: string) => s.replace(/[\u0000-\u001f\u007f-\u009f‎‏‪-‮⁦-⁩]/g, ' ')
-const firstLine = (s: unknown) => plain((typeof s === 'string' ? s : '').split('\n')[0]).trim().slice(0, 200)
+/** A commit message's first line, as kept, shown and told to agents: a likely secret in it is not repeated. */
+export function firstLine(s: unknown): string {
+  const line = plain((typeof s === 'string' ? s : '').split('\n')[0]).trim()
+  return maskIn(line, scanText(null, line)).slice(0, 200)
+}
 
 /** The id Git gives a file with these bytes, in the repository's hash (SHA-1, or SHA-256 where `like` is that long). */
 export const gitSha = (bytes: Uint8Array, like: string) => createHash(like.length === 64 ? 'sha256' : 'sha1').update(`blob ${bytes.length}\0`).update(bytes).digest('hex')
 const isSha = (v: unknown): v is string => typeof v === 'string' && /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(v)
 
-export type RepoInfo = { id: number | null; owner: string; name: string; push: boolean; archived: boolean }
+export type RepoInfo = { id: number | null; owner: string; name: string; push: boolean; archived: boolean; visibility: RepoVisibility; defaultBranch: string | null }
 export async function repoInfo(src: Source, p: Pick<Place, 'owner' | 'repo'>): Promise<RepoInfo> {
-  const raw = await src.api<{ id?: unknown; full_name?: unknown; archived?: unknown; permissions?: { push?: unknown; admin?: unknown } }>(repoPath(p))
+  const raw = await src.api<{ id?: unknown; full_name?: unknown; archived?: unknown; private?: unknown; internal?: unknown; visibility?: unknown; default_branch?: unknown; permissions?: { push?: unknown; admin?: unknown } }>(repoPath(p))
   if (!raw) throw new HttpError(404, `${p.owner}/${p.repo} was not found on ${src.label}, or this account can't see it`)
   const [owner, name] = String(raw.full_name ?? '').split('/')
-  return { id: Number.isSafeInteger(raw.id) ? (raw.id as number) : null, owner: owner || p.owner, name: name || p.repo, push: !!(raw.permissions?.push || raw.permissions?.admin), archived: !!raw.archived }
+  return { id: Number.isSafeInteger(raw.id) ? (raw.id as number) : null, owner: owner || p.owner, name: name || p.repo, push: !!(raw.permissions?.push || raw.permissions?.admin), archived: !!raw.archived, visibility: visibilityOf(raw), defaultBranch: typeof raw.default_branch === 'string' ? raw.default_branch : null }
+}
+
+/** GitHub's `visibility` and `private`, Gitea's `private` and `internal`; when they disagree, the more open one. Never private unless the host says so. */
+function visibilityOf(raw: { private?: unknown; internal?: unknown; visibility?: unknown }): RepoVisibility {
+  if (raw.visibility === 'public') return 'public'
+  if (raw.internal === true || raw.visibility === 'internal') return 'internal'
+  if (raw.private === false) return 'public'
+  return raw.private === true || raw.visibility === 'private' ? 'private' : 'unknown'
 }
 
 /** Why this account can't commit there, with what would fix it; null when it can, as far as can be told without trying. */

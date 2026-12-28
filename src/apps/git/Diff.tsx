@@ -1,5 +1,6 @@
-import { useMemo, useState } from 'react'
+import { useMemo, useState, type ReactNode } from 'react'
 import type { GitFile } from '../../data/gitTypes'
+import { visibleText } from '../../data/artifactGit'
 import { ExtLink } from './ui'
 
 // Changed files as unified diffs: one collapsible box per file, its lines numbered on both sides
@@ -31,9 +32,9 @@ export function diffRows(patch: string): Row[] {
 
 const STATUS_LETTER: Record<GitFile['status'], string> = { added: 'A', removed: 'D', modified: 'M', renamed: 'R', copied: 'C', changed: 'M' }
 
-function Lines({ patch }: { patch: string }) {
+function Lines({ patch, max = MAX_LINES }: { patch: string; max?: number }) {
   const rows = useMemo(() => diffRows(patch), [patch])
-  const shown = rows.length > MAX_LINES ? rows.slice(0, MAX_LINES) : rows
+  const shown = rows.length > max ? rows.slice(0, max) : rows
   return (
     <div className="git-diff-scroll">
       <table className="git-diff">
@@ -50,7 +51,7 @@ function Lines({ patch }: { patch: string }) {
                   <td className="git-ln">{r.new ?? ''}</td>
                   <td className="git-code">
                     <span className="git-sign">{r.kind === 'add' ? '+' : r.kind === 'del' ? '−' : ' '}</span>
-                    {r.text}
+                    {visibleText(r.text)}
                   </td>
                 </>
               )}
@@ -69,7 +70,8 @@ function Lines({ patch }: { patch: string }) {
   )
 }
 
-function FileBox({ f, open, onToggle, web, hostLabel }: { f: GitFile; open: boolean; onToggle: () => void; web: string; hostLabel: string }) {
+/** `note`: said under the diff, or instead of one, where there is no web page to point at. */
+export function FileBox({ f, open, onToggle, web = '', hostLabel = '', note }: { f: GitFile; open: boolean; onToggle: () => void; web?: string; hostLabel?: string; note?: ReactNode }) {
   return (
     <section className={`git-file ${open ? 'is-open' : ''}`}>
       <header className="git-file-head">
@@ -82,7 +84,7 @@ function FileBox({ f, open, onToggle, web, hostLabel }: { f: GitFile; open: bool
           </span>
           <span className="git-fname">
             {f.previousFilename && f.previousFilename !== f.filename && <span className="muted">{f.previousFilename} → </span>}
-            {f.filename}
+            {visibleText(f.filename)}
           </span>
           <span className="git-fcount">
             {f.additions > 0 && <span className="git-add">+{f.additions}</span>} {f.deletions > 0 && <span className="git-del">−{f.deletions}</span>}
@@ -91,13 +93,14 @@ function FileBox({ f, open, onToggle, web, hostLabel }: { f: GitFile; open: bool
       </header>
       {open &&
         (f.patch ? (
-          <Lines patch={f.patch} />
-        ) : (
+          <Lines patch={f.patch} max={web ? undefined : Infinity} />
+        ) : note ? null : (
           <p className="git-file-note muted">
             {f.binary ? 'Binary file, not shown here.' : f.tooLarge ? 'This diff is too large to show here.' : f.status === 'renamed' ? 'Renamed without changes.' : 'No changes to show.'}{' '}
             {(f.binary || f.tooLarge) && <ExtLink href={web} label={`View on ${hostLabel}`} small />}
           </p>
         ))}
+      {open && note}
     </section>
   )
 }

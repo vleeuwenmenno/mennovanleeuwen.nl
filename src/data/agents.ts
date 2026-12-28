@@ -1,3 +1,4 @@
+import type { ArtifactGitReview } from './artifactGit'
 import type { TerminalResource } from './terminalResources'
 import { STEP_LEVEL_DEFAULT, stepLevelOf } from './agentStepLimit'
 import { DEFAULT_BUDGET_RUNS, DEFAULT_BUDGET_TOKENS, MAIL_BUDGET_RUNS, MAIL_BUDGET_TOKENS } from './agentTaskMail'
@@ -230,7 +231,7 @@ export type Question = {
 export type Form = { title: string; intro?: string; questions: Question[]; submit?: string }
 
 /** What a change does, worked out by the server where the call alone doesn't say (a calendar change): a headline and label/value rows. */
-export type CallSummary = { image?: { name: string; url: string; size: number }; title: string; rows: [string, string][]; /** A text shown whole: the body of an email that would go out */ body?: string; /** create_task, update_task: the task as the server checked it, for the card's editor */ spec?: unknown; /** A plugin call whose tool can be allowed for a while or always from this card */ plugin?: { server: string; tool: string; destructive: boolean }; /** A plugin call that asks because of the bank data in the thread: the plugin the user could trust with that (Settings → Agents → Plugins) */ trust?: string }
+export type CallSummary = { /** An artifact_git_commit card: what it would hold, as diffs (src/data/artifactGit.ts) */ commit?: ArtifactGitReview; image?: { name: string; url: string; size: number }; title: string; rows: [string, string][]; /** A text shown whole: the body of an email that would go out */ body?: string; /** create_task, update_task: the task as the server checked it, for the card's editor */ spec?: unknown; /** A plugin call whose tool can be allowed for a while or always from this card */ plugin?: { server: string; tool: string; destructive: boolean }; /** A plugin call that asks because of the bank data in the thread: the plugin the user could trust with that (Settings → Agents → Plugins) */ trust?: string }
 /** Something the agent waits on: a change to allow, or a form to answer; which reply asked and which call. `check`: what Auto's check said about a web read it would not clear. */
 export type PendingApproval = { callId: string; messageId: number; index: number; kind: 'approval' | 'question' | 'client' | 'image'; /** A subagent's card, shown (and answered) in its parent's thread */ child?: { id: string; name: string }; width?: number; height?: number; /** An image job's latest progress */ progress?: ImageProgress; /** A gpt_image picture being drawn */ gpt?: GptDrawing; form?: Form; call?: ToolCall; summary?: CallSummary; check?: string; grant?: ClientGrant }
 /**

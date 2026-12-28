@@ -169,7 +169,9 @@
 :root.keyboard-open .art-app.is-full { inset: var(--vvt, 0px) 0 auto; height: var(--vvh, 100%); padding-bottom: 0; }
 body:has(.art-app.is-full) :is(.topbar, .dock, .dock-handle, .dock-hotzone) { visibility: hidden; }
 
-/* The Git dialog (src/apps/ArtifactGit.tsx), in the share dialog's clothes. */
+/* The Git dialog (src/apps/ArtifactGit.tsx), in the share dialog's clothes; wider with a diff in it. */
+.dlg:has(.art-share .art-diff) { width: min(760px, 100%); }
+.art-share-actions[hidden] { display: none; }
 .art-share a { color: var(--accent); }
 .art-git-form { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
 .art-git-form .dlg-input { margin: 0; }

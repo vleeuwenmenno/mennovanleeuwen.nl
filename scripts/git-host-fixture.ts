@@ -8,7 +8,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from 'node:ht
 type File = { mode: string; type: 'blob' | 'commit'; sha: string }
 type Tree = Map<string, File>
 type Commit = { tree: Tree; parents: string[]; message: string }
-export type Repo = { id: number; owner: string; name: string; push: boolean; archived: boolean; branches: Map<string, string>; commits: Map<string, Commit> }
+export type Repo = { id: number; owner: string; name: string; push: boolean; archived: boolean; /** Null: the host doesn't say */ visibility: 'public' | 'internal' | 'private' | null; branches: Map<string, string>; commits: Map<string, Commit> }
 type J = Record<string, any>
 
 const sha1 = (s: string | Buffer) => createHash('sha1').update(s).digest('hex')
@@ -42,7 +42,7 @@ export class GitHost {
   }
 
   repo(owner: string, name: string, more: Partial<Repo> = {}): Repo {
-    const r: Repo = { id: this.repos.length + 1, owner, name, push: true, archived: false, branches: new Map(), commits: new Map(), ...more }
+    const r: Repo = { id: this.repos.length + 1, owner, name, push: true, archived: false, visibility: 'private', branches: new Map(), commits: new Map(), ...more }
     this.repos.push(r)
     return r
   }
@@ -121,7 +121,7 @@ export class GitHost {
     const rest = m[3] ?? ''
     const commitOf = (sha: string) => ({ sha, message: r.commits.get(sha)!.message, tree: { sha: treeSha(r.commits.get(sha)!.tree) }, parents: r.commits.get(sha)!.parents.map((s) => ({ sha: s })) })
     if (method === 'GET') {
-      if (!rest) return say(200, { id: r.id, name: r.name, full_name: `${r.owner}/${r.name}`, archived: r.archived, permissions: { push: r.push, pull: true }, default_branch: 'main', html_url: '' })
+      if (!rest) return say(200, { id: r.id, name: r.name, full_name: `${r.owner}/${r.name}`, archived: r.archived, ...(r.visibility === null ? {} : github ? { private: r.visibility !== 'public', visibility: r.visibility } : { private: r.visibility === 'private', internal: r.visibility === 'internal' }), permissions: { push: r.push, pull: true }, default_branch: 'main', html_url: '' })
       const branchOf = (name: string, sha: string) => ({ name, protected: false, commit: github ? { sha, commit: { message: r.commits.get(sha)!.message, tree: { sha: treeSha(r.commits.get(sha)!.tree) } } } : { id: sha, message: r.commits.get(sha)!.message } })
       if (rest === '/branches') return say(200, [...r.branches].map(([n, s]) => branchOf(n, s)))
       if (rest.startsWith('/branches/')) {

@@ -1,14 +1,15 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
-import { COMMIT_MESSAGE_MAX, type ArtifactGitChange, type ArtifactGitStatus, type CommitGitResponse, type LinkGitRequest, type LinkGitResponse } from '../data/artifactGit'
+import { COMMIT_MESSAGE_MAX, VISIBILITY, type ArtifactGitChange, type ArtifactGitReview, type ArtifactGitStatus, type CommitGitResponse, type LinkGitRequest, type LinkGitResponse, type RepoVisibility, type SecretFinding } from '../data/artifactGit'
 import type { ArtifactDetail } from '../data/artifacts'
 import { loadArtifactList } from '../data/artifactfs'
-import { commitGit, createFromGit, getArtifact, gitStatus, linkGit, syncGit, unlinkGit } from '../data/artifactsClient'
+import { commitGit, createFromGit, getArtifact, gitStatus, linkGit, lookAtRepo, reviewGit, syncGit, unlinkGit } from '../data/artifactsClient'
 import type { GitBranch, GitRepoList } from '../data/gitTypes'
 import { timeAgo } from '../data/recents'
 import { api } from '../os/account'
 import { choose } from '../os/Dialogs'
 import { Select } from '../os/Select'
 import type { useWM } from '../os/wm'
+import { CommitDiff, Secrets } from './ArtifactDiff'
 import './Artifacts.css'
 
 // An artifact linked to a branch of a repository (server/artifactGit.ts, README "Linked to Git"):
@@ -50,6 +51,9 @@ function Changes({ list }: { list: ArtifactGitChange[] }) {
   )
 }
 
+/** Who can see the repository; anything but private stands out. */
+const Visible = ({ to }: { to: RepoVisibility }) => <span className={to === 'private' ? undefined : 't-yellow'}>{VISIBILITY[to]}</span>
+
 const SHOWN = 40
 const OTHER = '\u0000other'
 
@@ -61,6 +65,7 @@ function WhereForm({ label, onSubmit, openSettings }: { label: string; onSubmit:
   const [picked, setPicked] = useState<{ source: string; fullName: string; branch: string } | null>(null)
   const [branches, setBranches] = useState<GitBranch[] | null>(null)
   const [typed, setTyped] = useState(false)
+  const [visibility, setVisibility] = useState<RepoVisibility | null>(null)
   const [folder, setFolder] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -78,6 +83,12 @@ function WhereForm({ label, onSubmit, openSettings }: { label: string; onSubmit:
     setTyped(false)
     if (!picked) return
     let alive = true
+    setVisibility(null)
+    const [owner, name] = picked.fullName.split('/')
+    lookAtRepo({ source: picked.source, owner, repo: name }).then(
+      (r) => alive && setVisibility(r.visibility),
+      () => alive && setVisibility('unknown'),
+    )
     api<GitBranch[]>(`/api/repos/${encodeURIComponent(picked.source)}/${picked.fullName}/branches`).then(
       (b) => {
         if (!alive) return
@@ -171,6 +182,10 @@ function WhereForm({ label, onSubmit, openSettings }: { label: string; onSubmit:
             </span>
           </div>
           <div className="art-git-field">
+            <span>Visibility</span>
+            <span role="status">{visibility ? <Visible to={visibility} /> : 'Asking the host…'}</span>
+          </div>
+          <div className="art-git-field">
             <label htmlFor={typed ? `${ids}b` : undefined}>Branch</label>
             {typed ? (
               <input id={`${ids}b`} className="dlg-input" value={picked.branch} onChange={(e) => setPicked({ ...picked, branch: e.target.value })} autoComplete="off" autoCapitalize="off" spellCheck={false} />
@@ -216,7 +231,10 @@ function GitPanel({ d, onChanged, openSettings }: { d: ArtifactDetail; onChanged
   const [text, setText] = useState('')
   const [branch, setBranch] = useState('')
   const [unlinking, setUnlinking] = useState(false)
-  const [asking, setAsking] = useState<{ at: Where; list: ArtifactGitChange[] } | null>(null)
+  const [asking, setAsking] = useState<{ at: Where; list: ArtifactGitChange[]; visibility: RepoVisibility } | null>(null)
+  const [review, setReview] = useState<ArtifactGitReview | null>(null)
+  const [reviewError, setReviewError] = useState('')
+  const [secrets, setSecrets] = useState<{ list: SecretFinding[]; key: string } | null>(null)
   const [made, setMade] = useState<CommitGitResponse['commit'] | null>(null)
   const shown = useRef<number | null>(null)
 
@@ -251,6 +269,24 @@ function GitPanel({ d, onChanged, openSettings }: { d: ArtifactDetail; onChanged
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [d.id])
 
+  // What a commit would hold, compared again whenever that can have changed.
+  const comparing = s?.link && s.changes.length ? `${s.version}:${s.link.head}:${s.changes.length}` : ''
+  const [again, setAgain] = useState(0)
+  useEffect(() => {
+    setReview(null)
+    setReviewError('')
+    setSecrets(null)
+    if (!comparing) return
+    let alive = true
+    reviewGit(d.id).then(
+      (r) => alive && setReview(r),
+      (e) => alive && setReviewError(message(e)),
+    )
+    return () => {
+      alive = false
+    }
+  }, [d.id, comparing, again])
+
   const run = async (what: string, fn: () => Promise<void>) => {
     setBusy(what)
     setError('')
@@ -267,13 +303,20 @@ function GitPanel({ d, onChanged, openSettings }: { d: ArtifactDetail; onChanged
   }
   const link = async (at: Where, start?: 'git' | 'mine') => {
     const answer: LinkGitResponse = await linkGit(d.id, { ...at, ...(start ? { start } : {}) })
-    if ('differs' in answer) return setAsking({ at, list: answer.differs })
+    if ('differs' in answer) return setAsking({ at, list: answer.differs, visibility: answer.visibility })
     setAsking(null)
     take(answer, true)
   }
-  const commit = (newBranch?: string) =>
+  const commit = (newBranch?: string, allow?: string) =>
     run('commit', async () => {
-      const answer = await commitGit(d.id, { message: text, version: s!.version, ...(newBranch ? { newBranch } : {}) })
+      // Exactly what is on show, or not at all.
+      const { version, base, visibility } = review!
+      const answer = await commitGit(d.id, { message: text, version, base, visibility, ...(newBranch ? { newBranch } : {}), ...(allow ? { secrets: allow } : {}) }).catch((e) => {
+        setAgain((n) => n + 1)
+        throw e
+      })
+      if ('secrets' in answer) return setSecrets({ list: answer.secrets, key: answer.key })
+      setSecrets(null)
       take(answer)
       setMade(answer.commit)
       setText('')
@@ -291,6 +334,9 @@ function GitPanel({ d, onChanged, openSettings }: { d: ArtifactDetail; onChanged
               The files in <strong>{asking.at.owner}/{asking.at.repo}</strong> are not the artifact’s. Which ones do you go on with? Compared with the repository, the artifact has:
             </p>
             <Changes list={asking.list} />
+            <p>
+              Who can see the repository: <Visible to={asking.visibility} />.
+            </p>
             <div className="art-git-choices">
               <button type="button" className="btn btn-small btn-primary" disabled={!!busy} onClick={() => void run('link', () => link(asking.at, 'git'))}>
                 Use the files from Git
@@ -318,7 +364,8 @@ function GitPanel({ d, onChanged, openSettings }: { d: ArtifactDetail; onChanged
     )
 
   const l = s.link
-  const canCommit = !busy && !!text.trim()
+  const canCommit = !busy && !!text.trim() && !!review && !secrets
+  const onto = s.state === 'diverged' ? branch.trim() : undefined
   return (
     <div className="art-share">
       <div className="art-share-link">
@@ -335,6 +382,9 @@ function GitPanel({ d, onChanged, openSettings }: { d: ArtifactDetail; onChanged
           <small>
             {l.label} · branch {l.branch}
             {l.folder ? ` · folder ${l.folder}` : ''}
+          </small>
+          <small>
+            <Visible to={review?.visibility ?? l.visibility} />
           </small>
           <small>
             {l.head.slice(0, 7)} {l.message}
@@ -391,17 +441,43 @@ function GitPanel({ d, onChanged, openSettings }: { d: ArtifactDetail; onChanged
           className="art-git-form"
           onSubmit={(e) => {
             e.preventDefault()
-            if (canCommit) void commit(s.state === 'diverged' ? branch.trim() : undefined)
+            if (canCommit) void commit(onto)
           }}
         >
           <strong className="art-share-head">
             {s.state === 'diverged' ? 'Or commit yours to a new branch' : 'Not committed'} · {s.changes.length} {s.changes.length === 1 ? 'file' : 'files'}
           </strong>
-          <Changes list={s.changes} />
-          {s.state === 'diverged' && <input className="dlg-input" value={branch} placeholder="Name of the new branch" aria-label="Name of the new branch" onChange={(e) => setBranch(e.target.value)} autoComplete="off" autoCapitalize="off" spellCheck={false} />}
-          <textarea className="dlg-input" rows={3} value={text} maxLength={COMMIT_MESSAGE_MAX} placeholder="What changed, and why" aria-label="Commit message" onChange={(e) => setText(e.target.value)} />
+          {review ? <CommitDiff review={review} /> : <Changes list={s.changes} />}
+          {!review && !reviewError && <p className="art-git-small">Comparing…</p>}
+          {reviewError && (
+            <div className="art-share-actions">
+              <span className="t-red copyable">The changes can’t be shown, so they can’t be committed yet: {reviewError}</span>
+              <button type="button" className="btn btn-small" onClick={() => setAgain((n) => n + 1)}>
+                Retry
+              </button>
+            </div>
+          )}
+          {!secrets && review && <Secrets list={review.secrets} />}
+          {s.state === 'diverged' && <input className="dlg-input" value={branch} placeholder="Name of the new branch" aria-label="Name of the new branch" onChange={(e) => (setBranch(e.target.value), setSecrets(null))} autoComplete="off" autoCapitalize="off" spellCheck={false} />}
+          <textarea className="dlg-input" rows={3} value={text} maxLength={COMMIT_MESSAGE_MAX} placeholder="What changed, and why" aria-label="Commit message" onChange={(e) => (setText(e.target.value), setSecrets(null))} />
           {s.state === 'diverged' && <p className="art-git-small">{l.branch} and this link stay as they are. Merge the branch on {l.label}, then take Git’s version.</p>}
-          <div className="art-share-actions">
+          {secrets && (
+            <>
+              <Secrets list={secrets.list} />
+              <div className="art-share-actions" role="group" aria-label="Commit what looks like a secret?">
+                <span>
+                  Nothing was committed yet. Commit this to {l.owner}/{l.repo} anyway? <Visible to={review!.visibility} />
+                </span>
+                <button type="button" className="btn btn-small" autoFocus onClick={() => setSecrets(null)}>
+                  Back
+                </button>
+                <button type="button" className="btn btn-small btn-danger" disabled={!!busy} onClick={() => void commit(onto, secrets.key)}>
+                  Commit anyway
+                </button>
+              </div>
+            </>
+          )}
+          <div className="art-share-actions" hidden={!!secrets}>
             <button type="submit" className="btn btn-small btn-primary" disabled={!canCommit || s.state === 'behind' || (s.state === 'diverged' && !branch.trim())}>
               {busy === 'commit' ? 'Committing…' : s.state === 'diverged' ? 'Commit to the new branch' : `Commit to ${l.branch}`}
             </button>
@@ -444,7 +520,7 @@ export async function openArtifactGit(d: ArtifactDetail, wm: WM, onDetail?: (nex
       await loadArtifactList(true).catch(() => {})
       await getArtifact(d.id).then(onDetail, () => {})
     })()
-  await choose({ title: `“${d.title}” and Git`, body: <GitPanel d={d} onChanged={changed} openSettings={settings(wm, dialog)} />, buttons: [{ id: 'done', label: 'Done' }] }, dialog.signal)
+  await choose({ title: `“${d.title}” and Git`, body: <GitPanel key={d.id} d={d} onChanged={changed} openSettings={settings(wm, dialog)} />, buttons: [{ id: 'done', label: 'Done' }] }, dialog.signal)
 }
 
 /** From Git…: a new artifact made of a repository's files and linked to it; null when closed. */

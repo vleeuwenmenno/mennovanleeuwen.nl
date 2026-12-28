@@ -1,0 +1,12 @@
+/* What a commit would hold (src/apps/ArtifactDiff.tsx): the Git app's diff boxes in a dialog or a card. */
+.art-diff { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; min-width: 0; font-size: 12px; }
+.art-diff .art-diff-sum { margin: 0; color: var(--fg); }
+.art-diff-files { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; max-height: min(420px, 50vh); overflow: auto; }
+.art-diff .git-file-head { position: static; }
+.art-diff .git-file-note { padding: 8px 10px; }
+.art-diff .art-diff-cut { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; border-top: 1px solid var(--yellow); background: color-mix(in srgb, var(--yellow) 12%, transparent); color: var(--fg); }
+.art-diff-secrets { display: grid; gap: 4px; padding: 8px 10px; border: 1px solid var(--red); color: var(--fg); font-size: 12px; }
+.art-diff-secrets strong { color: var(--red); }
+.art-diff-secrets ul { margin: 0; padding-left: 18px; overflow-wrap: anywhere; }
+.art-diff-secrets small { color: var(--muted); }
+@media (pointer: coarse) { .art-diff .btn { min-height: 40px; } }

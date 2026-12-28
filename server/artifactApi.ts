@@ -21,7 +21,7 @@ import { renderToken } from './artifactTokens.ts'
 import { createShare, deleteShare, listShares, updateShare } from './artifactShares.ts'
 import { APP_ICON_BODY, appIconInfo, putAppIcon } from './artifactApp.ts'
 import { clearSaves, listSaves, putSave, SAVE_BODY, saveStamps } from './artifactSaves.ts'
-import { commitGit, createFromGit, gitStatus, linkGit, syncGit, unlinkGit } from './artifactGit.ts'
+import { commitGit, createFromGit, diffPart, gitStatus, linkGit, lookAtRepo, reviewGit, syncGit, unlinkGit } from './artifactGit.ts'
 import { HttpError, json, readJson, SECURITY, UNTRUSTED } from './http.ts'
 
 // /api/artifacts…: the HTTP API in src/data/artifacts.ts, over server/artifactStore.ts.
@@ -45,7 +45,7 @@ const R_SHARES = new RegExp(`^/api/artifacts/${ID}/shares$`)
 const R_SAVES = new RegExp(`^/api/artifacts/${ID}/saves$`)
 const R_APP_ICON = new RegExp(`^/api/artifacts/${ID}/app-icon$`)
 const R_GIT = new RegExp(`^/api/artifacts/${ID}/git$`)
-const R_GIT_ACT = new RegExp(`^/api/artifacts/${ID}/git/(sync|commit)$`)
+const R_GIT_ACT = new RegExp(`^/api/artifacts/${ID}/git/(sync|commit|review|diff)$`)
 const R_SHARE = new RegExp(`^/api/artifacts/${ID}/shares/([A-Za-z0-9_-]+)$`)
 
 function bad(): never {
@@ -143,6 +143,11 @@ export async function handleArtifactsApi(req: IncomingMessage, res: ServerRespon
   // The linked repository (server/artifactGit.ts, src/data/artifactGit.ts).
   if (path === '/api/artifacts/git') {
     if (method === 'POST') return json(res, 200, await createFromGit(user, object(await readJson<unknown>(req, SMALL_BODY)))), true
+    throw new HttpError(405, 'Method not allowed')
+  }
+
+  if (path === '/api/artifacts/git/repo') {
+    if (method === 'GET') return json(res, 200, await lookAtRepo(user, Object.fromEntries(url.searchParams))), true
     throw new HttpError(405, 'Method not allowed')
   }
 
@@ -309,9 +314,15 @@ export async function handleArtifactsApi(req: IncomingMessage, res: ServerRespon
   if (m) {
     const id = m[1]
     needArtifact(user.id, id)
-    if (method !== 'POST') throw new HttpError(405, 'Method not allowed')
+    const reads = m[2] === 'review' || m[2] === 'diff'
+    if (method !== (reads ? 'GET' : 'POST')) throw new HttpError(405, 'Method not allowed')
+    if (m[2] === 'review') return json(res, 200, await reviewGit(user, id)), true
+    if (m[2] === 'diff') {
+      const q = url.searchParams
+      return json(res, 200, await diffPart(user, id, { version: Number(q.get('version')), base: q.get('base') ?? '', path: q.get('path') ?? '', from: Number(q.get('from') ?? 0) })), true
+    }
     const b = object(await readJson<unknown>(req, 2 * SMALL_BODY))
-    if (m[2] === 'commit') return json(res, 200, await commitGit(user, id, { message: b.message, version: b.version, newBranch: b.newBranch })), true
+    if (m[2] === 'commit') return json(res, 200, await commitGit(user, id, { message: b.message, version: b.version, base: b.base, visibility: b.visibility, newBranch: b.newBranch, secrets: b.secrets })), true
     if (b.take !== undefined && b.take !== 'git') bad()
     return json(res, 200, await syncGit(user, id, { take: b.take === 'git' })), true
   }

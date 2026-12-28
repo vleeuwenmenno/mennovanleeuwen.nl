@@ -1,7 +1,7 @@
 import type { User } from './auth.ts'
-import type { ArtifactGitStatus } from '../src/data/artifactGit.ts'
+import { VISIBILITY, type ArtifactGitStatus } from '../src/data/artifactGit.ts'
 import type { Prepared } from './agentCalendar.ts'
-import { cleanMessage, GIT_DATA_NOTE, gitStatus, prepareCommit, syncGit } from './artifactGit.ts'
+import { GIT_DATA_NOTE, gitStatus, prepareCommit, syncGit } from './artifactGit.ts'
 import { plain, shortSha } from './artifactGitHost.ts'
 import { getArtifact } from './artifactStore.ts'
 import { HttpError } from './http.ts'
@@ -26,7 +26,7 @@ export function artifactGitTools(): ToolDef[] {
   return [
     tool(ARTIFACT_GIT_STATUS, "How an artifact linked to a Git branch stands: host, repository, branch, folder, last synced commit, the files changed here and not committed yet, and whether the branch has newer commits (state: clean, ahead, behind or diverged). Only the user can link, unlink or change a link (Artifacts → ≡ → Git…).", { id }, ['id']),
     tool(ARTIFACT_GIT_SYNC, 'Take newer commits on the linked branch into the artifact, as one new version. When there are also changes here that are not committed it changes nothing and says so: the user then picks a side in Artifacts → ≡ → Git….', { id }, ['id']),
-    tool(ARTIFACT_GIT_COMMIT, "Commit the artifact's changes since the last sync to its linked branch, as one commit with all of them. Only when the user asked for a commit; they always approve it on a card first. Changes to CI files can't be committed from here.", { id, message: { type: 'string', description: 'The commit message: a short first line, then details after an empty line if needed' } }, ['id', 'message']),
+    tool(ARTIFACT_GIT_COMMIT, "Commit the artifact's changes since the last sync to its linked branch, as one commit with all of them. Only when the user asked for a commit; they always approve it on a card first. Changes to CI files, or with what looks like a secret in them, can't be committed from here.", { id, message: { type: 'string', description: 'The commit message: a short first line, then details after an empty line if needed' } }, ['id', 'message']),
   ]
 }
 
@@ -34,7 +34,7 @@ const shown = (s: ArtifactGitStatus, title: string) => ({
   artifact: { title, version: s.version },
   ...(s.link
     ? {
-        link: { host: s.link.label, repository: `${s.link.owner}/${s.link.repo}`, branch: s.link.branch, folder: s.link.folder || '(the whole repository)' },
+        link: { host: s.link.label, repository: `${s.link.owner}/${s.link.repo}`, visibility: s.link.visibility, branch: s.link.branch, folder: s.link.folder || '(the whole repository)' },
         state: s.state,
         lastCommit: { sha: shortSha(s.link.head), message: s.link.message },
         synced: new Date(s.link.syncedAt).toISOString(),
@@ -64,7 +64,6 @@ export async function prepareArtifactGit(user: User, name: string, args: Record<
       run: async () => JSON.stringify(shown(await syncGit(user, id, { look: true }).catch((e) => { if (e instanceof HttpError) return gitStatus(user, id); throw e }), artifact.title)),
     }
   if (name === ARTIFACT_GIT_SYNC) return { run: async () => JSON.stringify(shown(await syncGit(user, id), artifact.title)) }
-  cleanMessage(args.message)
   const c = await prepareCommit(user, id, args.message)
   const count = (kind: keyof typeof MARK) => c.changes.filter((x) => x.kind === kind).length
   const files = [[count('added'), 'added'], [count('modified'), 'changed'], [count('deleted'), 'deleted']].filter(([n]) => n).map(([n, what]) => `${n} ${what}`).join(', ')
@@ -74,12 +73,14 @@ export async function prepareArtifactGit(user: User, name: string, args: Record<
       rows: [
         ['Host', c.src.label],
         ['Repository', `${c.row.owner}/${c.row.repo}`],
+        ['Visibility', VISIBILITY[c.review.visibility]],
         ['Branch', c.row.branch],
         ...(c.row.folder ? [['Folder', c.row.folder] as [string, string]] : []),
         ['Files', `${files} (version ${c.version})`],
         ['Message', c.message],
       ],
       body: c.changes.map((x) => `${MARK[x.kind]} ${plain(x.path)}`).join('\n'),
+      commit: c.review,
     },
     run: async () => {
       const made = await c.run()

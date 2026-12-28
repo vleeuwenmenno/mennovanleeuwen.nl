@@ -93,6 +93,11 @@ const api = createServer((req, res) => {
 await new Promise<void>((r) => api.listen(0, '127.0.0.1', r))
 const base = `http://127.0.0.1:${(api.address() as { port: number }).port}`
 async function call(method: string, path: string, body?: unknown, user = 1): Promise<{ status: number; body: J }> {
+  if (path.endsWith('/git/commit') && (body as J).base === undefined) {
+    // As the dialog does: what it shows is what it asks for.
+    const seen = (await call('GET', path.replace(/commit$/, 'review'), undefined, user)).body
+    body = { base: seen.base ?? '', visibility: seen.visibility ?? 'unknown', ...(body as J) }
+  }
   const res = await realFetch(`${base}/api/artifacts${path}`, { method, headers: { 'x-user': String(user), 'Content-Type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) })
   return { status: res.status, body: (await res.json()) as J }
 }
@@ -103,6 +108,31 @@ const filesOf = async (id: string, version: number) => {
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
 const changed = (s: J) => (s.changes as { path: string; kind: string }[]).map((c) => `${c.kind[0]} ${c.path}`).join(', ')
 const write = (id: string, files: Record<string, string>, remove: string[] = []) => call('POST', `/${id}/versions`, { files: Object.entries(files).map(([path, text]) => ({ path, text })), remove })
+const SECRETS: string[] = []
+/** What a unified diff makes of a text. */
+function applyPatch(old: string, patch: string): string {
+  const from = old.split('\n')
+  const out: string[] = []
+  let at = 0
+  let open = !old.endsWith('\n')
+  let last = ''
+  for (const l of patch ? patch.split('\n') : []) {
+    const h = /^@@ -(\d+),(\d+) /.exec(l)
+    if (h) {
+      const to = Number(h[2]) ? Number(h[1]) - 1 : Number(h[1])
+      while (at < to) out.push(from[at++])
+      last = ''
+    } else if (l.startsWith('\\')) open = last !== '-' || open
+    else {
+      if (l[0] !== '+' && from[at++] !== l.slice(1)) throw new Error('the diff does not fit')
+      if (l[0] !== '-') (out.push(l.slice(1)), (open = false))
+      last = l[0]
+    }
+  }
+  const rest = from.slice(at)
+  if (rest.length && !(rest.length === 1 && rest[0] === '')) return [...out, ...rest].join('\n')
+  return out.length ? out.join('\n') + (open ? '' : '\n') : ''
+}
 const blobsRead = () => host.seen.filter((s) => s.includes('/git/blobs/') && s.startsWith('GET')).length
 const writes = () => host.seen.filter((s) => !s.startsWith('GET')).length
 
@@ -361,7 +391,73 @@ for (const kind of ['github', 'gitea'] as const) {
   it('…and nothing goes to it', goes.status === 409, goes.body)
   r.id -= 1000
 
+  // What a commit would hold, as shown: the very bytes.
+  await call('POST', `/${id}/git/sync`, { take: 'git' })
+  const lines = (n: number, at = '') => Array.from({ length: n }, (_, i) => `line ${i} ${at}${i % 7}`).join('\n')
+  await write(id, { 'text.txt': `${lines(60)}\n`, 'bare.txt': 'no end', 'gone.txt': 'was\nhere\n', 'long.txt': lines(200) })
+  await call('POST', `/${id}/git/commit`, { message: 'Ground', version: getArtifact(1, id)!.currentVersion })
+  await call('POST', `/${id}/versions`, { files: [{ path: 'text.txt', text: `first\n${lines(60).replace('line 30 2', 'LINE 30').replace(/line 5\d .\n/, '')}` }, { path: 'bare.txt', text: 'no end\r\nnow one\n' }, { path: 'long.txt', text: lines(9000, 'x') }, { path: 'hidden.js', text: 'a // \u202e x\u001b[2J' }, { path: 'raw.bin', base64: Buffer.from([0, 1, 2, 255]).toString('base64') }, { path: 'pic.bin', base64: Buffer.from([0, 9]).toString('base64') }, { path: 'nothing', text: '' }], remove: ['gone.txt'] })
+  const review = (await call('GET', `/${id}/git/review`)).body
+  const of = (path: string) => review.files.find((f: J) => f.path === path) as J
+  it('the review lists every change, with the sizes of binary files', review.files.length === 8 && of('raw.bin').patch === null && of('raw.bin').newSize === 4 && of('raw.bin').oldSize === null && of('pic.bin').oldSize === 4 && of('pic.bin').newSize === 2 && of('nothing').patch === '' && of('gone.txt').kind === 'deleted', review.files.map((f: J) => [f.path, f.kind, f.oldSize, f.newSize]))
+  const long = of('long.txt')
+  it('a diff too long to send at once says how much is missing', !!long.cut && long.cut.lines + long.patch.split('\n').length - 1 >= 9200 && long.cut.chars > 0 && long.next === long.patch.length, [long.cut, long.next])
+  const whole: Record<string, string> = {}
+  for (const f of review.files as J[]) {
+    if (f.patch === null) continue
+    let patch = f.patch as string
+    for (let next = f.next; next !== null; ) {
+      const part = (await call('GET', `/${id}/git/diff?${new URLSearchParams({ version: String(review.version), base: review.base, path: f.path, from: String(next) })}`)).body
+      patch += part.patch
+      next = part.next
+    }
+    whole[f.path] = patch
+  }
+  it('a diff of another base is refused', (await call('GET', `/${id}/git/diff?version=${review.version}&base=x&path=long.txt&from=0`)).status === 409)
+  const beforeCommit = host.files(r, 'main')
+  const shown = await call('POST', `/${id}/git/commit`, { message: 'As shown', version: review.version, base: review.base, visibility: review.visibility })
+  const now_ = host.files(r, 'main')
+  it('the diffs applied to what was there give the committed bytes', shown.status === 200 && Object.entries(whole).every(([path, patch]) => applyPatch(beforeCommit[`web/demo/${path}`] ?? '', patch) === (now_[`web/demo/${path}`] ?? '')), [shown.body.error, Object.entries(whole).filter(([path, patch]) => applyPatch(beforeCommit[`web/demo/${path}`] ?? '', patch) !== (now_[`web/demo/${path}`] ?? '')).map(([p, q]) => [p, q.slice(0, 200)])])
+
+  // Who can see it.
+  await write(id, { 'text.txt': 'who sees' })
+  const v2 = getArtifact(1, id)!.currentVersion
+  for (const see of ['internal', null, 'public'] as const) {
+    r.visibility = 'private'
+    const was = (await call('GET', `/${id}/git/review`)).body
+    r.visibility = see
+    const at_ = await call('POST', `/${id}/git/commit`, { message: 'x', version: v2, base: was.base, visibility: was.visibility })
+    it(`shown as private, now ${see}: refused, saying so`, was.visibility === 'private' && at_.status === 409 && /Nothing was committed/.test(at_.body.error), at_.body)
+    it('…and shown as it is from then on', (await call('GET', `/${id}/git/review`)).body.visibility === (see ?? 'unknown') && ((await call('GET', `/${id}/git`)).body as J).link.visibility === (see ?? 'unknown'))
+  }
+  it('visibility before linking', (await call('GET', `/git/repo?${new URLSearchParams({ source, owner: 'octo', repo: r.name })}`)).body.visibility === 'public')
+  r.visibility = 'private'
+
+  // Secrets: made up here, in the formats of real ones.
+  const rnd = (n: number, from = 'aZ3kQ9mX7bL2wR8tY4cV6nH1pJ5sD0gF') => Array.from({ length: n }, (_, i) => from[(i * 7 + n) % from.length]).join('')
+  const S = { gh: `ghp_${rnd(36)}`, ant: `sk-ant-${rnd(60)}`, aws: `AKIA${rnd(16, 'Q7ZK2MWT5RXB3NVD')}`, value: rnd(24), body: `MII${rnd(61)}` }
+  await write(id, { 'cfg.js': `const a = 1\nconst t = '${S.gh}'\nconst apiKey = "${S.value}"\n`, '.env': 'A=1\n', 'k.txt': `-----BEGIN RSA PRIVATE KEY-----\n${S.body}\n${S.body}\n-----END RSA PRIVATE KEY-----\n`, 'fine.js': "const secretName = 'my-secret-name-01'; const apiKey = 'YOUR_API_KEY_EXAMPLE_1234'; const tokenUrl = 'https://example.org/oauth2/token/v2'; const password = process.env.PASSWORD\nconst integrity = 'sha384-oqVuAfXRKap7fdgcCY5uykM6+R9GqQ8K/uxy9rx7HNQlGYl1kPzQho1wx4JwY8wC'\nparse('-----BEGIN PRIVATE KEY-----')\n" })
+  const v3 = getArtifact(1, id)!.currentVersion
+  const risky = (await call('GET', `/${id}/git/review`)).body
+  const seen = (risky.secrets as J[]).map((f) => `${f.path}:${f.line}`)
+  it('likely secrets are found by file and line, and nothing in the harmless file', same(seen, ['.env:null', 'cfg.js:2', 'cfg.js:3', 'k.txt:1']), risky.secrets)
+  const hides = (x: unknown) => !Object.values(S).some((secret) => JSON.stringify(x).includes(secret))
+  it('…without their values, in the diffs too', hides(risky) && JSON.stringify(risky).includes('••••••'), risky.files.filter((f: J) => !hides(f)))
+  const agents = await prepareCommit(userOf(1), id, 'x').then(() => '', (e) => (e as Error).message)
+  it('an agent’s commit is refused, with where and what but not the value', /cfg\.js, line 2: a GitHub token/.test(agents) && hides(agents), agents)
+  const wrote = writes()
+  const first_ = await call('POST', `/${id}/git/commit`, { message: `Use ${S.ant}`, version: v3 })
+  it('the user is asked once more, the message looked at too, and nothing was written', first_.status === 200 && first_.body.secrets.length === 5 && first_.body.secrets[0].path === null && hides(first_.body) && writes() === wrote, first_.body)
+  const another = await call('POST', `/${id}/git/commit`, { message: `Use ${S.aws}`, version: v3, secrets: first_.body.key })
+  it('…again when there is another one than was agreed to', !!another.body.secrets && writes() === wrote)
+  const yes = await call('POST', `/${id}/git/commit`, { message: `Use ${S.ant}`, version: v3, secrets: first_.body.key })
+  it('…and it goes ahead after a yes', yes.body.commit?.branch === 'main' && host.files(r, 'main')['web/demo/cfg.js'].includes(S.gh), yes.body)
+  await write(id, { 'cfg.js': `const a = 2\nconst t = '${S.gh}' // moved\nconst apiKey = "${S.value}"\n` })
+  it('a value that is in the repository already is not news', (await call('GET', `/${id}/git/review`)).body.secrets.length === 0)
+  SECRETS.push(...Object.values(S))
+
   // Unlinking the host, while a sync is under way.
+  host.commit(r, 'main', 'One more', { 'web/demo/more.js': 'more' })
   host.hook = (_m, path) => {
     if (!path.includes('/git/trees/')) return
     host.hook = null
@@ -384,6 +480,7 @@ const kept = JSON.stringify(['artifact_git', 'artifact_git_files', 'artifact_ver
 check('the hosts did get the tokens', host.tokens.has(`Bearer ${GH_TOKEN}`) && host.tokens.has(`token ${TOKEN}`))
 check('no answer has a token in it', answers.length > 100 && !answers.some((a) => a.includes(TOKEN) || a.includes(GH_TOKEN)))
 check('nor do the tables', !kept.includes(TOKEN) && !kept.includes(GH_TOKEN))
+check('no answer has a secret that was found in it', SECRETS.length > 5 && !answers.some((a) => SECRETS.some((s) => a.includes(s))))
 check('no answer was a crash', !answers.some((a) => a.includes('CRASH')))
 api.close()
 
@@ -443,12 +540,21 @@ check('agent: a commit message from the repository is one plain line', t.result.
 t = await turn(did(GIT[2], { id, message: 'From the agent' }), 'bypass', () => ({ allow: false }))
 const card = t.asks[0]?.summary as J | undefined
 const row = (k: string) => card?.rows.find(([x]: string[]) => x === k)?.[1]
-check('agent: the card has host, repository, branch, message and files', !!card && row('Host') === 'My Forge' && row('Repository') === 'octo/agent-site' && row('Branch') === 'main' && row('Message') === 'From the agent' && card.body === '+ b.js\n~ index.html')
+check('agent: the card has host, repository, branch, message and files', !!card && row('Host') === 'My Forge' && row('Repository') === 'octo/agent-site' && row('Branch') === 'main' && row('Visibility') === 'Private' && row('Message') === 'From the agent' && card.body === '+ b.js\n~ index.html')
+check('agent: the card has the diff of each file', card?.commit.files.length === 2 && /^@@ -1,1 \+1,1 @@\n-one\n\\ No newline at end of file\n\+two\n/.test(card.commit.files[1].patch) && card.commit.visibility === 'private')
 check('agent: declined, nothing is committed', !!t.result.error && host.head(r, 'main').parents.length === 0)
 t = await turn(did(GIT[2], { id, message: 'From the agent' }), 'default', async () => (await update({ 'b.js': 'swapped' }), { allow: true }))
 check('agent: changed while the card was up: not committed', /another current version/.test(t.result.error ?? '') && host.head(r, 'main').parents.length === 0)
+t = await turn(did(GIT[2], { id, message: 'From the agent' }), 'bypass', () => ((r.visibility = 'public'), { allow: true }))
+check('agent: turned public while the card was up: not committed', /Public/.test(t.result.error ?? '') && host.head(r, 'main').parents.length === 0)
+r.visibility = 'private'
 t = await turn(did(GIT[2], { id, message: 'From the agent' }), 'default')
 check('agent: allowed, it is committed', t.result.committed?.branch === 'main' && t.result.state === 'clean' && host.files(r, 'main')['b.js'] === 'swapped' && host.head(r, 'main').message === 'From the agent')
+const leak = `ghp_${'aZ3kQ9mX7bL2wR8tY4cV6nH1pJ5sD0gFu1Ee'}`
+await update({ 'b.js': `const t = '${leak}'` })
+t = await turn(did(GIT[2], { id, message: 'With a token' }), 'bypass')
+check('agent: a likely secret is refused before anyone is asked, unsaid', !t.asks.length && /b\.js, line 1: a GitHub token/.test(t.result.error ?? '') && !JSON.stringify(db.prepare('SELECT * FROM agent_messages').all()).includes(leak) && !server.log.includes(leak))
+await update({ 'b.js': 'swapped' })
 await update({ '.gitea/workflows/x.yml': 'on: push' })
 t = await turn(did(GIT[2], { id, message: 'CI' }), 'bypass')
 check('agent: CI files are refused before anyone is asked', !t.asks.length && /only the user/.test(t.result.error ?? ''))

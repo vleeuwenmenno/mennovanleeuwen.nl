@@ -112,6 +112,7 @@ export function ensureArtifactTables(): void {
       head TEXT NOT NULL,
       message TEXT NOT NULL,
       tree TEXT,
+      visibility TEXT NOT NULL,
       version INTEGER,
       remote_head TEXT NOT NULL,
       synced_at INTEGER NOT NULL,

@@ -2,12 +2,14 @@ import { randomBytes } from 'node:crypto'
 import type { ArtifactDetail, ArtifactFile, ArtifactFileInput } from '../src/data/artifacts.ts'
 import { ARTIFACT_LIMITS } from '../src/data/artifacts.ts'
 import { checkArtifactPath } from '../src/data/artifactPaths.ts'
-import { cleanFolder, COMMIT_MESSAGE_MAX, isCiPath, type ArtifactGitChange, type ArtifactGitStatus, type CommitGitResponse, type LinkGitResponse } from '../src/data/artifactGit.ts'
+import { cleanFolder, COMMIT_MESSAGE_MAX, findingText, isCiPath, VISIBILITY, type ArtifactGitChange, type ArtifactGitReview, type CommitGitAnswer, type DiffPart, type RepoLook, type RepoVisibility, type ArtifactGitStatus, type CommitGitResponse, type LinkGitResponse } from '../src/data/artifactGit.ts'
+import { cutDiffs, diffText, partOf, textOf } from './artifactDiff.ts'
+import { FINDINGS_MAX, maskIn, scanName, scanText, type Found } from './secretScan.ts'
 import { readBlob, hashBytes } from './artifactBlobs.ts'
-import { branchHead, branchUrl, cannotWrite, commitUrl, gitSha, inFolder, inParallel, makeCommit, plain, readFolder, readRemoteFile, repoInfo, shortSha, type CommitFile, type Head, type Place, type RemoteFile } from './artifactGitHost.ts'
+import { branchHead, branchUrl, cannotWrite, commitUrl, firstLine, gitSha, inFolder, inParallel, makeCommit, plain, readFolder, readRemoteFile, repoInfo, shortSha, type CommitFile, type Head, type Place, type RemoteFile } from './artifactGitHost.ts'
 import { addVersion, createArtifact, ensureArtifactTables, getArtifact, listFiles, readFile, requireArtifact } from './artifactStore.ts'
 import { accounts, type User } from './auth.ts'
-import { database } from './db.ts'
+import { database, privateDigest } from './db.ts'
 import { onSourceGone, sources, type Source } from './forges.ts'
 import { validOwner, validRef, validRepo } from './git.ts'
 import { HttpError } from './http.ts'
@@ -32,7 +34,7 @@ import { HttpError } from './http.ts'
 
 type Row = {
   artifact_id: string; user_id: number; link: string; source: string; owner: string; repo: string; repo_id: number | null; branch: string; folder: string
-  head: string; message: string; tree: string | null; version: number | null; remote_head: string; synced_at: number; checked_at: number; next_at: number; fails: number; error: string | null
+  head: string; message: string; tree: string | null; visibility: RepoVisibility; version: number | null; remote_head: string; synced_at: number; checked_at: number; next_at: number; fails: number; error: string | null
 }
 type SyncedFile = { path: string; git_path: string; sha: string; mode: string; hash: string }
 
@@ -108,7 +110,7 @@ export function gitStatus(user: User, id: string, note?: string): ArtifactGitSta
   const src = sources(user).find((s) => s.id === row.source)
   return {
     link: {
-      source: row.source, label: src?.label ?? 'A code host that is not linked any more', kind: src?.kind ?? 'gitea', owner: row.owner, repo: row.repo, branch: row.branch, folder: row.folder,
+      source: row.source, label: src?.label ?? 'A code host that is not linked any more', kind: src?.kind ?? 'gitea', owner: row.owner, repo: row.repo, branch: row.branch, folder: row.folder, visibility: row.visibility,
       url: src ? branchUrl(src, row) : '', head: row.head, message: row.message, syncedAt: row.synced_at, checkedAt: row.checked_at, error: row.error,
     },
     state: changes.length ? (behind ? 'diverged' : 'ahead') : behind ? 'behind' : 'clean',
@@ -228,11 +230,11 @@ function placeOf(body: Record<string, unknown>): Place & { source: string } {
   return { source, owner, repo, branch, folder }
 }
 
-function insertLink(userId: number, id: string, p: Place & { source: string }, repoId: number | null, head: Head, tree: string, version: number | null, files: readonly SyncedFile[]) {
+function insertLink(userId: number, id: string, p: Place & { source: string }, repo: { id: number | null; visibility: RepoVisibility }, head: Head, tree: string, version: number | null, files: readonly SyncedFile[]) {
   const now = Date.now()
   database()
-    .prepare('INSERT INTO artifact_git (artifact_id, user_id, link, source, owner, repo, repo_id, branch, folder, head, message, tree, version, remote_head, synced_at, checked_at, next_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
-    .run(id, userId, randomBytes(8).toString('hex'), p.source, p.owner, p.repo, repoId, p.branch, p.folder, head.sha, head.message, tree, version, head.sha, now, now, now + checkEvery(userId))
+    .prepare('INSERT INTO artifact_git (artifact_id, user_id, link, source, owner, repo, repo_id, branch, folder, head, message, tree, visibility, version, remote_head, synced_at, checked_at, next_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+    .run(id, userId, randomBytes(8).toString('hex'), p.source, p.owner, p.repo, repo.id, p.branch, p.folder, head.sha, head.message, tree, repo.visibility, version, head.sha, now, now, now + checkEvery(userId))
   keepFiles(id, files)
 }
 
@@ -264,7 +266,7 @@ export async function createFromGit(user: User, body: Record<string, unknown>): 
     author: 'git',
     written: (id, version) => {
       stillThere(user, p.source)
-      insertLink(user.id, id, p, repo.id, head, folder.tree, version, synced)
+      insertLink(user.id, id, p, repo, head, folder.tree, version, synced)
     },
   })
 }
@@ -284,12 +286,12 @@ export function linkGit(user: User, id: string, body: Record<string, unknown>): 
     const known = await recognise(user, id, folder.files)
     const theirs = folder.files.map((f, i) => ({ path: f.path, hash: known[i]?.hash ?? '' }))
     const changes = difference(theirs, mine, p.folder)
-    if (changes.length && body.start === undefined) return { differs: changes }
+    if (changes.length && body.start === undefined) return { differs: changes, visibility: repo.visibility }
     const { synced, fetched } = await bringIn(user, id, src, p, folder.files)
     const write = (at: number | null) => {
       free()
       stillThere(user, p.source)
-      insertLink(user.id, id, p, repo.id, head, folder.tree, at, synced)
+      insertLink(user.id, id, p, repo, head, folder.tree, at, synced)
     }
     if (!changes.length || body.start === 'mine') together(() => (requireArtifact(user.id, id), write(changes.length ? null : version)))
     else await takeVersion(user, id, src, p, version, mine, synced, fetched, head, (v) => write(v))
@@ -332,6 +334,7 @@ onSourceGone((userId, source) => {
 async function sameRepo(src: Source, row: Row) {
   const repo = await repoInfo(src, row)
   if (row.repo_id !== null && repo.id !== null && repo.id !== row.repo_id) throw new HttpError(409, `${row.owner}/${row.repo} is another repository now than the one this artifact was linked to. Unlink it, and link it again if that is right`)
+  database().prepare('UPDATE artifact_git SET visibility = ? WHERE artifact_id = ? AND link = ?').run(repo.visibility, row.artifact_id, row.link)
   return repo
 }
 
@@ -423,12 +426,80 @@ export function cleanMessage(raw: unknown): string {
   return text
 }
 
-export type CommitInput = { message: unknown; version: unknown; newBranch?: unknown; /** An agent's: never a change to CI files */ agent?: boolean; /** The link it was agreed for */ link?: string }
+export type CommitInput = { message: unknown; version: unknown; /** What `version` was compared with, and who could see the repository, as shown */ base: unknown; visibility: unknown; newBranch?: unknown; /** The key of the findings that were said yes to */ secrets?: unknown; /** An agent's: never a change to CI files, nor what looks like a secret */ agent?: boolean }
+
+/** Stands for the link and the files last synced: another one means a commit would hold something else than was shown. */
+const baseOf = (row: Row, synced: SyncedFile[]) => privateDigest(`artifact-git-base:${row.link}:${JSON.stringify(synced.map((f) => [f.path, f.hash]))}`).slice(0, 32)
+
+type Compared = { files: Parameters<typeof cutDiffs>[0]; found: Found[] }
+
+/** The whole diff of the changes, with likely secrets found and their values taken out of it. */
+async function compareAll(user: User, id: string, src: Source, row: Row, version: number, synced: SyncedFile[], changes: ArtifactGitChange[]): Promise<Compared> {
+  const had = new Map(synced.map((f) => [f.path, f]))
+  const found: Found[] = []
+  const files = await inParallel(changes, async (c) => {
+    const f = had.get(c.path)
+    // Kept with the version last synced; asked for again where the link started from other files.
+    const old = f ? ((await readBlob(f.hash)) ?? (await readRemoteFile(src, row, { path: f.path, gitPath: f.git_path, sha: f.sha, mode: f.mode, size: 0 }))) : null
+    const now = c.kind === 'deleted' ? null : await readFile(user.id, id, version, c.path)
+    if (c.kind !== 'deleted' && !now) throw new HttpError(500, `${plain(c.path)} can't be read`)
+    const sizes = { oldSize: old?.length ?? null, newSize: now?.length ?? null }
+    const a = old ? textOf(old) : '', b = now ? textOf(now) : ''
+    const mine = now ? scanName(c.path) : []
+    if (a === null || b === null) {
+      // No lines to show, but a token can be in there just the same.
+      if (now) mine.push(...scanText(c.path, now.toString('latin1'), () => true, old?.toString('latin1') ?? '').map((x) => ({ ...x, line: null })))
+      found.push(...mine)
+      return { ...c, patch: null, additions: 0, deletions: 0, ...sizes }
+    }
+    const d = diffText(a, b)
+    // Told: what is new. Not shown: any, also in the lines that go and the ones around.
+    const added = new Set(d.added)
+    if (now) mine.push(...scanText(c.path, b, (line) => added.has(line), a))
+    found.push(...mine)
+    return { ...c, patch: maskIn(d.patch, [...scanText(c.path, a), ...scanText(c.path, b)]), additions: d.additions, deletions: d.deletions, ...sizes }
+  })
+  found.sort((a, b) => (a.path! < b.path! ? -1 : a.path! > b.path! ? 1 : (a.line ?? 0) - (b.line ?? 0)))
+  return { files, found: found.slice(0, FINDINGS_MAX) }
+}
+
+const shownOf = (found: Found[]) => found.map(({ values: _v, ...f }) => ({ ...f, path: f.path && plain(f.path) }))
+
+/** What a commit would hold, for whoever is about to make it, with the repository looked at now. */
+export async function reviewGit(user: User, id: string): Promise<ArtifactGitReview> {
+  const row = ownRow(user.id, id)
+  const src = sourceOf(user, row.source)
+  const { visibility } = await sameRepo(src, row)
+  const { version, files } = currentOf(user.id, id)
+  const synced = syncedFiles(id)
+  const all = await compareAll(user, id, src, row, version, synced, difference(synced, files, row.folder))
+  return { id, version, base: baseOf(row, synced), visibility, files: cutDiffs(all.files), secrets: shownOf(all.found) }
+}
+
+/** How much more of a cut diff comes at a time. */
+const MORE = 256 * 1024
+/** The next part of one file's diff, of the same comparison the review was. */
+export async function diffPart(user: User, id: string, q: { version: number; base: string; path: string; from: number }): Promise<DiffPart> {
+  const row = ownRow(user.id, id)
+  const synced = syncedFiles(id)
+  if (q.base !== baseOf(row, synced)) throw new HttpError(409, 'The repository was synced meanwhile: look at the changes again')
+  const change = difference(synced, listFiles(user.id, id, q.version), row.folder).find((c) => c.path === q.path)
+  if (!change) throw new HttpError(404, 'That file has no changes')
+  const { patch } = (await compareAll(user, id, sourceOf(user, row.source), row, q.version, synced, [change])).files[0]
+  if (patch === null || !Number.isInteger(q.from) || q.from < 0 || q.from > patch.length) throw new HttpError(400, 'There is no more of that diff')
+  return partOf(patch, q.from, MORE)
+}
+
+/** Who can see a repository, before it is linked. */
+export async function lookAtRepo(user: User, q: Record<string, unknown>): Promise<RepoLook> {
+  const p = placeOf({ ...q, branch: 'main' })
+  const { visibility, defaultBranch } = await repoInfo(sourceOf(user, p.source), p)
+  return { visibility, defaultBranch }
+}
 
 /** What a commit would hold now, checked on both sides as far as can be before making it. */
 async function readyToCommit(user: User, id: string, o: CommitInput) {
   const row = ownRow(user.id, id)
-  if (o.link !== undefined && o.link !== row.link) throw new HttpError(409, 'The link to the repository was changed meanwhile')
   const message = cleanMessage(o.message)
   const newBranch = o.newBranch === undefined || o.newBranch === '' ? undefined : o.newBranch
   if (newBranch !== undefined && (typeof newBranch !== 'string' || !validRef(newBranch))) throw new HttpError(400, 'That is not a branch name this can use')
@@ -436,13 +507,19 @@ async function readyToCommit(user: User, id: string, o: CommitInput) {
   const { version, files } = currentOf(user.id, id)
   if (o.version !== version) throw new HttpError(409, 'The artifact has another current version now: look at the changes again')
   const synced = syncedFiles(id)
+  if (o.base !== baseOf(row, synced)) throw new HttpError(409, 'The link or what was last synced changed meanwhile: look at the changes again')
   const changes = difference(synced, files, row.folder)
   if (!changes.length) throw new HttpError(400, 'There is nothing to commit: this version is the same as what was last synced')
   if (o.agent && changes.some((c) => c.ci)) throw new HttpError(403, `These changes include CI files (${changes.filter((c) => c.ci).map((c) => plain(c.path)).slice(0, 5).join(', ')}), which only the user may commit: they can do it in Artifacts → ≡ → Git…`)
   const src = sourceOf(user, row.source)
-  const no = cannotWrite(user, src, await sameRepo(src, row))
+  const repo = await sameRepo(src, row)
+  const no = cannotWrite(user, src, repo)
   if (no) throw new HttpError(403, no)
-  return { row, src, message, newBranch, version, files, synced, changes }
+  if (o.visibility !== repo.visibility && repo.visibility !== 'private') throw new HttpError(409, `Nothing was committed: who can see ${row.owner}/${row.repo} is not what was shown. It is now: ${VISIBILITY[repo.visibility]}. Look at the changes again, and commit if that is right`)
+  const all = await compareAll(user, id, src, row, version, synced, changes)
+  const found = [...scanText(null, message), ...all.found]
+  if (o.agent && found.length) throw new HttpError(403, `Not committed: these changes seem to have secrets in them. ${found.slice(0, 10).map((f) => findingText(shownOf([f])[0])).join('. ')}${found.length > 10 ? `, and ${found.length - 10} more` : ''}. Take them out, or tell the user: only they can commit this, in Artifacts → ≡ → Git…. Don't repeat the values`)
+  return { row, src, message, newBranch, version, files, synced, changes, all, found, visibility: repo.visibility }
 }
 
 /** The branch is where it was last synced, or only has commits since that left the folder alone; else a 409. Answers the commit to go on top of. */
@@ -459,10 +536,15 @@ async function parentFor(src: Source, row: Row, synced: SyncedFile[]): Promise<s
 }
 
 /** One commit with everything that changed here since the last sync. Never forced, and never on top of changes not seen here. */
-export function commitGit(user: User, id: string, o: CommitInput): Promise<CommitGitResponse> {
+export function commitGit(user: User, id: string, o: CommitInput): Promise<CommitGitAnswer> {
   ownRow(user.id, id)
   return locked(id, async () => {
-    const { row, src, message, newBranch, version, files, synced, changes } = await readyToCommit(user, id, o)
+    const { row, src, message, newBranch, version, files, synced, changes, found } = await readyToCommit(user, id, o)
+    if (found.length) {
+      // Exactly these, once more: another one that came since asks again.
+      const key = privateDigest(`artifact-git-secrets:${id}:${JSON.stringify(found)}`).slice(0, 32)
+      if (o.secrets !== key) return { secrets: shownOf(found), key }
+    }
     const parent = newBranch ? row.head : await parentFor(src, row, synced)
     const had = new Map(synced.map((f) => [f.path, f]))
     const now = new Map(files.map((f) => [f.path, f]))
@@ -477,7 +559,7 @@ export function commitGit(user: User, id: string, o: CommitInput): Promise<Commi
       sourceOf(user, row.source)
     }
     const answer = (sha: string, note: string): CommitGitResponse => ({ ...gitStatus(user, id, note), commit: { sha, url: commitUrl(src, row, sha), branch: newBranch ?? row.branch } })
-    const subject = message.split('\n')[0].slice(0, 200)
+    const subject = firstLine(message)
 
     let made: { sha: string; on: string }
     try {
@@ -536,10 +618,19 @@ const lost = (e: unknown) => (e instanceof HttpError && e.status !== 502 ? e : n
 /** An agent's commit, checked before the user is asked about it; `run` makes exactly the commit the card showed, or none. */
 export async function prepareCommit(user: User, id: string, message: unknown) {
   const { version } = currentOf(user.id, id)
-  const ready = await readyToCommit(user, id, { message, version, agent: true })
+  const base = baseOf(ownRow(user.id, id), syncedFiles(id))
+  // Asked of the host here, and shown on the card.
+  const { visibility } = await sameRepo(sourceOf(user, ownRow(user.id, id).source), ownRow(user.id, id))
+  const ready = await readyToCommit(user, id, { message, version, base, visibility, agent: true })
   await locked(id, () => parentFor(ready.src, ownRow(user.id, id), ready.synced))
   const { row, src, changes } = ready
-  return { src, row: { owner: row.owner, repo: row.repo, branch: row.branch, folder: row.folder }, message: ready.message, changes, version, run: () => commitGit(user, id, { message: ready.message, version, agent: true, link: row.link }) }
+  const review: ArtifactGitReview = { id, version, base, visibility: ready.visibility, files: cutDiffs(ready.all.files), secrets: [] }
+  return { review, src, row: { owner: row.owner, repo: row.repo, branch: row.branch, folder: row.folder }, message: ready.message, changes, version, run: async () => {
+      const made = await commitGit(user, id, { message: ready.message, version, base, visibility: ready.visibility, agent: true })
+      if ('secrets' in made) throw new HttpError(403, 'Not committed: these changes seem to have secrets in them')
+      return made
+    },
+  }
 }
 
 // ---- Looking every so often ----

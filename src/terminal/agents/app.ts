@@ -1,4 +1,5 @@
 import { answerConsoleCall, isConsoleCall } from '../../apps/artifactConsoleCalls'
+import { diffPart } from '../../data/artifactsClient'
 import { ClientCalls } from './lifecycle'
 import { hiddenNames } from '../../data/agentHidden'
 import { shownModels } from '../../data/agentModelSet'
@@ -107,7 +108,7 @@ import { runAgentCall } from './exec'
 import { Editor } from './editor'
 import { markdown } from './markdown'
 import { outlivesRewind } from '../../data/compactKeep'
-import { assistantLines, clearedLines, compactLines, modelLines, editPreview, filePreview, runningLines, thinkingLines, todoLines, toolLines, userLines, waitingWords } from './render'
+import { commitLines, assistantLines, clearedLines, compactLines, modelLines, editPreview, filePreview, runningLines, thinkingLines, todoLines, toolLines, userLines, waitingWords } from './render'
 import { ago, box, clipLine, count, lines as toMarkup, seg, width, wrap, type Line } from './text'
 import { shortModelName } from '../../data/agentModelNames'
 import type { CallWriting } from '../../data/agentSteps'
@@ -706,6 +707,16 @@ export class Session {
       const always: Option[] = reads ? [{ label: 'Yes, and always allow mail reads', hint: 'every thread; change in Settings → Agents → Permissions', run: allow({ always: 'mail_reads_always' }) }] : []
       // Why it asks although it would otherwise run (bank data in the thread).
       if (a.check) body.push([], ...wrap([seg(a.check, 'yellow')], inner))
+      // A commit: as much of its diff as fits, saying what doesn't, and all of it on request.
+      const review = a.summary.commit
+      if (review) {
+        const diff = commitLines(review.files, inner)
+        const fits = Math.max(4, this.ctx.size.rows - 14 - rows.length - 2)
+        const cut = diff.length > fits || review.files.some((f) => f.cut)
+        const notice: Line[] = cut ? wrap([seg(`Cut to fit: ${Math.max(0, diff.length - fits)} more lines${review.files.some((f) => f.cut) ? ', and more of the longest files' : ''}. “Show the whole diff” prints all of it above.`, 'yellow')], inner) : []
+        const whole: Option[] = cut ? [{ label: 'Show the whole diff first', run: () => void this.printCommit(review) }] : []
+        return { title: a.summary.title, preview: [...notice, ...rows, [], ...diff.slice(0, fits), ...(a.check ? wrap([seg(a.check, 'yellow')], inner) : [])], question: 'Make this commit?', options: [...whole, { label: 'Yes', run: allow() }, no] }
+      }
       // A plugin's tool: also allowed in this thread for 15 minutes, or always, after a second yes.
       const tool = a.summary.plugin
       if (tool && sure) {
@@ -762,6 +773,26 @@ export class Session {
         return { title: 'Allow a change', preview: [[seg(toolLabel(call))], ...(content ? filePreview(content, inner, 12) : [])], question: 'Allow it?', options: [{ label: 'Yes', run: allow() }, no] }
       }
     }
+  }
+
+  /** All of a commit's diff into the scrollback, the parts that were cut read from the server; the card stays. */
+  private async printCommit(review: NonNullable<CallSummary['commit']>) {
+    try {
+      const files = []
+      for (const f of review.files) {
+        let patch = f.patch
+        for (let next = f.next; next !== null; ) {
+          const part = await diffPart(review, f.path, next)
+          patch = (patch ?? '') + (part.patch ?? '')
+          next = part.next
+        }
+        files.push({ ...f, patch, cut: null, next: null })
+      }
+      this.out(commitLines(files, this.w()))
+    } catch (e) {
+      this.say(`Could not show the diff: ${(e as Error).message}`, 'red')
+    }
+    this.draw()
   }
 
   private drawApproval(m: Modal & { kind: 'approval' }, w: number): Line[] {
