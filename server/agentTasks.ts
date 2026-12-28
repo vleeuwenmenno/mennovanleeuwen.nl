@@ -51,6 +51,7 @@ import {
   type TaskStatus,
   type ThreadTools,
 } from '../src/data/agentTaskPolicy.ts'
+import { cleanZone, sameZone } from '../src/data/timeZone.ts'
 import { cleanSchedule, describeSchedule, MIN_INTERVAL_MS, nextRun, rawCron, shortestGap, validZone, type Schedule } from '../src/data/agentTaskSchedule.ts'
 import { CAPPED_HOURS, DEFAULT_BUDGET_RUNS, DEFAULT_BUDGET_TOKENS, MAIL_BUDGET_RUNS, MAIL_BUDGET_TOKENS, MAIL_TASK_TOKENS, mailMatches, neverTrigger, NEVER_ROLES, PROMPT_MAILS, promptText, type ArrivedMail, type MailTrigger, type RunMail, type RunMailItem } from '../src/data/agentTaskMail.ts'
 import { atLimit, limitFor } from './limits.ts'
@@ -516,6 +517,60 @@ export function updateTask(user: User, id: string, raw: unknown): Task {
   changed(user.id, { task: row.id })
   kick()
   return getTask(user, row.id)
+}
+
+/** The schedules that name a time of day. A one-off is a fixed moment and new mail no time at all: neither has a zone to move. */
+const WALL_CLOCK: ReadonlySet<Schedule['kind']> = new Set(['daily', 'weekdays', 'weekly', 'cron'])
+
+/** The account's own tasks, active or paused, that run by the clock of `from` (or of a zone just like it). */
+function tasksOnZone(user: User, from: string, now: number): TaskRow[] {
+  const rows = database().prepare("SELECT * FROM agent_tasks WHERE user_id = ? AND status IN ('active', 'paused')").all(user.id) as TaskRow[]
+  return rows.filter((r) => WALL_CLOCK.has(specOf(r).schedule.kind) && sameZone(r.timezone, from, now))
+}
+
+/** The two zones of a move, or an error. Moving between zones whose clocks agree changes nothing. */
+function zonePair(from: unknown, to: unknown): { from: string; to: string } {
+  const [a, b] = [cleanZone(from), cleanZone(to)]
+  if (!a || !b) throw new HttpError(400, 'Name the two time zones')
+  return { from: a, to: b }
+}
+
+/** How many tasks moveTasksZone would move. */
+export function countTasksZone(user: User, fromRaw: unknown, toRaw: unknown): { count: number } {
+  const { from, to } = zonePair(fromRaw, toRaw)
+  return { count: sameZone(from, to, clock()) ? 0 : tasksOnZone(user, from, clock()).length }
+}
+
+/**
+ * The account moved to another time zone: its tasks on the old one keep their time of day (09:00
+ * stays 09:00) in the new one. All of them or none. Tasks set to some other zone stay as they are.
+ * Not through updateTask, which drops the mail a task has waiting.
+ */
+export function moveTasksZone(user: User, fromRaw: unknown, toRaw: unknown): { moved: number } {
+  const { from, to } = zonePair(fromRaw, toRaw)
+  const db = database()
+  const now = clock()
+  if (sameZone(from, to, now)) return { moved: 0 }
+  let moved = 0
+  db.exec('BEGIN IMMEDIATE')
+  try {
+    for (const row of tasksOnZone(user, from, now)) {
+      // A run whose time has come but that has not started yet (they are spread out, planNext) still goes.
+      const due = row.next_run_at !== null && row.next_run_at - jitter(row.id) <= now
+      const next = row.status !== 'active' ? null : due ? row.next_run_at : planNext(row.id, { ...specOf(row), timezone: to }, now)
+      db.prepare('UPDATE agent_tasks SET timezone = ?, next_run_at = ?, updated_at = ? WHERE id = ?').run(to, next, now, row.id)
+      moved++
+    }
+    db.exec('COMMIT')
+  } catch (e) {
+    db.exec('ROLLBACK')
+    throw e
+  }
+  if (moved) {
+    changed(user.id)
+    kick()
+  }
+  return { moved }
 }
 
 /**
@@ -1868,6 +1923,12 @@ export async function handleAgentTasksApi(req: IncomingMessage, res: ServerRespo
   }
   if (path === '/api/agents/tasks/options' && read) return json(res, 200, taskOptions(user, url.searchParams)), true
   if (path === '/api/agents/tasks/clear-past' && method === 'POST') return json(res, 200, clearPastTasks(user)), true
+  // The account's zone changed (src/os/accountZone.ts): how many tasks would go along, and moving them.
+  if (path === '/api/agents/tasks/time-zone' && read) return json(res, 200, countTasksZone(user, url.searchParams.get('from'), url.searchParams.get('to'))), true
+  if (path === '/api/agents/tasks/time-zone' && method === 'POST') {
+    const body = await readJson<{ from?: unknown; to?: unknown }>(req, 1024)
+    return json(res, 200, moveTasksZone(user, body.from, body.to)), true
+  }
   const task = /^\/api\/agents\/tasks\/([0-9a-f-]{36})(\/runs|\/run)?$/.exec(path)
   if (task) {
     const [, id, sub] = task

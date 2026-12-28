@@ -1,14 +1,18 @@
+import { useZoneQuestion } from './accountZone'
 import { dismiss, openNotice, useNotices } from './notify'
+import { TimeZoneNotice } from './TimeZoneNotice'
 
 /**
  * The notification stack. Clicking one runs its action, if it has one, and dismisses it; the ×
- * that shows on hover, or a right-click, just dismisses it.
+ * that shows on hover, or a right-click, just dismisses it. The question about the time zone (src/os/accountZone.ts) stands on top while it is asked.
  */
 export function Notifications() {
   const notices = useNotices()
-  if (!notices.length) return null
+  const zones = useZoneQuestion()
+  if (!notices.length && !zones) return null
   return (
     <div className="notices" role="status" aria-live="polite">
+      {zones && <TimeZoneNotice key={`${zones.device}|${zones.account}`} q={zones} />}
       {notices.map((n) => (
         <div
           key={n.id}

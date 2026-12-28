@@ -3,7 +3,7 @@
 //
 // - At night it reads what is new since last time in the user's chats, the calendar around now and
 //   the open to-dos and background tasks, and keeps a short list of loose ends.
-// - In the morning, at the time the user picked in the zone their devices are in, it judges whether
+// - In the morning, at the time the user picked in the account's time zone, it judges whether
 //   anything is worth interrupting for, and only then writes it into the assistant. Most mornings
 //   nothing is, and nothing is sent. Unanswered messages raise the bar.
 // - A point may carry one ready action on a card. What the card does is stored with the message and
@@ -21,10 +21,12 @@ import { randomUUID } from 'node:crypto'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { CHECKIN_KEY, checkinPrefsOf, type CardKind, type CheckinCard, type CheckinMeta, type CheckinPoint, type CheckinPrefs, type CheckinReport, type CheckinStatus, type EndKind, type EndState, type LooseEnd, type SourceKind } from '../src/data/checkinPrefs.ts'
 import { assistantName } from '../src/data/assistantPrefs.ts'
+import { cleanZone, knownZone } from '../src/data/timeZone.ts'
 import { backupFor, unattended, Waiting } from './agentBackup.ts'
 import { addDays, anythingToJudge, barOf, DREAM_PROMPT, dreamInput, hashOf, isDate, messageText, morning, readDream, sift, weekdayOf, type Ask, type CardDraft, type Change, type EndRecord, type EventRecord, type Judged, type Point, type Raised, type Records, type TodoRecord } from './agentCheckinRules.ts'
 import { assistantPrefs, assistantShown, assistantThreadId, ensureAssistant } from './agentAssistant.ts'
-import { calendarConnected, prepareCalendarCall, zoneOf } from './agentCalendar.ts'
+import { accountZone } from './accountZone.ts'
+import { calendarConnected, prepareCalendarCall } from './agentCalendar.ts'
 import { MAIL_TOOLS } from './agentMail.ts'
 import { askOnce, automaticModels, createProject, createThread, deleteProject, deleteThread, postCheckin, requireTaskKey, runActive, updateThread } from './agents.ts'
 import { getTask, listTasks, tasksEnabled } from './agentTasks.ts'
@@ -35,7 +37,7 @@ import { notify, tellPages } from './notifier.ts'
 import { withoutPrivateRequest } from './privateRequest.ts'
 import { isShuttingDown } from './shutdown.ts'
 import { readState } from './state.ts'
-import { allTasks, taskPrefsOf } from './tasks.ts'
+import { allTasks } from './tasks.ts'
 
 /** The night run starts from this local time (or an hour before an earlier message time). */
 const NIGHT_AT = '03:00'
@@ -99,16 +101,17 @@ function set(userId: number, patch: Partial<State>) {
   database().prepare(`UPDATE agent_checkin SET ${keys.map((k) => `${k} = ?`).join(', ')} WHERE user_id = ?`).run(...keys.map((k) => patch[k] ?? null), userId)
 }
 
-/** A device in use said which zone it is in (server/api.ts, with the pages' heartbeat). */
+/**
+ * A device in use said which zone it is in (server/api.ts, with the pages' heartbeat): the message
+ * was seen, and the zone stands in until the account has one of its own (server/accountZone.ts).
+ */
 export function noteZone(userId: number, raw: unknown) {
-  const zone = zoneOf(raw)
-  if (zone) set(userId, { zone, seen_at: clock() })
+  if (!cleanZone(raw)) return
+  const zone = knownZone(raw)
+  set(userId, { ...(zone ? { zone } : {}), seen_at: clock() })
 }
 
-/** Where the user is: what their devices last said, else the Tasks app's zone, else UTC. */
-export const zoneFor = (user: User): string => stateOf(user.id).zone ?? zoneOf(taskPrefsOf(user).timeZone) ?? 'UTC'
-
-/** The date and time of day where the user is. */
+/** The date and time of day in a zone. */
 export function localNow(ms: number, zone: string): { date: string; time: string } {
   const p = Object.fromEntries(new Intl.DateTimeFormat('en-CA', { timeZone: zone, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(new Date(ms)).map((x) => [x.type, x.value]))
   return { date: `${p.year}-${p.month}-${p.day}`, time: `${p.hour}:${p.minute}` }
@@ -126,7 +129,7 @@ const endRows = (userId: number) => database().prepare('SELECT * FROM agent_loos
 /** The list as Settings shows it: what is open or snoozed, and what was closed lately. */
 export function listEnds(user: User): LooseEnd[] {
   const now = clock()
-  const today = localNow(now, zoneFor(user)).date
+  const today = localNow(now, accountZone(user)).date
   database().prepare("UPDATE agent_loose_ends SET state = 'open', until = NULL WHERE user_id = ? AND state = 'snoozed' AND until <= ?").run(user.id, today)
   database().prepare("DELETE FROM agent_loose_ends WHERE user_id = ? AND ((state = 'done' AND updated_at < ?) OR (state = 'dismissed' AND updated_at < ?))").run(user.id, now - 14 * 864e5, now - 90 * 864e5)
   return endRows(user.id).map(toEnd)
@@ -275,7 +278,7 @@ function endRecords(user: User, prefs: CheckinPrefs): EndRecord[] {
 }
 
 async function gather(user: User, prefs: CheckinPrefs, since: number | null): Promise<Records> {
-  const zone = zoneFor(user)
+  const zone = accountZone(user)
   const today = localNow(clock(), zone).date
   const couldNotSee: string[] = []
   if (!prefs.chats) couldNotSee.push('your chats (switched off)')
@@ -385,7 +388,7 @@ export async function dream(user: User, o: { asked?: boolean; signal?: AbortSign
   const prefs = checkinPrefs(user.id)
   const s = stateOf(user.id)
   const started = clock()
-  const today = localNow(started, zoneFor(user)).date
+  const today = localNow(started, accountZone(user)).date
   const records = await gather(user, prefs, s.night_at ?? started - 3 * 864e5)
   const seen = fingerprint(records)
   if (!records.chats.length && seen === s.seen_hash) {
@@ -481,7 +484,7 @@ function settle(user: User) {
 export async function morningRun(user: User, o: { asked?: boolean; signal?: AbortSignal; couldNotSee?: string[] } = {}): Promise<CheckinReport> {
   const signal = o.signal ?? new AbortController().signal
   const prefs = checkinPrefs(user.id)
-  const zone = zoneFor(user)
+  const zone = accountZone(user)
   const today = localNow(clock(), zone).date
   const quiet = (summary: string, considered: CheckinReport['considered'] = [], couldNotSee: string[] = []) => report(user, { posted: false, summary, considered, couldNotSee })
   const before = stateOf(user.id)
@@ -558,7 +561,7 @@ function due(user: User, now: number): { night: boolean; morning: boolean } | nu
   if (!prefs.on || blocked(user)) return null
   const s = stateOf(user.id)
   if (s.retry_at && s.retry_at > now) return null
-  const local = localNow(now, zoneFor(user))
+  const local = localNow(now, accountZone(user))
   const at = minutes(local.time)
   // Later dates only: flying west repeats a date, which has had its run.
   const night = local.date > (s.night_day ?? '') && at >= Math.min(minutes(NIGHT_AT), Math.max(0, minutes(prefs.time) - 60))
@@ -571,7 +574,7 @@ function due(user: User, now: number): { night: boolean; morning: boolean } | nu
 }
 
 async function runFor(user: User, what: { night: boolean; morning: boolean }) {
-  const today = () => localNow(clock(), zoneFor(user)).date
+  const today = () => localNow(clock(), accountZone(user)).date
   try {
     let couldNotSee: string[] = []
     // The morning has its night first, also when the night's time went by with the server down.
@@ -582,7 +585,7 @@ async function runFor(user: User, what: { night: boolean; morning: boolean }) {
     }
   } catch (e) {
     const prefs = checkinPrefs(user.id)
-    const local = localNow(clock(), zoneFor(user))
+    const local = localNow(clock(), accountZone(user))
     const why = e instanceof Waiting || e instanceof HttpError ? e.message : 'something went wrong'
     if (!(e instanceof Waiting || e instanceof HttpError)) console.error('[checkin]', (e as Error).message)
     // No model, no message: tried again while the morning lasts, and the next night catches up.
@@ -661,7 +664,7 @@ function declinedPoint(user: User, point: CheckinPoint, kind: CardKind, message:
   declined[kind] = [...(declined[kind] ?? []), clock()].slice(-5)
   set(user.id, { declined: JSON.stringify(declined), ...(s.posted_message === message && !s.settled ? { settled: 1, streak: s.streak + 1 } : {}) })
   if (!point.source) return
-  const today = localNow(clock(), zoneFor(user)).date
+  const today = localNow(clock(), accountZone(user)).date
   database()
     .prepare("UPDATE agent_loose_ends SET declined = declined + 1, state = CASE WHEN declined >= 1 THEN 'dismissed' ELSE 'snoozed' END, until = CASE WHEN declined >= 1 THEN NULL ELSE ? END, updated_at = ? WHERE user_id = ? AND source_kind = ? AND source_id = ? AND state = 'open'")
     .run(addDays(today, 7), clock(), user.id, point.source.kind, point.source.id)
@@ -689,7 +692,7 @@ async function carryOut(user: User, card: StoredCard): Promise<CheckinCard['resu
     return { text: `Made the project “${project.name}” with ${there.length === 1 ? 'one chat' : `${there.length} chats`} in it.`, undo: true }
   }
   if (d.type === 'event') {
-    const zone = zoneFor(user)
+    const zone = accountZone(user)
     const prepared = await prepareCalendarCall(user, 'calendar_create_event', eventArgs(d), zone)
     if (JSON.stringify(prepared.summary?.rows) !== JSON.stringify(card.rows)) throw new HttpError(409, 'Your calendars changed since: this would do something else now than the card says')
     const made = JSON.parse(await prepared.run()) as { created?: { id?: string } }
@@ -713,7 +716,7 @@ async function takeBack(user: User, card: StoredCard): Promise<string> {
     return 'The chats are back where they were.'
   }
   if (d.type === 'event' && d.eventId) {
-    const prepared = await prepareCalendarCall(user, 'calendar_delete_event', { event_id: d.eventId }, zoneFor(user))
+    const prepared = await prepareCalendarCall(user, 'calendar_delete_event', { event_id: d.eventId }, accountZone(user))
     await prepared.run()
     return 'Removed from your calendar again.'
   }
@@ -780,7 +783,7 @@ export async function pressCard(user: User, body: { message?: unknown; point?: u
 
 export function checkinStatus(user: User): CheckinStatus {
   const s = stateOf(user.id)
-  return { zone: zoneFor(user), last: parse<CheckinReport | null>(s.last, null), blocked: blocked(user) ?? (tasksEnabled() ? null : 'Scheduled work is switched off on this server, so it only runs with Do it now.'), quieter: barOf(s.streak, checkinPrefs(user.id).pace) > 0 }
+  return { zone: accountZone(user), last: parse<CheckinReport | null>(s.last, null), blocked: blocked(user) ?? (tasksEnabled() ? null : 'Scheduled work is switched off on this server, so it only runs with Do it now.'), quieter: barOf(s.streak, checkinPrefs(user.id).pace) > 0 }
 }
 
 /** /api/agents/checkin…; answers whether it handled the request. */

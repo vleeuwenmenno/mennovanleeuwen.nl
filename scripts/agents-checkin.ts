@@ -73,6 +73,7 @@ const checkin = await import('../server/agentCheckin.ts')
 const { writeState, readState } = await import('../server/state.ts')
 const { addCaldav } = await import('../server/caldav.ts')
 const { ensureAssistant } = await import('../server/agentAssistant.ts')
+const { accountZone } = await import('../server/accountZone.ts')
 tasks.startAgentTasks()
 
 const MODEL = 'custom/e0000abcd/muse'
@@ -86,7 +87,7 @@ const prefs = (user: typeof alex, patch: J) => writeState(user, 'agents-checkin'
 const at = (day: number, time: string, offset = '+01:00') => Date.parse(`2026-12-${day}T${time}:00${offset}`)
 let now = at(22, '07:00')
 checkin.setCheckinClock(() => now)
-const today = () => checkin.localNow(now, checkin.zoneFor(alex)).date
+const today = () => checkin.localNow(now, accountZone(alex)).date
 
 const chat = async (user: typeof alex, title: string, said: string, extra: J = {}) => {
   const { id } = await agents.createThread(user, { mode: 'quick', model: MODEL })

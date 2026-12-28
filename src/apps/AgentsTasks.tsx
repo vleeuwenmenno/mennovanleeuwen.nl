@@ -4,6 +4,7 @@ import { Icon } from './agentsSidebar/bits'
 import { HoldPictures } from '../data/markdown/MarkdownPreview'
 import { MarkdownPreview } from './Zed'
 import { Select } from '../os/Select'
+import { newTaskZone } from '../os/accountZone'
 import { ask, tell } from '../os/Dialogs'
 import { hasCalendar, useAccount } from '../os/account'
 import { agentModels, clearedText, compactionText, followThread, getThread, listThreads, liveAfter, toolLabel, useAgentModelsVersion, type AgentMessage, type LiveReply, type ModelInfo, type Thread, type ToolCall, type TurnEvent } from '../data/agents'
@@ -50,7 +51,8 @@ import {
   type ThreadTools,
   type Verdict,
 } from '../data/agentTaskPolicy'
-import { describeSchedule, rawCron, upcoming, type Schedule } from '../data/agentTaskSchedule'
+import { describeSchedule, fromWall, rawCron, upcoming, wallAt, type Schedule } from '../data/agentTaskSchedule'
+import { cleanZone } from '../data/timeZone'
 import { blankMailTrigger, describeMailTrigger, MAIL_TASK_TOKENS, MAX_PER_HOUR, MAX_WINDOW_MS, NEVER_ROLES, type MailTrigger, type RunMail } from '../data/agentTaskMail'
 import { bootstrap, openMail, type Mailbox } from '../data/mail'
 
@@ -62,8 +64,7 @@ import { bootstrap, openMail, type Mailbox } from '../data/mail'
 
 export type TasksFocus = { task?: string; run?: string }
 
-const ZONE = Intl.DateTimeFormat().resolvedOptions().timeZone
-const when = (ms: number | null | undefined, zone = ZONE) => (ms ? new Date(ms).toLocaleString('en-GB', { timeZone: zone, weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : '—')
+const when = (ms: number | null | undefined, zone: string) => (ms ? new Date(ms).toLocaleString('en-GB', { timeZone: zone, weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : '—')
 const took = (ms: number) => (ms < 1000 ? `${ms} ms` : ms < 60_000 ? `${Math.round(ms / 1000)} s` : `${Math.floor(ms / 60_000)} min ${Math.round((ms % 60_000) / 1000)} s`)
 const tokens = (n: number) => (n >= 10_000 ? `${Math.round(n / 1000)}k` : String(n))
 const STATUS_TONE: Record<RunStatus, string> = { queued: 'is-busy', running: 'is-busy', waiting: 'is-ask', succeeded: 'is-ok', failed: 'is-bad', cancelled: 'is-off', denied: 'is-ask', interrupted: 'is-off' }
@@ -900,7 +901,7 @@ export function blankSpec(options: TaskOptionsInfo | null): TaskSpec {
     condition: '',
     doneWhen: '',
     schedule: { kind: 'daily', time: '08:00' },
-    timezone: ZONE,
+    timezone: newTaskZone(),
     policy: t ? structuredClone(t.policy) : defaultPolicy(),
     report: t && report.threadId === t.thread ? report : { ...report, thread: report.thread === 'origin' || report.thread === 'fixed' ? 'none' : report.thread, threadId: null },
     caps: { ...DEFAULT_CAPS },
@@ -941,10 +942,15 @@ function TaskEditorPane({ initial, options, from, onCancel, onSaved }: { initial
 const KIND_LABEL: Record<Exclude<Schedule['kind'], 'mail'> | 'at', string> = { once: 'Once, right away', at: 'Once, at a time', daily: 'Every day', weekdays: 'Every weekday', weekly: 'On some days of the week', cron: 'Cron line' }
 const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
 const VERDICT_TEXT: Record<Verdict, string> = { allow: 'Allow', ask: 'Ask', block: 'Block' }
-const localInput = (ms: number) => {
-  const d = new Date(ms)
+/** A moment as the date and time field has it, on the clock of the task's own zone (its Time zone field), and back. */
+const zonedInput = (ms: number, zone: string) => {
+  const w = wallAt(ms, cleanZone(zone) ?? newTaskZone())
   const p = (n: number) => String(n).padStart(2, '0')
-  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`
+  return `${w.y}-${p(w.mo)}-${p(w.d)}T${p(w.h)}:${p(w.mi)}`
+}
+export function zonedMoment(input: string, zone: string): number {
+  const [y, mo, d, h, mi] = input.split(/\D/).map(Number)
+  return fromWall({ y, mo, d, h, mi }, cleanZone(zone) ?? newTaskZone())
 }
 
 /** The task editor: what it does, when, what it may do, where reports go, its limits. */
@@ -1035,7 +1041,7 @@ export function TaskEditor({ initial, options, threadTools, busy, error, saveLab
         <>
         <div className="agt-tk-inline">
           <Select value={kind} onChange={pickKind} aria-label="When it runs" options={(Object.keys(KIND_LABEL) as (keyof typeof KIND_LABEL)[]).map((k) => ({ value: k, label: KIND_LABEL[k] }))} />
-          {spec.schedule.kind === 'once' && spec.schedule.at !== null && <input type="datetime-local" value={localInput(spec.schedule.at)} onChange={(e) => e.target.value && set('schedule', { kind: 'once', at: new Date(e.target.value).getTime() })} aria-label="When" />}
+          {spec.schedule.kind === 'once' && spec.schedule.at !== null && <input type="datetime-local" value={zonedInput(spec.schedule.at, spec.timezone)} onChange={(e) => e.target.value && set('schedule', { kind: 'once', at: zonedMoment(e.target.value, spec.timezone) })} aria-label="When" />}
           {'time' in spec.schedule && <input type="time" value={spec.schedule.time} onChange={(e) => (spec.schedule.kind === 'daily' || spec.schedule.kind === 'weekdays' || spec.schedule.kind === 'weekly') && set('schedule', { ...spec.schedule, time: e.target.value })} aria-label="At" />}
           {spec.schedule.kind === 'cron' && <input className="agt-tk-cron" value={spec.schedule.expr} onChange={(e) => set('schedule', { kind: 'cron', expr: e.target.value })} aria-label="Cron line" placeholder="minute hour day month weekday" spellCheck={false} />}
         </div>

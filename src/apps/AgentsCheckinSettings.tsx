@@ -3,6 +3,7 @@ import { useCallback, useEffect, useState, type ReactNode } from 'react'
 import { checkinNow, deleteLooseEnd, editLooseEnd, forgetLooseEnds, getCheckin, setCheckinPrefs, useCheckinPrefs } from '../data/checkin'
 import type { CheckinReport, CheckinStatus, LooseEnd } from '../data/checkinPrefs'
 import { useTasksChanged } from '../data/agentTasks'
+import { zonePlace } from '../data/timeZone'
 import { useAccount, hasCalendar } from '../os/account'
 import { ask } from '../os/Dialogs'
 import { Select } from '../os/Select'
@@ -78,7 +79,7 @@ export function CheckinSettings({ assistant, assistantOn, modelSelect, toggle, o
         <li className={`set-row ${off}`}>
           <span className="set-row-text">
             <strong>Time</strong>
-            <span className="muted">{status ? `In ${status.zone.replace(/_/g, ' ')}, where your devices are now` : 'Where your devices are'}</span>
+            <span className="muted">{status ? `In ${zonePlace(status.zone)}, your account’s time zone` : 'In your account’s time zone'}</span>
           </span>
           <input type="time" className="agt-ci-time" value={prefs.time} disabled={!on} onChange={(e) => e.target.value && setCheckinPrefs({ time: e.target.value })} aria-label="Time of the morning message" />
         </li>

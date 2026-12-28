@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { allows, normalizePrefs } from '../src/data/notifySources.ts'
 import { normalizeTaskPrefs, type TaskPrefs } from '../src/data/taskPrefs.ts'
+import { accountZone } from './accountZone.ts'
 import { accounts as allAccounts, type User } from './auth.ts'
 import {
   caldavAccounts,
@@ -853,7 +854,8 @@ async function deleteListOperation(user: User, body: { id?: unknown }) {
 // ---------------------------------------------------------------------------------------------
 // Reminders
 
-export const taskPrefsOf = (user: User): TaskPrefs => normalizeTaskPrefs(readState(user).tasks?.value)
+/** The Tasks settings, with the account's time zone (server/accountZone.ts) for the reminders. */
+export const taskPrefsOf = (user: User): TaskPrefs => ({ ...normalizeTaskPrefs(readState(user).tasks?.value), timeZone: accountZone(user) })
 
 /** How late a reminder still comes (the server was restarting when it was due). */
 const GRACE_MS = 60 * 60_000

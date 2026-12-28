@@ -182,7 +182,7 @@ const AGENTS: Setting[] = [
     g('Morning check-in', 'At night it notes what is still open; in the morning the assistant tells you, only when something is worth it.', [
       s('Morning check-in', 'Whether the assistant checks in with you in the morning.', { words: 'checkin daily briefing dreaming night reminder proactive good morning' }),
       s('How often', 'Most mornings stay quiet. When messages go unanswered it says less.', { options: ['Only when it matters', 'A bit more often'], words: 'check-in pace frequency quiet' }),
-      s('Time', 'When the morning message comes, where your devices are.', { words: 'check-in hour clock when schedule timezone' }),
+      s('Time', 'When the morning message comes, in your account’s time zone.', { words: 'check-in hour clock when schedule timezone' }),
       s('Days', 'The days it may send a message.', { options: ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'], words: 'check-in weekend weekdays monday tuesday wednesday thursday friday saturday sunday schedule' }),
       s('Notification', 'A notification when a morning message is sent. Never for a quiet morning.', { words: 'check-in notify push alert' }),
     ], { words: 'checkin daily briefing dreaming night loose ends proactive' }),
@@ -405,7 +405,10 @@ const OS: Setting[] = [
   ...at({ pane: 'language' }, [
     g('Furigana', 'Readings above Japanese characters.', [s('Reading size', 'How big the readings are.', { on: 'Furigana', find: ['Reading size', 'Furigana reading size'], options: labels(FURIGANA_SIZES), words: 'furigana ruby japanese' })], { options: labels(FURIGANA_MODES), words: 'ruby kanji hiragana japanese readings' }),
     g('Emoji shortcodes', 'Emoji by their name.', [s('Turn :name: into an emoji while typing', 'In the Agents message box and the Notebook.', { words: 'smiley slack discord autocomplete replace' })], { words: 'smiley' }),
-    g('Region', 'Where you are.', [s('Home currency', 'What amounts in Agents and Spotlight convert to.', { options: labels(HOME_CURRENCIES), words: 'money exchange rate euro dollar yen eur usd gbp jpy' })]),
+    g('Region', 'Where you are.', [s('Home currency', 'What amounts in Agents and Spotlight convert to.', { options: labels(HOME_CURRENCIES), words: 'money exchange rate euro dollar yen eur usd gbp jpy' }),
+      s('Time zone', 'The zone your account runs on: reminders, the morning check-in and new agent tasks. The desktop shows each device’s own time.', { needs: ['user'], words: 'timezone travel abroad clock hours utc gmt city country region device' }),
+      s('Ask when a device is in another time zone', 'A small notice offers to switch the account’s zone when you use a device somewhere else.', { needs: ['user'], words: 'timezone travel abroad prompt notice question holiday trip' }),
+    ]),
   ]),
 
   ...at({ pane: 'notifications' }, [

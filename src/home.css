@@ -5601,6 +5601,54 @@ button.cal-day.is-picked:not(.is-today) {
   font-size: 10px;
   font-variant-numeric: tabular-nums;
 }
+/* The account is on another time zone: its hours left of the device's own (src/data/timeZone.ts). */
+.ca-tg.has-zones .ca-gutter {
+  width: 112px;
+}
+.ca-tg.has-zones .ca-hours {
+  width: 56px;
+}
+.ca-hours.is-zone span,
+.ca-zone-own {
+  opacity: 0.65;
+}
+.ca-zones {
+  display: flex;
+  align-items: flex-end;
+  padding: 0 0 6px;
+}
+.ca-zones > span {
+  flex: 1;
+  min-width: 0;
+  padding-right: 6px;
+  font-size: 9px;
+  line-height: 1.25;
+}
+.ca-zones > span:first-child {
+  opacity: 0.75;
+}
+.ca-zones :is(b, i) {
+  font-style: normal;
+  font-weight: 600;
+}
+.ca-zones i,
+.ca-zones .is-long b,
+.ca.is-narrow .ca-zones b {
+  display: none;
+}
+.ca-zones .is-long i,
+.ca.is-narrow .ca-zones i {
+  display: inline;
+}
+.ca-zone-own {
+  position: absolute;
+  right: 3px;
+  margin-top: 1px;
+  color: var(--muted);
+  font-size: 9px;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+}
 .ca-cols {
   position: relative;
   display: grid;
@@ -6187,6 +6235,20 @@ button.cal-day.is-picked:not(.is-today) {
 .ca.is-narrow .ca-gutter,
 .ca.is-narrow .ca-hours {
   width: 40px;
+}
+.ca.is-narrow .has-zones .ca-gutter {
+  width: 68px;
+}
+.ca.is-narrow .has-zones .ca-hours {
+  width: 34px;
+}
+.ca.is-narrow .has-zones .ca-hours span,
+.ca.is-narrow .ca-zones > span {
+  right: 3px;
+  padding-right: 3px;
+}
+.ca.is-narrow .has-zones .ca-hours span {
+  padding-right: 0;
 }
 .ca.is-narrow .ca-tg-allday .ca-gutter {
   padding-right: 3px;

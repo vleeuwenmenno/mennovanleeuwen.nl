@@ -8872,6 +8872,32 @@ ruby > rt {
 .notice-buttons .btn {
   min-height: 32px;
 }
+/* "You seem to be in Tokyo" (src/os/TimeZoneNotice.tsx): a notice with a choice in it. */
+.tz-notice .notice-buttons {
+  flex-wrap: wrap;
+}
+.tz-notice-tasks {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 14px 12px;
+  font-size: 12px;
+}
+.tz-notice-error {
+  margin: 0;
+  padding: 0 14px 12px;
+  font-size: 12px;
+}
+@media (pointer: coarse) {
+  .tz-notice .notice-buttons .btn,
+  .tz-notice-tasks {
+    min-height: 40px;
+  }
+  .tz-notice .notice-close {
+    width: 32px;
+    height: 32px;
+  }
+}
 .notice-icon {
   flex: none;
   image-rendering: pixelated;
@@ -10119,8 +10145,8 @@ kbd {
     background: #fff;
   }
 }
-.notice-text strong,
-.notice-text .muted {
+.notice:not(.tz-notice) .notice-text strong,
+.notice:not(.tz-notice) .notice-text .muted {
   display: -webkit-box;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;

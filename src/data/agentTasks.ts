@@ -23,6 +23,10 @@ export const updateTask = (id: string, patch: Partial<TaskSpec> & { stateNote?: 
 export const deleteTask = (id: string) => api(`/api/agents/tasks/${id}`, { method: 'DELETE' })
 /** Deletes every past task (completed or expired, nothing going): see taskIsPast. */
 export const clearPastTasks = () => api<{ deleted: number }>('/api/agents/tasks/clear-past', { method: 'POST', json: {} })
+/** How many scheduled tasks run by the clock of `from`, and would go along to `to` (server/agentTasks.ts moveTasksZone). */
+export const countTasksZone = (from: string, to: string) => api<{ count: number }>(`/api/agents/tasks/time-zone?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`).then((r) => r.count)
+/** Moves them: each keeps its time of day, in the other zone. All of them or none. */
+export const moveTasksZone = (from: string, to: string) => api<{ moved: number }>('/api/agents/tasks/time-zone', { method: 'POST', json: { from, to } }).then((r) => r.moved)
 /** Run now (a dry run: every change asks), on the task's model or, this once, on `model`. */
 export const runTask = (id: string, dry = false, model?: string | null) => api<TaskRunInfo>(`/api/agents/tasks/${id}/run`, { method: 'POST', json: { dry, ...(model ? { model } : {}) } })
 export const listRuns = (id: string, before?: number) => api<{ runs: TaskRunInfo[]; more: boolean }>(`/api/agents/tasks/${id}/runs${before ? `?before=${before}` : ''}`)

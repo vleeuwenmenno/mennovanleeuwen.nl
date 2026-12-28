@@ -13,7 +13,9 @@ export type TaskPrefs = {
   lead: TaskLead
   /** When an all-day task's reminder comes on the day it is due, "HH:MM" */
   morning: string
-  /** The browser's time zone, for that morning time and the reminders' wording (the Tasks app sets it) */
+  /** The time zone for that morning time and the reminders' wording. The server fills in the account's
+   * (server/accountZone.ts); stored, it is what the Tasks app of older versions kept, read only while
+   * the account has none. */
   timeZone: string | null
   /** Lists whose tasks the Calendar app leaves out */
   hiddenInCalendar: string[]

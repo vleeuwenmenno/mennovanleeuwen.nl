@@ -8,7 +8,6 @@ import {
   dueDay,
   dueLabel,
   isOverdue,
-  keepTimeZone,
   reloadTasks,
   reorderTasks,
   repeatLabel,
@@ -84,7 +83,6 @@ export function TasksApp({ win }: { win: WinState }) {
   const [leaving, setLeaving] = useState<Set<string>>(new Set())
   const [now, setNow] = useState(() => new Date())
 
-  useEffect(() => keepTimeZone(), [])
   useEffect(() => {
     const t = setInterval(() => setNow(new Date()), 60_000)
     return () => clearInterval(t)

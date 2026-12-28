@@ -73,6 +73,8 @@ COPY src/data/bankRules.ts ./src/data/
 COPY src/data/backupPrefs.ts ./src/data/
 # The morning check-in's settings and shapes (server/agentCheckin.ts).
 COPY src/data/checkinPrefs.ts ./src/data/
+# The account's time zone (server/accountZone.ts, server/agentTasks.ts).
+COPY src/data/timeZone.ts ./src/data/
 # PDF attachment caps (server/agentPdf.ts).
 COPY src/data/pdfLimits.ts ./src/data/
 # Provider logos for shared pages (server/shares.ts).

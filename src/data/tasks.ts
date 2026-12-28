@@ -83,12 +83,6 @@ export const taskPrefs = synced<TaskPrefs>('tasks', DEFAULT_TASK_PREFS, { normal
 export const useTaskPrefs = taskPrefs.use
 export const setTaskPrefs = (patch: Partial<TaskPrefs>) => taskPrefs.set((p) => ({ ...p, ...patch }))
 
-/** Tells the server this browser's zone, for reminders in the morning of an all-day task. */
-export function keepTimeZone() {
-  const zone = Intl.DateTimeFormat().resolvedOptions().timeZone
-  if (zone && taskPrefs.get().timeZone !== zone) setTaskPrefs({ timeZone: zone })
-}
-
 // ---------------------------------------------------------------------------------------------
 // The page's copy
 

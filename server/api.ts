@@ -637,7 +637,7 @@ export async function handleApi(req: IncomingMessage, res: ServerResponse): Prom
     if (path === '/api/notifications/presence' && method === 'POST') {
       const user = requireUser(req)
       const body = await readJson<{ page?: unknown; visible?: unknown; timeZone?: unknown }>(req, 1024)
-      // Only said while someone is using the device (src/os/notifyStream.ts): where the user is now.
+      // Only said while someone is using the device (src/os/notifyStream.ts): for an account without a time zone yet, and that the check-in was seen.
       if (body.timeZone !== undefined) noteZone(user.id, body.timeZone)
       return json(res, 200, presence(user, body)), true
     }
