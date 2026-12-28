@@ -1,0 +1,67 @@
+/* Settings → Language & region → Region: the account's time zone (TimeZoneSettings.tsx). */
+.tz-row .set-row-text > * {
+  overflow: visible;
+  white-space: normal;
+}
+.set-row + .tz-item,
+.tz-item + .set-row,
+.tz-item > .set-row + .set-row {
+  border-top: 1px solid var(--line);
+}
+.tz-pick.set-select {
+  flex: none;
+  max-width: 60%;
+}
+.tz-panel {
+  padding: 0 10px 10px;
+}
+.tz-panel input {
+  width: 100%;
+  min-width: 0;
+  min-height: 32px;
+  padding: 5px 9px;
+  border: 1px solid var(--line-strong);
+  background: var(--bg-dark);
+  color: var(--fg-bright);
+  font: inherit;
+  outline: 0;
+}
+.tz-panel input:focus {
+  border-color: var(--accent);
+}
+.tz-options {
+  max-height: 260px;
+  margin: 6px 0 0;
+  padding: 0;
+  overflow-y: auto;
+  border: 1px solid var(--line);
+  list-style: none;
+}
+.tz-option {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 6px 9px;
+  cursor: pointer;
+}
+.tz-option span:first-child {
+  flex: 1;
+  min-width: 0;
+}
+.tz-option .muted {
+  font-size: 12px;
+}
+.tz-option:hover,
+.tz-option.is-at {
+  background: color-mix(in srgb, var(--fg) 9%, transparent);
+}
+.tz-option[aria-selected='true'] {
+  color: var(--accent);
+}
+@media (pointer: coarse) {
+  .tz-panel input,
+  .tz-option {
+    min-height: 40px;
+    align-items: center;
+  }
+}

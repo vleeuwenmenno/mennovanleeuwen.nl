@@ -164,6 +164,7 @@
     "check:contacts": "node scripts/contacts-check.ts",
     "check:dav-link-race": "node scripts/dav-link-race-check.ts",
     "check:tasks": "node scripts/tasks-check.ts",
+    "check:time-zone": "node scripts/time-zone-check.ts",
     "check:launchers": "node scripts/launchers-check.ts",
     "check:pim-links": "node scripts/pim-check.ts",
     "check:google-oauth": "node scripts/google-oauth-check.ts",

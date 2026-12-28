@@ -62,6 +62,7 @@ import { StudioSettings } from './StudioSettings'
 import { ContactsAccounts, ContactsSettings } from './contacts/ContactsSettings'
 import { MailPane } from './mail/MailPane'
 import { useContacts } from '../data/contacts'
+import { TimeZoneRows } from './TimeZoneSettings'
 import { IntegrationNotice } from '../os/IntegrationNotice'
 import { AmpPane, CalendarAppPrefs, FilesPane, GamesPane, NotebookPane, PdfPane, PreviewPane, TerminalPane } from './AppSettings'
 import { WeatherPane } from './Weather'
@@ -2144,11 +2145,17 @@ function RegionGroup() {
           </span>
           <Select className="set-select" value={home} onChange={setHomeCurrency} aria-label="Home currency" options={options.map(([value, name]) => ({ value, label: value === name ? value : `${value} · ${name}` }))} />
         </li>
+        {account.status === 'user' && <TimeZoneRows />}
       </ul>
       <p className="muted set-help">
         Click an amount like €180 or ¥60,000 in an Agents reply to see it in this currency and a few others. Rates are the European Central Bank's, topped up from exchangerate-api.com for other currencies, and refreshed every six hours.{' '}
         {account.status === 'user' ? 'Your choice syncs to your other devices.' : 'Saved in this browser.'}
       </p>
+      {account.status === 'user' && (
+        <p className="muted set-help">
+          The desktop, the Calendar and to-dos show each device's own time; in another zone the Calendar's day and week views add a column with this one. The zone syncs to your other devices.
+        </p>
+      )}
     </SetGroup>
   )
 }

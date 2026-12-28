@@ -539,8 +539,8 @@ export function database(): DatabaseSync {
   // Models that could not be reached lately (server/agentBackup.ts), by endpoint or, for a model
   // missing from a server that does answer, by model: so work does not each wait out the same
   // failure, and one notification says it is down and one that it is back.
-  // The morning check-in (server/agentCheckin.ts): per account where it stands (the zone the
-  // user's devices are in, what was read up to when, what was sent and whether it was answered),
+  // The morning check-in (server/agentCheckin.ts): per account where it stands (the zone a
+  // device was last used in, what was read up to when, what was sent and whether it was answered),
   // and the loose ends the night runs keep.
   db.exec(`CREATE TABLE IF NOT EXISTS agent_checkin (
     user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,

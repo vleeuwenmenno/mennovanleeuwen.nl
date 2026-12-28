@@ -5,7 +5,8 @@ import type { CheckinMeta, CheckinPoint } from '../data/checkinPrefs'
 import { setDraft } from '../data/agentDrafts'
 import { createTask } from '../data/agentTasks'
 import { DEFAULT_CAPS, DEFAULT_EXPIRY_MS, DEFAULT_OPTIONS, DEFAULT_REPORT, defaultPolicy, type TaskSpec } from '../data/agentTaskPolicy'
-import { TaskEditDialog } from './AgentsTasks'
+import { TaskEditDialog, zonedMoment } from './AgentsTasks'
+import { newTaskZone } from '../os/accountZone'
 import type { AgentMessage } from '../data/agents'
 
 // The morning check-in as it stands in the assistant (server/agentCheckin.ts): a greeting, a few
@@ -16,14 +17,15 @@ type Card = NonNullable<CheckinPoint['card']> & { data?: { type: string; title?:
 
 /** The form a task card opens, filled in: once, on its date (or now), reporting to the assistant. */
 function specFor(data: NonNullable<Card['data']>): TaskSpec {
-  const at = data.date ? new Date(`${data.date}T09:00`).getTime() : null
+  const timezone = newTaskZone()
+  const at = data.date ? zonedMoment(`${data.date}T09:00`, timezone) : null
   return {
     title: data.title ?? '',
     instruction: data.instruction ?? '',
     condition: '',
     doneWhen: '',
     schedule: { kind: 'once', at: at && at > Date.now() ? at : null },
-    timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+    timezone,
     policy: defaultPolicy(),
     report: { ...DEFAULT_REPORT, thread: 'assistant', threadId: null },
     caps: { ...DEFAULT_CAPS },

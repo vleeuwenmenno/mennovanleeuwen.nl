@@ -9,7 +9,7 @@ export type CheckinPace = 'matters' | 'more'
 export type CheckinPrefs = {
   /** Off until the user switches it on */
   on: boolean
-  /** When the message may come, "HH:MM" where the user's devices are */
+  /** When the message may come, "HH:MM" in the account's time zone */
   time: string
   /** The days a message may come: 0 Sunday to 6 Saturday */
   days: number[]
@@ -93,7 +93,7 @@ export type Considered = { about: string; included: boolean; reason: string }
 export type CheckinReport = { at: number; posted: boolean; summary: string; considered: Considered[]; couldNotSee: string[] }
 
 export type CheckinStatus = {
-  /** The zone the user's devices are in, which the time counts in */
+  /** The account's time zone, which the time counts in */
   zone: string
   last: CheckinReport | null
   /** Why it is off beyond its own switch (the assistant is switched off) */

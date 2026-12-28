@@ -1,5 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from 'react'
 import { dayKey, type CalendarEvent } from '../../data/calendar'
+import { offsetText, zoneColumn, zoneOffset, zonePlace } from '../../data/timeZone'
+import { deviceZone, useOtherZone } from '../../os/accountZone'
 import { isTaskEvent, type TaskEvent } from './tasks'
 import { addDays, atMinutes, hhmm, layoutBars, layoutDay, minutesOf, moved, sameDay, SNAP, span, type Placed } from './time'
 import { EventMark } from './EventMark'
@@ -8,7 +10,8 @@ import { toUi, uiRect } from '../../os/uiScale'
 // The day, 3-day and week views: all-day events in a lane on top, timed ones on a 24-hour grid.
 // With a mouse: drag on an empty spot to make an event there (into another day's column for one
 // that runs over days), drag an event to move it (to another day too), drag its bottom edge to make it longer or shorter; a click opens it. On a
-// touch screen a tap does the same as a click, and swiping scrolls.
+// touch screen a tap does the same as a click, and swiping scrolls. The grid is the device's time;
+// when the account is on another zone (src/os/accountZone.ts) a second, muted column has that one's.
 
 export const HOUR = 48
 const PX = HOUR / 60
@@ -193,12 +196,21 @@ export function TimeGrid({ days, events, now, onOpen, onCreate, onChange, onDay,
   const handlers = (allDay: boolean) => ({ onPointerDown: down(allDay), onPointerMove: move, onPointerUp: up, onPointerCancel: () => setDrag(null), onContextMenu: context(allDay) })
   const dragging = drag && drag.kind !== 'tap' && drag.kind !== 'create' && drag.kind !== 'create-day' ? drag.e.id : null
   const nowMin = minutesOf(now)
+  const other = useOtherZone()
+  const zones = useMemo(() => (other ? { zone: other, ...zoneColumn(other, days) } : null), [other, days.map(dayKey).join()]) // eslint-disable-line react-hooks/exhaustive-deps
   const cols = { gridTemplateColumns: `repeat(${days.length}, minmax(0, 1fr))` }
 
   return (
-    <div className="ca-tg">
+    <div className={`ca-tg ${zones ? 'has-zones' : ''}`}>
       <div className="ca-tg-head">
-        <span className="ca-gutter" />
+        {zones ? (
+          <div className="ca-gutter ca-zones">
+            <ZoneName zone={zones.zone} at={zones.at} whose="Your account" />
+            <ZoneName zone={deviceZone()} at={zones.at} whose="This device" />
+          </div>
+        ) : (
+          <span className="ca-gutter" />
+        )}
         <div className="ca-tg-days" style={cols}>
           {days.map((d) => (
             <button key={dayKey(d)} className={`ca-dayhead ${sameDay(d, now) ? 'is-today' : ''} ${d.getDay() % 6 === 0 ? 'is-weekend' : ''}`} onClick={() => onDay(d)} title="Show this day">
@@ -234,6 +246,15 @@ export function TimeGrid({ days, events, now, onOpen, onCreate, onChange, onDay,
       </div>
       <div ref={scrollRef} className="ca-tg-scroll">
         <div className="ca-tg-body" style={{ height: 24 * HOUR }}>
+          {zones && (
+            <div className="ca-hours is-zone" aria-label={`${zonePlace(zones.zone)} time`}>
+              {zones.hours.map((t, i) => (
+                <span key={i} style={{ top: (i + 1) * HOUR }}>
+                  {t}
+                </span>
+              ))}
+            </div>
+          )}
           <div className="ca-hours">
             {Array.from({ length: 23 }, (_, h) => (
               <span key={h} style={{ top: (h + 1) * HOUR }}>
@@ -244,6 +265,8 @@ export function TimeGrid({ days, events, now, onOpen, onCreate, onChange, onDay,
           <div ref={colsRef} className="ca-cols" style={cols} {...handlers(false)}>
             {days.map((d, i) => (
               <div key={dayKey(d)} className={`ca-col ${sameDay(d, now) ? 'is-today' : ''} ${d.getDay() % 6 === 0 ? 'is-weekend' : ''}`}>
+                {/* The clocks change this week: the hours of a day the column is not right for. */}
+                {zones?.own[i]?.map((t, h) => t && <span key={`z${h}`} className="ca-zone-own" style={{ top: (h + 1) * HOUR }} title={`${zonePlace(zones.zone)} time`}>{t}</span>)}
                 {placed[i].map((p) => (
                   <EventBlock key={p.e.id} p={p} past={span(p.e).end < now.getTime()} dragging={dragging === p.e.id} onToggle={onToggle} />
                 ))}
@@ -255,6 +278,18 @@ export function TimeGrid({ days, events, now, onOpen, onCreate, onChange, onDay,
         </div>
       </div>
     </div>
+  )
+}
+
+/** Whose hours a column has: the place when it is short enough, else the offset (always that in a narrow window). */
+function ZoneName({ zone, at, whose }: { zone: string; at: number; whose: string }) {
+  const place = zonePlace(zone)
+  const offset = offsetText(zoneOffset(zone, at))
+  return (
+    <span className={place.length > 9 ? 'is-long' : ''} title={`${whose}: ${place} (${offset})`}>
+      <b>{place}</b>
+      <i>{offset.replace(/(?=[+−])/, '\u200b')}</i>
+    </span>
   )
 }
 

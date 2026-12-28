@@ -2552,6 +2552,40 @@ the Calendar app needs read-write to change things (adding the same account agai
 password). The calendars are found from the URL, and events are fetched by date range with the
 server expanding repeating events, so everything shows both sources together.
 
+**Time zones.** What you look at is in the device's own time; what runs by itself follows the
+account's time zone ([`src/data/timeZone.ts`](src/data/timeZone.ts), synced state `timezone`:
+`{ zone, ask }`): the morning check-in, reminders for to-dos, and new agent tasks. The server's
+[`server/accountZone.ts`](server/accountZone.ts) answers it: the account's zone, else where a device was
+last used, else what the Tasks app of older versions kept, else UTC. The first signed-in desktop gives the account its
+zone without asking, once the account's state has really come in.
+
+When a device is in another zone, a notice in the corner asks
+([`src/os/accountZone.ts`](src/os/accountZone.ts)): *You seem to be in Tokyo. Your account is on
+Amsterdam time, 8 hours behind.* **Switch to Tokyo** changes the account, with *Also move N scheduled
+agent tasks* ticked when there are any. **Keep Amsterdam** is remembered in this browser until it is back
+in the account's zone, so the next trip asks again. The × is *not now*, for as long as the page is
+open. It only asks on the desktop, signed in, while someone uses the page (a touch, a click, a key or
+coming back to it in the last minute), so a screen left on at home stays quiet; *Do not disturb* holds
+it back; and it goes away when another tab or device settles it. Zones are compared by their clocks,
+not their names: Calcutta is Kolkata, Amsterdam and Brussels are the same, and zones that agree now
+but not later in the year are different. A browser that hides its zone (Firefox's
+`resistFingerprinting`, Tor Browser) says UTC or Reykjavik: that is never taken over nor asked about,
+so in Iceland you pick the zone yourself.
+
+Settings → Language & region → Region has the **Time zone** (with *Use …* for this device's when it
+differs) and the switch **Ask when a device is in another time zone**. Changing it there offers to move
+the agent tasks too. Moving (`GET` and `POST /api/agents/tasks/time-zone`, `{from, to}`) takes your
+active and paused tasks with a time of day (daily, weekdays, weekly, cron) on the old zone, all or none:
+09:00 stays 09:00, in the new zone. One-offs, mail tasks and tasks set to some other zone stay as they
+are. The tasks move before the account does, so when that fails nothing has changed. Events and due
+dates keep being written in the zone they were entered in. While a device is in another zone, the Calendar's day,
+3-day and week views have a second, muted column with the account's hours; in a week the clocks
+change, a day the column is not right for has its own hours in it.
+
+```sh
+pnpm check:time-zone   # comparing zones, when to ask, the second column on days the clocks change, the server's zone, moving agent tasks
+```
+
 The **Calendar** app ([`src/apps/calendar`](src/apps/calendar)) shows the switched-on calendars by
 day, three days, week, month or year. Drag on an empty spot to make an event (into another day to make one that runs over days: in the week
 views from the time you press to the time you let go, in the all-day row and the month as an all-day event;
@@ -2859,7 +2893,7 @@ The **Agenda** widget lists today's open tasks, overdue ones included, under Tod
 **Reminders** for tasks come through the notification hub (Settings → Notifications → Tasks): at a
 task's own alarms (VALARM, set in Apple's Reminders, say) when it has any, otherwise by the Tasks
 app's settings (⚙ in its sidebar): when a timed task is due or 5 to 60 minutes before, and in the
-morning of an all-day one at a set time (9:00 to begin with) in the browser's time zone. The watcher
+morning of an all-day one at a set time (9:00 to begin with) in the account's time zone (*Time zones*, above). The watcher
 looks every minute, reads the lists again every five minutes (at once after a change made here) and
 sends each reminder once, up to an hour late after a restart. The settings are synced state `tasks`
 ([`src/data/taskPrefs.ts`](src/data/taskPrefs.ts)), which the server reads like `notify`.
@@ -3575,9 +3609,10 @@ The rule of it: **silence is the usual answer**, and a message has to earn its p
   matter away for a week, the second time for good, and that kind of action is offered less.
 - **Do it now** (Settings) runs both steps at once. It posts only what passes; otherwise it says
   *Nothing worth bringing up right now* there, with what it considered and why it left it out.
-- **Where you are.** The time counts in the zone your devices are in: a page says its zone when you
-  use it (not a screen left on somewhere). After travelling, the next message comes at your time in
-  the new zone, never twice on one date and never within eight hours of the last.
+- **Where you are.** The time counts in your account's time zone (*Time zones*, under the Calendar).
+  Until it has one, it is the zone of the device you last used: a page says its zone when you use it
+  (not a screen left on somewhere). After switching zones, the next message comes at your time in the
+  new one, never twice on one date and never within eight hours of the last.
 - **What it reads** (each a switch): what you and the agent wrote in your chats since last time, the
   calendar from yesterday to a week ahead, open to-dos and background tasks by name. **Never** mail,
   tool results, task reports, memories, or anything of a thread or task with bank data (the assistant
@@ -4049,7 +4084,8 @@ answers it has to be on it (a list that does not answer does not block a save). 
 Run now, or `run_task_now` with a model, runs it once on another model; the task keeps its own.
 
 *When it runs.* Daily, weekdays or some days of the week at a time, a cron line, or once, in the
-task's time zone ([`src/data/agentTaskSchedule.ts`](src/data/agentTaskSchedule.ts)). A time the clocks
+task's time zone ([`src/data/agentTaskSchedule.ts`](src/data/agentTaskSchedule.ts)): in the form the
+account's to begin with, in a chat the zone of the device you write from. A time the clocks
 skip runs at the first minute that exists; a time that happens twice runs the first time. At most
 every 15 minutes. Starts are spread over a few minutes per task. A run due while the last still runs
 is skipped or queued; runs missed while the server was down catch up once or are skipped (a

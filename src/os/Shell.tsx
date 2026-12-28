@@ -31,6 +31,7 @@ import { FolderPicker } from './FolderPicker'
 import { goBack, initBackButton, setBackFocus } from './backButton'
 import { initEdgeSwipe, setEdgeFallback } from './useEdgeSwipe'
 import { startActivityAlerts } from './activityAlerts'
+import { startZoneWatch } from './accountZone'
 import { startAlerts, useAlerts } from './alerts'
 import { startStorageMove } from './storageMove'
 import { startAgentWatch } from './agentWatch'
@@ -854,6 +855,8 @@ export function Shell() {
   useEffect(() => {
     if (power.phase === 'up') startActivityAlerts(), startAgentWatch(), startPush(), startNotifyStream(), startAlerts(), startStorageMove()
   }, [power.phase])
+  // This device in another time zone than the account: a notice asks (src/os/accountZone.ts).
+  useEffect(() => (power.phase === 'up' ? startZoneWatch() : undefined), [power.phase])
 
   // Links in apps open where Settings > Links says.
   useEffect(followLinkSettings, [])
