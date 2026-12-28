@@ -72,7 +72,7 @@ export function LinkForge({ win }: { win: WinState }) {
         ) : (
           'Settings → Applications'
         )}{' '}
-        on the instance, with <em>read</em> access to repository, issue, user and organization. It is checked once, then stored encrypted on this server.
+        on the instance, with <em>read</em> access to repository, issue, user and organization. Committing from here (an artifact linked to a repository) needs <em>write</em> access to repository. It is checked once, then stored encrypted on this server.
       </p>
       {error && <p className="t-red copyable">{error}</p>}
       <footer className="lf-foot">

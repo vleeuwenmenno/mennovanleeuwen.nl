@@ -376,6 +376,98 @@ try {
     console.log('pruning: a fixed share’s version stays, a removed choice gives the latest')
   }
 
+  // Hiding and showing: a hidden link is a removed one to visitors, and comes back as it was.
+  {
+    const mine = (await store.createArtifact(1, { title: 'Hide me', files: [{ path: 'index.html', text: 'page 1' }, { path: 'a.txt', text: 'extra' }], author: 'user' })).id
+    const [v, l, c] = [shares.createShare(1, true, mine, { version: 1, expiresIn: null }), shares.createShare(1, true, mine, { kind: 'latest', expiresIn: 3600 }), shares.createShare(1, true, mine, { kind: 'choose', expiresIn: null })]
+    const all = [v, l, c]
+    const links = () => store.listArtifacts(1).find((a) => a.id === mine)!.links
+    assert.deepEqual(links(), { live: 3, hidden: 0 })
+    const same404 = async (path: string, method = 'GET') => {
+      const strip = async (r: Response) => [r.status, Object.fromEntries([...r.headers].filter(([k]) => k !== 'date')), await r.text()].map((x) => JSON.stringify(x).replace(/s-[A-Za-z0-9_-]{32}/g, 's-…'))
+      assert.deepEqual(await strip(await req(path, method)), await strip(await req(path.replace(/(\/a\/(?:s\/|r\/s-))[A-Za-z0-9_-]{32}/, `$1${'n'.repeat(32)}`), method)))
+    }
+    const open = await Promise.all(all.map((s) => frameOf(s.url)))
+    // A browser asks about its copies every time: one of a hidden link's is answered 404, not "still the same".
+    const tags = await Promise.all(open.map(async (o) => {
+      const r = await req(new URL('a.txt', base + o.src).pathname)
+      assert.match(r.headers.get('cache-control')!, /no-cache/)
+      return r.headers.get('etag')!
+    }))
+    const again = (i: number) => fetch(new URL('a.txt', base + open[i].src), { headers: { 'If-None-Match': tags[i] } }).then((r) => r.status)
+    assert.deepEqual(await Promise.all([0, 1, 2].map(again)), [304, 304, 304])
+
+    // Whose it is, and who may.
+    assert.throws(() => shares.hideShares(2, true, mine, true), status(404))
+    assert.throws(() => shares.hideShares(1, true, mine, true, OLD.token), status(404))
+    assert.deepEqual(links(), { live: 3, hidden: 0 })
+    assert.ok(shares.hideShares(1, false, mine, true).every((s) => s.hidden), 'an owner who is no admin may hide')
+    for (const [i, s] of all.entries()) {
+      for (const method of ['GET', 'HEAD']) await same404(s.url, method)
+      await same404(`${s.url}?v=1`)
+      await same404(open[i].src)
+      assert.equal(await again(i), 404)
+      await same404(new URL('a.txt', base + open[i].src).pathname)
+    }
+    assert.deepEqual(links(), { live: 0, hidden: 3 })
+    assert.throws(() => shares.hideShares(1, false, mine, false), status(403))
+    assert.throws(() => shares.hideShares(1, false, mine, false, v.token), status(403))
+    assert.throws(() => shares.hideShares(2, true, mine, false), status(404))
+    console.log('hidden: page and files are the same 404 as for no link at all, open pages too; owners hide, admins show')
+
+    // A new one reveals nothing; one at a time; changing the kind of a hidden one leaves it hidden.
+    const extra = shares.createShare(1, true, mine, { version: 1, expiresIn: null })
+    assert.equal(await shown(extra.url), 'page 1')
+    for (const s of all) assert.equal((await req(s.url)).status, 404)
+    assert.deepEqual(links(), { live: 1, hidden: 3 })
+    shares.deleteShare(1, mine, extra.token)
+    assert.equal(shares.updateShare(1, true, mine, c.token, { kind: 'latest' }).hidden, true)
+    assert.equal((await req(c.url)).status, 404)
+    shares.updateShare(1, true, mine, c.token, { kind: 'choose' })
+
+    // New versions meanwhile: the fixed one is kept, the others open at the newest.
+    db.prepare("INSERT INTO user_limits (user_id, limit_id, value) VALUES (1, 'artifactVersions', 2)").run()
+    for (const n of [2, 3, 4]) await add(mine, n)
+    db.prepare('DELETE FROM user_limits').run()
+    assert.deepEqual(store.getArtifact(1, mine)!.versionList.map((x) => x.version), [4, 3, 1])
+    const one = shares.hideShares(1, true, mine, false, v.token)
+    assert.deepEqual(one.map((s) => [s.token, s.hidden]).sort(), [[v.token, false], [l.token, true], [c.token, true]].sort())
+    assert.deepEqual([await shown(v.url), (await req(l.url)).status], ['page 1', 404])
+    const back = shares.hideShares(1, true, mine, false)
+    assert.deepEqual(back.map((s) => [s.token, s.kind, s.createdAt, s.expiresAt, s.url]).sort(), all.map((s) => [s.token, s.kind, s.createdAt, s.expiresAt, s.url]).sort())
+    assert.deepEqual([await shown(v.url), await shown(l.url), await shown(c.url), await file(open[0].src)], ['page 1', 'page 4', 'page 4', 'page 1'])
+    console.log('shown again: the same addresses, kinds and expiry; a hidden fixed link kept its version, a new link revealed none')
+
+    // Time goes on while hidden.
+    shares.hideShares(1, true, mine, true)
+    db.prepare('UPDATE artifact_hidden_shares SET expires_at = ? WHERE token = ?').run(Date.now() - 1, l.token)
+    assert.deepEqual(links(), { live: 0, hidden: 2 })
+    assert.throws(() => shares.hideShares(1, true, mine, false, l.token), status(404))
+    assert.equal(shares.hideShares(1, true, mine, false).length, 2)
+    assert.equal((await req(l.url)).status, 404)
+    console.log('expired while hidden: it never comes back')
+
+    // A release from before hiding reads artifact_shares only: hidden links are not in it.
+    shares.hideShares(1, true, mine, true)
+    assert.equal((db.prepare('SELECT COUNT(*) AS n FROM artifact_shares WHERE artifact_id = ?').get(mine) as { n: number }).n, 0)
+    // …and may prune the version of one: it can't be shown then, the others can.
+    db.prepare('DELETE FROM artifact_versions WHERE artifact_id = ? AND version = 1').run(mine)
+    assert.throws(() => shares.hideShares(1, true, mine, false, v.token), status(409))
+    assert.deepEqual(shares.hideShares(1, true, mine, false).map((s) => [s.token, s.hidden]).sort(), [[c.token, false], [v.token, true]].sort())
+    // The badge doesn't count links that don't work: these follow the versions, and take an admin.
+    process.env.ADMIN_GITHUB_IDS = '102'
+    assert.deepEqual(links(), { live: 0, hidden: 1 })
+    process.env.ADMIN_GITHUB_IDS = '101,102'
+    shares.deleteShare(1, mine, v.token)
+    assert.deepEqual(links(), { live: 1, hidden: 0 })
+    shares.hideShares(1, true, mine, true)
+    await store.deleteArtifact(1, mine)
+    assert.equal((db.prepare('SELECT COUNT(*) AS n FROM artifact_hidden_shares').get() as { n: number }).n, 0)
+    // The database from before still has its links, and they show.
+    assert.equal((await req(`/a/s/${OLD.token}`)).status, 200)
+    console.log('rollback, removal, deletion and the old database')
+  }
+
   // Expiry, removal and deleting the artifact, on every kind.
   {
     for (const s of [pinned, latest, choose]) {

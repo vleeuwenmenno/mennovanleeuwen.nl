@@ -18,7 +18,7 @@ import { useIsMobile } from '../os/useIsMobile'
 import { useEdgeSwipe, useSideDrawer } from '../os/useEdgeSwipe'
 import { useBackButton } from '../os/backButton'
 import { useMediaQuery } from '../os/useMediaQuery'
-import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { Fragment, lazy, Suspense, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { flushSync } from 'react-dom'
 import {
   ALL_TOOLS,
@@ -3651,6 +3651,9 @@ type CalendarHit = { id?: string; title: string; when: string; calendar: string 
 /** A conversation as mail_search gives it to the model (server/agentMail.ts). */
 type MailHit = { message_id?: string; subject: string; from: string; date: string }
 
+/** The diff on an artifact_git_commit card. */
+const CommitDiff = lazy(() => import('./ArtifactDiff').then((m) => ({ default: m.CommitDiff })))
+
 /** One tool call: what it did in a line, and when opened, what it was given and what came back. */
 function ToolCard({ tag, whole, call: shortCall, result: shortResult, checked, pending, approval, inTerminal, summary, check, mailAlways, paste, onOpenArtifact, onOpenArtifactFull }: { /** The step in full, when it came short: read when the card is opened */ whole: (() => Promise<WholeCall>) | null; /** Where pasted page text goes, for a web read that failed */ paste?: PastePage; /** Mail reads are always allowed already */ mailAlways?: boolean; tag: string; call: ToolCall; result?: string; /** Why it ran without asking (a checked web read) */ checked?: string; pending: boolean; approval?: (allow: boolean, extra?: Parameters<typeof answerApproval>[3]) => void; inTerminal?: boolean; summary?: CallSummary; /** What Auto's check said about a web read it would not clear */ check?: string; /** Shows an artifact beside the chat (absent where ToolCard is shown without one) */ onOpenArtifact?: (id: string) => void; onOpenArtifactFull?: (id: string) => void }) {
   const all = useWholeCall(whole)
@@ -3697,7 +3700,12 @@ function ToolCard({ tag, whole, call: shortCall, result: shortResult, checked, p
             ))}
           </dl>
         )}
-        {summary?.body !== undefined && <pre className="agt-tool-body agt-ask-mail">{summary.body || '(no text)'}</pre>}
+        {summary?.commit && (
+          <Suspense fallback={<p className="muted agt-ask-why">Loading the changes…</p>}>
+            <CommitDiff review={summary.commit} />
+          </Suspense>
+        )}
+        {summary?.body !== undefined && !summary.commit && <pre className="agt-tool-body agt-ask-mail">{summary.body || '(no text)'}</pre>}
         {call.name.startsWith('mail_') && (
           <p className="muted agt-ask-why">{MAIL_READ_TOOLS.has(call.name) ? 'Mail asks you first, in every mode: what it reads is private. You can let it search and read mail in this thread for 15 minutes, or always; sending and changes still ask.' : 'Mail always asks you first, in every mode: what it reads and sends is private.'}</p>
         )}

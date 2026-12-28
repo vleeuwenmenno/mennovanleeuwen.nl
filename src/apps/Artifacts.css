@@ -16,7 +16,18 @@
 .art-card-title { overflow: hidden; color: var(--fg-bright); font-size: 13px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
 .art-card-meta { font-size: 11.5px; overflow-wrap: anywhere; }
 .art-icon img { width: 100%; height: 100%; object-fit: contain; }
+.art-cell { position: relative; min-width: 0; }
+.art-cell .art-card { height: 100%; padding-right: 48px; }
+/* Beside the card's own button, not in it. */
+.art-cell .art-card-menu { position: absolute; top: 8px; right: 8px; width: 32px; min-height: 32px; padding: 0; border-color: transparent; background: transparent; }
+.art-cell .art-card-menu:is(:hover, [data-menu-open]) { border-color: var(--line-strong); background: var(--bg); }
+.artifacts.is-mobile .art-cell .art-card { padding-right: 56px; }
+.artifacts.is-mobile .art-cell .art-card-menu { top: 5px; right: 5px; width: 44px; min-height: 44px; }
+@media (pointer: coarse) { .art-cell .art-card-menu { width: 44px; min-height: 44px; } }
+.art-badges { display: flex; flex-wrap: wrap; gap: 4px; }
 .art-badge { align-self: flex-start; padding: 0 5px; border: 1px solid var(--accent); color: var(--accent); font-size: 10.5px; font-weight: 600; }
+.art-badge.is-public { border-color: var(--green); color: var(--green); }
+.art-badge.is-hidden { border-color: var(--muted); color: var(--muted); }
 
 .art-error { color: var(--red); overflow-wrap: anywhere; }
 .art-list-error { flex: none; margin: 0; padding: 0 20px 8px; font-size: 12.5px; }
@@ -168,3 +179,36 @@
 .art-app.is-full { position: fixed; inset: 0; z-index: 10000; height: auto; padding: var(--sat) calc(env(safe-area-inset-right, 0px) / var(--ui-scale, 1)) var(--sab) calc(env(safe-area-inset-left, 0px) / var(--ui-scale, 1)); }
 :root.keyboard-open .art-app.is-full { inset: var(--vvt, 0px) 0 auto; height: var(--vvh, 100%); padding-bottom: 0; }
 body:has(.art-app.is-full) :is(.topbar, .dock, .dock-handle, .dock-hotzone) { visibility: hidden; }
+
+/* The Git dialog (src/apps/ArtifactGit.tsx), in the share dialog's clothes; wider with a diff in it. */
+.dlg:has(.art-share .art-diff) { width: min(760px, 100%); }
+.art-share-actions[hidden] { display: none; }
+.art-share a { color: var(--accent); }
+.art-git-form { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
+.art-git-form .dlg-input { margin: 0; }
+.art-git-form textarea { min-height: 64px; resize: vertical; }
+.art-git-field { display: grid; grid-template-columns: 84px minmax(0, 1fr); align-items: center; gap: 8px; }
+.art-git-field > .ui-select { max-width: none; }
+.art-git-picked { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; }
+.art-git-picked strong { min-width: 0; color: var(--fg-bright); font-weight: 600; overflow-wrap: anywhere; }
+.art-git-repos { display: grid; align-content: start; max-height: 220px; overflow: auto; border: 1px solid var(--line-strong); }
+.art-git-repos p { padding: 8px 10px; }
+.art-git-repos button { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; padding: 6px 10px; border: 0; background: none; color: var(--fg); font: inherit; text-align: left; cursor: pointer; }
+.art-git-repos button span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.art-git-repos button:is(:hover, :focus-visible) { background: var(--bg-light); color: var(--fg-bright); outline: 0; }
+.art-git-repos small { flex: none; color: var(--muted); }
+.art-git-files { display: grid; gap: 2px; max-height: 160px; margin: 0; padding: 8px 10px; overflow: auto; border: 1px solid var(--line-strong); list-style: none; }
+.art-git-files li { display: flex; gap: 8px; min-width: 0; }
+.art-git-files li > span:last-of-type { min-width: 0; overflow-wrap: anywhere; }
+.art-git-files em { flex: none; margin-left: auto; color: var(--yellow); font-size: 11.5px; font-style: normal; }
+.art-share .art-git-warn { padding-left: 8px; border-left: 2px solid var(--yellow); }
+.art-share .art-git-small { font-size: 12px; color: var(--muted); }
+.art-git-choices { display: grid; justify-items: start; gap: 4px; }
+.art-git-choices small + .btn { margin-top: 6px; }
+.art-share-what small { overflow-wrap: anywhere; }
+@media (pointer: coarse) { .art-git-repos button { min-height: 40px; } }
+.art-share .art-badge { margin-left: 6px; font-weight: 600; }
+/* Copy which link? (src/apps/artifactPublish.tsx) */
+.art-pick button { display: grid; gap: 1px; min-height: 40px; padding: 8px 10px; border: 1px solid var(--line-strong); background: none; color: var(--fg); font: inherit; text-align: left; cursor: pointer; }
+.art-pick button:is(:hover, :focus-visible) { border-color: var(--accent); outline: 0; }
+.art-pick strong { color: var(--fg-bright); font-weight: 600; }

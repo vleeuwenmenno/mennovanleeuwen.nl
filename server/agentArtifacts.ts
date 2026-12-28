@@ -186,7 +186,7 @@ async function run(user: User, name: string, args: Record<string, unknown>): Pro
       const v = version ?? detail.currentVersion
       if (path === undefined) {
         const files = listFiles(user.id, id, v)
-        return { id: detail.id, title: detail.title, kind: detail.kind, icon: detail.icon, version: v, files: files.map((f) => ({ path: f.path, size: f.size })) }
+        return { id: detail.id, title: detail.title, kind: detail.kind, icon: detail.icon, version: v, ...(detail.git ? { git: detail.git } : {}), files: files.map((f) => ({ path: f.path, size: f.size })) }
       }
       const checked = checkArtifactPath(path)
       if (!checked.ok) throw new HttpError(400, checked.reason)
@@ -234,7 +234,7 @@ async function run(user: User, name: string, args: Record<string, unknown>): Pro
         author: 'agent',
       })
       const filesCount = listFiles(user.id, id, detail.currentVersion).length
-      return { id: detail.id, version: detail.currentVersion, files: filesCount }
+      return { id: detail.id, version: detail.currentVersion, files: filesCount, ...(detail.git ? { git: `${detail.git}: not committed there (artifact_git_commit, when the user asks for it)` } : {}) }
     }
     default:
       throw new Error(`There is no tool called ${name}`)

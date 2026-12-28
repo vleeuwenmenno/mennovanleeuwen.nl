@@ -3,6 +3,7 @@ import { agentMasks, generatedImage } from '../../data/agentImages'
 import { calendarTime, clearedText, compactionText, keptText, toolLabel, toolNow, type AgentMessage, type Todo, type ToolCall } from '../../data/agents'
 import { IMAGE_REVIEW_LABEL, isImageReview, modelDetailsLabel, qualityNote } from '../../data/imageToolLabel'
 import { pythonAnswer, pythonDetail, pythonFailure, pythonStatus, plainLine, waitingFor } from '../../data/agentSteps'
+import { visibleText, type ArtifactGitDiffFile } from '../../data/artifactGit'
 import { diffCounts, diffLines } from './diff'
 import { markdown } from './markdown'
 import { clipLine, count, seg, width, wrap, type Line } from './text'
@@ -184,6 +185,22 @@ export function editPreview(call: ToolCall, w: number, max = 40): { lines: Line[
     removed += b.removed
   })
   return { lines: all, added, removed }
+}
+
+/** The changes on an artifact_git_commit card, whole lines (long ones broken, not cut). A diff that is not all there says how much is missing. */
+export function commitLines(files: ArtifactGitDiffFile[], w: number): Line[] {
+  const room = Math.max(20, w - 2)
+  return files.flatMap((f): Line[] => {
+    const head: Line = [seg(f.kind === 'added' ? '+ ' : f.kind === 'deleted' ? '− ' : '~ ', f.kind === 'added' ? 'green' : f.kind === 'deleted' ? 'red' : 'yellow'), seg(visibleText(f.path), 'bold'), seg(f.patch === null ? `  binary, ${f.oldSize === null ? '' : `${f.oldSize} bytes before, `}${f.newSize ?? 0} bytes now` : `  +${f.additions} −${f.deletions}`, 'muted')]
+    const body = f.patch
+      ? f.patch.split('\n').flatMap((l): Line[] => {
+          const text = [...visibleText(l).replace(/\t/g, '    ')]
+          const color = l.startsWith('+') ? 'green' : l.startsWith('-') ? 'red' : l.startsWith('@@') ? 'cyan' : undefined
+          return Array.from({ length: Math.max(1, Math.ceil(text.length / room)) }, (_, i) => clipLine([seg('  '), seg(text.slice(i * room, (i + 1) * room).join(''), color)], w * 2))
+        })
+      : []
+    return [head, ...body, ...(f.cut ? [[seg(`  Cut: ${f.cut.lines} more lines (${f.cut.chars} characters) of this diff are not here.`, 'yellow')]] : []), []]
+  })
 }
 
 /** A file's first lines, numbered (write_file previews). */

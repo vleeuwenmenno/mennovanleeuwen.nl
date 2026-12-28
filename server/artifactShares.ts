@@ -14,7 +14,10 @@ import { newShareToken } from './artifactTokens.ts'
 // /a/r/s-…/. A share's kind is `version` (fixed to one), `latest` (whatever the artifact's current
 // version is each time the page loads) or `choose` (that one, and visitors may pick any kept
 // version, ?v=<n>). Only admins may create shares or change their kind. Rows live in
-// artifact_shares (server/artifactStore.ts).
+// artifact_shares (server/artifactStore.ts), and while a share is hidden in artifact_hidden_shares
+// instead: `liveShare` reads only the first, for the page and for every file of its frame, so a
+// hidden link is to a visitor what a removed one is. An owner may always hide; showing again is
+// publishing, so it takes an admin.
 
 type ShareRow = {
   token: string
@@ -30,7 +33,7 @@ const SHARE_COLUMNS = 'token, artifact_id, version, kind, created_at, expires_at
 /** A kind as stored; one this release doesn't know shows its one version only. */
 const shareKind = (kind: string): ArtifactShareKind => (kind === 'latest' || kind === 'choose' ? kind : 'version')
 
-function toShare(row: ShareRow, currentVersion: number): ArtifactShare {
+function toShare(row: ShareRow, currentVersion: number, hidden: boolean): ArtifactShare {
   return {
     token: row.token,
     artifactId: row.artifact_id,
@@ -38,11 +41,14 @@ function toShare(row: ShareRow, currentVersion: number): ArtifactShare {
     kind: shareKind(row.kind),
     createdAt: row.created_at,
     expiresAt: row.expires_at,
+    hidden,
     url: `/a/s/${row.token}`,
   }
 }
 
 const MAX_SHARES = 20
+const SHOWN = 'artifact_shares'
+const HIDDEN = 'artifact_hidden_shares'
 const MAX_EXPIRES_IN = 31_536_000
 
 export function listShares(userId: number, id: string): ArtifactShare[] {
@@ -51,11 +57,41 @@ export function listShares(userId: number, id: string): ArtifactShare[] {
   if (!artifact) throw new HttpError(404, 'No such artifact')
   const db = database()
   const now = Date.now()
-  db.prepare('DELETE FROM artifact_shares WHERE artifact_id = ? AND expires_at IS NOT NULL AND expires_at <= ?').run(id, now)
+  for (const table of [SHOWN, HIDDEN]) db.prepare(`DELETE FROM ${table} WHERE artifact_id = ? AND expires_at IS NOT NULL AND expires_at <= ?`).run(id, now)
   const rows = db
-    .prepare(`SELECT ${SHARE_COLUMNS} FROM artifact_shares WHERE artifact_id = ? ORDER BY created_at DESC, rowid DESC`)
-    .all(id) as ShareRow[]
-  return rows.map((row) => toShare(row, artifact.currentVersion))
+    .prepare(`SELECT ${SHARE_COLUMNS}, 0 AS hidden, rowid AS nr FROM ${SHOWN} WHERE artifact_id = ? UNION ALL SELECT ${SHARE_COLUMNS}, 1, rowid FROM ${HIDDEN} WHERE artifact_id = ? ORDER BY created_at DESC, nr DESC`)
+    .all(id, id) as (ShareRow & { hidden: number })[]
+  return rows.map((row) => toShare(row, artifact.currentVersion, row.hidden === 1))
+}
+
+/**
+ * Hides or shows an artifact's links (one, or without `token` all of them): the same address, kind
+ * and expiry, which goes on running meanwhile. One that expired doesn't come back, nor does one whose
+ * version is gone (a release from before hiding could prune it).
+ */
+export function hideShares(userId: number, admin: boolean, id: string, hidden: boolean, token?: string): ArtifactShare[] {
+  const before = listShares(userId, id)
+  if (!hidden && !admin) throw new HttpError(403, 'Only admins can share artifacts publicly')
+  if (token !== undefined && !before.some((s) => s.token === token)) throw new HttpError(404, 'No such share')
+  const [from, to] = hidden ? [SHOWN, HIDDEN] : [HIDDEN, SHOWN]
+  const db = database()
+  const one = token === undefined ? '' : ' AND token = ?'
+  const args = token === undefined ? [id] : [id, token]
+  db.exec('BEGIN IMMEDIATE')
+  try {
+    // The version of one that follows them is the current one again (see artifactStore.ts).
+    if (!hidden) db.prepare(`UPDATE ${from} SET version = (SELECT current_version FROM artifacts WHERE id = artifact_id) WHERE artifact_id = ? AND kind != 'version'${one}`).run(...args)
+    const which = `artifact_id = ?${one}${hidden ? '' : ` AND version IN (SELECT version FROM artifact_versions WHERE artifact_id = ${from}.artifact_id)`}`
+    db.prepare(`INSERT INTO ${to} (${SHARE_COLUMNS}) SELECT ${SHARE_COLUMNS} FROM ${from} WHERE ${which} ORDER BY rowid`).run(...args)
+    db.prepare(`DELETE FROM ${from} WHERE ${which}`).run(...args)
+    db.exec('COMMIT')
+  } catch (e) {
+    db.exec('ROLLBACK')
+    throw e
+  }
+  const after = listShares(userId, id)
+  if (token !== undefined && after.some((s) => s.token === token && s.hidden !== hidden)) throw new HttpError(409, 'The version this link shows is not kept any more')
+  return after
 }
 
 export function createShare(userId: number, admin: boolean, id: string, input: { version?: number; kind?: ArtifactShareKind; expiresIn: number | null }): ArtifactShare {
@@ -74,17 +110,17 @@ export function createShare(userId: number, admin: boolean, id: string, input: {
   const db = database()
   const now = Date.now()
   const { n } = db
-    .prepare('SELECT COUNT(*) AS n FROM artifact_shares WHERE artifact_id = ? AND (expires_at IS NULL OR expires_at > ?)')
+    .prepare(`SELECT COUNT(*) AS n FROM (SELECT artifact_id, expires_at FROM ${SHOWN} UNION ALL SELECT artifact_id, expires_at FROM ${HIDDEN}) WHERE artifact_id = ? AND (expires_at IS NULL OR expires_at > ?)`)
     .get(id, now) as { n: number }
   if (n >= MAX_SHARES) throw new HttpError(413, 'Too many shares of this artifact')
   const token = newShareToken()
   const expiresAt = expiresIn === null ? null : now + expiresIn * 1000
   const row: ShareRow = { token, artifact_id: id, version, kind, created_at: now, expires_at: expiresAt }
   db.prepare(`INSERT INTO artifact_shares (${SHARE_COLUMNS}) VALUES (?, ?, ?, ?, ?, ?)`).run(token, id, version, kind, now, expiresAt)
-  return toShare(row, artifact.currentVersion)
+  return toShare(row, artifact.currentVersion, false)
 }
 
-/** Changes what a live share shows, keeping its link and expiry. */
+/** Changes what a share shows, keeping its link and expiry, and whether it is hidden. */
 export function updateShare(userId: number, admin: boolean, id: string, token: string, to: UpdateShareRequest): ArtifactShare {
   if (!admin) throw new HttpError(403, 'Only admins can share artifacts publicly')
   ensureArtifactTables()
@@ -92,18 +128,20 @@ export function updateShare(userId: number, admin: boolean, id: string, token: s
   if (!artifact) throw new HttpError(404, 'No such artifact')
   const version = to.kind === 'version' ? to.version : artifact.currentVersion
   if (!artifact.versionList.some((v) => v.version === version)) throw new HttpError(404, 'No such version')
-  const row = database()
-    .prepare(`UPDATE artifact_shares SET version = ?, kind = ? WHERE token = ? AND artifact_id = ? AND (expires_at IS NULL OR expires_at > ?) RETURNING ${SHARE_COLUMNS}`)
-    .get(version, to.kind, token, id, Date.now()) as ShareRow | undefined
-  if (!row) throw new HttpError(404, 'No such share')
-  return toShare(row, artifact.currentVersion)
+  for (const table of [SHOWN, HIDDEN]) {
+    const row = database()
+      .prepare(`UPDATE ${table} SET version = ?, kind = ? WHERE token = ? AND artifact_id = ? AND (expires_at IS NULL OR expires_at > ?) RETURNING ${SHARE_COLUMNS}`)
+      .get(version, to.kind, token, id, Date.now()) as ShareRow | undefined
+    if (row) return toShare(row, artifact.currentVersion, table === HIDDEN)
+  }
+  throw new HttpError(404, 'No such share')
 }
 
 export function deleteShare(userId: number, id: string, token: string): void {
   ensureArtifactTables()
   if (!getArtifact(userId, id)) throw new HttpError(404, 'No such artifact')
-  const result = database().prepare('DELETE FROM artifact_shares WHERE token = ? AND artifact_id = ?').run(token, id)
-  if (result.changes === 0) throw new HttpError(404, 'No such share')
+  const gone = [SHOWN, HIDDEN].map((table) => database().prepare(`DELETE FROM ${table} WHERE token = ? AND artifact_id = ?`).run(token, id).changes)
+  if (!gone.some(Boolean)) throw new HttpError(404, 'No such share')
 }
 
 const SHARE_TOKEN_RE = /^[A-Za-z0-9_-]{32}$/

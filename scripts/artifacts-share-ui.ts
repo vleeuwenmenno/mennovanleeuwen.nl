@@ -355,7 +355,7 @@ try {
   const before = listShares(1, id)[2]
   await touch(inRow(2, '.art-share-more'))
   await shot('phone-390-menu')
-  check('phone: the menu has the rest', (await page.eval<string>(`[...document.querySelectorAll('.ctx-menu .ctx-item')].map((b) => b.textContent.trim()).join()`)) === 'Open,Change…,Remove…')
+  check('phone: the menu has the rest', (await page.eval<string>(`[...document.querySelectorAll('.ctx-menu .ctx-item')].map((b) => b.textContent.trim()).join()`)) === 'Open,HideVisitors get Not found, until you show it again,Change…,Remove…')
   await touch(item('Change…'))
   await touch(`document.querySelectorAll('.art-share-link')[2].querySelectorAll('.art-share-kinds label')[1]`)
   await whole('phone: changing a link fits')

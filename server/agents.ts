@@ -54,6 +54,8 @@ import { deferredPrompt, LOAD_TOOLS, loadTools, parseLoaded, splitTools, unloade
 import { bankTrustOf, dropThreadPluginGrants, grantPluginAlways, grantPluginFor, isPluginToolName, neverTrusted, PLUGIN_PROMPT, pluginAsk, pluginDecision, pluginGrant, pluginToolOf, pluginToolset, revokeThreadPluginGrant, runPluginCall, threadPluginGrants, TRUSTED_NOTE, type PluginAsk, type ThreadPluginGrant } from './agentPlugins.ts'
 import { ARTIFACT_TOOLS, ARTIFACT_WRITES, artifactPrompt, artifactTools, runArtifactTool } from './agentArtifacts.ts'
 import { ARTIFACT_CONSOLE, CONSOLE_LIMITS, consoleAnswer, consoleAsked, consoleClosed, consoleNobody, consoleTools, NO_APP } from './agentArtifactConsole.ts'
+import { ARTIFACT_GIT_COMMIT, ARTIFACT_GIT_SYNC, ARTIFACT_GIT_TOOLS, artifactGitTools, prepareArtifactGit } from './agentArtifactGit.ts'
+import { hasGitLinks } from './artifactGit.ts'
 import { ARTIFACT_VIEW, browserSocket, runViewTool, viewerAllowed, viewerTools, type ViewResult } from './agentArtifactView.ts'
 import { PYTHON_TOOLS, pythonAllowed, pythonPrompt, pythonTools, runPythonTool } from './agentPython.ts'
 import { CALENDAR_TOOLS, CALENDAR_WRITES, calendarConnected, calendarLines, calendarTools, NOT_CONNECTED, prepareCalendarCall, sentStamp, zoneOf, type CallSummary, type Prepared } from './agentCalendar.ts'
@@ -378,6 +380,7 @@ const GROUP_OF: Record<string, ToolGroup> = {
   ...Object.fromEntries([...ARTIFACT_TOOLS].map((t) => [t, 'artifacts'])),
   [ARTIFACT_VIEW]: 'artifacts',
   [ARTIFACT_CONSOLE]: 'artifacts',
+  ...Object.fromEntries([...ARTIFACT_GIT_TOOLS].map((t) => [t, 'artifacts'])),
   ...Object.fromEntries([...PYTHON_TOOLS].map((t) => [t, 'python'])),
   read_skill_file: 'skills',
   ...Object.fromEntries([...BANK_TOOLS].map((t) => [t, 'bank'])),
@@ -2378,6 +2381,7 @@ function toolsFor(user: User, groups: readonly ToolGroup[] = TOOL_GROUPS, inProj
   ]
   if (calendarConnected(user)) tools.push(...calendarTools(), ...noteLinkTools())
   tools.push(...artifactTools(), ...consoleTools())
+  if (hasGitLinks(user.id)) tools.push(...artifactGitTools())
   // Looking at one (server/agentArtifactView.ts): only with BROWSER_SOCKET set, for admins and switched-on accounts.
   if (viewerAllowed(user)) tools.push(...viewerTools())
   // The Python runner (server/agentPython.ts): only with RUNNER_SOCKET set and the account switched on by an admin.
@@ -2609,7 +2613,7 @@ function givenUrls(thread: string, pages = true): Set<string> {
   return given
 }
 
-const PRIVATE_TOOLS = new Set(['search_threads', 'read_thread', 'search_notes', 'search_code', 'seafile_list', 'seafile_search', 'seafile_read', 'list_generated_images', 'save_generated_image', 'create_note', 'update_note', 'read_file', 'list_dir', 'glob', 'grep', 'terminal', 'terminal_capabilities', ARTIFACT_CONSOLE, ...CALENDAR_TOOLS, ...NOTE_LINK_TOOLS, ...MAIL_TOOLS, ...BANK_TOOLS])
+const PRIVATE_TOOLS = new Set(['search_threads', 'read_thread', 'search_notes', 'search_code', 'seafile_list', 'seafile_search', 'seafile_read', 'list_generated_images', 'save_generated_image', 'create_note', 'update_note', 'read_file', 'list_dir', 'glob', 'grep', 'terminal', 'terminal_capabilities', ARTIFACT_CONSOLE, ...ARTIFACT_GIT_TOOLS, ...CALENDAR_TOOLS, ...NOTE_LINK_TOOLS, ...MAIL_TOOLS, ...BANK_TOOLS])
 /** Whether the model has anything private in front of it: memories, private tool results, attachments. */
 function holdsPrivate(user: User, thread: string, seeded = true): boolean {
   if (listMemories(user).length) return true
@@ -2839,7 +2843,7 @@ async function webReadGate(user: User, thread: string, permission: Permission, u
  */
 const NEEDS_APPROVAL = new Set(['add_vocabulary_term', 'generate_image', 'render_video', 'save_generated_image', 'save_image_learning', 'save_image_profile', 'seafile_mkdir', 'seafile_write', 'seafile_rename', 'seafile_move', 'seafile_delete', 'update_note', 'delete_note', 'create_thread', 'delete_thread', ...CALENDAR_WRITES])
 /** Every tool that changes something: Plan offers none of them and refuses a stale call. */
-const changes = (name: string) => NEEDS_APPROVAL.has(name) || ARTIFACT_WRITES.has(name) || PYTHON_TOOLS.has(name) || NOTE_LINK_WRITES.has(name) || MAIL_WRITES.has(name) || FILE_WRITES.has(name) || name === FILE_DELETE || THREAD_WRITES.some((t) => t === name)
+const changes = (name: string) => NEEDS_APPROVAL.has(name) || ARTIFACT_WRITES.has(name) || name === ARTIFACT_GIT_SYNC || name === ARTIFACT_GIT_COMMIT || PYTHON_TOOLS.has(name) || NOTE_LINK_WRITES.has(name) || MAIL_WRITES.has(name) || FILE_WRITES.has(name) || name === FILE_DELETE || THREAD_WRITES.some((t) => t === name)
 const FILE_TOOL_SET = new Set<string>(FILE_TOOLS)
 
 /**
@@ -2847,7 +2851,7 @@ const FILE_TOOL_SET = new Set<string>(FILE_TOOLS)
  * mode only reads; accepting edits lets the file tools write in the work folder (deleting still
  * asks); the terminal runs read-only lines, and the commands the user said not to ask about again.
  * Auto decides like Ask first here (it only differs for web reads, webReadGate). Bypass runs
- * everything except what lasts beyond the thread: calendar changes (they can mail guests), note links (they write into the event) and
+ * everything except what lasts beyond the thread: calendar changes (they can mail guests), commits to a code host, note links (they write into the event) and
  * writes to the files that steer the agent. Mail always asks, in every mode and for every call (a
  * search or a read too): it is private, written by strangers, and what is sent can't be taken
  * back; Plan refuses its changes. No "allow from now on" reaches it either. The exceptions: mail
@@ -2883,6 +2887,10 @@ export function decide(thread: string, permission: Permission, call: ToolCall, u
   // An artifact write only ever adds a version to the user's own artifact (earlier ones stay), within
   // its own quota: it runs, like a generated image.
   if (ARTIFACT_WRITES.has(name)) return 'run'
+  // Syncing with the repository the user linked makes such a version too, and sends nothing.
+  if (name === ARTIFACT_GIT_SYNC) return 'run'
+  // A commit goes out to a code host others may read: like a calendar change or a mail, it asks in every mode, Bypass too.
+  if (name === ARTIFACT_GIT_COMMIT) return 'ask'
   // A Python run is sandboxed (no network, nothing of the account's but the files it is handed) and
   // its files only make a new artifact or version, within the quota: it runs, like an artifact write.
   if (PYTHON_TOOLS.has(name)) return 'run'
@@ -5427,6 +5435,16 @@ async function turn(user: User, thread: string, ask: Ask, ctl: AbortController, 
               return JSON.stringify({ error: calendarError(e) })
             }
           }
+          // An artifact's Git link likewise: a commit's card has the host, branch, message and files as checked.
+          if (ARTIFACT_GIT_TOOLS.has(c.name)) {
+            try {
+              calendar = await prepareArtifactGit(user, c.name, c.arguments ?? {})
+            } catch (e) {
+              if (ctl.signal.aborted) throw e
+              return JSON.stringify({ error: e instanceof HttpError ? e.message : 'Something went wrong' })
+            }
+            if (c.name === ARTIFACT_GIT_COMMIT && holdsBank) checkSaid = BANK_ASK
+          }
           // A mail call likewise, every one of them: the card says which account, which messages,
           // who it goes to and the exact text, and the user's answer covers only that.
           if (MAIL_TOOLS.has(c.name)) {
@@ -5570,7 +5588,7 @@ async function turn(user: User, thread: string, ask: Ask, ctl: AbortController, 
               return output
             } catch (e) {
               if (ctl.signal.aborted) throw e
-              return JSON.stringify({ error: MAIL_TOOLS.has(c.name) ? mailError(e) : calendarError(e) })
+              return JSON.stringify({ error: MAIL_TOOLS.has(c.name) ? mailError(e) : ARTIFACT_GIT_TOOLS.has(c.name) ? (e instanceof HttpError ? e.message : 'Something went wrong') : calendarError(e) })
             }
           }
           if (c.name === 'ask_user') {
@@ -6586,7 +6604,7 @@ type SubagentSpec = { /** Who started it (specs from before the user could have 
 
 const SUBAGENT_TOOLS = new Set(['spawn_agent', 'message_agent', 'stop_agent', 'list_agents', 'agent_status'])
 /** Never in a subagent: what needs the user there (forms, plans, the terminal), what lasts beyond its job, the account's tasks (list_tasks too: a subagent's job is scoped, the parent can list them), and more subagents (one level deep). */
-const CHILD_NEVER = new Set(['exit_plan_mode', 'ask_user', 'terminal', 'terminal_capabilities', ...TASK_CHAT_TOOLS, ...TASK_READ_TOOLS, ...SUBAGENT_TOOLS, ...THREAD_WRITES, 'create_project', 'rename_project', 'plan_video', 'render_video'])
+const CHILD_NEVER = new Set(['exit_plan_mode', 'ask_user', 'terminal', 'terminal_capabilities', ...TASK_CHAT_TOOLS, ...TASK_READ_TOOLS, ...SUBAGENT_TOOLS, ...THREAD_WRITES, 'create_project', 'rename_project', 'plan_video', 'render_video', ...ARTIFACT_GIT_TOOLS])
 /** Groups a subagent never gets in v1 (pictures and videos land in a thread nobody looks at, renders cost the user's GPU, the terminal is the parent's window). */
 const CHILD_GROUPS_NEVER: ToolGroup[] = ['terminal', 'images', 'gpt_images']
 

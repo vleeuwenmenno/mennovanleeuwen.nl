@@ -5,6 +5,7 @@ import type { ArtifactAuthor, ArtifactDetail, ArtifactFile, ArtifactFileInput, A
 import { ARTIFACT_LIMITS, artifactIconType } from '../src/data/artifacts.ts'
 import { checkArtifactPath, checkFileSet } from '../src/data/artifactPaths.ts'
 import { blobRoot, deleteBlob, hashBytes, putBlob, readBlob } from './artifactBlobs.ts'
+import { isAdmin } from './auth.ts'
 import { database, onUserGone } from './db.ts'
 import { HttpError } from './http.ts'
 import { atLimit, limitFor } from './limits.ts'
@@ -23,11 +24,16 @@ onUserGone((id) => void deleteUserArtifacts(id).catch(() => {}))
 //                       pinned INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL, PRIMARY KEY (artifact_id, version))
 //   artifact_files     (artifact_id TEXT NOT NULL, version INTEGER NOT NULL, path TEXT NOT NULL, hash TEXT NOT NULL,
 //                       size INTEGER NOT NULL, PRIMARY KEY (artifact_id, version, path))
+//   artifact_git, artifact_git_files: the linked repository, and what it held when last synced
+//                      (server/artifactGit.ts). The version synced then is never pruned.
 //   artifact_shares    (token TEXT PRIMARY KEY, artifact_id TEXT NOT NULL, version INTEGER NOT NULL,
 //                       created_at INTEGER NOT NULL, expires_at INTEGER, kind TEXT NOT NULL DEFAULT 'version')
 //                      kind 'latest' or 'choose': opens at the current version, whatever `version`
 //                      says. `version` still follows it, so a release from before `kind`, which reads
 //                      only `version`, shows a version that exists and was public.
+//   artifact_hidden_shares  the same columns: links that are hidden. A table of their own, so that
+//                      nothing that serves artifact_shares can serve one, a release from before
+//                      hiding included (it would take them for removed).
 // plus an index on artifact_files(hash) and artifacts(user_id).
 //
 // Errors are HttpError (server/http.ts): 400 for bad input (with the reason from
@@ -76,6 +82,16 @@ export function ensureArtifactTables(): void {
       created_at INTEGER NOT NULL,
       expires_at INTEGER
     );
+    CREATE TABLE IF NOT EXISTS artifact_hidden_shares (
+      token TEXT PRIMARY KEY,
+      artifact_id TEXT NOT NULL,
+      version INTEGER NOT NULL,
+      kind TEXT NOT NULL,
+      created_at INTEGER NOT NULL,
+      expires_at INTEGER
+    );
+    CREATE INDEX IF NOT EXISTS artifact_shares_of ON artifact_shares (artifact_id);
+    CREATE INDEX IF NOT EXISTS artifact_hidden_shares_of ON artifact_hidden_shares (artifact_id);
     CREATE TABLE IF NOT EXISTS artifact_saves (
       user_id INTEGER NOT NULL,
       artifact_id TEXT NOT NULL,
@@ -96,6 +112,37 @@ export function ensureArtifactTables(): void {
     CREATE TABLE IF NOT EXISTS artifact_save_clears (
       artifact_id TEXT PRIMARY KEY,
       cleared_at INTEGER NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS artifact_git (
+      artifact_id TEXT PRIMARY KEY,
+      user_id INTEGER NOT NULL,
+      link TEXT NOT NULL,
+      source TEXT NOT NULL,
+      owner TEXT NOT NULL,
+      repo TEXT NOT NULL,
+      repo_id INTEGER,
+      branch TEXT NOT NULL,
+      folder TEXT NOT NULL,
+      head TEXT NOT NULL,
+      message TEXT NOT NULL,
+      tree TEXT,
+      visibility TEXT NOT NULL,
+      version INTEGER,
+      remote_head TEXT NOT NULL,
+      synced_at INTEGER NOT NULL,
+      checked_at INTEGER NOT NULL,
+      next_at INTEGER NOT NULL,
+      fails INTEGER NOT NULL DEFAULT 0,
+      error TEXT
+    );
+    CREATE TABLE IF NOT EXISTS artifact_git_files (
+      artifact_id TEXT NOT NULL,
+      path TEXT NOT NULL,
+      git_path TEXT NOT NULL,
+      sha TEXT NOT NULL,
+      mode TEXT NOT NULL,
+      hash TEXT NOT NULL,
+      PRIMARY KEY (artifact_id, path)
     );
     CREATE INDEX IF NOT EXISTS artifact_files_hash ON artifact_files (hash);
     CREATE INDEX IF NOT EXISTS artifacts_user ON artifacts (user_id);
@@ -224,7 +271,10 @@ function checkPaths(paths: string[]): void {
   if (reason) throw new HttpError(400, reason)
 }
 
-function summaryRow(userId: number, row: Record<string, unknown>): ArtifactSummary {
+/** Links that follow the versions only work while their owner is an admin (server/artifactShares.ts). */
+const ownerIsAdmin = (userId: number) => isAdmin((database().prepare('SELECT github_id FROM users WHERE id = ?').get(userId) as { github_id: number | null } | undefined)?.github_id ?? null)
+
+function summaryRow(userId: number, row: Record<string, unknown>, admin: boolean): ArtifactSummary {
   const icon = row.icon === null ? null : String(row.icon)
   const picture = iconSource(userId, String(row.id), icon, Number(row.current_version))
   return {
@@ -237,6 +287,9 @@ function summaryRow(userId: number, row: Record<string, unknown>): ArtifactSumma
     versions: Number(row.versions),
     bytes: Number(row.bytes),
     network: Number(row.network) !== 0,
+    links: { live: Number(row.fixed_links) + (admin ? Number(row.moving_links) : 0), hidden: Number(row.hidden_links) },
+    savedBytes: Number(row.saved),
+    ...(row.git === null ? {} : { git: String(row.git) }),
     createdAt: Number(row.created_at),
     updatedAt: Number(row.updated_at),
   }
@@ -246,14 +299,20 @@ const SUMMARY_SQL = `
   SELECT a.id, a.title, a.icon, a.kind, a.current_version, a.network, a.created_at, a.updated_at,
     (SELECT COUNT(*) FROM artifact_versions v WHERE v.artifact_id = a.id) AS versions,
     (SELECT COALESCE(SUM(f.size), 0) FROM artifact_files f
-      WHERE f.artifact_id = a.id AND f.version = a.current_version) AS bytes
-  FROM artifacts a
+      WHERE f.artifact_id = a.id AND f.version = a.current_version) AS bytes,
+    (SELECT COALESCE(SUM(s.bytes), 0) FROM artifact_saves s WHERE s.user_id = a.user_id AND s.artifact_id = a.id) AS saved,
+    (SELECT g.owner || '/' || g.repo || '@' || g.branch FROM artifact_git g WHERE g.artifact_id = a.id) AS git,
+    (SELECT COUNT(*) FROM artifact_shares s WHERE s.artifact_id = a.id AND s.kind NOT IN ('latest', 'choose') AND (s.expires_at IS NULL OR s.expires_at > now.at)) AS fixed_links,
+    (SELECT COUNT(*) FROM artifact_shares s WHERE s.artifact_id = a.id AND s.kind IN ('latest', 'choose') AND (s.expires_at IS NULL OR s.expires_at > now.at)) AS moving_links,
+    (SELECT COUNT(*) FROM artifact_hidden_shares s WHERE s.artifact_id = a.id AND (s.expires_at IS NULL OR s.expires_at > now.at)) AS hidden_links
+  FROM artifacts a, (SELECT ? AS at) now
 `
 
 export function listArtifacts(userId: number): ArtifactSummary[] {
   ensureArtifactTables()
-  const rows = database().prepare(`${SUMMARY_SQL} WHERE a.user_id = ? ORDER BY a.updated_at DESC, a.id`).all(userId)
-  return (rows as unknown as Record<string, unknown>[]).map((r) => summaryRow(userId, r))
+  const rows = database().prepare(`${SUMMARY_SQL} WHERE a.user_id = ? ORDER BY a.updated_at DESC, a.id`).all(Date.now(), userId)
+  const admin = ownerIsAdmin(userId)
+  return (rows as unknown as Record<string, unknown>[]).map((r) => summaryRow(userId, r, admin))
 }
 
 /** Null when it does not exist or is not this user's. versionList newest first. */
@@ -261,7 +320,7 @@ export function getArtifact(userId: number, id: string): ArtifactDetail | null {
   ensureArtifactTables()
   if (!ID_RE.test(id)) return null
   const db = database()
-  const row = db.prepare(`${SUMMARY_SQL} WHERE a.id = ? AND a.user_id = ?`).get(id, userId) as unknown as Record<string, unknown> | undefined
+  const row = db.prepare(`${SUMMARY_SQL} WHERE a.id = ? AND a.user_id = ?`).get(Date.now(), id, userId) as unknown as Record<string, unknown> | undefined
   if (!row) return null
   const versionRows = db.prepare(`
     SELECT v.version, v.created_at, v.note, v.author, v.pinned,
@@ -278,8 +337,7 @@ export function getArtifact(userId: number, id: string): ArtifactDetail | null {
     bytes: Number(v.bytes),
     pinned: Number(v.pinned) !== 0,
   }))
-  const { n: saved } = db.prepare('SELECT COALESCE(SUM(bytes), 0) AS n FROM artifact_saves WHERE user_id = ? AND artifact_id = ?').get(userId, id) as { n: number }
-  return { ...summaryRow(userId, row), versionList, savedBytes: Number(saved) }
+  return { ...summaryRow(userId, row, ownerIsAdmin(userId)), versionList }
 }
 
 /**
@@ -333,7 +391,7 @@ async function storeBlobs(files: DecodedFile[]): Promise<void> {
  * have yet). Bytes go to the blob store before the rows are written in one transaction.
  * id: 16 random lowercase hex characters.
  */
-async function createNow(userId: number, input: { title: string; icon?: string | null; kind?: ArtifactKind; files: ArtifactFileInput[]; note?: string; author: ArtifactAuthor }): Promise<ArtifactDetail> {
+async function createNow(userId: number, input: { title: string; icon?: string | null; kind?: ArtifactKind; files: ArtifactFileInput[]; note?: string; author: ArtifactAuthor; /** Runs in the same transaction, last */ written?: (id: string, version: number) => void }): Promise<ArtifactDetail> {
   ensureArtifactTables()
   const title = cleanTitle(input.title)
   const note = cleanNote(input.note)
@@ -370,6 +428,7 @@ async function createNow(userId: number, input: { title: string; icon?: string |
     const insertFile = db.prepare(`INSERT INTO artifact_files
       (artifact_id, version, path, hash, size) VALUES (?, 1, ?, ?, ?)`)
     for (const f of files) insertFile.run(id, f.path, f.hash, f.size)
+    input.written?.(id, 1)
     db.exec('COMMIT')
   } catch (err) {
     db.exec('ROLLBACK')
@@ -384,7 +443,7 @@ async function createNow(userId: number, input: { title: string; icon?: string |
  * base) taken out. Same checks as createArtifact. It becomes the current version; then pruneVersions.
  * `expect`: 409 when that is not the current version any more, up to the moment it is written.
  */
-async function addVersionNow(userId: number, id: string, input: { title?: string; icon?: string | null; kind?: ArtifactKind; base?: number; expect?: number; files?: ArtifactFileInput[]; remove?: string[]; note?: string; author: ArtifactAuthor }): Promise<ArtifactDetail> {
+async function addVersionNow(userId: number, id: string, input: { title?: string; icon?: string | null; kind?: ArtifactKind; base?: number; expect?: number; files?: ArtifactFileInput[]; remove?: string[]; note?: string; author: ArtifactAuthor; /** Runs in the same transaction, last: throwing makes no version */ written?: (id: string, version: number) => void }): Promise<ArtifactDetail> {
   ensureArtifactTables()
   const db = database()
   const row = requireArtifact(userId, id)
@@ -447,6 +506,7 @@ async function addVersionNow(userId: number, id: string, input: { title?: string
     for (const [path, f] of finalFiles) insertFile.run(id, version, path, f.hash, f.size)
     db.prepare('UPDATE artifacts SET title = ?, icon = ?, kind = ?, current_version = ?, updated_at = ? WHERE id = ? AND user_id = ?').run(title, icon, kind, version, now, id, userId)
     moveShares(id, version)
+    input.written?.(id, version)
     db.exec('COMMIT')
   } catch (err) {
     db.exec('ROLLBACK')
@@ -530,9 +590,12 @@ async function deleteNow(userId: number, id: string): Promise<void> {
   db.exec('BEGIN IMMEDIATE')
   try {
     db.prepare('DELETE FROM artifact_shares WHERE artifact_id = ?').run(id)
+    db.prepare('DELETE FROM artifact_hidden_shares WHERE artifact_id = ?').run(id)
     db.prepare('DELETE FROM artifact_saves WHERE user_id = ? AND artifact_id = ?').run(userId, id)
     db.prepare('DELETE FROM artifact_save_clears WHERE artifact_id = ?').run(id)
     db.prepare('DELETE FROM artifact_app_icons WHERE artifact_id = ?').run(id)
+    db.prepare('DELETE FROM artifact_git WHERE artifact_id = ?').run(id)
+    db.prepare('DELETE FROM artifact_git_files WHERE artifact_id = ?').run(id)
     db.prepare('DELETE FROM artifact_files WHERE artifact_id = ?').run(id)
     db.prepare('DELETE FROM artifact_versions WHERE artifact_id = ?').run(id)
     db.prepare('DELETE FROM artifacts WHERE id = ? AND user_id = ?').run(id, userId)
@@ -574,7 +637,7 @@ export async function readFile(userId: number, id: string, version: number, path
 
 /**
  * Keeps the owner's newest Artifact versions kept (server/limits.ts, default 50) plus every pinned, current or shared one
- * (a row in artifact_shares); deletes the rest's rows, then collectBlobs.
+ * (a row in artifact_shares) and the one last synced with Git; deletes the rest's rows, then collectBlobs.
  */
 async function pruneNow(id: string): Promise<void> {
   ensureArtifactTables()
@@ -589,8 +652,13 @@ async function pruneNow(id: string): Promise<void> {
   for (const v of versions) if (Number(v.pinned) !== 0) keep.add(Number(v.version))
   keep.add(Number(artifact.current_version))
   // Expired shares no longer hold their version (their rows go when the share list is next read).
-  const shared = db.prepare('SELECT version FROM artifact_shares WHERE artifact_id = ? AND (expires_at IS NULL OR expires_at > ?)').all(id, Date.now()) as unknown as { version: number }[]
+  // Hidden ones hold the version they are fixed to as well: they come back as they were.
+  const now = Date.now()
+  const shared = db.prepare("SELECT version FROM artifact_shares WHERE artifact_id = ? AND (expires_at IS NULL OR expires_at > ?) UNION SELECT version FROM artifact_hidden_shares WHERE artifact_id = ? AND kind NOT IN ('latest', 'choose') AND (expires_at IS NULL OR expires_at > ?)").all(id, now, id, now) as unknown as { version: number }[]
   for (const s of shared) keep.add(Number(s.version))
+  // What the linked repository is compared with, whose files a sync takes the unchanged ones from.
+  const synced = db.prepare('SELECT version FROM artifact_git WHERE artifact_id = ?').get(id) as { version: number | null } | undefined
+  if (synced?.version != null) keep.add(Number(synced.version))
 
   const drop = versions.map((v) => Number(v.version)).filter((v) => !keep.has(v))
   if (drop.length === 0) return

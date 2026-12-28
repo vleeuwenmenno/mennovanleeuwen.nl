@@ -57,8 +57,8 @@ export const utf8Bytes = (s: string) => new TextEncoder().encode(s).length
  * (server/artifactHeaders.ts). Never allow-same-origin, allow-modals or allow-top-navigation. */
 export const ARTIFACT_SANDBOX = 'allow-scripts allow-forms allow-popups allow-pointer-lock allow-downloads'
 
-/** Who made a version. */
-export type ArtifactAuthor = 'user' | 'agent'
+/** Who made a version: `git`, one that came in from the linked repository (server/artifactGit.ts). */
+export type ArtifactAuthor = 'user' | 'agent' | 'git'
 
 export type ArtifactSummary = {
   /** 16 lowercase hex characters */
@@ -78,6 +78,12 @@ export type ArtifactSummary = {
   bytes: number
   /** The frame may reach any https: address (off: only its own files and the library CDNs) */
   network: boolean
+  /** Its public links that work now, and the hidden ones that can be brought back; expired ones are in neither */
+  links: { live: number; hidden: number }
+  /** Bytes of the data its page saved */
+  savedBytes: number
+  /** The linked repository (src/data/artifactGit.ts), as text: `owner/repo@branch` */
+  git?: string
   createdAt: number
   updatedAt: number
 }
@@ -93,7 +99,7 @@ export type ArtifactVersion = {
   pinned: boolean
 }
 
-export type ArtifactDetail = ArtifactSummary & { versionList: ArtifactVersion[]; /** Bytes of the data its page saved */ savedBytes?: number }
+export type ArtifactDetail = ArtifactSummary & { versionList: ArtifactVersion[] }
 
 export type ArtifactFile = {
   /** Canonical path, relative, '/'-separated, no leading slash (see src/data/artifactPaths.ts) */
@@ -125,6 +131,8 @@ export type ArtifactShare = {
   createdAt: number
   /** null: until removed */
   expiresAt: number | null
+  /** Kept but shut: visitors get the same 404 as for a removed one, until it is shown again */
+  hidden: boolean
   /** Path of the public page: /a/s/<token> */
   url: string
 }
@@ -147,11 +155,14 @@ export type ArtifactShare = {
 // GET    /api/artifacts/:id/shares                   -> { shares: ArtifactShare[] }
 // POST   /api/artifacts/:id/shares         CreateShareRequest     -> ArtifactShare   (admins only)
 // PATCH  /api/artifacts/:id/shares/:token  UpdateShareRequest     -> ArtifactShare   (admins only; the link stays the same)
+// PATCH  /api/artifacts/:id/shares/:token  { hidden: boolean }    -> ArtifactShare   (showing: admins only)
+// POST   /api/artifacts/:id/publish        { hidden: boolean }    -> { shares: ArtifactShare[] }  (all of them; showing: admins only)
 // DELETE /api/artifacts/:id/shares/:token            -> { ok: true }
 // GET    /api/artifacts/:id/saves                    -> ArtifactSaves
 // GET    /api/artifacts/:id/saves?stamps             -> { stamps }          (who wrote what, without the values)
 // PUT    /api/artifacts/:id/saves          PutSaveRequest         -> PutSaveResponse
 // DELETE /api/artifacts/:id/saves                    -> { ok: true }
+// /api/artifacts/git and /api/artifacts/:id/git…     -> the linked repository: src/data/artifactGit.ts
 // GET    /api/artifacts/:id/app-icon                 -> ArtifactAppIcon      (server/artifactApp.ts)
 // PUT    /api/artifacts/:id/app-icon       { source, png }        -> { ok: true }
 

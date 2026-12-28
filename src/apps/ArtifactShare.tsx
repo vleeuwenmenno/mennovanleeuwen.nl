@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState } from 'react'
-import type { ArtifactDetail, ArtifactShare, ArtifactShareKind } from '../data/artifacts'
-import { createShare, deleteShare, listShares, updateShare } from '../data/artifactsClient'
+import type { ArtifactDetail, ArtifactShare, ArtifactShareKind, ArtifactSummary } from '../data/artifacts'
+import { createShare, deleteShare, getArtifact, hideShare, listShares, updateShare } from '../data/artifactsClient'
 import { openMenuAt, type MenuItem } from '../os/ContextMenu'
 import { choose } from '../os/Dialogs'
 import { Select } from '../os/Select'
@@ -11,9 +11,11 @@ import './Artifacts.css'
 // what it shows, and making a new one. Opened from the ≡ menu (artifactMenu.tsx).
 
 const message = (e: unknown) => (e instanceof Error ? e.message : 'Something went wrong')
-const link = (s: ArtifactShare) => `${location.origin}${s.url}`
+export const shareLink = (s: ArtifactShare) => `${location.origin}${s.url}`
 const day = (t: number) => new Date(t).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })
-const shows = (s: ArtifactShare) => (s.kind === 'version' ? `Only v${s.version}` : s.kind === 'latest' ? `Always the latest (now v${s.version})` : `Visitors choose a version (latest is v${s.version})`)
+export const shareShows = (s: ArtifactShare) => (s.kind === 'version' ? `Only v${s.version}` : s.kind === 'latest' ? `Always the latest (now v${s.version})` : `Visitors choose a version (latest is v${s.version})`)
+
+export const shareUntil = (s: ArtifactShare) => (s.expiresAt === null ? 'until removed' : `until ${day(s.expiresAt)}`)
 
 type Expiry = '86400' | '604800' | 'none'
 const EXPIRY: { value: Expiry; label: string }[] = [
@@ -22,8 +24,8 @@ const EXPIRY: { value: Expiry; label: string }[] = [
   { value: 'none', label: 'Until removed' },
 ]
 
-/** The three kinds, each saying what becomes public. */
-function KindPicker({ v, value, onChange }: { v: number; value: ArtifactShareKind; onChange: (kind: ArtifactShareKind) => void }) {
+/** The three kinds, each saying what becomes public. `git`: the artifact is linked to a repository, whose commits are versions too. */
+function KindPicker({ v, git, value, onChange }: { v: number; git?: string; value: ArtifactShareKind; onChange: (kind: ArtifactShareKind) => void }) {
   const name = useId()
   const kinds: [ArtifactShareKind, string, string][] = [
     ['version', `Only this version (v${v})`, 'New versions stay private.'],
@@ -41,13 +43,14 @@ function KindPicker({ v, value, onChange }: { v: number; value: ArtifactShareKin
           </span>
         </label>
       ))}
+      {git && value !== 'version' && <p className="art-git-warn">This artifact is linked to {git}: every commit there becomes public at once too, by whoever made it.</p>}
     </div>
   )
 }
 
-type RowMode = 'show' | 'change' | 'remove'
+type RowMode = 'show' | 'change' | 'remove' | 'publish'
 
-function ShareRow({ share, onChange, onRemoved }: { share: ArtifactShare; onChange: (s: ArtifactShare) => void; onRemoved: () => void }) {
+function ShareRow({ share, git, onChange, onRemoved }: { share: ArtifactShare; git?: string; onChange: (s: ArtifactShare) => void; onRemoved: () => void }) {
   const mobile = useIsMobile()
   const [copied, setCopied] = useState(false)
   const [mode, setMode] = useState<RowMode>('show')
@@ -83,7 +86,8 @@ function ShareRow({ share, onChange, onRemoved }: { share: ArtifactShare; onChan
   }
   const open = () => window.open(share.url, '_blank', 'noopener')
   const menu: MenuItem[] = [
-    ...(mobile ? [{ label: 'Open', onSelect: open }] : []),
+    ...(mobile && !share.hidden ? [{ label: 'Open', onSelect: open }] : []),
+    share.hidden ? { label: 'Show again', hint: 'The same address works again', onSelect: () => (share.kind === 'version' ? void run(async () => onChange(await hideShare(share.artifactId, share.token, false))) : setMode('publish')) } : { label: 'Hide', hint: 'Visitors get Not found, until you show it again', onSelect: () => void run(async () => onChange(await hideShare(share.artifactId, share.token, true))) },
     { label: 'Change…', onSelect: () => (setKind(share.kind), setMode('change')) },
     { separator: true },
     { label: 'Remove…', danger: true, onSelect: () => setMode('remove') },
@@ -91,18 +95,22 @@ function ShareRow({ share, onChange, onRemoved }: { share: ArtifactShare; onChan
   return (
     <div className="art-share-link" ref={row}>
       <div className="art-share-what">
-        <strong>{shows(share)}</strong>
+        <strong>
+          {shareShows(share)}
+          {share.hidden && <span className="art-badge is-hidden">Hidden</span>}
+        </strong>
         <small>
-          Made {day(share.createdAt)} · {share.expiresAt === null ? 'until removed' : `until ${day(share.expiresAt)}`}
+          Made {day(share.createdAt)} · {shareUntil(share)}
+          {share.hidden && ' · visitors get Not found'}
         </small>
       </div>
       {mode === 'show' && (
         <div className="art-share-row">
-          <input className="dlg-input" value={link(share)} readOnly onFocus={(e) => e.currentTarget.select()} aria-label="Share link" spellCheck={false} />
-          <button type="button" className="btn btn-small art-share-copy" onClick={() => void navigator.clipboard?.writeText(link(share)).then(() => setCopied(true), () => {})}>
+          <input className="dlg-input" value={shareLink(share)} readOnly onFocus={(e) => e.currentTarget.select()} aria-label="Share link" spellCheck={false} />
+          <button type="button" className="btn btn-small art-share-copy" onClick={() => void navigator.clipboard?.writeText(shareLink(share)).then(() => setCopied(true), () => {})}>
             {copied ? 'Copied' : 'Copy'}
           </button>
-          {!mobile && (
+          {!mobile && !share.hidden && (
             <button type="button" className="btn btn-small" onClick={open}>
               Open
             </button>
@@ -114,7 +122,7 @@ function ShareRow({ share, onChange, onRemoved }: { share: ArtifactShare; onChan
       )}
       {mode === 'change' && (
         <>
-          <KindPicker v={share.version} value={kind} onChange={setKind} />
+          <KindPicker v={share.version} git={git} value={kind} onChange={setKind} />
           <div className="art-share-actions">
             <span>The link stays the same.</span>
             <button type="button" className="btn btn-small" autoFocus onClick={back}>
@@ -148,6 +156,27 @@ function ShareRow({ share, onChange, onRemoved }: { share: ArtifactShare; onChan
           </button>
         </div>
       )}
+      {mode === 'publish' && (
+        <div className="art-share-actions" role="group" aria-label="Show this link again?">
+          <span>Show it again? Every new version becomes public at once, also one an agent makes{git ? `, and every commit on ${git}, by whoever made it` : ''}.</span>
+          <button type="button" className="btn btn-small" autoFocus onClick={back}>
+            Cancel
+          </button>
+          <button
+            type="button"
+            className="btn btn-small btn-primary"
+            disabled={busy}
+            onClick={() =>
+              void run(async () => {
+                onChange(await hideShare(share.artifactId, share.token, false))
+                back()
+              })
+            }
+          >
+            Show
+          </button>
+        </div>
+      )}
       {error && (
         <p className="t-red copyable" role="alert">
           {error}
@@ -157,7 +186,7 @@ function ShareRow({ share, onChange, onRemoved }: { share: ArtifactShare; onChan
   )
 }
 
-function SharePanel({ d, v }: { d: ArtifactDetail; v: number }) {
+function SharePanel({ d, v }: { d: ArtifactSummary; v: number }) {
   const [shares, setShares] = useState<ArtifactShare[] | null>(null)
   const [kind, setKind] = useState<ArtifactShareKind>('version')
   const [expiry, setExpiry] = useState<Expiry>('604800')
@@ -176,7 +205,7 @@ function SharePanel({ d, v }: { d: ArtifactDetail; v: number }) {
       const made = await createShare(d.id, { ...(kind === 'version' ? { version: v } : { kind }), expiresIn: expiry === 'none' ? null : Number(expiry) })
       setShares((list) => [made, ...(list ?? [])])
       setKind('version')
-      void navigator.clipboard?.writeText(link(made)).catch(() => {})
+      void navigator.clipboard?.writeText(shareLink(made)).catch(() => {})
     } catch (e) {
       setError(message(e))
     } finally {
@@ -186,7 +215,7 @@ function SharePanel({ d, v }: { d: ArtifactDetail; v: number }) {
   return (
     <div className="art-share">
       <p>Anyone with the link can open it, in a sandbox, until it expires or you remove it.</p>
-      <KindPicker v={v} value={kind} onChange={setKind} />
+      <KindPicker v={v} git={d.git} value={kind} onChange={setKind} />
       <div className="art-share-row">
         <Select value={expiry} onChange={setExpiry} options={EXPIRY} aria-label="How long the link works" />
         <button type="button" className="btn btn-small btn-primary" disabled={busy || shares === null} onClick={() => void create()}>
@@ -201,11 +230,15 @@ function SharePanel({ d, v }: { d: ArtifactDetail; v: number }) {
       <p className="art-share-tip">For your own phone, use “Add to home screen…” in the menu instead: always the latest, and it keeps saves. Public links don’t save.</p>
       {!!shares?.length && <strong className="art-share-head">Links to this artifact</strong>}
       {shares?.map((s) => (
-        <ShareRow key={s.token} share={s} onChange={(next) => setShares((list) => list?.map((x) => (x.token === next.token ? next : x)) ?? null)} onRemoved={() => setShares((list) => list?.filter((x) => x.token !== s.token) ?? null)} />
+        <ShareRow key={s.token} share={s} git={d.git} onChange={(next) => setShares((list) => list?.map((x) => (x.token === next.token ? next : x)) ?? null)} onRemoved={() => setShares((list) => list?.filter((x) => x.token !== s.token) ?? null)} />
       ))}
     </div>
   )
 }
 
 /** The share dialog, with version `v` on show. */
-export const openArtifactShares = (d: ArtifactDetail, v: number) => choose({ title: 'Share publicly', body: <SharePanel d={d} v={v} />, buttons: [{ id: 'done', label: 'Done' }] })
+export async function openArtifactShares(d: ArtifactSummary, v: number, onDetail?: (next: ArtifactDetail) => void) {
+  await choose({ title: 'Share publicly', body: <SharePanel d={d} v={v} />, buttons: [{ id: 'done', label: 'Done' }] })
+  // Which links there are may have changed: the badges and menus.
+  await getArtifact(d.id).then(onDetail, () => {})
+}

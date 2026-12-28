@@ -1,7 +1,8 @@
 import { api } from '../os/account'
+import type { ArtifactGitReview, ArtifactGitStatus, CommitGitAnswer, CommitGitRequest, DiffPart, LinkGitRequest, LinkGitResponse, RepoLook } from './artifactGit'
 import type { ArtifactDetail, ArtifactFile, ArtifactListResponse, ArtifactShare, CreateArtifactRequest, CreateShareRequest, NewVersionRequest, RenderResponse, UpdateArtifactRequest, UpdateShareRequest } from './artifacts'
 
-// The browser side of the artifacts API (src/data/artifacts.ts lists the routes).
+// The browser side of the artifacts API (src/data/artifacts.ts lists the routes; artifactGit.ts those of the linked repository).
 
 const base = (id: string) => `/api/artifacts/${encodeURIComponent(id)}`
 
@@ -22,3 +23,18 @@ export const listShares = (id: string) => api<{ shares: ArtifactShare[] }>(`${ba
 export const createShare = (id: string, req: CreateShareRequest) => api<ArtifactShare>(`${base(id)}/shares`, { method: 'POST', json: req })
 export const updateShare = (id: string, token: string, req: UpdateShareRequest) => api<ArtifactShare>(`${base(id)}/shares/${encodeURIComponent(token)}`, { method: 'PATCH', json: req })
 export const deleteShare = (id: string, token: string) => api<{ ok: true }>(`${base(id)}/shares/${encodeURIComponent(token)}`, { method: 'DELETE' })
+export const createFromGit = (req: LinkGitRequest & { title?: string }) => api<ArtifactDetail>('/api/artifacts/git', { method: 'POST', json: req })
+/** As last known, or (`check`) after asking the host. */
+export const gitStatus = (id: string, check = false) => api<ArtifactGitStatus>(`${base(id)}/git${check ? '?check' : ''}`)
+export const linkGit = (id: string, req: LinkGitRequest) => api<LinkGitResponse>(`${base(id)}/git`, { method: 'POST', json: req })
+export const unlinkGit = (id: string) => api<ArtifactGitStatus>(`${base(id)}/git`, { method: 'DELETE' })
+export const syncGit = (id: string, req: { take?: 'git' } = {}) => api<ArtifactGitStatus>(`${base(id)}/git/sync`, { method: 'POST', json: req })
+export const commitGit = (id: string, req: CommitGitRequest) => api<CommitGitAnswer>(`${base(id)}/git/commit`, { method: 'POST', json: req })
+/** What a commit would hold now, with the repository looked at. */
+export const reviewGit = (id: string) => api<ArtifactGitReview>(`${base(id)}/git/review`)
+export const diffPart = (r: Pick<ArtifactGitReview, 'id' | 'version' | 'base'>, path: string, from: number) =>
+  api<DiffPart>(`${base(r.id)}/git/diff?${new URLSearchParams({ version: String(r.version), base: r.base, path, from: String(from) })}`)
+export const lookAtRepo = (at: { source: string; owner: string; repo: string }) => api<RepoLook>(`/api/artifacts/git/repo?${new URLSearchParams(at)}`)
+/** Hides or shows one public link, or all of them. */
+export const hideShare = (id: string, token: string, hidden: boolean) => api<ArtifactShare>(`${base(id)}/shares/${encodeURIComponent(token)}`, { method: 'PATCH', json: { hidden } })
+export const hideShares = (id: string, hidden: boolean) => api<{ shares: ArtifactShare[] }>(`${base(id)}/publish`, { method: 'POST', json: { hidden } })

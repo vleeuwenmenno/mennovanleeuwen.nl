@@ -1,7 +1,7 @@
 // Exporting an artifact as a ZIP or a folder, and importing one back (src/data/artifactPackage.ts
 // has the package format and the pure parts).
 
-import { ARTIFACT_LIMITS, type ArtifactDetail } from './artifacts'
+import { ARTIFACT_LIMITS, type ArtifactDetail, type ArtifactSummary } from './artifacts'
 import { createArtifact, listFiles, readFile } from './artifactsClient'
 import { MANIFEST, readArtifactZip, slugOf, zipFiles, type ArtifactManifest } from './artifactPackage.ts'
 import { pickFolder } from '../os/FolderPicker'
@@ -11,7 +11,7 @@ export { MANIFEST, readArtifactZip, slugOf } from './artifactPackage.ts'
 export type { ImportedFiles } from './artifactPackage.ts'
 
 /** The version's files and its manifest, as a ZIP. */
-export async function artifactZip(a: ArtifactDetail, version: number): Promise<Blob> {
+export async function artifactZip(a: ArtifactSummary, version: number): Promise<Blob> {
   const { files } = await listFiles(a.id, version)
   const bytes: { path: string; bytes: Uint8Array }[] = []
   for (const f of files) {
@@ -23,7 +23,7 @@ export async function artifactZip(a: ArtifactDetail, version: number): Promise<B
   return zipFiles(manifest, bytes)
 }
 
-export async function downloadArtifact(a: ArtifactDetail, version: number): Promise<void> {
+export async function downloadArtifact(a: ArtifactSummary, version: number): Promise<void> {
   const blob = await artifactZip(a, version)
   const url = URL.createObjectURL(blob)
   const link = document.createElement('a')
@@ -34,7 +34,7 @@ export async function downloadArtifact(a: ArtifactDetail, version: number): Prom
 }
 
 /** Writes the version's files into a folder in Files (no manifest), under the title's slug. */
-export async function exportToFolder(a: ArtifactDetail, version: number): Promise<string | null> {
+export async function exportToFolder(a: ArtifactSummary, version: number): Promise<string | null> {
   const target = await pickFolder({ title: 'Export artifact to…' })
   if (!target) return null
   const { files } = await listFiles(a.id, version)

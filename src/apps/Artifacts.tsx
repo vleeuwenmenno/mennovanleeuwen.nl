@@ -1,15 +1,16 @@
-import { useEffect, useRef, useState } from 'react'
-import { type ArtifactDetail, type ArtifactListResponse } from '../data/artifacts'
+import { useEffect, useRef, useState, type KeyboardEvent, type MouseEvent } from 'react'
+import { type ArtifactDetail, type ArtifactListResponse, type ArtifactSummary } from '../data/artifacts'
 import { getArtifact, listArtifacts } from '../data/artifactsClient'
 import { importArtifact } from '../data/artifactExport'
 import { useLaunchers } from '../data/launchers'
 import { timeAgo } from '../data/recents'
 import { noteArtifactList, noteArtifactVersion, onArtifactChange } from '../data/artifactfs'
-import { type MenuItem } from '../os/ContextMenu'
+import { openContextMenu, openMenuAt, type MenuItem } from '../os/ContextMenu'
 import { artifactMenuItems, MenuIcon, openMenuButton } from './artifactMenu'
 import { useAccount } from '../os/account'
 import { tell } from '../os/Dialogs'
 import { newArtifact } from './newArtifact'
+import { newArtifactFromGit } from './ArtifactGit'
 import { ConsoleButton, ConsoleDock, consoleMenuItem, useArtifactConsole } from './ArtifactConsole'
 import { ArtifactIcon } from './ArtifactIcon'
 import { ArtifactsEditor } from './ArtifactsEditor'
@@ -203,6 +204,11 @@ export function Artifacts({ win, onBack, returnTo }: { win: WinState; /** When s
     if (!made) return
     setOpenId(made.id)
     setEditing(true)
+  }
+
+  const fromGit = async () => {
+    const made = await newArtifactFromGit(wm)
+    if (made) setOpenId(made.id)
   }
 
   const importZip = async (file: File | undefined) => {
@@ -443,6 +449,39 @@ export function Artifacts({ win, onBack, returnTo }: { win: WinState; /** When s
     )
   }
 
+  /** The artifact as an action left it, or without it; the storage in use comes with the next list. */
+  const patch = (id: string, next: ArtifactDetail | null) => {
+    setList((s) => (s.data ? { ...s, data: { ...s.data, artifacts: s.data.artifacts.flatMap((a) => (a.id !== id ? [a] : next ? [next] : [])) } } : s))
+    listArtifacts().then(
+      (data) => setList((s) => ({ ...s, data })),
+      () => {},
+    )
+  }
+  /** A card's menu: from the summary, so it is there at once. Whether that is still so is looked up meanwhile. */
+  const cardItems = (a: ArtifactSummary): MenuItem[] => {
+    getArtifact(a.id).then(
+      (d) => setList((s) => (s.data ? { ...s, data: { ...s.data, artifacts: s.data.artifacts.map((x) => (x.id === d.id ? d : x)) } } : s)),
+      (e) => /not found/i.test(message(e)) && patch(a.id, null),
+    )
+    return [
+      { label: 'Open', onSelect: () => setOpenId(a.id) },
+      { separator: true },
+      ...artifactMenuItems({ d: a, v: a.currentVersion, admin, wm, launchers, onDetail: (next) => patch(a.id, next), onDeleted: () => patch(a.id, null) }),
+    ]
+  }
+  const cardMenu = (e: MouseEvent, a: ArtifactSummary) => {
+    // Shift+right-click is the browser's own menu.
+    if (e.shiftKey) return
+    openContextMenu(e, cardItems(a))
+  }
+  /** The Menu key and Shift+F10, on the card or its ≡. */
+  const cardKeys = (e: KeyboardEvent<HTMLElement>, a: ArtifactSummary) => {
+    if (e.key !== 'ContextMenu' && !(e.key === 'F10' && e.shiftKey)) return
+    e.preventDefault()
+    e.stopPropagation()
+    openMenuAt(e.target as HTMLElement, cardItems(a), 'below', true)
+  }
+
   const data = list.data
   return (
     <div className={`${rootClass} art-gallery`}>
@@ -459,6 +498,9 @@ export function Artifacts({ win, onBack, returnTo }: { win: WinState; /** When s
           </button>
           <button type="button" className="art-btn" onClick={() => importRef.current?.click()}>
             Import .zip
+          </button>
+          <button type="button" className="art-btn" onClick={() => void fromGit()}>
+            From Git…
           </button>
           <input
             ref={importRef}
@@ -494,19 +536,37 @@ export function Artifacts({ win, onBack, returnTo }: { win: WinState; /** When s
         {data && data.artifacts.length > 0 && (
           <ul className="art-list">
             {data.artifacts.map((a) => (
-              <li key={a.id}>
+              <li key={a.id} className="art-cell" onContextMenu={(e) => cardMenu(e, a)} onKeyDown={(e) => cardKeys(e, a)}>
                 <button type="button" className="art-card" onClick={() => setOpenId(a.id)}>
                   <span className="art-icon" aria-hidden>
                     <ArtifactIcon icon={a.icon} iconUrl={a.iconUrl} />
                   </span>
                   <span className="art-card-text">
                     <span className="art-card-title">{a.title}</span>
-                    {a.kind === 'game' && <span className="art-badge">Game</span>}
+                    {(a.kind === 'game' || a.links.live > 0 || a.links.hidden > 0) && (
+                      <span className="art-badges">
+                        {a.kind === 'game' && <span className="art-badge">Game</span>}
+                        {a.links.live > 0 ? (
+                          <span className="art-badge is-public" title={a.links.live === 1 ? 'Anyone with its public link can open it' : `Anyone with one of its ${a.links.live} public links can open it`}>
+                            Public
+                          </span>
+                        ) : (
+                          a.links.hidden > 0 && (
+                            <span className="art-badge is-hidden" title="It has public links, all hidden: visitors get Not found">
+                              Hidden
+                            </span>
+                          )
+                        )}
+                      </span>
+                    )}
                     <span className="muted art-card-meta">updated {timeAgo(new Date(a.updatedAt).toISOString())}</span>
                     <span className="muted art-card-meta">
                       {formatBytes(a.bytes)} · v{a.currentVersion}
                     </span>
                   </span>
+                </button>
+                <button type="button" className="art-btn art-card-menu" aria-label={`Menu of ${a.title}`} aria-haspopup="menu" title="Menu" onClick={(e) => openMenuAt(e.currentTarget, cardItems(a), 'below', e.detail === 0, { end: true })}>
+                  <MenuIcon />
                 </button>
               </li>
             ))}
