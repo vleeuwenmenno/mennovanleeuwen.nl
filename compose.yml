@@ -82,11 +82,17 @@ services:
       # until an admin sets one in Settings → Users → Limits (built in: 240, admins 1200).
       BROWSER_SOCKET: ${BROWSER_SOCKET:-}
       BROWSER_VIEWS_PER_HOUR: ${BROWSER_VIEWS_PER_HOUR:-}
-    # Sign-in sessions, linked Gitea/Forgejo instances and synced notes; and the runner's socket.
+      # Voice calls in Agents (server/agentCall.ts; README "Voice calls"), for admins. Set
+      # SPEECH_SOCKET=/run/speech/speech.sock and COMPOSE_PROFILES=speech to run the `speech` service
+      # below. Unset: there is no call button. The same service can also write down dictation, when an
+      # admin picks it in Settings → Users.
+      SPEECH_SOCKET: ${SPEECH_SOCKET:-}
+    # Sign-in sessions, linked Gitea/Forgejo instances and synced notes; and the sidecars' sockets.
     volumes:
       - site_data:/app/data
       - runner_socket:/run/runner
       - browser_socket:/run/browser
+      - speech_socket:/run/speech
 
   # Speech-to-text (Speaches: faster-whisper behind an OpenAI-compatible API), only with
   # COMPOSE_PROFILES=stt. CPU, int8: Systran/faster-whisper-small writes down a few seconds of
@@ -203,9 +209,66 @@ services:
       interval: 30s
       timeout: 3s
 
+  # The speech service for voice calls (speech/; README "Voice calls"), only with
+  # COMPOSE_PROFILES=speech: it writes down what is said and reads answers aloud, on the CPU. Its only
+  # way in is the Unix socket on the speech_socket volume; it has no network at all. Models are
+  # loaded for a call and dropped after SPEECH_IDLE_S without one, so at rest it takes little.
+  # The image is built for amd64 only.
+  speech:
+    image: ghcr.io/vleeuwenmenno/mennovanleeuwen.nl-speech:latest
+    build: ./speech
+    profiles: ["speech"]
+    restart: unless-stopped
+    network_mode: none
+    read_only: true
+    user: "10003:10003"
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 128
+    mem_limit: ${SPEECH_MEMORY:-4g}
+    memswap_limit: ${SPEECH_MEMORY:-4g}
+    cpus: ${SPEECH_CPUS:-4}
+    tmpfs:
+      - /tmp:size=16m,mode=1777
+    environment:
+      # Calls at once (more are told it is busy), seconds without use before the models are unloaded,
+      # and threads per model: as many as `cpus` above.
+      SPEECH_MAX_CALLS: ${SPEECH_MAX_CALLS:-1}
+      SPEECH_IDLE_S: ${SPEECH_IDLE_S:-300}
+      SPEECH_THREADS: ${SPEECH_CPUS:-4}
+    volumes:
+      - speech_socket:/run/speech
+      - speech_models:/models:ro
+    healthcheck:
+      test: ["CMD", "python", "-I", "-c", "import socket; s = socket.socket(socket.AF_UNIX); s.connect('/run/speech/speech.sock')"]
+      interval: 30s
+      timeout: 3s
+
+  # Gets the speech service's models into its volume (about 2.3 GB, once), each checked against the
+  # checksum in speech/models.json, and stops. The only one of the two with a network, and it never
+  # sees anything of a call. Until it is done a call says that the models are still being downloaded.
+  speech-models:
+    image: ghcr.io/vleeuwenmenno/mennovanleeuwen.nl-speech:latest
+    build: ./speech
+    profiles: ["speech"]
+    restart: on-failure
+    command: ["python", "-I", "/opt/speech/fetch.py"]
+    read_only: true
+    user: "10003:10003"
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 32
+    mem_limit: 256m
+    cpus: 1
+    volumes:
+      - speech_models:/models
+
 volumes:
   site_data:
   stt_models:
+  speech_models:
   # The runner's socket, shared by the site and the runner only: a small tmpfs the runner's user owns.
   runner_socket:
     driver_opts:
@@ -218,3 +281,9 @@ volumes:
       type: tmpfs
       device: tmpfs
       o: "size=1m,uid=10002,gid=10002,mode=0755"
+  # The speech service's socket, shared by the site and the speech service only.
+  speech_socket:
+    driver_opts:
+      type: tmpfs
+      device: tmpfs
+      o: "size=1m,uid=10003,gid=10003,mode=0755"

@@ -1,0 +1,181 @@
+[
+ {
+  "path": "parakeet/encoder-model.int8.onnx",
+  "url": "https://huggingface.co/istupakov/parakeet-tdt-0.6b-v3-onnx/resolve/14bad591109f9512ad41f964d38c55b3c5d4a67e/encoder-model.int8.onnx",
+  "size": 636386400,
+  "sha256": "9aae7296cc0207f48dab8f983a8a359ec21cf7bdc224d0e70af1a817681cc441"
+ },
+ {
+  "path": "parakeet/decoder_joint-model.int8.onnx",
+  "url": "https://huggingface.co/istupakov/parakeet-tdt-0.6b-v3-onnx/resolve/14bad591109f9512ad41f964d38c55b3c5d4a67e/decoder_joint-model.int8.onnx",
+  "size": 23543873,
+  "sha256": "4a4a463225c6fb65618ce2d26b4a38e825a372a170b7dcbc1cd23a3e6d6dc5b0"
+ },
+ {
+  "path": "parakeet/vocab.txt",
+  "url": "https://huggingface.co/istupakov/parakeet-tdt-0.6b-v3-onnx/resolve/14bad591109f9512ad41f964d38c55b3c5d4a67e/vocab.txt",
+  "size": 93939,
+  "sha256": "d58544679ea4bc6ac563d1f545eb7d474bd6cfa467f0a6e2c1dc1c7d37e3c35d"
+ },
+ {
+  "path": "parakeet/config.json",
+  "url": "https://huggingface.co/istupakov/parakeet-tdt-0.6b-v3-onnx/resolve/14bad591109f9512ad41f964d38c55b3c5d4a67e/config.json",
+  "size": 221,
+  "sha256": "eaab520009b972fb278a2ecdadb80661031aac7d14cda8b23b6a89eefe1ddd1c"
+ },
+ {
+  "path": "sensevoice/model.int8.onnx",
+  "url": "https://huggingface.co/csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17/resolve/2365baeacb507f821a0c8120fcee3d484dba7a07/model.int8.onnx",
+  "size": 239233841,
+  "sha256": "c71f0ce00bec95b07744e116345e33d8cbbe08cef896382cf907bf4b51a2cd51"
+ },
+ {
+  "path": "sensevoice/tokens.txt",
+  "url": "https://huggingface.co/csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17/resolve/2365baeacb507f821a0c8120fcee3d484dba7a07/tokens.txt",
+  "size": 315894,
+  "sha256": "f449eb28dc567533d7fa59be34e2abca8784f771850c78a47fb731a31429a1dc"
+ },
+ {
+  "path": "sensevoice/LICENSE",
+  "url": "https://huggingface.co/csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17/resolve/2365baeacb507f821a0c8120fcee3d484dba7a07/LICENSE",
+  "size": 71,
+  "sha256": "221c6df10b0931a5629adad671ea48fb7747e034c414b6d2bfa275bc3dd4ea17"
+ },
+ {
+  "path": "pocket/dutch/model.safetensors",
+  "url": "https://huggingface.co/kyutai/pocket-tts-without-voice-cloning/resolve/1e08e6a23401048648a9fdcfde2f89348215c2a7/languages/dutch/model.safetensors",
+  "size": 219029196,
+  "sha256": "59b5c3249ab05e8b5fcb0a296e9b0cb0c0a20da5e1fd28c04bb90b2175612aeb"
+ },
+ {
+  "path": "pocket/dutch/tokenizer.json",
+  "url": "https://huggingface.co/kyutai/pocket-tts-without-voice-cloning/resolve/4e1e0a3e611c51c0b4ed8174fc10f32a54644303/languages/dutch/tokenizer.json",
+  "size": 245206,
+  "sha256": "e6f610b98c427641b4ab0e1024dca7843e3d6b620871a14b204932e42c5a1736"
+ },
+ {
+  "path": "pocket/dutch/embeddings/jane.safetensors",
+  "url": "https://huggingface.co/kyutai/pocket-tts-without-voice-cloning/resolve/a7056f505a4a8ca72d8b5fb1440071d6f1a35739/languages/dutch/embeddings/jane.safetensors",
+  "size": 7325496,
+  "sha256": "36816d4767fe69a67eeb4d9778c71eea272f34d99d63c2af8c47cf772339b5c1"
+ },
+ {
+  "path": "pocket/dutch/embeddings/anna.safetensors",
+  "url": "https://huggingface.co/kyutai/pocket-tts-without-voice-cloning/resolve/a7056f505a4a8ca72d8b5fb1440071d6f1a35739/languages/dutch/embeddings/anna.safetensors",
+  "size": 7620408,
+  "sha256": "ed10d118e1f2518b035ba01e8c2ed587cd4e0463c391038a067414f85d530494"
+ },
+ {
+  "path": "pocket/dutch/embeddings/eve.safetensors",
+  "url": "https://huggingface.co/kyutai/pocket-tts-without-voice-cloning/resolve/a7056f505a4a8ca72d8b5fb1440071d6f1a35739/languages/dutch/embeddings/eve.safetensors",
+  "size": 6145848,
+  "sha256": "62ee832066e869fa890baa300270b3dcdd2d21e0e3aeba7da9335a3f61d0d7c9"
+ },
+ {
+  "path": "pocket/dutch/embeddings/daan.safetensors",
+  "url": "https://huggingface.co/kyutai/pocket-tts-without-voice-cloning/resolve/a7056f505a4a8ca72d8b5fb1440071d6f1a35739/languages/dutch/embeddings/daan.safetensors",
+  "size": 3884848,
+  "sha256": "be6b053e504c8345a9832c1e3676f539304a2921c416b7140ec5ebb5f95016c4"
+ },
+ {
+  "path": "pocket/dutch/embeddings/george.safetensors",
+  "url": "https://huggingface.co/kyutai/pocket-tts-without-voice-cloning/resolve/a7056f505a4a8ca72d8b5fb1440071d6f1a35739/languages/dutch/embeddings/george.safetensors",
+  "size": 5900088,
+  "sha256": "b988fd6b951b7dda0dbb08f71ce7f14cb4388854bd38c060a878284f86a3e79a"
+ },
+ {
+  "path": "pocket/dutch/embeddings/michael.safetensors",
+  "url": "https://huggingface.co/kyutai/pocket-tts-without-voice-cloning/resolve/a7056f505a4a8ca72d8b5fb1440071d6f1a35739/languages/dutch/embeddings/michael.safetensors",
+  "size": 7128888,
+  "sha256": "4d2c7be46735a8c0d56b2995df4a25edd5185a0e678dc9ddd27ac0cff66e4b80"
+ },
+ {
+  "path": "pocket/english/model.safetensors",
+  "url": "https://huggingface.co/kyutai/pocket-tts-without-voice-cloning/resolve/a7056f505a4a8ca72d8b5fb1440071d6f1a35739/languages/english/model.safetensors",
+  "size": 219029196,
+  "sha256": "4c56cbd171c63e8a26ea61f5d48b8a0cd8f3c51f4652c0ab9a19bfcced8c931d"
+ },
+ {
+  "path": "pocket/english/tokenizer.json",
+  "url": "https://huggingface.co/kyutai/pocket-tts-without-voice-cloning/resolve/00eac05ed3d16bdc3f6b5d598874019c34a89214/languages/english/tokenizer.json",
+  "size": 245020,
+  "sha256": "f498428e1eafee50492f7be13dc9bfafcfc12e508cd0eb1b01c92ecd5d8c6687"
+ },
+ {
+  "path": "pocket/english/embeddings/jane.safetensors",
+  "url": "https://huggingface.co/kyutai/pocket-tts-without-voice-cloning/resolve/a7056f505a4a8ca72d8b5fb1440071d6f1a35739/languages/english/embeddings/jane.safetensors",
+  "size": 7325496,
+  "sha256": "f802b7b0ce91578dc5448e1cdf4827695e64a34cc6b2f95989dc335082522887"
+ },
+ {
+  "path": "pocket/english/embeddings/anna.safetensors",
+  "url": "https://huggingface.co/kyutai/pocket-tts-without-voice-cloning/resolve/a7056f505a4a8ca72d8b5fb1440071d6f1a35739/languages/english/embeddings/anna.safetensors",
+  "size": 7620408,
+  "sha256": "626a19a37e3cbf5cac1e6893748c3f0dd2081b26b1ce787ae0deb42cb1ddb7f6"
+ },
+ {
+  "path": "pocket/english/embeddings/eve.safetensors",
+  "url": "https://huggingface.co/kyutai/pocket-tts-without-voice-cloning/resolve/a7056f505a4a8ca72d8b5fb1440071d6f1a35739/languages/english/embeddings/eve.safetensors",
+  "size": 6145848,
+  "sha256": "4444e6c2671a068ce385bba95fa6dd079e6432e51979ad1bfccd48d618363412"
+ },
+ {
+  "path": "pocket/english/embeddings/daan.safetensors",
+  "url": "https://huggingface.co/kyutai/pocket-tts-without-voice-cloning/resolve/a7056f505a4a8ca72d8b5fb1440071d6f1a35739/languages/english/embeddings/daan.safetensors",
+  "size": 3884848,
+  "sha256": "7e9ecbae4bb8ec35e0b7ae2f29fa3e1791c53d6435c2033bce63c490ba0cdc18"
+ },
+ {
+  "path": "pocket/english/embeddings/george.safetensors",
+  "url": "https://huggingface.co/kyutai/pocket-tts-without-voice-cloning/resolve/a7056f505a4a8ca72d8b5fb1440071d6f1a35739/languages/english/embeddings/george.safetensors",
+  "size": 5900088,
+  "sha256": "566330f66e20f95efd4fbea1e399e26dd84cf8e3ab1606e0114604e473dbc9fd"
+ },
+ {
+  "path": "pocket/english/embeddings/michael.safetensors",
+  "url": "https://huggingface.co/kyutai/pocket-tts-without-voice-cloning/resolve/a7056f505a4a8ca72d8b5fb1440071d6f1a35739/languages/english/embeddings/michael.safetensors",
+  "size": 7128888,
+  "sha256": "9f6538650ed3b664ab847d05244f51f04db22ce7ea00e2b285f51d91d6308ce0"
+ },
+ {
+  "path": "kokoro/kokoro-v1.0.onnx",
+  "url": "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/kokoro-v1.0.onnx",
+  "size": 325532387,
+  "sha256": "7d5df8ecf7d4b1878015a32686053fd0eebe2bc377234608764cc0ef3636a6c5"
+ },
+ {
+  "path": "kokoro/voices-v1.0.bin",
+  "url": "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/voices-v1.0.bin",
+  "size": 28214398,
+  "sha256": "bca610b8308e8d99f32e6fe4197e7ec01679264efed0cac9140fe9c29f1fbf7d"
+ },
+ {
+  "path": "unidic.zip",
+  "url": "https://cotonoha-dic.s3-ap-northeast-1.amazonaws.com/unidic-3.1.0.zip",
+  "size": 525943040,
+  "sha256": "638718c4c63625ab300de4c92c67925d54c0e9e3830009eaa992f29819d59c43",
+  "unzip": "unidic",
+  "files": {
+   "matrix.bin": {
+    "size": 480905780,
+    "sha256": "dd9ee6bc6bb137298cc88673e9c2143ddcf0808805c81becdd2ae5d08a869f90"
+   },
+   "sys.dic": {
+    "size": 243373840,
+    "sha256": "f019f95838242cd614953a25201ad0b623b9c1cbca90de2507df4510db1b192c"
+   },
+   "char.bin": {
+    "size": 262496,
+    "sha256": "dd31396563d8924645b80fd3c9aa7b13ca089d7748f25553a1d6bc3f9b511ae8"
+   },
+   "unk.dic": {
+    "size": 5481,
+    "sha256": "a8e1067721cfd5cd7d4a17ddb53c77fb07f77fa20143b4589d7934c88f67d7e8"
+   },
+   "dicrc": {
+    "size": 1785,
+    "sha256": "9b7bd3dbfdb381a078375cdcccb1e69f60256d510a5c84a3e343ae20f98dc2ce"
+   }
+  }
+ }
+]
