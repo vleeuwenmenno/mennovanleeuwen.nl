@@ -1,3 +1,4 @@
+import { chime, CHIME_MS } from './callSounds'
 import { setCall, setControls, type CallPhase } from './callState'
 import { detector, loadDetector } from './voice/detect'
 import captureUrl from './voice/capture.js?url&no-inline'
@@ -81,7 +82,9 @@ export async function runCall(ctx: AudioContext, thread: string) {
       }
     }
     mic?.getTracks().forEach((t) => t.stop())
-    void ctx.close().catch(() => {})
+    // A call that never connected has no end to hear.
+    if (ready) chime(ctx, 'down')
+    setTimeout(() => void ctx.close().catch(() => {}), ready ? CHIME_MS + 200 : 0)
     void lock?.release().catch(() => {})
     window.removeEventListener('pagehide', leave)
     setControls(null)
@@ -332,6 +335,7 @@ export async function runCall(ctx: AudioContext, thread: string) {
   const begin = () => {
     if (ready || !served || !listening || over) return
     ready = true
+    chime(ctx, 'up')
     setCall((v) => ({ ...v, since: Date.now() }))
     show()
   }

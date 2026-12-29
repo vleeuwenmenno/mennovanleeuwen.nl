@@ -90,6 +90,10 @@ const MIC = `(() => {
     return out.stream
   }
   Object.defineProperty(navigator.mediaDevices ?? (navigator.mediaDevices = {}), 'getUserMedia', { value: media, configurable: true })
+  window.__notes = []
+  const start = OscillatorNode.prototype.start
+  OscillatorNode.prototype.start = function (at) { window.__notes.push(Math.round(this.frequency.value)); return start.call(this, at) }
+  window.__chime = () => import('/src/data/callSounds.ts').then((m) => { m.chime(ctx, 'up', out); m.chime(ctx, 'down', out) })
   window.__say = () => { const s = ctx.createBufferSource(); s.buffer = buffer; s.connect(out); s.start(); window.__saidAt = performance.now() }
   window.__noise = () => { const n = ctx.createBuffer(1, 2400, 48000), d = n.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = (Math.random() - 0.5) * 0.8 * Math.exp(-i / 600); const s = ctx.createBufferSource(); s.buffer = n; s.connect(out); s.start() }
 })()`
@@ -171,11 +175,19 @@ try {
     check(`${name}: an answer that was talked over says up to where it was heard`, /You interrupted this after “/.test(await text(page, '.agt-heard')), await text(page, '.agt-heard'))
     await isPhase(page, 'speaking')
 
+    check(`${name}: two notes up when it connected`, (await page.eval<string>(`window.__notes.join(' ')`)) === '523 784', await page.eval(`window.__notes`))
+
     // A short noise: never a message.
     const said = (await page.eval<number>(`document.querySelectorAll('.agt-user').length`))
     await page.eval('window.__noise()')
     await isPhase(page, 'listening')
     check(`${name}: a noise is no message, and does not end the answer`, (await page.eval<number>(`document.querySelectorAll('.agt-user').length`)) === said && speech.spoken.at(-1)!.whole)
+
+    // Its own sounds, heard through the microphone from a loudspeaker.
+    await page.eval('window.__chime().then(() => null)')
+    await sleep(900)
+    check(`${name}: its own sounds are not taken for a voice`, (await phase(page)) === 'listening')
+    await page.eval('window.__notes.length = 0')
 
     await press(page, '.agt-call-mute')
     await isPhase(page, 'muted')
@@ -202,6 +214,7 @@ try {
     }
     await press(page, '.agt-call-end')
     await page.waitFor(`!document.querySelector('.agt-call')`)
+    check(`${name}: and two notes down when it is over`, (await page.eval<string>(`window.__notes.join(' ')`)) === '784 523', await page.eval(`window.__notes`))
     check(`${name}: hanging up lets go of the microphone`, (await page.eval(`window.__track.readyState`)) === 'ended')
     for (let i = 0; i < 40 && speech.calls; i++) await sleep(50)
     check(`${name}: and of its place`, speech.calls === 0)

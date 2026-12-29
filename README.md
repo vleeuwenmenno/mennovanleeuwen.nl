@@ -6496,6 +6496,9 @@ visual blocks, formulas, pictures and addresses are never read aloud wherever th
 (`Speakable`). You can type during a call; the answer to that is read aloud too. Other windows on the
 chat show it all as usual.
 
+Two soft notes going up say that it is connected and listens, two going down that it is over
+([`src/data/callSounds.ts`](src/data/callSounds.ts)).
+
 **Interrupting.** What the thread is doing when you start to speak decides what happens:
 
 | | |
