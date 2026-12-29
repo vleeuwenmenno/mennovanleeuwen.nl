@@ -119,6 +119,9 @@
     "check:dictation": "node scripts/dictation-e2e.ts",
     "check:dictation-stt": "node scripts/dictation-stt.ts",
     "check:agents-compact": "node scripts/agents-compact.ts",
+    "check:agents-call": "node scripts/agents-call.ts",
+    "check:agents-call-ui": "node scripts/agents-call-ui.ts",
+    "check:speech": "node scripts/speech-check.ts",
     "check:agents-assistant": "node scripts/agents-assistant.ts",
     "check:agents-model-switch": "node scripts/agents-model-switch.ts",
     "check:agents-visual-feedback": "node scripts/agents-visual-feedback.ts",
@@ -249,7 +252,8 @@
     "react-dom": "^19.3.0",
     "tldts": "^7.4.19",
     "quickjs-emscripten-core": "0.32.0",
-    "@jitl/quickjs-wasmfile-release-sync": "0.32.0"
+    "@jitl/quickjs-wasmfile-release-sync": "0.32.0",
+    "onnxruntime-web": "1.24.3"
   },
   "devDependencies": {
     "@types/node": "^26.6.4",

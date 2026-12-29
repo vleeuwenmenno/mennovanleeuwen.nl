@@ -648,6 +648,20 @@ export function database(): DatabaseSync {
   // What the app keeps about a message beyond its text (JSON): a task run's block or quiet line in
   // the thread it continues, a subagent's overview in its parent's thread.
   if (!cols('agent_messages').includes('meta')) db.exec('ALTER TABLE agent_messages ADD COLUMN meta TEXT')
+  // Voice calls (server/agentCall.ts): a message that was said, and what was heard of a reply the user
+  // interrupted (JSON, VoiceMark in server/callSpeech.ts). agent_calls: a call's timings and counts,
+  // numbers only (CallStats in src/data/callStats.ts); never sound, nor what was said.
+  if (!cols('agent_messages').includes('voice')) db.exec('ALTER TABLE agent_messages ADD COLUMN voice TEXT')
+  db.exec(`CREATE TABLE IF NOT EXISTS agent_calls (
+    id TEXT PRIMARY KEY,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    thread_id TEXT NOT NULL REFERENCES agent_threads(id) ON DELETE CASCADE,
+    started_at INTEGER NOT NULL,
+    ended_at INTEGER NOT NULL,
+    stats TEXT NOT NULL
+  )`)
+  db.exec('CREATE INDEX IF NOT EXISTS agent_calls_thread ON agent_calls (thread_id, started_at)')
+  db.exec('CREATE INDEX IF NOT EXISTS agent_calls_user ON agent_calls (user_id, started_at)')
   // Subagents (server/agents.ts): a hidden child thread (agent_threads.quick = 4) a chat agent
   // started, owned by its parent thread, with its name, the model and mode it was spawned with and
   // what it may use. `spawned_after`: the parent's user message it was spawned under (a rewind to

@@ -25,7 +25,7 @@
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>Agents uses the microphone for dictation, only while you dictate.</string>
+	<string>Agents uses the microphone for dictation and voice calls, only while you dictate or are in a call.</string>
 	<key>NSCameraUsageDescription</key>
 	<string>Take a photo to attach to a message.</string>
 	<key>UIApplicationSceneManifest</key>

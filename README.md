@@ -1803,7 +1803,7 @@ In a folder on Seafile, that folder becomes the thread's work folder:
   and `/status` say when it was compacted and at what point it does so by itself. See
   *Compaction* under Agents below.
 - `/stats` prints the thread's stats for nerds (model and tool time, time to the first token and
-  tokens per second, cache hits, tokens, cost, calls) and its last ten turns; `/stats all` every turn
+  tokens per second, cache hits, tokens, cost, calls; how fast its voice calls were) and its last ten turns; `/stats all` every turn
   with each model call and tool call. See *Thread stats* and *Costs* under Agents below.
 - `/tasks` lists background tasks; `/tasks show`, `runs`, `run`, `dry`, `pause` or `resume <task>`,
   and `/tasks log`, `approve`, `deny` or `cancel <run>` (ids by a unique prefix). See *Tasks* under
@@ -3334,17 +3334,25 @@ microphone button ([`src/data/dictation.ts`](src/data/dictation.ts),
 [`src/apps/AgentsDictation.tsx`](src/apps/AgentsDictation.tsx)). How it is written down, asked of
 `GET /api/agents/transcribe` once a page:
 
-1. **Self-hosted speech to text** ([`server/stt.ts`](server/stt.ts)), when the site has one: every
+1. **The speech service** of [voice calls](#voice-calls) ([`server/speech.ts`](server/speech.ts)),
+   when the server has it, answers and has its models, for the languages its models know: Parakeet's
+   25 European ones, Japanese, Chinese, Cantonese and Korean, or when the language is detected. Every
+   browser records, as for the next one, and the audio stays on our servers. It writes a sentence
+   down in about 0.2 s, but takes no hint: a name it does not know comes back as it sounds, and only
+   the vocabulary's correction can put that right. When it can't write a recording down, the next
+   one gets that recording.
+2. **Self-hosted Whisper** ([`server/stt.ts`](server/stt.ts)), when the site has one: every
    browser records the microphone (Chrome and Safari too, instead of their own recognition), and the
    server has its own Whisper server write it down, with the account's vocabulary. The audio never
-   leaves our servers. For every signed-in account.
-2. Otherwise **the browser's own recognition** (Chrome, Edge, Safari: the Web Speech API): the
+   leaves our servers. For every signed-in account, and for every language (a language the speech
+   service does not know, picked in Settings, always goes here).
+3. Otherwise **the browser's own recognition** (Chrome, Edge, Safari: the Web Speech API): the
    words appear as they are heard, in the browser's language; tap again to stop. The vocabulary does
    not apply there.
-3. Otherwise (Firefox), with an **OpenAI API key** for Agents (Settings → Agents → Images): recorded,
+4. Otherwise (Firefox), with an **OpenAI API key** for Agents (Settings → Agents → Images): recorded,
    and OpenAI's transcription API writes it down with that key (which stays on the server), with
    the vocabulary as its `prompt`.
-4. With none of them there is no button. A browser that can't record where recording is the only
+5. With none of them there is no button. A browser that can't record where recording is the only
    way (an `http` address, no MediaRecorder) shows the button dimmed, and a tap says why.
 
 *Recording* is push-to-talk: hold the button and let go to write it down; a quick tap (under
@@ -6440,6 +6448,153 @@ compose.yml's hardening: a canvas game with a sprite moved by keys, mouse and to
 errors, resizing mid-game, every named size's media queries, overflow, every way out tried with the
 network switch off and on, loops that never end, nothing left
 behind and the sandbox on.
+
+## Voice calls
+
+Talk with an agent: the phone button in a chat's top bar (the assistant's too; in the window, on the
+Agents page and on a phone) starts a call. You speak, the chat's own model answers with everything
+it can do there, and its answer is read aloud while it writes it. Talk over it whenever you like.
+What was said is in the chat afterwards. It speaks and understands Dutch, English and Japanese, and
+understands the other languages Parakeet knows (it answers those in English).
+
+**Who can use it.** Admins only, and only where the server has the speech service
+(`SPEECH_SOCKET`); otherwise there is no button and nothing else changes. The server checks it on the
+call itself ([`server/agentCall.ts`](server/agentCall.ts)), with the page's origin, the session
+(signing out ends the call) and that the chat is yours. One call per account at a time, and
+`SPEECH_MAX_CALLS` (default 1) on the server; one more is told that it is busy.
+
+**Three parts.** [`src/data/voiceCall.ts`](src/data/voiceCall.ts) in the page,
+[`server/agentCall.ts`](server/agentCall.ts) in the site's server, and the speech service
+([`speech/server.py`](speech/server.py)) in a container of its own. The page has one WebSocket, to the
+site (`/api/agents/call`, the messages are listed at the top of `agentCall.ts`), and never talks to the
+speech service. Sound goes as 16-bit PCM both ways: 16 kHz up, only while you speak, and 24 kHz down
+(384 kbit/s while it speaks). That is within reach of any 4G connection, so there is no codec.
+
+**What makes it quick**, also from the other side of the world:
+
+- *The page decides who speaks.* Silero VAD runs in it (ONNX Runtime Web, WebAssembly, served by this
+  site, loaded for the first call). The voice goes silent at your first voiced frame (32 ms), stops
+  for good after three, and comes back when it was only a noise. The server hears of it afterwards.
+- *Writing down starts after 0.2 s of silence*, so it is ready when the pause (0.5 s, a setting) is
+  over. A sentence that sounds unfinished (no full stop, or a trailing "um", "and", "maar") gets
+  1.3 s. The way your last words take to the server counts as part of the pause, so a long line
+  costs one way, not two.
+- *What you go on with* before the answer has begun, or within 1.2 s of its first sound, is the same
+  message: the answer is dropped, the message gets the rest, and it is answered once.
+- *The answer is read sentence by sentence* as it is written, each in its own language, at most 2.5 s
+  ahead of what you hear: that covers a stall, and leaves little in the way when you interrupt. The
+  page plays it 40 ms after it comes, and keeps further ahead (up to 0.5 s) once playback ran dry.
+
+**Calls are ordinary turns.** What was said becomes a message of yours, marked as spoken (a small
+microphone), and goes the way of a typed one (`callSay` in [`server/agents.ts`](server/agents.ts)):
+model, effort, tools, memory, skills, permissions, the queue, compaction and costs are the chat's
+own. While a call is on a chat, every request to the model ends with a note on how to talk (short
+spoken sentences, no formatting; `callNote` in [`server/callSpeech.ts`](server/callSpeech.ts)). It
+comes last and is never saved, so the cached start of the prompt stays as it was. More than a gist
+goes under a line `---` in the answer: that part is in the chat and not read aloud. Code, tables,
+visual blocks, formulas, pictures and addresses are never read aloud wherever they are
+(`Speakable`). You can type during a call; the answer to that is read aloud too. Other windows on the
+chat show it all as usual.
+
+Two soft notes going up say that it is connected and listens, two going down that it is over
+([`src/data/callSounds.ts`](src/data/callSounds.ts)).
+
+**Interrupting.** What the thread is doing when you start to speak decides what happens:
+
+| | |
+| --- | --- |
+| The model is writing | Stopped at your first word, by the way Stop takes. What it wrote so far stays when you heard some of it; nothing says "stopped" |
+| It has only just been asked, or began to speak less than 1.2 s ago | The same message goes on (above). Not once a tool has run |
+| Tools are running | They are not cut off. What you say waits and is read at the next step (steering, as with typed messages), so what a tool did is always in the thread and never done twice |
+| A card or form waits | Neither allowed nor declined: only a tap or a key does that, in every mode. What you say waits until then, and the voice says that something is on the screen |
+
+With an answer that was cut off is kept what you heard of it (`agent_messages.voice`). The next
+message tells the model where it stopped, word for word the same in every later request, and a
+compaction reads it too. In the chat a line under the answer says so. A sound in which nothing was said
+changes nothing: the answer goes on from the sentence it was in, and when the model was still writing
+it, that goes on too, from its last whole sentence (`callGoOn`). *Stop* while tools run now also
+leaves nothing open, in a call or not: each call gets its result, or says that it was not run or that
+it is not known whether it was done.
+
+When a tool takes longer than about 2 s it says "one moment", once per thing you say. After three
+minutes of silence the call ends, half a minute after a warning. A dropped line ends the call; a turn
+at work goes on and its answer is in the chat. Closing the window or the page hangs up; looking at
+another chat or the settings does not. Dictating into the message box is not heard by the call.
+
+**Settings → Agents → Calls** (synced, `agents-calls`, [`src/data/callPrefs.ts`](src/data/callPrefs.ts)):
+the voice, with a sample in each language, the pause, and whether it answers in the chat's language
+instead of the one you speak.
+
+**How fast it is.** The thread's stats (the **Stats** tab, `/stats` in the terminal) have the last
+call, this chat's calls and all of the account's: median and 95th percentile from your last word to
+the first sound out of the speaker, as the page measures it, and of each part (pause, writing it down,
+preparing, tools, the model's first token and first sentence, the voice, the network, the buffer);
+interruptions (first voiced frame to silence), false alarms, the round trip and stalls. Every number
+is a duration on one clock; the network is what is left of the page's total
+([`src/data/callStats.ts`](src/data/callStats.ts)). They are kept per call in `agent_calls`: numbers
+only. The aim is a first sound within 1 to 2 s with a fast model and no tools. Measured on four
+desktop cores with a small cloud model (0.7 s to its first token): 1.5 s next door, 1.8 s with 250 ms
+there and back. The first Japanese answer of a call takes 0.8 s longer: its voice is only loaded then.
+
+**The models** ([`speech/models.json`](speech/models.json), each at a fixed revision with its size and
+SHA-256):
+
+| | | |
+| --- | --- | --- |
+| [Parakeet TDT 0.6b v3](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3) (int8, [onnx-asr](https://github.com/istupakov/onnx-asr)) | NVIDIA, CC BY 4.0 | Writes down Dutch, English and 23 other European languages |
+| [SenseVoice small](https://github.com/FunAudioLLM/SenseVoice) (int8, [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx)) | FunASR, Alibaba Group; [FunASR model licence](https://github.com/modelscope/FunASR/blob/main/MODEL_LICENSE) | Says whether it is Japanese (or Chinese, Cantonese, Korean), and writes that down |
+| [Pocket TTS](https://github.com/kyutai-labs/pocket-tts), `dutch` and `english` | Kyutai, CC BY 4.0 (code MIT) | Reads Dutch and English |
+| Its voices Jane, Anna, Eve, George and Michael | [VCTK](https://datashare.ed.ac.uk/handle/10283/3443) (speakers p339, p228, p361, p315, p360), University of Edinburgh, CC BY 4.0 | |
+| Its voice Daan | [CML-TTS](https://openslr.org/146/) (Dutch, speaker 11290, a LibriVox reader), CC BY 4.0 | |
+| [Kokoro v1.0](https://huggingface.co/hexgrad/Kokoro-82M) ([kokoro-onnx](https://github.com/thewh1teagle/kokoro-onnx)) with [misaki](https://github.com/hexgrad/misaki) | hexgrad, Apache 2.0 | Reads Japanese: `jf_alpha` beside the women's voices, `jm_kumo` beside the men's |
+| [UniDic](https://clrd.ninjal.ac.jp/unidic/) 3.1.0 | The UniDic Consortium, BSD (of GPL, LGPL and BSD) | The dictionary misaki goes by |
+| [Silero VAD](https://github.com/snakers4/silero-vad) 6.1 (`src/data/voice/silero.onnx`) | Silero Team, MIT | Voice detection, in the page |
+
+Settings → Agents → Calls credits them too. Any other voice has to be checked first: some of Kyutai's
+(from Expresso and EARS) are for non-commercial use only.
+
+**Switching it on.** The service is a separate container: [`speech/`](speech) (Python 3.12 on Debian
+slim, every package pinned with its checksums in `requirements.txt`). Releases publish it as
+`ghcr.io/vleeuwenmenno/mennovanleeuwen.nl-speech`, for amd64; `docker compose build speech` builds
+it locally (about 2 GB unpacked).
+
+```sh
+# .env next to compose.yml
+COMPOSE_PROFILES=speech          # add to any profiles you already use, comma-separated
+SPEECH_SOCKET=/run/speech/speech.sock
+```
+
+then `docker compose up -d`. Two containers start: `speech`, and `speech-models`, which downloads the
+models into the `speech_models` volume once (2.3 GB, from huggingface.co, github.com and
+cotonoha-dic.s3-ap-northeast-1.amazonaws.com; 2.4 GB on disk, about 3 GB while it unpacks), checks
+them and stops. Until it is done a call says so, and dictation goes to Whisper. The site needs neither
+to start. A reverse proxy needs nothing new when it passes WebSockets already (Empires At War's
+does); one that names paths needs `/api/agents/call`.
+
+| Variable | |
+| --- | --- |
+| `SPEECH_SOCKET` | For the site: where the service listens. Unset: no calls, and dictation as before |
+| `SPEECH_MAX_CALLS` | Calls at once, default 1 |
+| `SPEECH_IDLE_S` | Seconds without use before the models are unloaded, default 300 |
+| `SPEECH_CPUS` | Cores it may use, and threads per model, default 4 |
+| `SPEECH_MEMORY` | Its memory limit, default `4g` |
+
+At rest it takes about 20 MB (some 330 MB after its first call), in a call 2.1 GB, and 2.6 GB once
+Japanese was heard or read. Loading takes about 3 s from a warm disk; the call says *Connecting* until
+then.
+
+**How it is contained** (compose.yml `speech`): `network_mode: none`, a read-only root, its own
+non-root user (10003), `cap_drop: [ALL]`, `no-new-privileges`, Docker's own seccomp profile (it needs
+no user namespaces, so nothing for AppArmor either), `pids_limit`, `mem_limit` without swap and `cpus`.
+It shares the `speech_socket` volume with the site, where it listens (HTTP on a Unix socket), and reads
+the models from a volume it can't write to. Only `speech-models` has a network, and it never sees
+anything of a call. Sound and text are in memory only and never logged: an error is logged by its kind.
+
+```sh
+pnpm check:agents-call       # the real server, a stand-in model and speech service, and a caller that does what the page does: an ordinary turn, what is read aloud, interrupting and what the model is told, carrying on, noises, tools, cards, typing, Stop, who may call, busy, dictation and its fallbacks, a dropped line, silence, the timings next door and at 250 ms with jitter and a stall, and a server without the service
+pnpm check:agents-call-ui    # headless Chromium with a made-up microphone and the real voice detection, on the Agents page, a phone and in the window (port 5284; CALL_UI_SHOTS=<folder> for screenshots)
+SPEECH_TEST_SOCKET=… pnpm check:speech   # a running speech service with its models: every voice understood again, delays, dictation beside a call, and against Whisper with STT_TEST_URL; skipped without it
+```
 
 ## Python runner
 

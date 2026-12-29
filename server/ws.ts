@@ -4,7 +4,8 @@ import type { Socket } from 'node:net'
 import type { Duplex } from 'node:stream'
 
 // A small WebSocket server (RFC 6455), so the server keeps its no-dependencies rule. Text
-// messages only, no extensions (no compression: messages are small and latency matters more).
+// messages, and binary ones where the caller takes them (a voice call's sound), no extensions (no
+// compression: messages are small and latency matters more).
 // Each connection pings every 15 s and is dropped when nothing has come back for 40 s.
 
 const GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11'
@@ -53,11 +54,16 @@ export class Fragments {
     return null
   }
 
-  /** The message as text; starts over for the next one. */
-  take(): string {
-    const text = this.buf.toString('utf8', 0, this.size)
+  /** The message; starts over for the next one. */
+  bytes(): Buffer {
+    const all = this.buf.subarray(0, this.size)
     this.reset()
-    return text
+    return all
+  }
+
+  /** The message as text. */
+  take(): string {
+    return this.bytes().toString('utf8')
   }
 
   reset() {
@@ -68,8 +74,12 @@ export class Fragments {
 
 export class WsConnection {
   onMessage: (text: string) => void = () => {}
+  /** Takes binary messages; without it one closes the connection. */
+  onBinary: ((data: Buffer) => void) | null = null
   onClose: () => void = () => {}
   open = true
+  /** The unfinished message is a binary one. */
+  private binary = false
   private buf: Buffer = Buffer.alloc(0)
   private frags: Fragments
   private lastSeen = Date.now()
@@ -106,6 +116,15 @@ export class WsConnection {
       return
     }
     this.frame(0x1, Buffer.from(text, 'utf8'))
+  }
+
+  sendBinary(data: Buffer) {
+    if (this.open) this.frame(0x2, data)
+  }
+
+  /** Bytes the peer has not taken yet. */
+  get backlog(): number {
+    return this.socket.writableLength
   }
 
   close(code = 1000, reason = '') {
@@ -189,18 +208,21 @@ export class WsConnection {
         continue
       }
       if (op === 0xa) continue
-      if (op === 0x2) return this.close(1003, 'text only')
-      if (op !== 0x1 && op !== 0x0) return this.close(1002, 'bad opcode')
+      if (op === 0x2 && !this.onBinary) return this.close(1003, 'text only')
+      if (op !== 0x1 && op !== 0x2 && op !== 0x0) return this.close(1002, 'bad opcode')
       if (op === 0x0 && !this.frags.count) return this.close(1002, 'stray continuation')
       // One message at a time (RFC 6455 5.4).
-      if (op === 0x1 && this.frags.count) return this.close(1002, 'message not finished')
-      if (op === 0x1 && fin) {
-        this.onMessage(payload.toString('utf8'))
+      if (op !== 0x0 && this.frags.count) return this.close(1002, 'message not finished')
+      if (op !== 0x0) this.binary = op === 0x2
+      if (op !== 0x0 && fin) {
+        if (this.binary) this.onBinary?.(payload)
+        else this.onMessage(payload.toString('utf8'))
         continue
       }
       const refused = this.frags.add(payload)
       if (refused) return this.close(refused === 'too big' ? 1009 : 1008, refused)
-      if (fin) this.onMessage(this.frags.take())
+      if (fin && this.binary) this.onBinary?.(this.frags.bytes())
+      else if (fin) this.onMessage(this.frags.take())
     }
   }
 }

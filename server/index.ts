@@ -7,6 +7,7 @@ import { brotliCompressSync, constants as zlibConstants, gzipSync } from 'node:z
 import { handleApi } from './api.ts'
 import { empiresUpgrade, startEmpires } from './empires.ts'
 import { startAgents } from './agents.ts'
+import { callUpgrade } from './agentCall.ts'
 import { startStt } from './stt.ts'
 import { startAgentTasks } from './agentTasks.ts'
 import { startCheckin } from './agentCheckin.ts'
@@ -20,7 +21,7 @@ import { APP_PAGE, appHead, handleArtifactApp } from './artifactApp.ts'
 
 // Serves the built site and the /api routes in server/api.ts: live status, GitHub sign-in,
 // synced desktop state and code search, plus the Empires At War multiplayer WebSocket
-// (server/empires.ts). No dependencies, just Node.
+// (server/empires.ts) and that of voice calls (server/agentCall.ts). No dependencies, just Node.
 
 const ROOT = join(import.meta.dirname, '..', 'dist')
 const PORT = Number(process.env.PORT ?? 80)
@@ -39,7 +40,8 @@ const TYPES: Record<string, string> = {
   '.ico': 'image/x-icon',
   '.woff2': 'font/woff2',
   '.txt': 'text/plain; charset=utf-8',
-  '.webmanifest': 'application/manifest+json'
+  '.webmanifest': 'application/manifest+json',
+  '.wasm': 'application/wasm',
 }
 
 /** Hashed bundles never change; data snapshots refresh per release; the page itself always revalidates. */
@@ -51,7 +53,7 @@ function cacheFor(path: string) {
 
 // The build writes a Brotli (.br) and a gzip (.gz) copy next to each text file (the precompress
 // plugin in vite.config.ts): sent to browsers that accept them, the raw file to the rest.
-const COMPRESSIBLE = new Set(['.js', '.mjs', '.css', '.html', '.svg', '.json', '.webmanifest', '.txt'])
+const COMPRESSIBLE = new Set(['.js', '.mjs', '.css', '.html', '.svg', '.json', '.webmanifest', '.txt', '.wasm'])
 const VARIANTS = [
   { encoding: 'br', suffix: '.br' },
   { encoding: 'gzip', suffix: '.gz' },
@@ -325,7 +327,7 @@ createServer((req, res) => {
   .on('upgrade', (req, socket, head) => {
     try {
       // The artifacts' own host (ARTIFACTS_ORIGIN) serves their files and nothing else.
-      if (onArtifactsHost(req) || !empiresUpgrade(req, socket, head)) socket.destroy()
+      if (onArtifactsHost(req) || (!empiresUpgrade(req, socket, head) && !callUpgrade(req, socket, head))) socket.destroy()
     } catch (e) {
       console.error('upgrade failed:', (e as Error).message)
       socket.destroy()

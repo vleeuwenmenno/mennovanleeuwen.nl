@@ -24,15 +24,16 @@ const SOURCE: Record<TermSource, string> = { manual: 'Added', correction: 'Learn
 const splitVariants = (s: string) => s.split(',').map((x) => x.trim()).filter(Boolean)
 
 /** Which way dictation is written down in this browser, in words. Never the server's address. */
-function useBackendLine(): { short: string; help: string } {
+function useBackendLine(language: string): { short: string; help: string } {
   const [line, set] = useState({ short: 'Checking…', help: '' })
   const setLine = (short: string, help = '') => set({ short, help })
   useEffect(() => {
     let alive = true
-    void serverBackend().then((b: ServerBackend | null) => {
+    void serverBackend(language).then((b: ServerBackend | null) => {
       if (!alive) return
       const problem = recordProblem()
-      if (b === 'self-hosted' && !problem) setLine('Self-hosted', 'Recordings are written down on this site’s own server, with your vocabulary; the audio stays there.')
+      if (b === 'speech' && !problem) setLine('Self-hosted, fast', `Recordings are written down on this site’s own server by the speech service of voice calls, and corrected with your vocabulary; the audio stays there.${language ? '' : ' It detects European languages, Japanese, Chinese and Korean: pick another one to have it written down the slower way, which knows more.'}`)
+      else if (b === 'self-hosted' && !problem) setLine('Self-hosted', 'Recordings are written down on this site’s own server, with your vocabulary; the audio stays there.')
       else if (speechRecognition()) setLine('This browser', 'The browser’s own speech recognition writes it down, in the browser’s language; your vocabulary does not apply there.')
       else if (b === 'openai' && !problem) setLine('OpenAI', 'OpenAI writes it down with your API key; your vocabulary goes along as a hint.')
       else if (b && problem) setLine('Unavailable', problem)
@@ -41,14 +42,14 @@ function useBackendLine(): { short: string; help: string } {
     return () => {
       alive = false
     }
-  }, [])
+  }, [language])
   return line
 }
 
 export function DictationSettings() {
   const account = useAccount()
   const settings = useAgentSettings()
-  const backend = useBackendLine()
+  const backend = useBackendLine(settings.dictationLanguage)
   const [terms, setTerms] = useState<Term[] | null>(null)
   const [query, setQuery] = useState('')
   const [term, setTerm] = useState('')
@@ -115,7 +116,7 @@ export function DictationSettings() {
 
       <h4 className="set-subhead">Vocabulary</h4>
       <p className="muted set-help">
-        Names and words dictation should get right, with how they tend to be misheard. They are given to the speech recognition as a hint, and what it writes is corrected with them. When you correct a dictated word before sending, you are asked whether to add it.
+        Names and words dictation should get right, with how they tend to be misheard. What dictation writes is corrected with them, and speech recognition that takes a hint gets them as one. When you correct a dictated word before sending, you are asked whether to add it.
       </p>
       {!signedIn ? (
         <p className="muted">Sign in to keep a vocabulary.</p>

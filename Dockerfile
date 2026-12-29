@@ -5,7 +5,7 @@
 FROM node:24-slim AS build
 WORKDIR /app
 RUN corepack enable
-COPY package.json pnpm-lock.yaml ./
+COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 RUN pnpm install --frozen-lockfile
 COPY . .
 # The release workflow passes these; the system menu and /api/version show them.
@@ -71,6 +71,8 @@ COPY src/data/assistantPrefs.ts src/data/modelSwitch.ts ./src/data/
 COPY src/data/bankRules.ts ./src/data/
 # The backup model's settings (server/agentBackup.ts).
 COPY src/data/backupPrefs.ts ./src/data/
+# Voice calls' settings (server/agentCall.ts).
+COPY src/data/callPrefs.ts ./src/data/
 # The morning check-in's settings and shapes (server/agentCheckin.ts).
 COPY src/data/checkinPrefs.ts ./src/data/
 # The account's time zone (server/accountZone.ts, server/agentTasks.ts).

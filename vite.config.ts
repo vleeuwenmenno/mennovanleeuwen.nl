@@ -13,6 +13,7 @@ import { handleArtifactShare } from './server/artifactShares.ts'
 import { APP_PAGE, handleArtifactApp } from './server/artifactApp.ts'
 import { empiresUpgrade, startEmpires } from './server/empires.ts'
 import { startAgents } from './server/agents.ts'
+import { callUpgrade } from './server/agentCall.ts'
 import { startAgentTasks } from './server/agentTasks.ts'
 import { startCheckin } from './server/agentCheckin.ts'
 import { startMinecraftWatch } from './server/minecraft.ts'
@@ -32,10 +33,10 @@ const liveApi = (): Plugin => {
   const handler = (req: import('node:http').IncomingMessage, res: import('node:http').ServerResponse, next: () => void) => {
     artifacts(req, res).then((done) => done || handleApi(req, res)).then((handled) => handled || next(), next)
   }
-  // The Empires At War multiplayer socket; other upgrades (Vite's hot reload) are left alone.
+  // The Empires At War multiplayer socket and voice calls'; other upgrades (Vite's hot reload) are left alone.
   const upgrade = (req: import('node:http').IncomingMessage, socket: import('node:stream').Duplex, head: Buffer) => {
     if (onArtifactsHost(req)) return void socket.destroy()
-    empiresUpgrade(req, socket, head)
+    void (empiresUpgrade(req, socket, head) || callUpgrade(req, socket, head))
   }
   return {
     name: 'live-api',
@@ -119,7 +120,7 @@ const serviceWorker = (): Plugin => ({
 })
 
 /**
- * Brotli (quality 11) and gzip (level 9) copies next to each text file of the build, for
+ * Brotli (quality 11) and gzip (level 9) copies next to each text (and WebAssembly) file of the build, for
  * server/index.ts to send to browsers that accept them. Only kept when smaller than the file.
  */
 const precompress = (): Plugin => {
@@ -129,7 +130,8 @@ const precompress = (): Plugin => {
     apply: 'build',
     configResolved: (c) => void (outDir = resolve(c.root, c.build.outDir)),
     async closeBundle() {
-      const TEXT = /\.(js|mjs|css|html|svg|json|webmanifest|txt)$/
+      // WebAssembly too: ONNX Runtime's, for voice calls, goes from 12 MB to under 3.
+      const TEXT = /\.(js|mjs|css|html|svg|json|webmanifest|txt|wasm)$/
       const walk = (dir: string): string[] => readdirSync(dir, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(join(dir, e.name)) : TEXT.test(e.name) ? [join(dir, e.name)] : []))
       const br = promisify(brotliCompress)
       const gz = promisify(gzip)
@@ -166,6 +168,8 @@ Object.assign(process.env, { ...loadEnv('development', process.cwd(), ''), ...pr
 
 export default defineConfig({
   plugins: [react(), playPage(), liveApi(), serviceWorker(), precompress()],
+  // Only a voice call imports it, long after the page has loaded: found then, the dev server would reload the page.
+  optimizeDeps: { include: ['onnxruntime-web/wasm'] },
   build: { rolldownOptions: { input: ['index.html', 'play.html', 'app.html'] } },
   define: {
     __APP_VERSION__: JSON.stringify(appVersion),

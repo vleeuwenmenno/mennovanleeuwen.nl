@@ -186,6 +186,8 @@ import { AgentsPageLayout, PageLead, pageGreeting, pageSuggestions, type PageChr
 import { groupOfModel, modelName, providerOfModel } from '../data/agentModelNames'
 import { ProviderIcon } from './ProviderIcon'
 import { useDictation } from '../data/dictation'
+import { callControls, inCall, setCall, startCall, useCall } from '../data/callState'
+import { CallBar, CallButton, CallStatsView, HeardMark, SpokenMark, useCallHost } from './AgentsCall'
 import { DictationButton, offerVocabulary, type Dictated } from './AgentsDictation'
 import { AssistantIcon, askStartFresh, confirmDeleteHistory, DaySeparator, dayKey } from './AgentsAssistant'
 import { landsOnAssistant, useAssistant } from './useAssistant'
@@ -312,6 +314,7 @@ function AgentsApp({ win, page }: { win: WinState; page: boolean }) {
     setPane('chat')
     setDrawer(false)
   }
+  useCallHost()
   const assistant = useAssistant({ threads, view, selected, setView, setSelected, open, showChat: () => (setMain({ kind: 'thread' }), setPane('chat'), setDrawer(false)), refresh: () => refresh(), bare })
   // Spotlight's "Ask Agents": a new thread that sends the question straight away (or, to the
   // assistant, "Ask the assistant"). The question is
@@ -1021,12 +1024,14 @@ function AgentsApp({ win, page }: { win: WinState; page: boolean }) {
   const panel = panelId && (
     <AgentsArtifactPanel key={`${panelKey}:${panelId}`} id={panelId} chat={selected} root={root} phone={phone} onClose={closePanel} onCover={setPanelCovering} onOpenInArtifacts={openInArtifacts} onAddToMessage={(text) => (attachText.current ? attachText.current(text, 'Console errors', 'Artifact console') : 'The chat is not open')} />
   )
+  // A call goes on while the settings, the tasks or the artifacts are on screen.
+  const callBar = <CallBar thread={null} onOpen={(id) => (open(id), refresh())} />
   if (page)
     return (
       <AgentsPageLayout ref={root} ctx={sideCtx} phone={phone} collapsed={collapsed} drawer={drawer} onDrawer={setDrawer} onContextMenu={rootMenu} onSideMenu={sideMenu} panel={panel}>
         {chat}
         {/* Settings, Tasks, Artifacts and Memory get the page's roomier look from this frame (page.css). */}
-        {other && <div className={`agp-panel is-${main.kind}`}>{other}</div>}
+        {other && <div className={`agp-panel is-${main.kind}`}>{callBar}{other}</div>}
       </AgentsPageLayout>
     )
   return (
@@ -1055,6 +1060,7 @@ function AgentsApp({ win, page }: { win: WinState; page: boolean }) {
       )}
       <section className="nb-main">
         {chat}
+        {other && callBar}
         {other}
       </section>
       {panel}
@@ -1487,7 +1493,8 @@ export function Conversation({ embedded, id, draftProject, projects, listThread,
     else if (e.type === 'message') {
       // Saved: the message takes the place of the one shown as on its way.
       if (e.message.role === 'user') (setPendingUser(null), setThread((t) => (t?.sending ? { ...t, sending: null } : t)))
-      setMessages((ms) => [...ms, e.message])
+      // (One that is there already is said again when it changed: the pages of a PDF read, a spoken message that went on.)
+      setMessages((ms) => (ms.some((m) => m.id === e.message.id) ? ms.map((m) => (m.id === e.message.id ? e.message : m)) : [...ms, e.message]))
       if (e.message.role === 'compact') setCompacting(null)
       // The agent changed the Notebook on the server: fetch it now rather than at the next sync.
       if (e.message.role === 'tool' && /^(create|update|delete)_note$/.test(e.message.toolName ?? '')) void pullAll()
@@ -1587,6 +1594,28 @@ export function Conversation({ embedded, id, draftProject, projects, listThread,
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id, opening, busy, thread?.running, rejoin])
+
+  // In a voice call here: its turns start on the server, and each is followed from its beginning.
+  const call = useCall()
+  const calling = call && call.thread === id ? call : null
+  const callTurns = calling?.turns ?? 0
+  const followed = useRef(callTurns)
+  useEffect(() => {
+    if (followed.current === callTurns) return
+    followed.current = callTurns
+    if (!callTurns || sending.current) return
+    setThread((t) => (t && !t.running ? { ...t, running: true, interrupted: null } : t))
+    setRejoin((n) => n + 1)
+  }, [callTurns])
+  const callTitle = calling && thread?.title !== calling.title ? thread?.title : undefined
+  useEffect(() => { if (callTitle) setCall((v) => ({ ...v, title: callTitle })) }, [callTitle])
+  // Dictating into the box is not said to the call.
+  const dictating = dictation.state === 'recording' || dictation.state === 'starting'
+  useEffect(() => {
+    if (!dictating || !inCall()) return
+    callControls.hold(true)
+    return () => callControls.hold(false)
+  }, [dictating])
 
   const runningNow = useRef(false)
   runningNow.current = !!thread?.running
@@ -2033,6 +2062,25 @@ export function Conversation({ embedded, id, draftProject, projects, listThread,
       setApprovals([])
       onChanged()
     }
+  }
+
+  // A call needs a thread to be in: a new one is made first, as for a message.
+  const makingCall = useRef(false)
+  const startCalling = () => {
+    if (opening || makingCall.current) return
+    if (thread) return startCall(thread.id, thread.title)
+    makingCall.current = true
+    setError(null)
+    createThread({ mode: draftMode, tools: draftTools, projectId: draftProject, workdir: draftWorkdir, permission: draftPermission, skillsOff: draftSkillsOff, ...(draftModel ? { model: draftModel } : {}), ...(draftEffort ? { effort: draftEffort } : {}) })
+      .then((t) => {
+        streamed.current = t.id
+        setThread(t)
+        onCreated(t)
+        onChanged()
+        startCall(t.id, t.title)
+      })
+      .catch((e: Error) => setError(e.message))
+      .finally(() => (makingCall.current = false))
   }
 
   // A task for a new subagent: the message box's own text and files, which stay there until it has started.
@@ -2913,6 +2961,7 @@ export function Conversation({ embedded, id, draftProject, projects, listThread,
           </button>
         )}
         </div>
+        {!embedded && <CallButton thread={thread?.id ?? null} disabled={opening} start={startCalling} />}
         {thread && <SubagentsButton list={thread.subagents ?? []} asks={childAsks} open={!!home} onToggle={() => setHome((h) => (h ? null : { at: 'list' }))} />}
         {thread && <ContextMeter thread={thread} models={models} open={ctxOpen} panelId={ctxId} onToggle={() => (setCtxOpen((o) => !o), setCtxTab('context'))} />}
         {page && thread && hasAnswer && (
@@ -3091,6 +3140,7 @@ export function Conversation({ embedded, id, draftProject, projects, listThread,
         />
       )}
       <AlwaysChips thread={thread} draft={{ projectId: draftProject, mode: draftMode, permission: draftPermission, off: draftSkillsOff, setOff: setDraftSkillsOff }} onThread={(t) => (setThread(t), onChanged())} onError={setError} />
+      {!embedded && <CallBar thread={thread?.id ?? null} onOpen={onOpenThread} again={startCalling} />}
       <form
         ref={composerBox}
         className="agt-composer"
@@ -3377,6 +3427,7 @@ function Messages({ newFrom, switches, models, onOpenThread, days, threadId, mes
       out.push(
         <div key={m.id} className="agt-user-wrap agt-act-host" data-msg={m.id}>
           <div className="agt-user">
+            {m.voice?.spoken && <SpokenMark />}
             {m.content && (
               <div className="zed-preview agt-user-text">
                 <MarkdownPreview text={m.content} breaks />
@@ -3456,6 +3507,7 @@ function Messages({ newFrom, switches, models, onOpenThread, days, threadId, mes
             <article className="zed-preview agt-answer">
               <MarkdownPreview text={m.content} money />
             </article>
+            <HeardMark m={m} />
             {row(m, 'Answer', [{ label: 'Copy answer', onSelect: () => copy(m.content) }], [...(answers.has(m.id) ? [<button key="share" type="button" className={ACTION} onClick={() => onShare(m)} title="Share this answer and the message it answers as a link">Share</button>] : []), retryButton(m.id)])}
           </div>
         )}
@@ -4216,6 +4268,7 @@ function StatsView({ id, version }: { id: string; version: number }) {
           </div>
         ))}
       </dl>
+      {stats.voice && <CallStatsView voice={stats.voice} />}
       <ol className="agt-stats-turns">
         {stats.turns.map((t, i) => {
           const s = summarize(t.calls, t.tools)

@@ -85,7 +85,7 @@ export type AttachmentInfo = Omit<Attachment, 'text' | 'data' | 'pdf'> & { pdf?:
  * kept word for word. Role 'cleared': from here on old tool output goes to the model as short stubs
  * (meta: how much that saved); everything is still here to read.
  */
-export type AgentMessage = { /** What wrote a reply (src/data/modelSwitch.ts) */ answeredBy?: AnsweredBy; id: number; role: 'user' | 'assistant' | 'tool' | 'compact' | 'cleared' | 'report' | 'agent' | 'subagent'; content: string; thinking?: string; toolCalls?: ToolCall[]; toolName?: string; attachments?: AttachmentInfo[]; checked?: string; compact?: Compaction; meta?: MessageMeta; /** Its long texts are short here (server/agentWindows.ts; the whole of it: src/data/agentWindows.ts); `words`: how many its thoughts had */ cut?: { words?: number }; createdAt: number }
+export type AgentMessage = { /** What wrote a reply (src/data/modelSwitch.ts) */ answeredBy?: AnsweredBy; id: number; role: 'user' | 'assistant' | 'tool' | 'compact' | 'cleared' | 'report' | 'agent' | 'subagent'; content: string; thinking?: string; toolCalls?: ToolCall[]; toolName?: string; attachments?: AttachmentInfo[]; checked?: string; compact?: Compaction; meta?: MessageMeta; /** From a voice call: it was said, or what was heard of an answer you interrupted */ voice?: { spoken?: true; heard?: string }; /** Its long texts are short here (server/agentWindows.ts; the whole of it: src/data/agentWindows.ts); `words`: how many its thoughts had */ cut?: { words?: number }; createdAt: number }
 /**
  * What the app keeps about a message beyond its text (server/agents.ts): a run of a task that
  * continues this thread (one block, its transcript in the run's own thread), the one muted line its
