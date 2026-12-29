@@ -4,6 +4,7 @@
 // for what they lack.
 
 import { effortPhrase } from './agentModelNames.ts'
+import type { VoiceStats } from './callStats.ts'
 
 export type CallStats = {
   provider: 'ollama' | 'chatgpt' | 'openai' | 'anthropic' | 'custom'
@@ -27,7 +28,7 @@ export type CallStats = {
 export type StatsCall = { kind: 'reply' | 'compact'; stats: CallStats | null }
 export type StatsTool = { name: string; ms: number | null; waited?: number }
 export type StatsTurn = { id: number; at: number; text: string; calls: StatsCall[]; tools: StatsTool[] }
-export type ThreadStats = { model: string; turns: StatsTurn[]; /** The calls of its subagents, which ran in threads of their own */ subagents?: { count: number; calls: StatsCall[] } }
+export type ThreadStats = { /** Its voice calls, when there were any */ voice?: VoiceStats; model: string; turns: StatsTurn[]; /** The calls of its subagents, which ran in threads of their own */ subagents?: { count: number; calls: StatsCall[] } }
 
 // --- money ------------------------------------------------------------------------------------------
 

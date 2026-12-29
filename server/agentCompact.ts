@@ -10,7 +10,7 @@ import { steered } from './agentSteer.ts'
 
 type Call = { name: string; arguments: Record<string, unknown> }
 type Compact = { seed?: string; keep?: number | null }
-export type Msg = { id: number; role: string; content: string; thinking?: string; toolCalls?: Call[]; toolName?: string; meta?: { kind: string }; checked?: string; compact?: Compact }
+export type Msg = { id: number; role: string; content: string; thinking?: string; toolCalls?: Call[]; toolName?: string; meta?: { kind: string }; checked?: string; compact?: Compact; /** A reply read aloud in a call that was interrupted: what the user heard of it */ voice?: { heard?: string } }
 type File = { name: string; source: string; kind: string; text?: string }
 type Files = ReadonlyMap<number, File[]>
 
@@ -296,7 +296,7 @@ export function transcript(earlier: string | null, all: readonly Msg[], files: F
         out.push([`#${m.id} ${m.role === 'agent' ? 'Parent agent' : 'User'}: ${clipped(m.content, words * 2, m.id)}`, ...attached].join('\n'))
       } else if (m.role === 'assistant') {
         const made = (m.toolCalls ?? []).map((c) => `[called ${c.name} ${clipped(JSON.stringify(c.arguments ?? {}), Math.max(200, Math.floor(most / 2)), m.id)}]`)
-        if (m.content.trim() || made.length) out.push([`#${m.id} Agent: ${clipped(m.content.trim(), words, m.id)}`, ...made].join('\n'))
+        if (m.content.trim() || made.length) out.push([`#${m.id} Agent: ${clipped(m.content.trim(), words, m.id)}`, ...(m.voice?.heard === undefined ? [] : [m.voice.heard ? `[read aloud in a call and interrupted: the user heard it up to “${m.voice.heard.slice(-200)}”]` : '[meant to be read aloud in a call, but the user spoke first: they did not hear it]']), ...made].join('\n'))
       } else if (m.role === 'tool') out.push(`#${m.id} [result of ${callAbout(m.toolName ?? 'a tool', calls.get(m.id)?.arguments)}] ${clipped(m.content, most, m.id)}`)
       else if (m.role === 'report' && m.meta?.kind !== 'taskQuiet') out.push(`#${m.id} [A background task's report, data] ${clipped(m.content, most, m.id)}`)
       else if (m.role === 'subagent') out.push(`#${m.id} [A subagent's result, data] ${clipped(m.content, most * 2, m.id)}`)

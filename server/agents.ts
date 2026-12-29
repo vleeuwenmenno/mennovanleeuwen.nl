@@ -25,11 +25,13 @@ import type { CallWriting, ReplyDelta } from './agentCallWriting.ts'
 import { effortFor } from '../src/data/agentModelNames.ts'
 import { meter, ollamaStats, type CallStats, type ToolStats } from './agentStats.ts'
 import { withEstimate } from './agentSpend.ts'
+import type { CallNumbers, CallRecord, VoiceStats } from '../src/data/callStats.ts'
 import { boundedSummary, budgetFor, callsOf, clearingIsEnough, COMPACT_PROMPT, compactedNote, keepFrom, lengthLine, markerInCall, RECALL, resultStub, saidIn, shortArguments, sized, summaryIsWorth, transcript, type Budget, type UserSaid } from './agentCompact.ts'
 import { recallable, recallTool, runRecall } from './agentRecall.ts'
 import { keepLevelOf, type KeepLevel } from '../src/data/compactKeep.ts'
 import { incomingTokens, messageSize, NO_MESSAGE, type MessageSize } from '../src/data/messageSize.ts'
 import { STEER_NOTE, steered, steersFirst, turnRequest, turnStart, unsteered } from './agentSteer.ts'
+import { callNote, heardNote, type VoiceMark } from './callSpeech.ts'
 import { leanMessage, pageOf, type Older, type Page } from './agentWindows.ts'
 import { ASSISTANT_FIXED, assistantLines, assistantPrefs, assistantShown, assistantThreadId, BANK_NOTICE, isAssistant, keptFromAssistant, setAsideBank, syncAssistantTitle } from './agentAssistant.ts'
 import type { AnsweredBy } from '../src/data/modelSwitch.ts'
@@ -472,7 +474,7 @@ export type Interruption = { reason: 'restart' | 'crash' | 'failed' | 'stopped';
 /** A turn whose model could not be reached, and the backup the window may offer to answer it with. */
 export type Unreachable = { model: string; backup?: string; /** The backup may not see this thread's bank data */ barred?: boolean }
 export type ToolCall = { name: string; arguments: Record<string, unknown>; /** Its long texts are short (server/agentWindows.ts): what those were */ cut?: Record<string, { bytes: number; lines: number }> }
-export type AgentMessage = { id: number; /** What wrote a reply, from its saved stats (src/data/modelSwitch.ts) */ answeredBy?: AnsweredBy; /** 'compact': a compaction, its content the summary that stands in for everything before it; 'report': a background task's report posted into the thread (server/agentTasks.ts), which the model reads as quoted data; 'agent': in a subagent's thread, what its parent agent wrote to it (never the user's words); 'subagent': in a parent's thread, a finished subagent's overview and final answer, read as data; 'cleared': old tool output before it goes to the model as stubs from here on (its meta says up to where), nothing the model reads itself */ role: 'user' | 'assistant' | 'tool' | 'compact' | 'cleared' | 'report' | 'agent' | 'subagent'; content: string; /** What the app keeps about it beyond its text: a task run's block or quiet line, a subagent's overview */ meta?: MessageMeta; thinking?: string; toolCalls?: ToolCall[]; toolName?: string; attachments?: AttachmentInfo[]; /** A tool result's: why it ran without asking (a web read the automatic check cleared, an allowed site) */ checked?: string; /** A compaction's: how it came about */ compact?: Compaction; /** Its long texts are short here (server/agentWindows.ts); `words`: how many its thoughts had */ cut?: { words?: number }; createdAt: number }
+export type AgentMessage = { id: number; /** What wrote a reply, from its saved stats (src/data/modelSwitch.ts) */ answeredBy?: AnsweredBy; /** 'compact': a compaction, its content the summary that stands in for everything before it; 'report': a background task's report posted into the thread (server/agentTasks.ts), which the model reads as quoted data; 'agent': in a subagent's thread, what its parent agent wrote to it (never the user's words); 'subagent': in a parent's thread, a finished subagent's overview and final answer, read as data; 'cleared': old tool output before it goes to the model as stubs from here on (its meta says up to where), nothing the model reads itself */ role: 'user' | 'assistant' | 'tool' | 'compact' | 'cleared' | 'report' | 'agent' | 'subagent'; content: string; /** What the app keeps about it beyond its text: a task run's block or quiet line, a subagent's overview */ meta?: MessageMeta; thinking?: string; toolCalls?: ToolCall[]; toolName?: string; attachments?: AttachmentInfo[]; /** A tool result's: why it ran without asking (a web read the automatic check cleared, an allowed site) */ checked?: string; /** A compaction's: how it came about */ compact?: Compaction; /** From a voice call (server/agentCall.ts): it was said, or how much of a reply was heard */ voice?: VoiceMark; /** Its long texts are short here (server/agentWindows.ts); `words`: how many its thoughts had */ cut?: { words?: number }; createdAt: number }
 /**
  * How a compaction came about: asked for (/compact, with the user's instructions) or automatic
  * (the context passed the threshold in Settings, or the model said it was too long), how many
@@ -503,7 +505,7 @@ export type MessageMeta =
 export type Compaction = { /** The seed is the latest part of the chat a subagent was started from */ helper?: boolean; /** Start fresh (the assistant): a boundary with no summary */ fresh?: boolean; /** Start fresh moved what came before, which had bank data, to this thread */ moved?: string; /** A task run's seed: the thread it continues, by id */ seed?: string; auto: boolean; reason?: 'threshold' | 'overflow'; instructions?: string; messages: number; before: number; after: number; model: string; request?: string; files?: string[]; todos?: Todo[]; /** The first message that stayed word for word, null when none did. A compaction from before there was such a part has no `keep` at all */ keep?: number | null; /** How many messages stayed */ kept?: number; level?: KeepLevel; /** The user's own messages from the part it stands for */ said?: UserSaid[]; /** There were more than fitted */ saidMore?: boolean }
 
 type ThreadRow = { id: string; user_id: number; title: string; mode: string; model: string; archived: number; created_at: number; updated_at: number; context_tokens: number | null; tools: string | null; project_id: number | null; pinned: number; todos: string | null; quick: number; workdir: string | null; permission: string | null; queue: string | null; turn_at: number | null; interrupted: string | null; title_source: string | null; title_history: string | null; title_mark: number | null; skills_off?: string | null; effort?: string | null; assistant?: number; bank?: number; bank_models?: string | null }
-type MessageRow = { id: number; role: string; content: string; thinking: string | null; tool_calls: string | null; tool_name: string | null; attachments: string | null; checked: string | null; compact: string | null; meta?: string | null; /** A branch's copy: the ids it had before */ was?: string | null; created_at: number }
+type MessageRow = { id: number; role: string; content: string; thinking: string | null; tool_calls: string | null; tool_name: string | null; attachments: string | null; checked: string | null; compact: string | null; meta?: string | null; voice?: string | null; /** A branch's copy: the ids it had before */ was?: string | null; created_at: number }
 
 const NEW_TITLE = 'New thread'
 const running = new Map<string, AbortController>()
@@ -650,10 +652,10 @@ type Verdict = { allow: boolean; always?: 'edits' | 'command' | 'domain' | 'mail
  * was stopped leaves the queue for the user to send or drop. Every window on the thread sees it
  * change ('queue' events on the turn's stream, and `queue` on the thread).
  */
-type Queued = { id: string; text: string; attachments: Attachment[]; zone: string | null; createdAt: number; /** For the running turn to read at its next step (server/agentSteer.ts); such ones come first */ steer?: boolean }
+type Queued = { id: string; text: string; attachments: Attachment[]; zone: string | null; createdAt: number; /** For the running turn to read at its next step (server/agentSteer.ts); such ones come first */ steer?: boolean; /** Said in a call */ spoken?: boolean }
 export type QueuedInfo = { id: string; text: string; attachments: AttachmentInfo[]; createdAt: number; /** A window is editing it: the queue waits */ editing: boolean; /** The running turn reads it at its next step */ steer?: boolean }
 /** What a turn starts from: the user's message, its files and the time zone they are in. */
-type Ask = { text: string; files: Attachment[]; zone: string; again?: string; upscale?: ImageInput; inpaint?: ImageInput; /** Saved as: the user's message (default), or in a subagent's thread its parent agent's */ role?: 'user' | 'agent'; /** No message: the turn goes on from what waits in the thread's inbox (subagent results, messages for a subagent) */ continuation?: boolean; /** "Answer with …": this turn only runs on that model, the thread keeps its own */ model?: string; effort?: Effort | null; /** No message: the turn goes on from the rounds already saved, so no call is run twice */ resume?: boolean; /** With /compact: only as much as an automatic one would do (CompactStep) */ asNeeded?: boolean }
+type Ask = { text: string; files: Attachment[]; zone: string; again?: string; upscale?: ImageInput; inpaint?: ImageInput; /** Saved as: the user's message (default), or in a subagent's thread its parent agent's */ role?: 'user' | 'agent'; /** No message: the turn goes on from what waits in the thread's inbox (subagent results, messages for a subagent) */ continuation?: boolean; /** "Answer with …": this turn only runs on that model, the thread keeps its own */ model?: string; effort?: Effort | null; /** No message: the turn goes on from the rounds already saved, so no call is run twice */ resume?: boolean; /** With /compact: only as much as an automatic one would do (CompactStep) */ asNeeded?: boolean; /** Said in a call */ spoken?: boolean; /** The message is there already (what was said went on: callSay) */ said?: number }
 const MAX_QUEUE = 20
 /**
  * The queued message a window is editing, by thread. The queue waits while one is, so a message is
@@ -683,7 +685,7 @@ function depart(thread: string, q: Queued | null) {
 const unsaved = new Map<string, Ask>()
 /** Puts a message that was off the queue but never got into the thread back at the queue's front (its turn is over, so nothing reads the ones to steer with either). */
 function putBack(thread: string, ask: Ask) {
-  setQueue(thread, [{ id: randomUUID(), text: ask.text, attachments: ask.files, zone: ask.zone, createdAt: Date.now() }, ...unsteered(queueOf(thread))])
+  setQueue(thread, [{ id: randomUUID(), text: ask.text, attachments: ask.files, zone: ask.zone, createdAt: Date.now(), ...(ask.spoken ? { spoken: true } : {}) }, ...unsteered(queueOf(thread))])
 }
 /** The turn that would have read them ended without an answer (or the server is stopping): messages to steer with wait at the queue's front. */
 function unsteer(thread: string) {
@@ -698,6 +700,17 @@ function putBackUnsaved(thread: string) {
   if (!sendNext.has(thread)) departing.delete(thread)
   putBack(thread, ask)
 }
+/**
+ * The voice call on a thread (server/agentCall.ts), one at most. It hears every turn there is while it
+ * lasts, whoever started it: the same events as the windows, when a chain of turns starts and ends,
+ * and where a round is (the model is asked, tools run, they are done). `note` is what the model is told.
+ */
+export type CallEar = { event: (e: TurnEvent) => void; chain: (at: 'start' | 'end') => void; round: (at: 'ask' | 'tools' | 'tooled') => void; note: () => Parameters<typeof callNote>[0]; gone: () => void }
+const ears = new Map<string, CallEar>()
+/** Threads whose tools are running now: a message then waits for them, rather than cut them off. */
+const tooling = new Set<string>()
+/** Turns the user talked over: they end as if stopped, but nothing says so. `keep`: what was written so far stays, since part of it was heard. */
+const hushed = new Map<string, { keep: boolean }>()
 /** How a running chain of turns tells its windows something outside a turn (the queue changed). */
 const sinks = new Map<string, (e: TurnEvent) => void>()
 onUserGone((id) => {
@@ -730,7 +743,7 @@ const dueSteer = (thread: string): Queued | null => {
   const [q] = queueOf(thread)
   return q?.steer && editLock(thread)?.id !== q.id ? q : null
 }
-const askOf = (q: Queued): Ask => ({ text: q.text, files: q.attachments, zone: zoneFor(q.zone) })
+const askOf = (q: Queued): Ask => ({ text: q.text, files: q.attachments, zone: zoneFor(q.zone), ...(q.spoken ? { spoken: true } : {}) })
 
 /** The message and files from a request, checked as a turn checks them. */
 function askFrom(user: User, body: { text?: unknown; attachments?: unknown; client?: { timeZone?: unknown } }): Ask {
@@ -959,6 +972,90 @@ export function sendQueued(user: User, id: string, qid: string): { thread: Threa
   return { thread: toThread(ownThread(user, row.id)) }
 }
 
+// --- voice calls (server/agentCall.ts) -----------------------------------------------------------
+//
+// What is said in a call is an ordinary message of the user's, and its answer an ordinary turn: these
+// are the ways in. Where it goes depends on what the thread is doing when the user has finished:
+//
+// - nothing: it is sent, as typed;
+// - tools are running, or a card or form waits: it waits for the turn to read at its next step
+//   (steering, above). Tools are never cut off by the voice, so what they did is always in the thread
+//   and never done twice; and speech is never the answer to a card or form (unlike a typed message,
+//   see override), so nothing is allowed or declined by it;
+// - the model is writing: that is stopped and the message goes next, as with Stop and send now. (When
+//   the call was speaking, callHush has stopped it already, at the first word.)
+
+/** Listens in on a thread for a call. Answers how to stop; null when a call is on it already. */
+export function callJoin(user: User, id: string, ear: CallEar): (() => void) | null {
+  const row = ownThread(user, id)
+  if (ears.has(row.id)) return null
+  ears.set(row.id, ear)
+  return () => void (ears.get(row.id) === ear && ears.delete(row.id))
+}
+
+/** What the thread is doing: `tools`: they run now; `waits`: a card or a form is open. */
+export const callState = (thread: string) => ({ running: running.has(thread), tools: tooling.has(thread), waits: waitsOnUser(thread) })
+
+/**
+ * The user talks over a turn whose model is writing: it is stopped, as Stop does, but nothing says
+ * "stopped", and the queue is left as it is. Not while tools run (see above). `keep`: the reply so far
+ * is saved. `forget`: the message it was answering, when it is not saved yet, will be said again
+ * whole. Answers when the turn is over.
+ */
+export async function callHush(thread: string, o: { keep: boolean; forget: boolean }): Promise<void> {
+  const ctl = running.get(thread)
+  if (!ctl || tooling.has(thread) || waitsOnUser(thread)) return
+  if (o.forget && unsaved.get(thread)?.spoken) (unsaved.delete(thread), departing.delete(thread))
+  if (o.forget && sendNext.get(thread)?.spoken) (sendNext.delete(thread), departing.delete(thread))
+  hushed.set(thread, { keep: o.keep })
+  ctl.abort()
+  await chains.get(thread)
+}
+
+/** The spoken message `id`, while nothing but words came after it: what is said next can still belong to it. */
+function canGoOn(thread: string, id: number): boolean {
+  const after = database().prepare('SELECT id, role, tool_calls, voice FROM agent_messages WHERE thread_id = ? AND id >= ? ORDER BY id').all(thread, id) as { id: number; role: string; tool_calls: string | null; voice: string | null }[]
+  return after[0]?.id === id && after[0].role === 'user' && !!after[0].voice && after.slice(1).every((m) => m.role === 'assistant' && !m.tool_calls)
+}
+export const callCanGoOn = canGoOn
+
+/**
+ * Something was said. `goesOn`: it is the rest of that message, whose answer had not (or barely)
+ * begun: the answer goes, the message becomes `text`, and it is answered again. Answers what became
+ * of it; throws as sending a typed message would (no room, no key, a model that may not see the bank data).
+ */
+export function callSay(user: User, id: string, said: { text: string; zone: unknown; goesOn?: number }): 'sent' | 'waits' {
+  const row = ownThread(user, id)
+  const ask: Ask = { ...askFrom(user, { text: said.text, client: { timeZone: said.zone } }), spoken: true }
+  if (running.has(row.id)) {
+    const list = queueOf(row.id)
+    const q: Queued = { id: randomUUID(), text: ask.text, attachments: [], zone: ask.zone, createdAt: Date.now(), spoken: true }
+    if (tooling.has(row.id) || waitsOnUser(row.id)) {
+      if (list.length >= MAX_QUEUE) throw new HttpError(409, `At most ${MAX_QUEUE} messages can wait at once`)
+      setQueue(row.id, [...list, { ...q, steer: true }])
+      return 'waits'
+    }
+    deliver(user, row.id, ask, q)
+    setQueue(row.id, queueOf(row.id))
+    return 'sent'
+  }
+  checkTurnRoom(user)
+  requireKey(user, row.model)
+  assertBankModel(row.id, row.model)
+  if (said.goesOn !== undefined && canGoOn(row.id, said.goesOn)) {
+    database().prepare('DELETE FROM agent_messages WHERE thread_id = ? AND id > ?').run(row.id, said.goesOn)
+    database().prepare('UPDATE agent_messages SET content = ? WHERE id = ?').run(ask.text, said.goesOn)
+    ask.said = said.goesOn
+  }
+  startChain(user, row.id, ask)
+  return 'sent'
+}
+
+/** What the user heard of a reply that was cut off, kept with it: the next turn and a compaction go by it. */
+export function callHeard(thread: string, message: number, heard: string) {
+  database().prepare("UPDATE agent_messages SET voice = json_set(COALESCE(voice, '{}'), '$.heard', ?) WHERE id = ? AND thread_id = ? AND role = 'assistant'").run(heard.slice(0, 4000), message, thread)
+}
+
 /**
  * A thread as the API gives it. `full` false (the lists): without its subagents and task runs, which
  * cost a query each and only the open thread shows.
@@ -995,6 +1092,7 @@ const toMessage = (r: MessageRow): AgentMessage => ({
   ...(r.checked ? { checked: r.checked } : {}),
   ...(r.compact ? { compact: JSON.parse(r.compact) as Compaction } : {}),
   ...(r.meta && r.role !== 'assistant' ? { meta: JSON.parse(r.meta) as MessageMeta } : {}),
+  ...(r.voice ? { voice: JSON.parse(r.voice) as VoiceMark } : {}),
   createdAt: r.created_at,
 })
 
@@ -1187,10 +1285,14 @@ export function threadStats(user: User, id: string): ThreadStats {
   const calls: ThreadStats['turns'][number]['calls'] = children.flatMap((c) =>
     (database().prepare("SELECT role, stats FROM agent_messages WHERE thread_id = ? AND role IN ('assistant', 'compact') ORDER BY id").all(c.id) as { role: string; stats: string | null }[]).map((r) => ({ kind: r.role === 'compact' ? 'compact' : 'reply', stats: withEstimate(parse<CallStats>(r.stats)) })),
   )
-  return { model: row.model, turns: turns.filter((t) => t.calls.length || t.tools.length || t.text), ...(children.length ? { subagents: { count: children.length, calls } } : {}) }
+  // Voice calls: this thread's, and the account's latest (server/agentCall.ts).
+  const record = (r: { id: string; started_at: number; ended_at: number; stats: string }): CallRecord[] => ((n) => (n ? [{ ...n, id: r.id, at: r.started_at, ms: r.ended_at - r.started_at }] : []))(parse<CallNumbers>(r.stats))
+  const all = (database().prepare('SELECT id, started_at, ended_at, stats FROM agent_calls WHERE user_id = ? ORDER BY started_at DESC LIMIT 100').all(user.id) as Parameters<typeof record>[0][]).flatMap(record)
+  const mine = (database().prepare('SELECT id, started_at, ended_at, stats FROM agent_calls WHERE thread_id = ? ORDER BY started_at DESC LIMIT 50').all(row.id) as Parameters<typeof record>[0][]).flatMap(record)
+  return { model: row.model, turns: turns.filter((t) => t.calls.length || t.tools.length || t.text), ...(mine.length ? { voice: { calls: mine, all } } : {}), ...(children.length ? { subagents: { count: children.length, calls } } : {}) }
 }
 
-export type ThreadStats = { model: string; turns: { id: number; at: number; text: string; calls: { kind: 'reply' | 'compact'; stats: CallStats | null }[]; tools: { name: string; ms: number | null; waited?: number }[] }[]; subagents?: { count: number; calls: { kind: 'reply' | 'compact'; stats: CallStats | null }[] } }
+export type ThreadStats = { /** Its voice calls, when there were any */ voice?: VoiceStats; model: string; turns: { id: number; at: number; text: string; calls: { kind: 'reply' | 'compact'; stats: CallStats | null }[]; tools: { name: string; ms: number | null; waited?: number }[] }[]; subagents?: { count: number; calls: { kind: 'reply' | 'compact'; stats: CallStats | null }[] } }
 
 /** The user's answer to a change the agent asked to make. */
 export function approve(user: User, id: string, body: { callId?: string; allow?: boolean; always?: unknown; feedback?: unknown; mode?: unknown; edit?: unknown; /** always 'plugin': for how long */ minutes?: unknown; /** always 'plugin_always': the user said yes to the second question */ confirmed?: unknown }) {
@@ -1362,6 +1464,7 @@ export function deleteThread(user: User, id: string, forget = false) {
   retried.delete(row.id)
   sendNext.delete(row.id)
   running.get(row.id)?.abort()
+  ears.get(row.id)?.gone()
   allowedCommands.delete(row.id)
   mailGrants.delete(row.id)
   dropThreadPluginGrants(row.id)
@@ -3988,6 +4091,8 @@ function chatHistory(thread: string, vision = true, stamp: string | null = null,
     const current = i >= lastUser
     if (m.role === 'assistant')
       return { role: 'assistant', content: m.content, ...(current && m.thinking ? { thinking: m.thinking } : {}), ...(m.toolCalls?.length ? { tool_calls: m.toolCalls.map((c) => ({ function: m.id <= upTo ? { ...c, arguments: shortArguments(c.name, c.arguments ?? {}, m.id) } : c })) } : {}) }
+    // What the user heard of the replies before this message, when they were read aloud and cut off.
+    const cut = heardNote(all.slice(all.slice(0, i).map((x) => x.role).lastIndexOf('user') + 1, i).filter((x) => x.role === 'assistant'))
     const attached = files.get(m.id) ?? []
     // A PDF's page pictures (server/agentPdf.ts): the first few go along, after the message's own
     // pictures, numbered on from them; the rest are named, to fetch with view_attachment.
@@ -4009,7 +4114,7 @@ function chatHistory(thread: string, vision = true, stamp: string | null = null,
     })
     // Pictures stored before raws and multi-picture JPEGs were converted on arrival go as one still JPEG too.
     const images = vision ? [...attached.filter((a) => a.kind === 'image').map((a) => { try { return stillData(a.data!, a.mime).data } catch { return a.data! } }), ...pages.map((p) => p.picture.data)] : []
-    return { role: 'user', content: [m.content, ...texts, stamp ? sentStamp(m.createdAt, stamp) : ''].filter(Boolean).join('\n\n'), ...(images.length ? { images } : {}) }
+    return { role: 'user', content: [cut ? `${APP_NOTE} ${cut}` : '', m.content, ...texts, stamp ? sentStamp(m.createdAt, stamp) : ''].filter(Boolean).join('\n\n'), ...(images.length ? { images } : {}) }
   })
   // The pictures of a run of tool results, as one message after the run. Data from an outside
   // server like the text: said so, and never the user's words.
@@ -4045,8 +4150,8 @@ const NO_PICTURE_NOTE = '[The picture in this result is shown to the user only: 
 function addMessage(thread: string, m: Omit<AgentMessage, 'id' | 'createdAt' | 'attachments'>, files: Attachment[] = [], stats?: CallStats | ToolStats): AgentMessage {
   const now = Date.now()
   const r = database()
-    .prepare('INSERT INTO agent_messages (thread_id, role, content, thinking, tool_calls, tool_name, attachments, checked, compact, stats, meta, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
-    .run(thread, m.role, m.content, m.thinking || null, m.toolCalls?.length ? JSON.stringify(m.toolCalls) : null, m.toolName ?? null, files.length ? JSON.stringify(files) : null, m.checked ?? null, m.compact ? JSON.stringify(m.compact) : null, stats ? JSON.stringify(stats) : null, m.meta ? JSON.stringify(m.meta) : null, now)
+    .prepare('INSERT INTO agent_messages (thread_id, role, content, thinking, tool_calls, tool_name, attachments, checked, compact, stats, meta, voice, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+    .run(thread, m.role, m.content, m.thinking || null, m.toolCalls?.length ? JSON.stringify(m.toolCalls) : null, m.toolName ?? null, files.length ? JSON.stringify(files) : null, m.checked ?? null, m.compact ? JSON.stringify(m.compact) : null, stats ? JSON.stringify(stats) : null, m.meta ? JSON.stringify(m.meta) : null, m.voice ? JSON.stringify(m.voice) : null, now)
   database().prepare('UPDATE agent_threads SET updated_at = ? WHERE id = ?').run(now, thread)
   const by = m.role === 'assistant' && stats && 'model' in stats ? { model: stats.model, ...(stats.effort ? { effort: stats.effort } : {}), ...(stats.insteadOf ? { insteadOf: stats.insteadOf } : {}) } : null
   return { ...m, ...(by ? { answeredBy: by } : {}), ...(m.toolCalls?.length ? {} : { toolCalls: undefined }), ...(files.length ? { attachments: files.map(infoOf) } : {}), id: Number(r.lastInsertRowid), createdAt: now }
@@ -4259,7 +4364,7 @@ function transcriptOf(boundary: AgentMessage | null, rest: AgentMessage[], files
         out.push([`User: ${m.content}`, ...attached].join('\n'))
       } else if (m.role === 'assistant') {
         const calls = (m.toolCalls ?? []).map((c) => `[called ${c.name} ${clip(JSON.stringify(c.arguments ?? {}), 600)}]`)
-        if (m.content.trim() || calls.length) out.push([`Agent: ${m.content.trim()}`, ...calls].join('\n'))
+        if (m.content.trim() || calls.length) out.push([`Agent: ${m.content.trim()}`, ...(m.voice?.heard === undefined ? [] : [`[read aloud and interrupted: the user heard ${m.voice.heard ? `up to “${m.voice.heard.slice(-200)}”` : 'nothing of it'}]`]), ...calls].join('\n'))
       } else if (m.role === 'tool') out.push(`[${m.toolName ?? 'tool'} result] ${clip(m.content, toolChars)}`)
       else if (m.role === 'report' && m.meta?.kind !== 'taskQuiet') out.push(`[A background task's report, data] ${clip(m.content, toolChars)}`)
       else if (m.role === 'subagent') out.push(`[A subagent's result, data] ${clip(m.content, toolChars * 2)}`)
@@ -4819,7 +4924,7 @@ async function chain(user: User, thread: string, first: Ask, res: ServerResponse
   res?.on('close', () => (asker = false))
   // Only the message this request brought: one that waited in the queue, or a subagent's results, run without the user.
   if (res?.req && !first.continuation) presence.set(thread, () => (asker && !res.writableEnded ? psuHeaders(res.req) : null))
-  const watched = () => (asker && !!res && !res.writableEnded) || !!followers.get(thread)?.size || !!childWatchers.get(thread)?.size
+  const watched = () => (asker && !!res && !res.writableEnded) || !!followers.get(thread)?.size || !!childWatchers.get(thread)?.size || ears.has(thread)
   // Its subagents' cards push as this thread's while nobody watches it.
   watching.set(thread, watched)
   // A chain that only went on from subagent results (no message of the user's) sends no "answered" push.
@@ -4832,6 +4937,7 @@ async function chain(user: User, thread: string, first: Ask, res: ServerResponse
     if (e.type === 'message' && e.message.role === 'user') onlyContinuations = false
     if (res && !res.writableEnded && !res.destroyed) res.write(`${JSON.stringify(e)}\n`)
     for (const f of followers.get(thread) ?? []) f.send(e)
+    ears.get(thread)?.event(e)
     if (e.type === 'approval') away('agents.ask', { title: `Agents needs you: ${titleNow()}`, body: 'It wants to make a change, or read an address it was not given. Open it to allow or decline.', tag: `agents-ask-${thread}` })
     if (e.type === 'question') away('agents.ask', { title: bankMarked(thread) ? 'Agents asks you something' : `Agents asks: ${e.form.title}`, body: titleNow(), tag: `agents-ask-${thread}` })
   }
@@ -4842,6 +4948,7 @@ async function chain(user: User, thread: string, first: Ask, res: ServerResponse
     if (row) for (const w of childWatchers.get(thread) ?? []) w.send({ type: 'thread', thread: toThread(row) })
   }
   watchers()
+  ears.get(thread)?.chain('start')
   let ask: Ask | null = first
   let outcome: Outcome = 'stopped'
   let error: string | undefined
@@ -4851,6 +4958,7 @@ async function chain(user: User, thread: string, first: Ask, res: ServerResponse
     while (ask) {
       const ctl = new AbortController()
       running.set(thread, ctl)
+      hushed.delete(thread)
       // Only a message of the user's own: a continuation, a subagent's job, a picture's button or /compact has none.
       if (!ask.role && !ask.continuation && !ask.resume && !ask.again && !ask.upscale && !ask.inpaint && !compactAsk(ask)) unsaved.set(thread, ask)
       try {
@@ -4873,13 +4981,15 @@ async function chain(user: User, thread: string, first: Ask, res: ServerResponse
   } finally {
     // How it ended, for Retry; on the way down the shutdown hook has said so already.
     if (!isShuttingDown()) {
-      const cut: Interruption | null = outcome === 'answered' ? null : { reason: outcome, ...(error ? { error } : {}), at: Date.now(), ...(compact ? { compact } : {}), ...(unreachable ? { unreachable } : {}) }
+      const cut: Interruption | null = outcome === 'answered' || (outcome === 'stopped' && hushed.has(thread)) ? null : { reason: outcome, ...(error ? { error } : {}), at: Date.now(), ...(compact ? { compact } : {}), ...(unreachable ? { unreachable } : {}) }
       database().prepare('UPDATE agent_threads SET turn_at = NULL, interrupted = ? WHERE id = ?').run(cut ? JSON.stringify(cut) : null, thread)
       // (Left when one of them is being edited: the queue goes on after that.)
       unsteer(thread)
     }
     sinks.delete(thread)
     departing.delete(thread)
+    hushed.delete(thread)
+    tooling.delete(thread)
     running.delete(thread)
     runningFor.delete(thread)
     partial.delete(thread)
@@ -4903,6 +5013,7 @@ async function chain(user: User, thread: string, first: Ask, res: ServerResponse
     res?.end()
     for (const f of followers.get(thread) ?? []) f.close()
     followers.delete(thread)
+    ears.get(thread)?.chain('end')
   }
 }
 
@@ -4985,7 +5096,7 @@ async function turn(user: User, thread: string, ask: Ask, ctl: AbortController, 
     }
     const extras = plain ? [] : await extrasOf(toThread(row), text)
     suggested.delete(row.id)
-    const asked = ask.continuation || ask.resume ? null : addMessage(row.id, { role: ask.role ?? 'user', content: text }, [...files, ...extras])
+    const asked = ask.continuation || ask.resume ? null : ask.said ? toMessage(database().prepare('SELECT * FROM agent_messages WHERE id = ? AND thread_id = ?').get(ask.said, row.id) as MessageRow) : addMessage(row.id, { role: ask.role ?? 'user', content: text, ...(ask.spoken ? { voice: { spoken: true } } : {}) }, [...files, ...extras])
     if (asked) (unsaved.delete(row.id), departing.delete(row.id), send({ type: 'message', message: asked }))
     // The user moved on: what finished well is no longer news above the message box (it stays in the list).
     if (asked && !childRow) dismissFinished(row.id, false)
@@ -5107,7 +5218,7 @@ async function turn(user: User, thread: string, ask: Ask, ctl: AbortController, 
         try {
           depart(row.id, now)
           setQueue(row.id, queueOf(row.id).filter((x) => x.id !== now.id))
-          saved = addMessage(row.id, { role: 'user', content: now.text, meta: { kind: 'steer' } }, [...now.attachments, ...more])
+          saved = addMessage(row.id, { role: 'user', content: now.text, meta: { kind: 'steer' }, ...(now.spoken ? { voice: { spoken: true } } : {}) }, [...now.attachments, ...more])
           db.exec('COMMIT')
         } catch (e) {
           db.exec('ROLLBACK')
@@ -5175,6 +5286,9 @@ async function turn(user: User, thread: string, ask: Ask, ctl: AbortController, 
       } else if (wrapUp) {
         trailingNotes.push(`You have answered, but your todo list still has ${open} open ${open === 1 ? 'item' : 'items'}. Call update_todos now: mark what is finished as done, or send an empty list to clear it if the job is over or the user has moved on. Do not repeat your answer.`)
       }
+      // In a voice call: how to answer in one, last of all, while it lasts.
+      const ear = childRow ? undefined : ears.get(row.id)
+      if (ear) trailingNotes.push(callNote(ear.note()))
       // After a broken or unconfirmed automatic retry: one reply without tools, to tell the user.
       const textOnly = quality.textOnly
       const disableTools = (last && !nudged) || textOnly
@@ -5222,7 +5336,7 @@ async function turn(user: User, thread: string, ask: Ask, ctl: AbortController, 
         compactedAt = round
         rebuild()
       }
-      const callModel = () => talk(user, key, row.id, { model: turnModel, messages, ...(offer.length ? { tools: offer } : {}), ...(toolChoice ? { toolChoice } : {}), ...(think === undefined ? {} : { think }), effort, session: row.id }, ctl.signal, (d) => send({ type: 'delta', ...(wrapUp ? { thinking: d.thinking, writing: d.writing } : d) }))
+      const callModel = () => (ear?.round('ask'), talk(user, key, row.id, { model: turnModel, messages, ...(offer.length ? { tools: offer } : {}), ...(toolChoice ? { toolChoice } : {}), ...(think === undefined ? {} : { think }), effort, session: row.id }, ctl.signal, (d) => send({ type: 'delta', ...(wrapUp ? { thinking: d.thinking, writing: d.writing } : d) })))
       let reply: Awaited<ReturnType<typeof talk>>
       try {
         reply = await callModel()
@@ -5293,11 +5407,14 @@ async function turn(user: User, thread: string, ask: Ask, ctl: AbortController, 
       // Each call's wall time for the thread stats, and how much of it waited for the user.
       const timing: ToolStats[] = []
       const waited: number[] = []
+      const onCard = new Set<number>()
       const waiting = async <T>(index: number, p: Promise<T>): Promise<T> => {
         const at = performance.now()
+        onCard.add(index)
         try {
           return await p
         } finally {
+          onCard.delete(index)
           waited[index] = (waited[index] ?? 0) + Math.round(performance.now() - at)
         }
       }
@@ -5649,15 +5766,45 @@ async function turn(user: User, thread: string, ask: Ask, ctl: AbortController, 
           if (BANK_TOOLS.has(c.name)) return runBankTool(user, row.id, c.name, c.arguments ?? {}, { psu: presentPsu(childRow?.parent_thread ?? row.id), canRefresh: true })
           return runTool(user, key, row.id, mode, c, ctl.signal, (covered) => { for (const k of covered) imageLearningRead.add(k) }, zone)
       }
-      const outputs: string[] = []
+      const outputs: (string | undefined)[] = []
+      // Stopped while they ran: what the ones that got through did stays in the thread, and the others
+      // say how far they came, so nothing is done again (or thought undone) by a later turn. `unasked`:
+      // those that waited for the user then, whose answer is only that it stopped.
+      const begun = new Set<number>()
+      let unasked = new Set<number>()
+      const stopped = () => (unasked = new Set(onCard))
+      ctl.signal.addEventListener('abort', stopped, { once: true })
+      const runOneCall = async (c: ToolCall, i: number) => (begun.add(i), void (outputs[i] = await runCall(c, i)))
+      const keepWhatRan = () =>
+        withoutPrivateRequest(() => {
+          if (!database().prepare('SELECT 1 FROM agent_threads WHERE id = ?').get(row.id)) return
+          calls.forEach((c, i) => {
+            const ran = unasked.has(i) ? undefined : outputs[i]
+            const why = !begun.has(i) || unasked.has(i) ? 'Not run: the turn was stopped first.' : changes(c.name) || isPluginToolName(c.name) ? 'The turn was stopped while this ran, so its result is not known: it may have been done or not. Check before doing it again.' : 'The turn was stopped before this was done.'
+            send({ type: 'message', message: addMessage(row.id, { role: 'tool', toolName: c.name, content: ran ?? JSON.stringify({ error: why }), ...(ran !== undefined && notes[i] ? { checked: notes[i] } : {}) }, ran === undefined ? [] : callFiles[i], timing[i]) })
+          })
+        })
+      if (!childRow) tooling.add(row.id)
+      ear?.round('tools')
+      let runs: Promise<void>[] = []
       try {
-        if (hasImageGeneration) { for (let i = 0; i < calls.length; i++) outputs.push(await runCall(calls[i], i)) }
-        else outputs.push(...await Promise.all(calls.map(runCall)))
+        if (hasImageGeneration) for (let i = 0; i < calls.length; i++) await runOneCall(calls[i], i)
+        else await Promise.all((runs = calls.map(runOneCall)))
+        ctl.signal.throwIfAborted()
       } catch (error) {
+        if (ctl.signal.aborted) {
+          // One that takes no notice of Stop (a change on its way to a server) may still get through.
+          await Promise.race([Promise.allSettled(runs), new Promise((r) => setTimeout(r, 3000))])
+          keepWhatRan()
+        }
         for (const callId of generationPending) { pending.set(row.id, (pending.get(row.id) ?? []).filter((p) => p.callId !== callId)); send({ type: 'imageGenerationDone', callId }) }
         throw error
+      } finally {
+        ctl.signal.removeEventListener('abort', stopped)
+        tooling.delete(row.id)
       }
-      calls.forEach((c, i) => send({ type: 'message', message: addMessage(row.id, { role: 'tool', toolName: c.name, content: outputs[i], ...(notes[i] ? { checked: notes[i] } : {}) }, callFiles[i], timing[i]) }))
+      ear?.round('tooled')
+      calls.forEach((c, i) => send({ type: 'message', message: addMessage(row.id, { role: 'tool', toolName: c.name, content: outputs[i]!, ...(notes[i] ? { checked: notes[i] } : {}) }, callFiles[i], timing[i]) }))
       for (const callId of generationPending) {
         const remaining = (pending.get(row.id) ?? []).filter((p) => p.callId !== callId)
         if (remaining.length) pending.set(row.id, remaining); else pending.delete(row.id)
@@ -5694,6 +5841,14 @@ async function turn(user: User, thread: string, ask: Ask, ctl: AbortController, 
       }
       return { outcome: 'failed', error, ...(unreachable ? { unreachable } : {}) }
     }
+    // Talked over in a call: what was written so far stays, since the user heard some of it.
+    const p = partial.get(thread)
+    if (hushed.get(thread)?.keep && p?.content.trim())
+      withoutPrivateRequest(() => {
+        if (!database().prepare('SELECT 1 FROM agent_threads WHERE id = ?').get(thread)) return
+        const { id } = addMessage(thread, { role: 'assistant', content: p.content.trimEnd(), meta: { kind: 'by', model: turnModel } })
+        send({ type: 'message', message: toMessage(database().prepare('SELECT * FROM agent_messages WHERE id = ?').get(id) as MessageRow) })
+      })
     send({ type: 'done' })
     return { outcome: 'stopped' }
   } finally {
@@ -5954,14 +6109,14 @@ export function branchThread(user: User, id: string, body: { messageId?: unknown
   try {
     db.prepare(`INSERT INTO agent_threads (id, user_id, title, mode, model, tools, project_id, workdir, permission, image_config, image_profile_id, title_history, skills_off, loaded_tools, bank, bank_models, created_at, updated_at)
       SELECT ?, user_id, title, mode, model, tools, project_id, workdir, permission, image_config, image_profile_id, title_history, skills_off, loaded_tools, bank, bank_models, ?, ? FROM agent_threads WHERE id = ? AND user_id = ?`).run(branch, now, now, id, user.id)
-    const insert = db.prepare('INSERT INTO agent_messages (thread_id, role, content, thinking, tool_calls, tool_name, attachments, checked, compact, meta, was, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+    const insert = db.prepare('INSERT INTO agent_messages (thread_id, role, content, thinking, tool_calls, tool_name, attachments, checked, compact, meta, voice, was, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
     // Copies get ids of their own: what a compaction or a clear says of a message by id is moved along,
     // and each remembers the ids it had, which a summary may point to (recall, server/agentRecall.ts).
     const ids = new Map<number, number>()
     const was = (m: MessageRow) => JSON.stringify([...(m.was ? (JSON.parse(m.was) as number[]) : []), m.id])
     for (const m of copies) {
       const by = answeredByOf(m as MessageRow & { stats?: string | null })
-      const copy = insert.run(branch, m.role, m.content, m.thinking, m.tool_calls, m.tool_name, m.attachments, m.checked, m.compact, by ? JSON.stringify({ kind: 'by', ...by } satisfies MessageMeta) : m.role === 'subagent' || m.role === 'cleared' || steered(toMessage(m)) ? (m.meta ?? null) : null, was(m), m.created_at)
+      const copy = insert.run(branch, m.role, m.content, m.thinking, m.tool_calls, m.tool_name, m.attachments, m.checked, m.compact, by ? JSON.stringify({ kind: 'by', ...by } satisfies MessageMeta) : m.role === 'subagent' || m.role === 'cleared' || steered(toMessage(m)) ? (m.meta ?? null) : null, m.voice ?? null, was(m), m.created_at)
       ids.set(m.id, Number(copy.lastInsertRowid))
       if (m.role === 'user') aliasBranchedImageSources(m.id, Number(copy.lastInsertRowid))
     }

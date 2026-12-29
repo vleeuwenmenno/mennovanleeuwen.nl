@@ -2,6 +2,7 @@ import { bindCarddavRequest } from './carddav.ts'
 import { saveImageMask, imageMask, discardImageMask, maskSource } from './agentImageMasks.ts'
 import { searchPastThreads, setThreadBank } from './agents.ts'
 import { handleAssistantApi } from './agentAssistant.ts'
+import { handleCallApi } from './agentCall.ts'
 import { pageQuery } from './agentWindows.ts'
 import { handleCheckinApi, noteZone } from './agentCheckin.ts'
 import { saveSkillConfig, skillConfig } from './agentSkills.ts'
@@ -595,6 +596,8 @@ export async function handleApi(req: IncomingMessage, res: ServerResponse): Prom
     if ((path === '/api/video' || path.startsWith('/api/video/')) && (await handleVideoApi(req, res, url, method, requireUser(req)))) return true
     // The Image Studio (server/agentImageStudio.ts): manual generation, its history and uploads.
     if (path.startsWith('/api/agents/images/studio') && (await handleStudioApi(req, res, url, method, requireUser(req)))) return true
+    // Voice calls (server/agentCall.ts): whether they are offered, and the voices' samples. The call itself is a WebSocket.
+    if (path.startsWith('/api/agents/call') && (await handleCallApi(req, res, path, method))) return true
     // Dictation where the browser has no speech recognition (server/agentTranscribe.ts).
     if (path === '/api/agents/transcribe' && (await handleTranscribeApi(req, res, method, requireUser(req)))) return true
     // Dictation's personal vocabulary (server/dictationTerms.ts).

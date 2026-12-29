@@ -1,14 +1,15 @@
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type RefObject, type TouchEvent as ReactTouchEvent } from 'react'
 import { api } from '../os/account'
 import { notify } from '../os/notify'
+import { agentSettings, useAgentSettings } from './agents'
 import type { Correction } from './vocabulary'
 
 // Speaking into the Agents message box (the window, the Agents page and Xed's Agents pane).
 //
 // Which way it is written down, asked of the server once a page (GET /api/agents/transcribe):
-// - The site's own speech-to-text (server/stt.ts): every browser records the microphone and the
-//   server writes it down, with the account's vocabulary (src/data/vocabulary.ts). The audio stays
-//   on our servers.
+// - The site's own speech-to-text (the speech service of voice calls, server/speech.ts, or Whisper,
+//   server/stt.ts): every browser records the microphone and the server writes it down, corrected
+//   with the account's vocabulary (src/data/vocabulary.ts). The audio stays on our servers.
 // - Otherwise, where the browser recognises speech itself (Chrome, Edge, Safari: the Web Speech
 //   API), words appear in the box as they are heard, in the browser's language.
 // - Otherwise (Firefox), with an OpenAI API key for Agents, the server has OpenAI write it down.
@@ -52,29 +53,34 @@ export function recordProblem(): string | null {
   return null
 }
 
-export type ServerBackend = 'self-hosted' | 'openai'
-/** What the server offers this account (null signed out or unreachable), asked once a page. */
-let serverAnswer: Promise<ServerBackend | null> | null = null
-export function serverBackend(): Promise<ServerBackend | null> {
-  serverAnswer ??= api<{ available: boolean; backend?: ServerBackend | null }>('/api/agents/transcribe').then(
-    (r) => (r.available ? (r.backend ?? 'openai') : null),
-    () => ((serverAnswer = null), null),
-  )
-  return serverAnswer
+export type ServerBackend = 'speech' | 'self-hosted' | 'openai'
+/** What the server offers this account for a language ('' detected; null signed out or unreachable), asked once a page. */
+const answers = new Map<string, Promise<ServerBackend | null>>()
+export function serverBackend(language = agentSettings().dictationLanguage): Promise<ServerBackend | null> {
+  let answer = answers.get(language)
+  if (!answer) {
+    answer = api<{ available: boolean; backend?: ServerBackend | null }>(`/api/agents/transcribe?language=${encodeURIComponent(language)}`).then(
+      (r) => (r.available ? (r.backend ?? 'openai') : null),
+      () => (answers.delete(language), null),
+    )
+    answers.set(language, answer)
+  }
+  return answer
 }
 
 /** Which way dictation works here: the browser's, the server's, unusable (with why), or not at all. */
 export type Dictation = 'browser' | 'server' | 'blocked' | 'none'
 function useDictationKind(): { kind: Dictation | null; backend: ServerBackend | null; why: string | null } {
   const [state, setState] = useState<{ kind: Dictation | null; backend: ServerBackend | null; why: string | null }>({ kind: null, backend: null, why: null })
+  const language = useAgentSettings().dictationLanguage
   useEffect(() => {
     let alive = true
-    void serverBackend().then((backend) => {
+    void serverBackend(language).then((backend) => {
       if (!alive) return
       const problem = recordProblem()
       const browser = !!speechRecognition()
       // The site's own speech-to-text wins everywhere it can record: the vocabulary applies and the audio stays here.
-      if (backend === 'self-hosted' && !problem) return setState({ kind: 'server', backend, why: null })
+      if ((backend === 'speech' || backend === 'self-hosted') && !problem) return setState({ kind: 'server', backend, why: null })
       if (browser) return setState({ kind: 'browser', backend: null, why: null })
       if (backend && !problem) return setState({ kind: 'server', backend, why: null })
       setState({ kind: backend ? 'blocked' : 'none', backend, why: backend ? problem : null })
@@ -82,7 +88,7 @@ function useDictationKind(): { kind: Dictation | null; backend: ServerBackend | 
     return () => {
       alive = false
     }
-  }, [])
+  }, [language])
   return state
 }
 

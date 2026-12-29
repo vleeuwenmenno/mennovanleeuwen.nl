@@ -13,6 +13,7 @@ import { handleArtifactShare } from './server/artifactShares.ts'
 import { APP_PAGE, handleArtifactApp } from './server/artifactApp.ts'
 import { empiresUpgrade, startEmpires } from './server/empires.ts'
 import { startAgents } from './server/agents.ts'
+import { callUpgrade } from './server/agentCall.ts'
 import { startAgentTasks } from './server/agentTasks.ts'
 import { startCheckin } from './server/agentCheckin.ts'
 import { startMinecraftWatch } from './server/minecraft.ts'
@@ -32,10 +33,10 @@ const liveApi = (): Plugin => {
   const handler = (req: import('node:http').IncomingMessage, res: import('node:http').ServerResponse, next: () => void) => {
     artifacts(req, res).then((done) => done || handleApi(req, res)).then((handled) => handled || next(), next)
   }
-  // The Empires At War multiplayer socket; other upgrades (Vite's hot reload) are left alone.
+  // The Empires At War multiplayer socket and voice calls'; other upgrades (Vite's hot reload) are left alone.
   const upgrade = (req: import('node:http').IncomingMessage, socket: import('node:stream').Duplex, head: Buffer) => {
     if (onArtifactsHost(req)) return void socket.destroy()
-    empiresUpgrade(req, socket, head)
+    void (empiresUpgrade(req, socket, head) || callUpgrade(req, socket, head))
   }
   return {
     name: 'live-api',
