@@ -10,6 +10,7 @@ import { hasCalendar, useAccount } from '../os/account'
 import { agentModels, clearedText, compactionText, followThread, getThread, listThreads, liveAfter, toolLabel, useAgentModelsVersion, type AgentMessage, type LiveReply, type ModelInfo, type Thread, type ToolCall, type TurnEvent } from '../data/agents'
 import { WHOLE_LEAN } from '../data/agentWindows'
 import { useWholeCall, useWholeText, wholeCall, wholeThoughts, WholeText, type WholeCall } from './AgentsThreadLoading'
+import { ToolCallView } from './AgentsToolCall'
 import { useAssistantPrefs } from '../data/assistant'
 import { useBackupPrefs } from '../data/backup'
 import { fallbackLine, NEVER_BACKUP } from '../data/backupPrefs'
@@ -799,6 +800,7 @@ function TranscriptCall({ call, r, live, whole }: { call: ToolCall; r?: AgentMes
   const c = all.got?.call ?? call
   const result = all.got?.result ?? r?.content ?? ''
   const kind = callVerdictKind(r?.checked)
+  const [opened, setOpened] = useState(false)
   let failed = false
   try {
     failed = !!r && 'error' in (JSON.parse(r.content) as object)
@@ -806,17 +808,18 @@ function TranscriptCall({ call, r, live, whole }: { call: ToolCall; r?: AgentMes
     /* text */
   }
   return (
-    <details className={`agt-tool ${failed ? 'is-failed' : ''}`} onToggle={(e) => e.currentTarget.open && all.read()}>
+    <details className={`agt-tool ${failed ? 'is-failed' : ''}`} onToggle={(e) => e.target === e.currentTarget && e.currentTarget.open && (setOpened(true), all.read())}>
       <summary>
         <span className="agt-tool-icon" aria-hidden>
           {!r ? '◌' : failed ? '✕' : '✓'}
         </span>
-        <span className="agt-tool-label">{c.name === 'task_report' ? 'Report' : c.name === 'python_run' || c.name === 'terminal' ? toolLabel(c) : (TASK_TOOLS[c.name]?.label.replace(/ \(.*\)$/, '') ?? c.name)}</span>
+        <span className="agt-tool-label">{c.name === 'task_report' ? 'Report' : c.name === 'python_run' || c.name === 'terminal' ? toolLabel(c) : (TASK_TOOLS[c.name]?.label.replace(/ \(.*\)$/, '') ?? toolLabel(c))}</span>
         {kind && <span className={`agt-tk-verdict is-${kind}`}>{VERDICT_LABEL[kind]}</span>}
         {!r && !live && <span className="muted"> · waiting</span>}
       </summary>
       <WholeText of={all}>
-        <pre className="agt-tool-body">{[`${c.name}(${JSON.stringify(c.arguments, null, 2)})`, r ? result.slice(0, 6000) : 'No result yet', r?.checked && !kind ? r.checked : r?.checked && r.checked !== CALL_VERDICTS[kind!] ? r.checked : ''].filter(Boolean).join('\n\n')}</pre>
+        {opened && <ToolCallView call={c} result={r ? result : undefined} none="No result yet" />}
+        {r?.checked && r.checked !== CALL_VERDICTS[kind!] && <p className="muted agt-ask-why">{r.checked}</p>}
       </WholeText>
     </details>
   )

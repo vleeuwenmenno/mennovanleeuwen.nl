@@ -19,6 +19,7 @@ import type { SubagentInfo, SubagentOverview, SubagentStep } from './agentSubage
 import { labelUrl } from './agentWebRecovery'
 import { artifactReadLabel, pythonStep, terminalStep, type CallWriting } from './agentSteps'
 import { isHeifFile, isRawFile, stillPicture } from './stillPicture'
+import { calendarTime, isPluginTool, pluginToolWords } from './toolCard'
 import { whisperLanguage } from './vocabulary'
 
 // The Agents app's side of server/agents.ts: threads, a turn streamed as JSON lines, memory and
@@ -818,22 +819,10 @@ export async function readEvents(res: Response, onEvent: (e: TurnEvent) => void)
 
 const size = (n: number) => (n < 1024 ? `${n} bytes` : n < 1024 * 1024 ? `${(n / 1024).toFixed(1)} KB` : `${(n / 1024 / 1024).toFixed(1)} MB`)
 
+export { calendarTime }
+
 /** A note's first line, without Markdown's marks, for a tool card. */
 const noteName = (text: string) => (text.split('\n').find((l) => l.trim()) ?? '').replace(/^\s*(#{1,6}\s+|[-*+]\s+)/, '').trim().slice(0, 60)
-
-/**
- * A time the agent gave a calendar tool ("2026-10-14T10:00", in your zone unless it has an offset)
- * as "Tue 14 Oct 10:00"; a date alone without the time.
- */
-export function calendarTime(raw: string): string {
-  const m = /^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2})(?::\d{2}(?:\.\d+)?)?\s*(Z|[+-]\d{2}:?\d{2})?)?$/i.exec(raw.trim())
-  if (!m) return raw
-  const [, y, mo, d, h, mi, off] = m
-  const at = h === undefined ? new Date(+y, +mo - 1, +d) : off ? new Date(raw.trim()) : new Date(+y, +mo - 1, +d, +h, +mi)
-  if (isNaN(at.getTime())) return raw
-  const day = at.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', ...(at.getFullYear() !== new Date().getFullYear() ? { year: 'numeric' } : {}) }).replace(',', '')
-  return h === undefined ? day : `${day} ${at.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })}`
-}
 
 /** A calendar tool's result: the event it made, changed or deleted, as the server describes it. */
 function calendarOutcome(result: string | undefined): { done: 'created' | 'updated' | 'deleted'; title: string; when: string } | null {
@@ -1096,13 +1085,12 @@ export function toolLabel(call: ToolCall, result?: string): string {
       return `Read the skill ${s('name')}`
     case 'read_skill_file':
       return `Read ${s('path')} from the skill ${s('name')}`
-    default: {
-      // A plugin's tool (an MCP server's), offered as <server>__<tool>: shown as "server: tool".
-      const at = call.name.indexOf('__')
-      return at > 0 ? `${call.name.slice(0, at)}: ${call.name.slice(at + 2)}` : call.name
-    }
+    default:
+      return isPluginTool(call.name) ? pluginToolWords(call.name) : call.name
   }
 }
+/** What a card that asks says when the server sent no words of its own: a plugin's tool by its exact name, which is what is being allowed. */
+export const askLabel = (call: ToolCall) => (isPluginTool(call.name) ? call.name.replace('__', ': ') : toolLabel(call))
 
 /** The first word of a label above, as said of a step still under way. */
 const NOW: Record<string, string> = {
