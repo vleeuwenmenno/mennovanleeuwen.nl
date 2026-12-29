@@ -3,7 +3,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { Duplex } from 'node:stream'
 import { callCanGoOn, callHeard, callHush, callJoin, callSay, callState, getThread, type CallEar, type TurnEvent } from './agents.ts'
 import { bindConnection, currentUser, requireAdmin, type User } from './auth.ts'
-import { finished, hasWords, heardPart, phrase, Speakable, tongue } from './callSpeech.ts'
+import { finished, hasWords, heardPart, phrase, Speakable, sureTongue, tongue } from './callSpeech.ts'
 import { database } from './db.ts'
 import { HttpError, json, readJson, sameOrigin, SECURITY } from './http.ts'
 import { isShuttingDown, onShutdown } from './shutdown.ts'
@@ -102,6 +102,7 @@ class Call {
   private fillerSaid = false
 
   private rtt = 0
+  private rtts: number[] = []
   private lastWord = Date.now()
   private lastActive = Date.now()
   private warned = false
@@ -182,7 +183,12 @@ class Call {
     const keep = (list: number[], v: unknown) => void (typeof v === 'number' && list.length < 500 && list.push(Math.round(num(v))))
     if (m.type === 'ping') {
       this.send({ type: 'pong', n: num(m.n, 1e9) })
-      if (typeof m.rtt === 'number') (this.rtt = num(m.rtt, 5000)), keep(this.numbers.rtt, m.rtt)
+      if (typeof m.rtt === 'number') {
+        keep(this.numbers.rtt, m.rtt)
+        // The middle one of the latest: one that got stuck says nothing about the next.
+        this.rtts = [...this.rtts.slice(-4), num(m.rtt, 5000)]
+        this.rtt = [...this.rtts].sort((a, b) => a - b)[this.rtts.length >> 1]
+      }
       return
     }
     if (m.type === 'bye') return this.interrupted(atOf(m.at)), this.end('bye')
@@ -275,7 +281,7 @@ class Call {
     }
     const transcribed = performance.now() - heardAt
     // The silence so far: until the page said so, and until that got here.
-    const already = since + this.rtt / 2
+    const already = since + Math.min(200, this.rtt / 2)
     const pause = this.prefs.pause * 1000
     let dueAt = heardAt + Math.max(0, pause - already)
     const until = async (t: number) => {
@@ -379,7 +385,7 @@ class Call {
       if (at === 'tools') this.fillLater()
       if (at === 'tooled') this.clearFiller()
     },
-    note: () => ({ ...(this.prefs.chatLanguage ? { language: this.chatLanguage() } : {}), waiting: this.cards.size > 0 }),
+    note: () => ({ ...(this.prefs.chatLanguage ? { language: this.chatLanguage() } : { spoke: this.said && sureTongue(this.said.text) }), waiting: this.cards.size > 0 }),
     gone: () => this.end('deleted', 'This chat was deleted'),
   }
 

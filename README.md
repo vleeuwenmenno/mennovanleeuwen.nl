@@ -6528,9 +6528,9 @@ preparing, tools, the model's first token and first sentence, the voice, the net
 interruptions (first voiced frame to silence), false alarms, the round trip and stalls. Every number
 is a duration on one clock; the network is what is left of the page's total
 ([`src/data/callStats.ts`](src/data/callStats.ts)). They are kept per call in `agent_calls`: numbers
-only. The aim is a first sound within 1 to 2 s with a fast model and no tools. Measured on 4 cores of a
-Ryzen 9900X with a small cloud model (0.7 s to its first token): 1.6 s next door, 1.7 s with 250 ms
-there and back.
+only. The aim is a first sound within 1 to 2 s with a fast model and no tools. Measured on four
+desktop cores with a small cloud model (0.7 s to its first token): 1.5 s next door, 1.8 s with 250 ms
+there and back. The first Japanese answer of a call takes 0.8 s longer: its voice is only loaded then.
 
 **The models** ([`speech/models.json`](speech/models.json), each at a fixed revision with its size and
 SHA-256):

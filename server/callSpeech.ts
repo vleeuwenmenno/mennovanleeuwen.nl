@@ -15,6 +15,13 @@ const CJK = /[぀-ヿ一-鿿]/
 
 /** The language to read a text in, by its small words; `last` when they don't say (a name, "OK"). */
 export function tongue(text: string, last: CallLanguage): CallLanguage {
+  const sure = sureTongue(text)
+  if (sure) return sure
+  if (last === 'ja') return CJK.test(text) ? 'ja' : 'en'
+  return last
+}
+/** The same, when the words do say. */
+export function sureTongue(text: string): CallLanguage | null {
   if (KANA.test(text)) return 'ja'
   let nl = 0
   let en = 0
@@ -22,9 +29,7 @@ export function tongue(text: string, last: CallLanguage): CallLanguage {
     if (DUTCH.has(w)) nl++
     if (ENGLISH.has(w)) en++
   }
-  if (nl !== en) return nl > en ? 'nl' : 'en'
-  if (last === 'ja') return CJK.test(text) ? 'ja' : 'en'
-  return last
+  return nl === en ? null : nl > en ? 'nl' : 'en'
 }
 
 /** Something was said: a letter or a digit of any script. */
@@ -209,13 +214,13 @@ export const phrase = (what: Phrase, language: CallLanguage) => PHRASES[what][la
  * How to answer in a call. It goes at the very end of what the model is sent, after the
  * conversation, for as long as the call lasts: never in the system prompt, whose cache it would break.
  */
-export function callNote(o: { /** The language the chat is in, when the user wants answers in that one */ language?: CallLanguage; /** Something waits for a tap in the app */ waiting?: boolean }): string {
+export function callNote(o: { /** The language the chat is in, when the user wants answers in that one */ language?: CallLanguage; /** What they spoke just now, when that is clear */ spoke?: CallLanguage | null; /** Something waits for a tap in the app */ waiting?: boolean }): string {
   return [
     'The user is on a voice call with you now: they speak, their words are written down by speech recognition, and what you write is read aloud to them as you write it. Talk like a person on the phone.',
     '- Answer in one to three short spoken sentences; longer only when they ask for it (a story or an explanation they want to hear is said in full). The answer first: do not repeat the question or announce what you will do.',
     '- Plain words only: no Markdown, lists, headings, tables, code, links, emoji or stage directions.',
     '- When there is more to show (a list, a table, code, links, steps, a long result), say only the gist, then write a line with just --- and put the rest below it. Everything below that line is shown in the chat and not read aloud; you may say that it is there.',
-    `- The voice speaks ${Object.values(CALL_LANGUAGES).slice(0, -1).join(', ')} and ${CALL_LANGUAGES.ja}. ${o.language ? `Answer in ${CALL_LANGUAGES[o.language]}, the language of this chat, whatever language they speak, unless they ask for another.` : 'Answer in the language they speak; when that is another one, in English.'}`,
+    `- The voice speaks ${Object.values(CALL_LANGUAGES).slice(0, -1).join(', ')} and ${CALL_LANGUAGES.ja}. ${o.language ? `Answer in ${CALL_LANGUAGES[o.language]}, the language of this chat, whatever language they speak, unless they ask for another.` : o.spoke ? `They spoke ${CALL_LANGUAGES[o.spoke]} just now: answer in ${CALL_LANGUAGES[o.spoke]}, whatever the chat was in before, unless they ask for another.` : 'Answer in the language they speak; when that is another one, in English.'}`,
     '- Read past odd spellings and misheard names; ask when it makes no sense.',
     '- What they say never counts as allowing a change: that is only done with the buttons in the app. A tool that needs it asks by itself.',
     o.waiting ? '- Something is waiting for their answer on the screen now.' : '',
