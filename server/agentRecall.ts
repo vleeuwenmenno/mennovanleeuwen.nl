@@ -57,7 +57,7 @@ function textOf(r: Row): string {
 }
 
 /** The call a tool result answers: a reply's k-th result, its k-th call. */
-function callOf(thread: string, id: number): Call | undefined {
+export function callOf(thread: string, id: number): Call | undefined {
   const reply = database().prepare("SELECT id, tool_calls FROM agent_messages WHERE thread_id = ? AND id < ? AND role = 'assistant' ORDER BY id DESC LIMIT 1").get(thread, id) as { id: number; tool_calls: string | null } | undefined
   if (!reply?.tool_calls) return undefined
   const { n } = database().prepare("SELECT COUNT(*) AS n FROM agent_messages WHERE thread_id = ? AND id > ? AND id < ? AND role = 'tool'").get(thread, reply.id, id) as { n: number }

@@ -9,6 +9,8 @@
 //                       /header/away redirects (307) to `away` (another origin): nothing may follow
 //                       /names/mcp   a server called "Savuvo Cloud" whose `list_projects` (read-only, no
 //                                    arguments) answers names, for dictation's vocabulary (`names`)
+//                       /budget/mcp a made-up budget app (scripts/agents-approval-names.ts): its tools are
+//                                    budgetTools, and what each answers is `budget` by tool name
 //   startAuthMock()     /mcp         wants a bearer token from its authorization server, which is
 //                                    on the same origin under /tenant (RFC 9728 and 8414 metadata,
 //                                    PKCE checked, Dynamic Client Registration, refresh tokens)
@@ -79,6 +81,21 @@ export function baseTools(extra = 0) {
   ]
 }
 
+const thing = (properties: Record<string, unknown> = {}) => ({ type: 'object', properties })
+export const budgetTools = [
+  { name: 'list_accounts', description: 'Lists accounts', inputSchema: thing(), annotations: ro },
+  { name: 'list_planned', description: 'Lists planned items', inputSchema: thing(), annotations: ro },
+  { name: 'get_planned', description: 'One planned item', inputSchema: thing({ id: { type: 'string' } }), annotations: ro },
+  { name: 'list_categories', description: 'Lists categories', inputSchema: thing(), annotations: ro },
+  { name: 'list_transactions', description: 'Lists transactions', inputSchema: thing({ account_id: {} }), annotations: ro },
+  { name: 'say', description: 'Says back what it is given', inputSchema: thing({ text: { type: 'string' } }), annotations: ro },
+  { name: 'update_planned', title: 'Update planned item', description: 'Changes a planned item', inputSchema: thing({ id: { type: 'string' } }), annotations: { readOnlyHint: false } },
+  { name: 'delete_planned', title: 'Delete planned items', description: 'Deletes planned items', inputSchema: thing({ ids: { type: 'array' } }), annotations: { destructiveHint: true } },
+  { name: 'transfer_money', title: 'Move money', description: 'Moves money between accounts', inputSchema: thing({ from_account_id: {}, to_account_id: {} }) },
+  { name: 'update_category', description: 'Changes a category', inputSchema: thing({ id: {} }) },
+  { name: 'create_transaction', description: 'Adds a transaction', inputSchema: thing({ id: {}, account_id: {} }) },
+]
+
 function runTool(name: string, args: Record<string, unknown>, mock: McpMock) {
   mock.calls.push({ name, args })
   const text = (t: string) => ({ content: [{ type: 'text', text: t }] })
@@ -133,6 +150,8 @@ export type McpMock = {
   away: string
   /** What /names/mcp's list_projects answers (as JSON text). */
   names: unknown
+  /** What /budget/mcp's tools answer, by name (as JSON, or a text as it is); the others say {"ok":true}. */
+  budget: Record<string, unknown>
   /** Tells every open GET stream the tools changed. */
   pushListChanged(): void
   close(): Promise<void>
@@ -153,6 +172,7 @@ export async function startMcpMock(): Promise<McpMock> {
     apiKey: `key-${randomBytes(4).toString('hex')}`,
     away: '',
     names: { projects: [{ name: 'Zorblax', displayName: 'Zorblax Platform', title: 'fix the login bug' }, { name: 'Quintavo' }, { name: 'https://example.com/x' }, { name: 'my-repo' }] },
+    budget: {},
     pushListChanged() {
       for (const s of mock.streams) s.write(`event: message\ndata: ${JSON.stringify({ jsonrpc: '2.0', method: 'notifications/tools/list_changed' })}\n\n`)
     },
@@ -177,6 +197,16 @@ export async function startMcpMock(): Promise<McpMock> {
         return { jsonrpc: '2.0', id: m.id, result: { content: [{ type: 'text', text: JSON.stringify(mock.names) }] } }
       }
     }
+    if (path === '/budget/mcp') {
+      if (m.method === 'tools/list') return { jsonrpc: '2.0', id: m.id, result: { tools: budgetTools } }
+      if (m.method === 'tools/call') {
+        const name = String(m.params?.name)
+        const args = (m.params?.arguments ?? {}) as Record<string, unknown>
+        mock.calls.push({ name, args })
+        const said = name === 'say' ? args.text : (mock.budget[name] ?? { ok: true })
+        return { jsonrpc: '2.0', id: m.id, result: { content: [{ type: 'text', text: typeof said === 'string' ? said : JSON.stringify(said) }] } }
+      }
+    }
     if (m.method === 'initialize') {
       mock.initializes[path] = (mock.initializes[path] ?? 0) + 1
       return { jsonrpc: '2.0', id: m.id, result: { protocolVersion: String(m.params?.protocolVersion ?? '2025-11-25'), capabilities: { tools: { listChanged: true } }, serverInfo: { name: `mock${path}`, version: '1.0' } } }
@@ -199,7 +229,7 @@ export async function startMcpMock(): Promise<McpMock> {
     mock.seen.push({ path, method: req.method ?? '', headers: req.headers, body })
     const json = (status: number, v: unknown, h: Record<string, string> = {}) => res.writeHead(status, { 'Content-Type': 'application/json', ...h }).end(JSON.stringify(v))
 
-    if (path === '/json/mcp' || path === '/names/mcp') {
+    if (path === '/json/mcp' || path === '/names/mcp' || path === '/budget/mcp') {
       if (req.method !== 'POST') return void res.writeHead(405).end()
       const m = JSON.parse(body) as Rpc
       const a = answer(path, m)

@@ -94,6 +94,7 @@ import {
   tokenCount,
   askLabel,
   toolLabel,
+  type MessageMeta,
   toolNow,
   liveAfter,
   updateThread,
@@ -202,7 +203,7 @@ import { ASSISTANT_FRESH, useAssistantPrefs, bankWarning } from '../data/assista
 import { forgetWindow, keepWindow, lastWindow, mergeWindow, OLDER_PAGE, OPEN_PAGE, TURN_PAGE, WHOLE_LEAN, wholeMessage, type LastWindow } from '../data/agentWindows'
 import { anchorsItself, holdPlace, messageAt, placeIn, toMessage, watchHand, type Place } from './agentsScroll'
 import { NotRefreshed, OlderRow, ThreadOpening, useBackOnline, useWholeCall, useWholeText, wholeCall, wholeThoughts, WholeText, type WholeCall } from './AgentsThreadLoading'
-import { ToolCallView } from './AgentsToolCall'
+import { AboutCall, StepNames, ToolCallView } from './AgentsToolCall'
 import { isPluginTool } from '../data/toolCard'
 import { assistantName } from '../data/assistantPrefs'
 import { lastAnswered, modelSwitches, pendingModel, type ModelSwitch } from '../data/modelSwitch'
@@ -3528,7 +3529,7 @@ function Messages({ newFrom, switches, models, onOpenThread, days, threadId, mes
           )
           // Masks the agent made or listed show as tinted pictures, each with Edit mask.
           const masks = (c.name === 'make_image_mask' || c.name === 'list_image_masks') && results[j] ? agentMasks(results[j].content) : []
-          return <div key={j} className="agt-act-host" data-tool={`${m.id}:${j}`}><ToolCard tag={`${m.id}:${j}`} whole={wholeCall(threadId, m, j, results[j])} call={c} result={results[j]?.content} checked={results[j]?.checked} pending={!results[j] && answering} inTerminal={wait?.kind === 'client'} summary={wait?.summary} check={wait?.check} mailAlways={mailAlways} paste={paste} onOpenArtifact={onOpenArtifact} onOpenArtifactFull={onOpenArtifactFull} approval={wait?.kind === 'approval' ? (allow, extra) => onDecide(wait.callId, allow, extra) : undefined} />{masks.length > 0 && <MaskCards masks={masks} threadId={imagesOn ? threadId : null} disabled={answering} onSaved={onMaskSaved} />}{c.name === 'gpt_image' && !results[j] && wait?.gpt && threadId && wait.width && wait.height && <GptImageDrawing threadId={threadId} callId={wait.callId} width={wait.width} height={wait.height} drawing={wait.gpt} infographic={c.arguments?.mode === 'infographic'} />}{(c.name === 'plan_video' || c.name === 'render_video') && results[j] && <VideoStudioLink result={results[j].content} />}{c.name === 'gpt_image' && results[j] && <GptImageResult threadId={threadId} result={results[j]} onEdit={onEditPicture && !answering ? onEditPicture : undefined} />}{c.name !== 'gpt_image' && results[j] && <ToolPictures threadId={threadId} result={results[j]} />}{results[j] && row(results[j], 'Tool', [{ label: 'Copy the result', onSelect: () => copy(results[j].content) }])}</div>
+          return <div key={j} className="agt-act-host" data-tool={`${m.id}:${j}`}><ToolCard tag={`${m.id}:${j}`} whole={wholeCall(threadId, m, j, results[j])} call={c} result={results[j]?.content} checked={results[j]?.checked} meta={results[j]?.meta} pending={!results[j] && answering} inTerminal={wait?.kind === 'client'} summary={wait?.summary} check={wait?.check} mailAlways={mailAlways} paste={paste} onOpenArtifact={onOpenArtifact} onOpenArtifactFull={onOpenArtifactFull} approval={wait?.kind === 'approval' ? (allow, extra) => onDecide(wait.callId, allow, extra) : undefined} />{masks.length > 0 && <MaskCards masks={masks} threadId={imagesOn ? threadId : null} disabled={answering} onSaved={onMaskSaved} />}{c.name === 'gpt_image' && !results[j] && wait?.gpt && threadId && wait.width && wait.height && <GptImageDrawing threadId={threadId} callId={wait.callId} width={wait.width} height={wait.height} drawing={wait.gpt} infographic={c.arguments?.mode === 'infographic'} />}{(c.name === 'plan_video' || c.name === 'render_video') && results[j] && <VideoStudioLink result={results[j].content} />}{c.name === 'gpt_image' && results[j] && <GptImageResult threadId={threadId} result={results[j]} onEdit={onEditPicture && !answering ? onEditPicture : undefined} />}{c.name !== 'gpt_image' && results[j] && <ToolPictures threadId={threadId} result={results[j]} />}{results[j] && row(results[j], 'Tool', [{ label: 'Copy the result', onSelect: () => copy(results[j].content) }])}</div>
         })}
       </Fragment>,
     )
@@ -3710,7 +3711,7 @@ type MailHit = { message_id?: string; subject: string; from: string; date: strin
 const CommitDiff = lazy(() => import('./ArtifactDiff').then((m) => ({ default: m.CommitDiff })))
 
 /** One tool call: what it did in a line, and when opened, what it was given and what came back. */
-function ToolCard({ tag, whole, call: shortCall, result: shortResult, checked, pending, approval, inTerminal, summary, check, mailAlways, paste, onOpenArtifact, onOpenArtifactFull }: { /** The step in full, when it came short: read when the card is opened */ whole: (() => Promise<WholeCall>) | null; /** Where pasted page text goes, for a web read that failed */ paste?: PastePage; /** Mail reads are always allowed already */ mailAlways?: boolean; tag: string; call: ToolCall; result?: string; /** Why it ran without asking (a checked web read) */ checked?: string; pending: boolean; approval?: (allow: boolean, extra?: Parameters<typeof answerApproval>[3]) => void; inTerminal?: boolean; summary?: CallSummary; /** What Auto's check said about a web read it would not clear */ check?: string; /** Shows an artifact beside the chat (absent where ToolCard is shown without one) */ onOpenArtifact?: (id: string) => void; onOpenArtifactFull?: (id: string) => void }) {
+function ToolCard({ tag, whole, call: shortCall, result: shortResult, checked, meta, pending, approval, inTerminal, summary, check, mailAlways, paste, onOpenArtifact, onOpenArtifactFull }: { /** The step in full, when it came short: read when the card is opened */ whole: (() => Promise<WholeCall>) | null; /** Where pasted page text goes, for a web read that failed */ paste?: PastePage; /** Mail reads are always allowed already */ mailAlways?: boolean; tag: string; call: ToolCall; result?: string; /** Why it ran without asking (a checked web read) */ checked?: string; /** What its result keeps: the names a plugin call was about */ meta?: MessageMeta; pending: boolean; approval?: (allow: boolean, extra?: Parameters<typeof answerApproval>[3]) => void; inTerminal?: boolean; summary?: CallSummary; /** What Auto's check said about a web read it would not clear */ check?: string; /** Shows an artifact beside the chat (absent where ToolCard is shown without one) */ onOpenArtifact?: (id: string) => void; onOpenArtifactFull?: (id: string) => void }) {
   const all = useWholeCall(whole)
   /** Opened at least once: a closed card's general view is not worked out. */
   const [opened, setOpened] = useState(false)
@@ -3750,7 +3751,8 @@ function ToolCard({ tag, whole, call: shortCall, result: shortResult, checked, p
           <span className="agt-tool-label">{summary?.title ?? askLabel(call)}</span>
         </p>
         {summary?.image && /^\/api\/agents\/(?:images\/[0-9a-f-]{36}|threads\/[0-9a-f-]{36}\/messages\/[0-9]+\/attachments\/[0-9])$/.test(summary.image.url) && <Thumbnails pictures={[{ name: summary.image.name, src: summary.image.url, source: 'Image-to-image source', size: summary.image.size, preview: true }]} />}
-        {summary && (
+        {summary?.about && <AboutCall summary={summary} />}
+        {summary && !summary.about && (
           <dl className="agt-answers agt-ask-summary">
             {summary.rows.map(([label, value], i) => (
               <div key={i}>
@@ -3765,7 +3767,7 @@ function ToolCard({ tag, whole, call: shortCall, result: shortResult, checked, p
             <CommitDiff review={summary.commit} />
           </Suspense>
         )}
-        {summary?.body !== undefined && !summary.commit && <pre className="agt-tool-body agt-ask-mail">{summary.body || '(no text)'}</pre>}
+        {summary?.body !== undefined && !summary.commit && !summary.about && <pre className="agt-tool-body agt-ask-mail">{summary.body || '(no text)'}</pre>}
         {call.name.startsWith('mail_') && (
           <p className="muted agt-ask-why">{MAIL_READ_TOOLS.has(call.name) ? 'Mail asks you first, in every mode: what it reads is private. You can let it search and read mail in this thread for 15 minutes, or always; sending and changes still ask.' : 'Mail always asks you first, in every mode: what it reads and sends is private.'}</p>
         )}
@@ -3789,7 +3791,7 @@ function ToolCard({ tag, whole, call: shortCall, result: shortResult, checked, p
         {summary?.trust && <TrustHint server={summary.trust} />}
         <ApprovalPreview call={call} />
         {(call.name === 'create_task' || call.name === 'update_task') && !!summary?.spec && <TaskCardEdit spec={summary.spec as TaskSpec} decide={approval} />}
-        <ApprovalActions call={call} decide={approval} mailAlways={mailAlways} plugin={summary?.plugin} />
+        <ApprovalActions call={call} decide={approval} mailAlways={mailAlways} plugin={summary?.plugin} careful={summary?.about?.warn} />
       </div>
     )
   return (
@@ -3800,6 +3802,7 @@ function ToolCard({ tag, whole, call: shortCall, result: shortResult, checked, p
           {pending ? '◌' : failed ? '✕' : '✓'}
         </span>
         <span className="agt-tool-label" title={call.name === 'web_fetch' && typeof call.arguments?.url === 'string' ? call.arguments.url : isPluginTool(call.name) ? call.name : undefined}>{step?.python ? step.label : pending ? toolNow(call) : toolLabel(call, result)}</span>
+        <StepNames meta={meta} />
         {step?.python && <span className="muted"> · Python</span>}
         {inTerminal && <span className="muted"> · running…</span>}
         {helper && <OpenSubagentButton id={helper.id} name={helper.name} />}
@@ -3989,12 +3992,18 @@ function ApprovalPreview({ call }: { call: ToolCall }) {
 }
 
 /** Allow, allow from now on, or decline (with what to do instead), by what is asked. `mailAlways`: mail reads are always allowed already. */
-function ApprovalActions({ call, decide, mailAlways, plugin: pluginTool }: { call: ToolCall; decide: (allow: boolean, extra?: Parameters<typeof answerApproval>[3]) => void; mailAlways?: boolean; /** A plugin call's tool, when it can be allowed from this card */ plugin?: CallSummary['plugin'] }) {
+function ApprovalActions({ call, decide, mailAlways, plugin: pluginTool, careful }: { /** It can't be told what this changes: Decline comes first, as the main one */ careful?: boolean; call: ToolCall; decide: (allow: boolean, extra?: Parameters<typeof answerApproval>[3]) => void; mailAlways?: boolean; /** A plugin call's tool, when it can be allowed from this card */ plugin?: CallSummary['plugin'] }) {
   const [feedback, setFeedback] = useState('')
   const plan = call.name === 'exit_plan_mode'
+  const decline = (
+    <button className={`btn btn-small ${careful ? 'btn-primary' : ''}`} onClick={() => decide(false, feedback.trim() ? { feedback: feedback.trim() } : {})}>
+      {plan ? 'Keep planning' : 'Decline'}
+    </button>
+  )
   return (
     <>
       <div className="agt-ask-actions">
+        {careful && decline}
         {plan ? (
           <>
             <button className="btn btn-small btn-primary" onClick={() => decide(true, { mode: 'acceptEdits' })}>
@@ -4006,7 +4015,7 @@ function ApprovalActions({ call, decide, mailAlways, plugin: pluginTool }: { cal
           </>
         ) : (
           <>
-            <button className="btn btn-small btn-primary" onClick={() => decide(true)}>
+            <button className={`btn btn-small ${careful ? '' : 'btn-primary'}`} onClick={() => decide(true)}>
               Allow
             </button>
             {FILE_EDITS.has(call.name) && (
@@ -4032,9 +4041,7 @@ function ApprovalActions({ call, decide, mailAlways, plugin: pluginTool }: { cal
             )}
           </>
         )}
-        <button className="btn btn-small" onClick={() => decide(false, feedback.trim() ? { feedback: feedback.trim() } : {})}>
-          {plan ? 'Keep planning' : 'Decline'}
-        </button>
+        {!careful && decline}
         {MAIL_READ_TOOLS.has(call.name) && !mailAlways && (
           <button className="btn btn-small btn-ghost agt-ask-quiet" onClick={() => (decide(true, { always: 'mail_reads_always' }), window.dispatchEvent(new CustomEvent(MAIL_READS_EVENT, { detail: 'always' })))} title="Searches and reads of your mail run without asking from now on, in every thread and mode (change it in Settings → Agents → Permissions). Drafts, sends and changes still ask every time.">
             Always allow mail reads

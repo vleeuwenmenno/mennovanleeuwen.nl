@@ -83,6 +83,8 @@ COPY src/data/pdfLimits.ts ./src/data/
 COPY src/data/providerLogos.ts ./src/data/
 # The named viewport sizes of artifact_view (server/agentArtifactView.ts).
 COPY src/data/viewSizes.ts ./src/data/
+# How a plugin's stored results are read, to name what a call is about (server/pluginNames.ts).
+COPY src/data/toolCard.ts ./src/data/
 # Sign-in sessions, linked instances and synced notes live here (a volume in compose.yml).
 RUN mkdir -p /app/data && chown node:node /app/data
 ENV DATA_DIR=/app/data

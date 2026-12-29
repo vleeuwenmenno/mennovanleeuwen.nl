@@ -208,7 +208,7 @@ try {
     const w = await turn(A, t.id, call('json__write_note', { text: `x-${mode}` }))
     const card = w.asked[0]
     check(`${mode}: a write asks (${w.asked.length} asked)`, w.asked.length === 1 && card.call?.name === 'json__write_note')
-    check(`${mode}: the card shows the server, the tool and the arguments`, card?.summary?.title === 'json: write_note' && !!card.summary.rows.find(([k, v]) => k === 'Server' && v.startsWith('json (127.0.0.1')) && (card.summary.body ?? '').includes(`"text": "x-${mode}"`))
+    check(`${mode}: the card shows the server, the tool and the arguments`, card?.summary?.title === 'json: Write note' && !!card.summary.rows.find(([k, v]) => k === 'Tool' && v === 'write_note') && !!card.summary.rows.find(([k, v]) => k === 'Server' && v.startsWith('json (127.0.0.1')) && (card.summary.body ?? '').includes(`"text": "x-${mode}"`))
     check(`${mode}: allowed, it ran`, mcp.calls.length === before + 1 && w.result.includes(`wrote x-${mode}`))
   }
   const byp = await newThread(A, { permission: 'bypass' })

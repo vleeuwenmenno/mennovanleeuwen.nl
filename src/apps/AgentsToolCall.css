@@ -130,6 +130,52 @@
 .agp .agt-data-table {
   border-radius: 10px;
 }
+/* What a plugin call that asks is about (AboutCall). */
+.agt-about {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  margin: 6px 0;
+  overflow-wrap: anywhere;
+}
+.agt-about :is(p, h4, dl) {
+  margin: 0;
+}
+.agt-about h4 {
+  margin-bottom: 2px;
+  font-size: inherit;
+  font-weight: normal;
+  color: var(--muted);
+}
+.agt-about-name {
+  color: var(--fg-bright);
+}
+.agt-about-name strong {
+  font-size: 1.15em;
+}
+.agt-about-warn {
+  padding: 6px 10px;
+  border: 1px solid var(--yellow);
+  color: var(--fg-bright);
+}
+.agt-about-list {
+  margin: 0;
+  padding-left: 1.4em;
+}
+.agt-about-list li.t-yellow,
+.agt-about-name.t-yellow {
+  color: var(--yellow);
+}
+.agt-about-sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+.agp .agt-about-warn {
+  border-radius: 10px;
+}
 @media (pointer: coarse) {
   .agt-data-more > summary {
     padding: 8px 12px 8px 0;

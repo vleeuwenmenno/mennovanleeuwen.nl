@@ -4561,7 +4561,7 @@ the plugin).
   as given. With no plugin connected the tool list and the system prompt are exactly as before;
   with plugin tools, the prompt gets one line about them. A tool runs without asking only when the
   server marks it `readOnlyHint` and not `destructiveHint`; every other call shows the approval
-  card (server, tool by its exact name, the full arguments) in every permission mode, Bypass too, unless you allowed
+  card (what it is about by name, the server, the tool by its exact name, the full arguments) in every permission mode, Bypass too, unless you allowed
   that tool (below), and Plan refuses it whatever you allowed (one function, `pluginDecision`,
   decides). Results go to the model
   fenced in `<mcp_result server="…" tool="…">` as data from an outside server, not instructions:
@@ -4570,6 +4570,25 @@ the plugin).
   A plugin result counts as private data for the web-read rules. Every call (allowed,
   failed, declined, refused or needing re-auth) is logged with its arguments (to 4 KB) and time,
   the last 1,000 per account; each server's recent calls show in Settings.
+- *What a call is about*: a call mostly names things by id, so its card looks them up
+  ([`server/pluginNames.ts`](server/pluginNames.ts)) and starts with their names, a few of their
+  fields, and what would change as old → new, with when that was read. It uses only what the same
+  connection returned earlier in the chat (in a subagent's thread or its parent's too), as stored:
+  results carry a mark of the connection they came from (`agent_messages.meta`, `agent_plugins.data_mark`),
+  which survives renaming the plugin and ends with another address, header, sign-in or server. Never the
+  agent's own words, and nothing is asked of the server. A record names only its own id, not one it
+  refers to (unless the reference has its name beside it). A bare number counts only for the same kind
+  of thing, and anything that could be two things is *unknown*. Old → new is shown only for the same
+  field with the same type of value. IDs, version checks and the call exactly as sent are under *Exactly
+  what is sent*.
+  A change with an id nothing is known of goes back to the model first, not run and not asked, to look
+  it up with the server's read-only tools (once per call in a turn, three times per tool at most, and
+  only when there is such a tool; *sent back* in the call log). If it is still unknown, the card says
+  *MvL OS can't tell which item this is* and Decline is the main button (in the terminal, No is first).
+  Results that are no JSON can't be read this way, and of a list that was cut only the part before the
+  cut. Calls that run without asking are not held up. The finished step keeps the names, on the server.
+  They go into no prompt, title, log, notification or shared link, and are shown as plain text with
+  hidden and direction-changing characters made visible.
 - *Allowing a tool*: besides *Allow* and *Decline*, a plugin call's card has **Allow for…** (5, 15
   or 60 minutes: that tool of that plugin, in this thread; kept in the server's memory, so a restart
   ends it) and the quieter **Always allow…** (every thread, until revoked). *Always* asks once more,
@@ -4671,6 +4690,7 @@ the plugin).
 
 ```sh
 pnpm check:agents-plugin-allow  # allowing a plugin tool for a while or always: scope, confirmation, fingerprint, revoke, bank data, subagents, background tasks; and trusting a plugin with bank data: what runs, asks and ends it
+pnpm check:agents-approval-names  # what a plugin call is about on its card and its step: names from stored results only, collisions, references, transfers, lists, old → new, look-alikes, sent back once, the warning, subagents, long histories
 pnpm check:agents-tool-cards  # how a tool call without a view of its own is read: the fence and look-alikes, data in text, names, dates and zones, IDs, links, tables, caps, malformed and very deep results
 pnpm check:agents-mcp     # OAuth (discovery, path insertion, PKCE, CIMD vs DCR, scopes, encryption at rest, refresh ahead of expiry and after a 401, failed refresh, one refresh at a time, nothing sent to the LAN for a public server), then end to end: Streamable HTTP (JSON, SSE, sessions), list_changed, HTTP+SSE fallback, header and OAuth servers, stdio and its flag, names, results (pictures in them: kept, shown, seen by a vision model, words for one that can't see, private to the owner), approvals in every mode, the call log, names learned for dictation (tool choice, once a day, tombstones, removal), isolation between accounts, and the unchanged tool list without plugins
 ```

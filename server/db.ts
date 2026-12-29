@@ -822,6 +822,8 @@ export function database(): DatabaseSync {
   if (!cols('agent_plugins').includes('learned_at')) db.exec('ALTER TABLE agent_plugins ADD COLUMN learned_at INTEGER')
   // Added later: "Trust with bank data" (server/agentPlugins.ts BankTrust): what may run without a card in a thread with bank data, or null.
   if (!cols('agent_plugins').includes('bank_trust')) db.exec('ALTER TABLE agent_plugins ADD COLUMN bank_trust TEXT')
+  // Added later: marks whose data a plugin returns (server/agentPlugins.ts sourceOf); another one from when its address, sign-in or server changes.
+  if (!cols('agent_plugins').includes('data_mark')) db.exec('ALTER TABLE agent_plugins ADD COLUMN data_mark TEXT')
   // Dictation's personal vocabulary (server/dictationTerms.ts, src/data/vocabulary.ts): terms with
   // their spoken variants (JSON), where each came from, and how often it was used. Tombstones keep
   // auto-added terms the user deleted from being added again.

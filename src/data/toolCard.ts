@@ -66,11 +66,11 @@ function parseExact(text: string): unknown {
 
 /** The placeholders server/mcp.ts resultParts writes for what is not text. */
 const PLACEHOLDER = /^\[(?:image|audio|resource|resource link)\b.*\]$/
-/** Data where the text is that, else the text. A plugin's text can be several parts, a line each. */
-function readText(text: string, plugin: boolean): Pick<ToolAnswer, 'value' | 'notes'> {
+/** Data where the text is that, else the text. A plugin's text can be several parts, a line each. `parse`: how data is read (JSON.parse: with the types it has). */
+export function readText(text: string, plugin: boolean, parse: (t: string) => unknown = parseExact): Pick<ToolAnswer, 'value' | 'notes'> {
   const tryParse = (t: string) => {
     try {
-      return { value: parseExact(t) }
+      return { value: parse(t) }
     } catch {
       return null
     }
@@ -190,3 +190,32 @@ export function columnsOf(rows: Record<string, unknown>[], max = 8): { columns: 
 const count = (n: number, one: string) => `${n.toLocaleString('en-GB')} more ${one}${n === 1 ? '' : 's'}`
 /** "90 more rows and 2 more columns"; empty when nothing is left out. */
 export const leftOut = (rows: number, columns = 0, row = 'row') => [rows > 0 && count(rows, row), columns > 0 && count(columns, 'column')].filter(Boolean).join(' and ')
+
+// --- what a plugin call is about ---------------------------------------------------------------------
+
+export type AboutValue = string | number | boolean | null
+/** A field and its value; `from`: what it was, where the server returned that; `same`: it already is this. */
+export type AboutRow = { label: string; value: AboutValue; from?: AboutValue; same?: boolean }
+/** One thing a call names by its id: its name and a few fields as the server returned them (`at`: when), or the `id` when nothing it returned says what that is. */
+export type AboutItem = { label?: string; main?: boolean; name?: string; details?: AboutRow[]; at?: number; id?: string }
+/**
+ * What a plugin call that asks is about (server/pluginNames.ts), for its card. `count` and `unknown`
+ * are of all things, also those over the cap of `items`; `left`: values that are only under "Exactly
+ * what is sent"; `quiet`: what is sent for the server's bookkeeping. `warn`: it can't be told which
+ * item this changes, so Decline comes first.
+ */
+export type PluginAbout = { /** The plugin, as the user named it */ server: string; items: AboutItem[]; count: number; unknown: number; rows: AboutRow[]; left: number; quiet: string[]; note?: 'ids' | 'same' | 'nothing'; warn?: boolean }
+
+/** The card's own sentences, for the app and the terminal alike. */
+export function aboutText(a: PluginAbout) {
+  const { server } = a
+  const at = Math.min(...a.items.flatMap((i) => i.at ?? []))
+  const when = Number.isFinite(at) ? new Date(at).toLocaleString('en-GB', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23', ...(new Date(at).toDateString() === new Date().toDateString() ? {} : { day: 'numeric', month: 'short' }) }) : ''
+  return {
+    warn: !a.warn ? '' : a.count === 1 ? "MvL OS can't tell which item this is" : `MvL OS can't tell what ${a.unknown === a.count ? 'these are' : `${a.unknown} of these ${a.count} ${a.unknown === 1 ? 'is' : 'are'}`}`,
+    source: when ? `As ${server} returned it earlier in this chat (${when}); it may have changed since.` : '',
+    note: a.note === 'ids' ? `Nothing is sent besides ${a.count === 1 ? 'its ID' : a.count ? 'their IDs' : 'what is below'}${a.count && a.quiet.length ? ' and what is below' : ''}.` : a.note === 'same' ? `Nothing would change: ${server} returned these same values earlier.` : a.note === 'nothing' ? 'Nothing is sent with it.' : '',
+    more: a.count > a.items.length ? `${(a.count - a.items.length).toLocaleString('en-GB')} more, under “Exactly what is sent”` : '',
+    left: a.left ? `${leftOut(a.left, 0, 'value')}, under “Exactly what is sent”` : '',
+  }
+}

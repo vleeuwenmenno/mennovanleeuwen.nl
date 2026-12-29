@@ -110,7 +110,8 @@ import { runAgentCall } from './exec'
 import { Editor } from './editor'
 import { markdown } from './markdown'
 import { outlivesRewind } from '../../data/compactKeep'
-import { commitLines, assistantLines, clearedLines, compactLines, modelLines, editPreview, filePreview, runningLines, thinkingLines, todoLines, toolLines, userLines, waitingWords } from './render'
+import { accountZone, deviceZone } from '../../os/accountZone'
+import { aboutLines, withNames, commitLines, assistantLines, clearedLines, compactLines, modelLines, editPreview, filePreview, runningLines, thinkingLines, todoLines, toolLines, userLines, waitingWords } from './render'
 import { ago, box, clipLine, count, lines as toMarkup, seg, width, wrap, type Line } from './text'
 import { shortModelName } from '../../data/agentModelNames'
 import type { CallWriting } from '../../data/agentSteps'
@@ -414,7 +415,7 @@ export class Session {
         ;(m.toolCalls ?? []).forEach((c, k) => {
           const result = msgs.slice(i + 1).filter((x) => x.role === 'tool')[k]
           if (result) {
-            out.push(...toolLines(c, result.content, w, false), [])
+            out.push(...withNames(toolLines(c, result.content, w, false), result.meta, w), [])
             if (c.name === 'generate_image') { this.out(out.splice(0), this.imageArt(result.content)) }
           }
         })
@@ -689,7 +690,7 @@ export class Session {
     // A subagent's card: what it is, labelled with its name; only Yes or No (nothing "from now on").
     if (a.child) {
       const base = this.approvalSpec({ ...a, child: undefined }, w)
-      return { title: `Subagent “${a.child.name}” · ${base.title}`, preview: base.preview, question: base.question, options: [{ label: 'Yes', run: allow() }, { label: 'No, and tell it what to do differently', hint: 'esc', run: () => this.modal?.kind === 'approval' && ((this.modal.feedback = ''), this.draw()) }] }
+      return { title: `Subagent “${a.child.name}” · ${base.title}`, preview: base.preview, question: base.question, options: a.summary?.about ? base.options.filter((o) => !/^Yes, /.test(o.label)) : [{ label: 'Yes', run: allow() }, { label: 'No, and tell it what to do differently', hint: 'esc', run: () => this.modal?.kind === 'approval' && ((this.modal.feedback = ''), this.draw()) }] }
     }
     const no: Option = { label: 'No, and tell the agent what to do differently', hint: 'esc', run: () => this.modal?.kind === 'approval' && ((this.modal.feedback = ''), this.draw()) }
     const inner = w - 4
@@ -730,6 +731,17 @@ export class Session {
       if (tool) {
         forAWhile.push({ label: `Yes, and allow ${tool.tool} in this thread for 15 min`, run: allow({ always: 'plugin', minutes: 15 }) })
         always.push({ label: `Yes, and always allow ${tool.tool}…`, hint: 'every thread', run: () => this.modal?.kind === 'approval' && ((this.modal.sure = true), (this.modal.sel = 0), this.draw()) })
+      }
+      const about = a.summary.about
+      if (about) {
+        const sent = a.summary.body ?? ''
+        const what = [...aboutLines(about, rows, inner, accountZone.get().zone ?? deviceZone()), ...(a.check ? [[], ...wrap([seg(a.check, 'yellow')], inner)] : [])]
+        const fits = Math.max(6, this.ctx.size.rows - 14)
+        const cut: Line[] = what.length > fits ? [[seg(`${what.length - fits + 1} more lines: “Show all of it” prints them above.`, 'yellow')]] : []
+        const all: Option = { label: 'Show all of it, exactly as it is sent', run: () => (this.out([...what, [], ...sent.split('\n').flatMap((l) => wrap([seg(l)], this.w())), []]), this.draw()) }
+        const yes = [{ label: 'Yes', run: allow() }, ...forAWhile]
+        // It can't be told what this changes: No comes first, where Enter is.
+        return { title: a.summary.title, preview: [...what.slice(0, fits - cut.length), ...cut], question: 'Run this tool?', options: [...(about.warn ? [no, ...yes] : [...yes, no]), all, ...always] }
       }
       return { title: a.summary.title, preview: [...rows, ...body], question: tool ? 'Run this tool?' : verb, options: [{ label: 'Yes', run: allow() }, ...forAWhile, no, ...always] }
     }
@@ -1931,7 +1943,7 @@ export class Session {
     const k = this.liveCalls.findIndex((c) => c.call.name === m.toolName)
     const live = this.liveCalls.splice(k >= 0 ? k : 0, 1)[0]
     const call = live?.call ?? { name: m.toolName ?? 'tool', arguments: {} }
-    this.out([...toolLines(call, m.content, w, this.verbose), []], call.name === 'generate_image' ? this.imageArt(m.content) : undefined)
+    this.out([...withNames(toolLines(call, m.content, w, this.verbose), m.meta, w), []], call.name === 'generate_image' ? this.imageArt(m.content) : undefined)
   }
 
   /** Runs a terminal tool call here and sends back what it printed: the same runner the Agents app uses. */
