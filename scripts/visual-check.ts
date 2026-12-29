@@ -4,8 +4,9 @@
 // nodes apart, every example in the Agents prompt is itself a valid spec, and the scene kind's SVG
 // sanitizer (svg.ts) lets no script, handler, outside reference or loading CSS through.
 
-import { parseLoose, parseVisual, visualBlockText, validateVisual, compareChange, withUnit, sparkText, ratingText, type Visual, type VisualResult } from '../src/data/visual/spec.ts'
+import { isNumberCell, isTotalLabel, parseLoose, parseVisual, visualBlockText, validateVisual, compareChange, compareStep, progressState, withUnit, sparkText, ratingText, type Visual, type VisualResult } from '../src/data/visual/spec.ts'
 import { layered } from '../src/data/visual/layout.ts'
+import { HUES, hueAt } from '../src/data/visual/hues.ts'
 import { VISUAL_PROMPT } from '../src/data/visual/prompt.ts'
 import { parseMarkdown } from '../src/data/markdown/parse.ts'
 import { resolveColours, sanitizeSvg, serializeSvg, SCENE_LIMITS, SCENE_PALETTE, type ScenePalette } from '../src/data/visual/svg.ts'
@@ -709,6 +710,156 @@ const bad = (name: string, src: string, path: string | RegExp, message?: RegExp)
   check('prompt: has a matrix example', VISUAL_PROMPT.includes('"type":"matrix"'))
 }
 
+// --- compare with several periods, a row's own direction and results -----------------------------
+{
+  const spec = JSON.stringify({ type: 'compare', unit: '€', columns: ['Oct', 'Nov', 'Dec'], items: [
+    { label: 'Income', values: [2900, 2900, 3100], good: 'up' },
+    { label: 'Bills', values: [900, null, 940], good: 'down' },
+    { label: 'Food', values: [310.1, 420.2, 380.3], good: 'down' },
+    { label: 'Left', values: [1689.9, 0, 1779.7], good: 'up', total: true },
+  ] })
+  const r = parseVisual(spec)
+  const v = r.ok ? r.visuals[0] : undefined
+  check('columns: read without warnings, nulls included', r.ok && !r.warnings.length, r)
+  if (v?.type === 'compare') {
+    check('columns: names and values in order, a and b the last two', v.columns?.join() === 'Oct,Nov,Dec' && v.items[1].values?.join() === '900,,940' && v.items[1].a === null && v.items[1].b === 940, v)
+    check('columns: good per row, total marked', v.items[0].good === 'up' && v.items[1].good === 'down' && v.items[3].total === true && !v.items[0].total, v.items)
+  } else check('columns: is a compare', false, r)
+  const text = visualBlockText(spec)
+  check('columns: text version is a table with the last change', JSON.stringify(text) === JSON.stringify([' | Oct | Nov | Dec | Change', 'Income | €2,900 | €2,900 | €3,100 | +€200, +6.9%', 'Bills | €900 | – | €940 | –', 'Food | €310.10 | €420.20 | €380.30 | -€39.90, -9.5%', 'Left | €1,689.90 | €0 | €1,779.70 | +€1,779.70']), text)
+  const steps = [compareStep({ label: 'x', a: 420, b: 380, good: 'down' }, '€', 'up'), compareStep({ label: 'x', a: null, b: 3 }, '€', 'up'), compareStep({ label: 'x', a: 3, b: 3 }, '€', 'up')]
+  check('columns: a row direction wins over the global one, null and equal are neutral', steps.map((x) => x.tone).join() === 'good,neutral,neutral', steps)
+  check('compare: a row direction wins with two sides too, "none" switches colour off', compareChange({ label: 'x', a: 1, b: 2, good: 'down' }, '€', 'up').tone === 'bad' && compareChange({ label: 'x', a: 1, b: 2, good: 'none' }, '€', 'up').tone === 'neutral')
+  const [two] = good('two columns', '{"type":"compare","unit":"€","columns":["Nov","Dec"],"items":[{"label":"Bills","values":[900,950]}]}')
+  check('columns: two of them are the two sides', two?.type === 'compare' && !two.columns && two.a === 'Nov' && two.b === 'Dec' && two.items[0].a === 900 && two.items[0].b === 950 && !two.items[0].values, two)
+  const [named] = good('columns by name', '{"type":"compare","columns":["Category","Q1","Q2","Q3"],"items":[{"label":"Sales","Q1":1,"Q2":"2","Q3":3}]}')
+  check('columns: a head over the labels is not a period, values may go by name', named?.type === 'compare' && named.columns?.join() === 'Q1,Q2,Q3' && named.items[0].values?.join() === '1,2,3', named)
+  const [periods] = good('periods as names', '{"type":"compare","periods":["A","B","C"],"rows":[["x",1,2,3]]}')
+  check('columns: labels/names/periods extend to more than two', periods?.type === 'compare' && periods.columns?.join() === 'A,B,C' && periods.items[0].values?.join() === '1,2,3', periods)
+  const old = parseVisual('{"type":"compare","labels":["A","B","C"],"items":[{"label":"x","a":1,"b":2}]}')
+  check('columns: old a/b rows with an extra name stay two sides', old.ok && !old.warnings.length && old.visuals[0].type === 'compare' && !old.visuals[0].columns && old.visuals[0].b === 'B', old)
+  const short = parseVisual('{"type":"compare","columns":["A","B","C"],"items":[{"label":"x","values":[1,2]},{"label":"y","values":[1,"lots",3]}]}')
+  check('columns: a short row and a word warn and stay empty', short.ok && short.visuals[0].type === 'compare' && short.visuals[0].items[0].values?.join() === '1,2,' && short.warnings.some((w) => w.path === 'items[0].values') && short.warnings.some((w) => w.path === 'items[1].values[1]'), short)
+  const nameless = parseVisual('{"type":"compare","items":[{"label":"x","values":[1,2,3]}]}')
+  check('columns: missing names warn', nameless.ok && nameless.warnings.some((w) => w.path === 'columns' && !w.kind), nameless)
+  const many = parseVisual(JSON.stringify({ type: 'compare', columns: Array.from({ length: 12 }, (_, i) => `M${i + 1}`), items: [{ label: 'x', values: Array.from({ length: 12 }, (_, i) => i + 1) }] }))
+  check('columns: past the limit the newest are kept', many.ok && many.visuals[0].type === 'compare' && many.visuals[0].columns?.join() === 'M5,M6,M7,M8,M9,M10,M11,M12' && many.visuals[0].items[0].b === 12 && many.warnings.every((w) => w.kind === 'info'), many)
+}
+
+// --- waterfall -----------------------------------------------------------------------------------
+{
+  const spec = '{"type":"waterfall","title":"November","unit":"€","start":{"label":"Start","value":400.1},"items":[{"label":"Salary","value":3000.2},{"label":"Bills","value":-1600.3},{"label":"After bills","subtotal":true},{"label":"Savings","value":-200}],"end":{"label":"End","value":1600}}'
+  const r = parseVisual(spec)
+  const v = r.ok ? r.visuals[0] : undefined
+  check('waterfall: reads without warnings', r.ok && !r.warnings.length, r)
+  if (v?.type === 'waterfall') {
+    check('waterfall: running balances without float dust', v.rows.map((x) => x.balance).join() === '400.1,3400.3,1800,1800,1600,1600', v.rows)
+    check('waterfall: kinds in order, no gap', v.rows.map((x) => x.kind).join() === 'start,change,change,subtotal,change,end', v.rows)
+  }
+  const text = visualBlockText(spec)
+  check('waterfall: text version', JSON.stringify(text) === JSON.stringify(['November', 'Start: €400.10', 'Salary: +€3,000.20 → €3,400.30', 'Bills: -€1,600.30 → €1,800', 'After bills: €1,800', 'Savings: -€200 → €1,600', 'End: €1,600']), text)
+  const bare = parseVisual('{"type":"waterfall","start":400,"items":[{"label":"In","value":10}],"end":410}')
+  check('waterfall: bare numbers for start and end', bare.ok && !bare.warnings.length && bare.visuals[0].type === 'waterfall' && bare.visuals[0].rows[0].label === 'Start' && bare.visuals[0].rows.at(-1)?.label === 'End', bare)
+  const none = parseVisual('{"type":"waterfall","items":[["Fees","€120"],"Costs: -€45.50",{"label":"Tax","amount":"−€20"},{"label":"Refund","in":5},{"label":"Post","out":4}]}')
+  check('waterfall: no start is 0 without a row, the end is worked out, amounts read in many forms', none.ok && !none.warnings.length && none.visuals[0].type === 'waterfall' && none.visuals[0].rows.map((x) => `${x.kind}:${x.value}`).join() === 'change:120,change:-45.5,change:-20,change:5,change:-4,end:55.5' && none.visuals[0].rows.every((x) => x.count === undefined), none)
+  const off = parseVisual('{"type":"waterfall","unit":"€","start":400,"items":[{"label":"Salary","value":3000},{"label":"Bills","value":-1600}],"end":1750}')
+  const gap = off.ok && off.visuals[0].type === 'waterfall' ? off.visuals[0].rows.find((x) => x.kind === 'gap') : undefined
+  check('waterfall: an end that does not add up gets an Unaccounted row', gap?.label === 'Unaccounted' && gap.value === -50 && gap.balance === 1750, off)
+  check('waterfall: and a warning naming both sums', off.ok && off.warnings.some((w) => w.path === 'end' && !w.kind && w.message.includes('€1,800') && w.message.includes('€1,750')), off)
+  const cent = parseVisual('{"type":"waterfall","start":0.1,"items":[{"label":"a","value":0.2}],"end":0.31}')
+  check('waterfall: a cent of rounding is no gap', cent.ok && !cent.warnings.length && cent.visuals[0].type === 'waterfall' && !cent.visuals[0].rows.some((x) => x.kind === 'gap'), cent)
+  const below = parseVisual('{"type":"waterfall","start":100,"items":[{"label":"Rent","value":-250},{"label":"Pay","value":80}]}')
+  check('waterfall: a balance may go below zero', below.ok && !below.warnings.length && below.visuals[0].type === 'waterfall' && below.visuals[0].rows.map((x) => x.balance).join() === '100,-150,-70,-70', below)
+  const sub = parseVisual('{"type":"waterfall","items":[{"label":"a","value":10},{"label":"So far","subtotal":true,"value":12}]}')
+  check('waterfall: a wrong subtotal warns and shows the real one', sub.ok && sub.warnings.some((w) => w.path === 'items[1]') && sub.visuals[0].type === 'waterfall' && sub.visuals[0].rows[1].value === 10, sub)
+  const long = parseVisual(JSON.stringify({ type: 'waterfall', items: Array.from({ length: 70 }, (_, i) => ({ label: `r${i}`, value: 1 })), end: 70 }))
+  check('waterfall: past the limit the others are added together, so it still adds up', long.ok && long.warnings.every((w) => w.kind === 'info') && long.visuals[0].type === 'waterfall' && long.visuals[0].rows.length === 62 && long.visuals[0].rows[60].value === 10, long.ok ? long.warnings : long)
+  check('waterfall: type aliases', ['cashflow', 'cash_flow', 'cash flow', 'bridge', 'balance'].every((t) => good(`waterfall alias ${t}`, JSON.stringify({ type: t, items: [{ label: 'x', value: 1 }] }))[0]?.type === 'waterfall'))
+  bad('waterfall without items', '{"type":"waterfall","start":3}', 'items')
+  bad('waterfall without numbers', '{"type":"waterfall","items":[{"label":"x"}]}', 'items', /no items/)
+}
+
+// --- breakdown -----------------------------------------------------------------------------------
+{
+  const spec = '{"type":"breakdown","title":"Where it goes","unit":"€","total":3000,"items":[{"label":"Rent","value":900},{"label":"Food","value":450.5},{"label":"Coffee","value":4}]}'
+  const r = parseVisual(spec)
+  const v = r.ok ? r.visuals[0] : undefined
+  check('breakdown: reads without warnings, the rest is Left', r.ok && !r.warnings.length && v?.type === 'breakdown' && v.rest?.label === 'Left' && v.rest.value === 1645.5 && !v.over, r)
+  const text = visualBlockText(spec)
+  check('breakdown: text version', JSON.stringify(text) === JSON.stringify(['Where it goes', 'Rent   ███        €900 (30%)', 'Food   ██         €450.50 (15%)', 'Coffee            €4 (<1%)', 'Left   █████      €1,645.50 (55%)', 'Total: €3,000']), text)
+  const sum = parseVisual('{"type":"breakdown","items":[{"label":"a","amount":0.1},{"label":"b","value":0.2}]}')
+  check('breakdown: the total is the sum when left out, without dust', sum.ok && !sum.warnings.length && sum.visuals[0].type === 'breakdown' && sum.visuals[0].total === 0.3 && !sum.visuals[0].rest && sum.visuals[0].items[0].count === undefined, sum)
+  const [named] = good('breakdown rest label', '{"type":"breakdown","total":100,"rest":"Free","items":[{"label":"Used","value":60}]}')
+  check('breakdown: rest names what is left', named?.type === 'breakdown' && named.rest?.label === 'Free' && named.rest.value === 40, named)
+  const over = parseVisual('{"type":"breakdown","unit":"€","total":1000,"items":[{"label":"a","value":700},{"label":"b","value":450}]}')
+  check('breakdown: parts past the total say how much, with no rest', over.ok && over.visuals[0].type === 'breakdown' && over.visuals[0].over === 150 && over.visuals[0].sum === 1150 && !over.visuals[0].rest, over)
+  check('breakdown: past the total in the text version', !!visualBlockText('{"type":"breakdown","unit":"€","total":1000,"items":[{"label":"a","value":700},{"label":"b","value":450}]}')?.includes('€1,150 of €1,000 · €150 over'))
+  const neg = parseVisual('{"type":"breakdown","total":0,"items":[{"label":"a","value":7},{"label":"b","value":-4}]}')
+  check('breakdown: a part below zero and a total of zero warn', neg.ok && neg.warnings.some((w) => w.path === 'items[1]') && neg.warnings.some((w) => w.path === 'total') && neg.visuals[0].type === 'breakdown' && neg.visuals[0].total === 7, neg)
+  const many = parseVisual(JSON.stringify({ type: 'breakdown', total: 60, items: Array.from({ length: 50 }, (_, i) => ({ label: `p${i}`, value: 1 })) }))
+  check('breakdown: past the limit the others are added together', many.ok && many.visuals[0].type === 'breakdown' && many.visuals[0].items.length === 41 && many.visuals[0].items[40].value === 10 && many.visuals[0].rest?.value === 10, many)
+  check('breakdown: type aliases', ['split', 'share', 'allocation', 'composition'].every((t) => good(`breakdown alias ${t}`, JSON.stringify({ type: t, items: [{ label: 'x', value: 1 }] }))[0]?.type === 'breakdown'))
+  check('breakdown: more parts than hues still differ', new Set(Array.from({ length: HUES.length * 3 }, (_, i) => hueAt(i))).size === HUES.length * 3)
+  bad('breakdown without parts', '{"type":"breakdown","total":5}', 'items')
+  bad('breakdown of nothing', '{"type":"breakdown","items":[{"label":"x","value":0}]}', 'items', /above zero/)
+}
+
+// --- progress: goals and limits, and when a total means something ---------------------------------
+{
+  const read = (src: string) => {
+    const [v] = good('progress goals', src)
+    return v?.type === 'progress' ? v : undefined
+  }
+  const same = read('{"type":"progress","unit":"€","items":[{"label":"a","value":10,"max":100},{"label":"b","value":20,"max":100}]}')
+  check('progress: no total when every row has the same max', same?.total === false, same)
+  check('progress: total:true still wins', read('{"type":"progress","unit":"€","total":true,"items":[{"label":"a","value":10,"max":100},{"label":"b","value":20,"max":100}]}')?.total === true)
+  const goalRows = (extra: string, key: string) => read(`{"type":"${extra}","unit":"€","items":[{"label":"a","value":100,"${key}":100},{"label":"b","value":20,"${key}":90}]}`)?.items.map((it) => !!it.goal).join()
+  check('progress: goal and target are something to reach, max and limit are not', goalRows('progress', 'goal') === 'true,true' && goalRows('progress', 'target') === 'true,true' && goalRows('progress', 'max') === 'false,false' && goalRows('progress', 'limit') === 'false,false' && goalRows('budgets', 'budget') === 'false,false')
+  check('progress: the goal(s) type alias and good:"up" imply goals, good:"down" does not', goalRows('goals', 'max') === 'true,true' && goalRows('progress","good":"up', 'max') === 'true,true' && goalRows('goals","good":"down', 'goal') === 'false,false')
+  const states = [progressState(100, 100, '€', true), progressState(80, 100, '€', true), progressState(120, 100, '€', true), progressState(100, 100, '€'), progressState(120, 100, '€'), progressState(3.3, 1.1 + 2.2, '€')]
+  check('progress: a goal is to go and then reached, a limit left and then over', states.map((x) => `${x.tone}: ${x.detail}`).join(' | ') === 'reached: reached | going: €20 to go | reached: reached, €20 extra | near: €0 left | over: €20 over | near: €0 left', states)
+  const text = visualBlockText('{"type":"goals","unit":"€","items":[{"label":"Bike","value":500,"max":500},{"label":"Trip","value":0.3,"max":1.1}]}')
+  check('progress: goals in the text version, total without dust', !!text && text[0].endsWith('€500 / €500 · reached') && text[1].endsWith('€0.80 to go') && text[2].endsWith('€500.30 / €501.10 · €0.80 to go'), text)
+}
+
+// --- tables: number cells and a result row ---------------------------------------------------------
+{
+  const yes = ['€380', '-€45.50', '−5', '+12%', '€1,325.00', '$ 12', '12 GB', '1,200', '38%', '12 €', 'EUR 40', '–', '~€390', '+€68']
+  const no = ['€240 (only €10 covered)', 'Rent', '2026-12-03', 'R2D2', '3 bedrooms', '', 'icon', '€']
+  check('table: currency, signs and percents are number cells', yes.every(isNumberCell), yes.filter((x) => !isNumberCell(x)))
+  check('table: words, dates and explained amounts are not', !no.some(isNumberCell), no.filter(isNumberCell))
+  const totals = ['Total', 'total:', 'Grand total', 'Net', 'Net result', 'Sum', 'Total spent', 'Total per month']
+  const rows = ['Netflix', 'Network', 'Total War', 'Summer', 'Groceries', 'Nettles']
+  check('table: a result row by its first cell', totals.every(isTotalLabel) && !rows.some(isTotalLabel), [totals.filter((x) => !isTotalLabel(x)), rows.filter(isTotalLabel)])
+}
+
+// --- hints for the model: drew fine, chose poorly --------------------------------------------------
+{
+  const hintsOf = (src: string) => {
+    const r = parseVisual(src)
+    return r.ok ? r.warnings.filter((w) => w.kind === 'hint').map((w) => w.suggest).join() : 'error'
+  }
+  const rows = (...values: number[]) => values.map((value, i) => ({ label: `r${i}`, value, max: 3000 }))
+  const cards = (texts: string[]) => JSON.stringify({ type: 'cards', cards: texts.map((text, i) => ({ label: `Month ${i}`, text })) })
+  check('hint: compare without names', hintsOf('{"type":"compare","unit":"€","items":[{"label":"x","a":1,"b":2}]}') === 'compare')
+  check('hint: progress against one shared amount', hintsOf(JSON.stringify({ type: 'progress', unit: '€', items: rows(900, 400, 100) })) === 'breakdown')
+  check('hint: and with the income itself as a row, money in and out', hintsOf(JSON.stringify({ type: 'progress', unit: '€', items: rows(3000, 900, 400) })) === 'waterfall')
+  check('hint: amounts in card text', hintsOf(cards(['In €3,000 · bills €900 · food €310.50', 'In €3,100, bills €950, food €400'])) === 'compare')
+  const fine: [string, string][] = [
+    ['named compare', '{"type":"compare","a":"Nov","b":"Dec","unit":"€","items":[{"label":"x","a":1,"b":2}]}'],
+    ['compare with columns', '{"type":"compare","columns":["Oct","Nov","Dec"],"items":[{"label":"x","values":[1,2,3]}]}'],
+    ['budgets with their own limits', '{"type":"progress","unit":"€","items":[{"label":"a","value":1,"max":100},{"label":"b","value":1,"max":100},{"label":"c","value":1,"max":50}]}'],
+    ['two rows with the same max', JSON.stringify({ type: 'progress', unit: '€', items: rows(1, 2) })],
+    ['the same max without money', JSON.stringify({ type: 'progress', unit: 'h', items: rows(1, 2, 3) })],
+    ['the same savings goal', '{"type":"goals","unit":"€","items":[{"label":"a","value":1,"max":100},{"label":"b","value":2,"max":100},{"label":"c","value":3,"max":100}]}'],
+    ['cards with one price each', cards(['A small one, €900', 'A big one, €1,200', '8 GB, 512 GB, 14 inch, €700'])],
+    ['one card with amounts', cards(['€1, €2 and €3', 'Nothing'])],
+    ['a waterfall below zero', '{"type":"waterfall","start":1,"items":[{"label":"x","value":-5}]}'],
+    ['a breakdown', '{"type":"breakdown","total":10,"items":[{"label":"x","value":5}]}'],
+  ]
+  for (const [name, src] of fine) check(`no hint: ${name}`, hintsOf(src) === '', hintsOf(src))
+}
+
 // --- numbers with units (progress, compare, heatmap, calendar) ---------------------------------
 check('units: currency keeps cents unless whole', withUnit(125.5, '€') === '€125.50' && withUnit(125, '€') === '€125' && withUnit(1234.5, '$') === '$1,234.50' && withUnit(-3.1, '£') === '-£3.10', [withUnit(125.5, '€'), withUnit(125, '€'), withUnit(1234.5, '$'), withUnit(-3.1, '£')])
 {
@@ -741,6 +892,11 @@ check('units: percent, words and no unit', withUnit(12.345, '%') === '12.35%' &&
     ['matrix from options, criteria and scores', '{"options":["A","B"],"criteria":["Price"],"scores":[[1,2]]}', 'matrix'],
     ['plain items stay a list', '{"items":[{"title":"Bread"},{"title":"Milk"}]}', 'list'],
     ['grouped items stay a list', '{"groups":[{"title":"Clothes","items":["Socks"]}]}', 'list'],
+    ['compare from columns and values', '{"columns":["Oct","Nov"],"items":[{"label":"Food","values":[1,2]}]}', 'compare'],
+    ['waterfall from amounts between a start and an end', '{"start":400,"items":[{"label":"Pay","value":10},{"label":"Rent","value":-5}],"end":405}', 'waterfall'],
+    ['breakdown from amounts and their total', '{"total":3000,"items":[{"label":"Rent","value":900},{"label":"Food","value":300}]}', 'breakdown'],
+    ['a trip with a start and end date stays a list', '{"start":"2026-12-01","end":"2026-12-05","items":[{"title":"Museum"},{"title":"Dinner"}]}', 'list'],
+    ['a shopping list with a total stays a list', '{"total":12,"items":[{"title":"Bread","value":"€2"},{"title":"Milk","value":"€1"}]}', 'list'],
     ['columns and rows stay a table', '{"columns":["A","B"],"rows":[["1","2"]]}', 'table'],
     ['events stay a timeline', '{"events":[{"when":"1969","label":"Moon landing"}]}', 'timeline'],
   ]
@@ -824,7 +980,7 @@ check('units: percent, words and no unit', withUnit(12.345, '%') === '12.35%' &&
     }
     examples.push(VISUAL_PROMPT.slice(i, j + 1))
   }
-  check('prompt: has examples of every type', ['flow', 'grid', 'tree', 'timeline', 'chart', 'cards', 'list', 'table', 'scene', 'status', 'progress', 'calendar', 'compare', 'heatmap', 'stats', 'matrix'].every((t) => examples.some((e) => e.includes(`"type":"${t}"`))), examples.length)
+  check('prompt: has examples of every type', ['flow', 'grid', 'tree', 'timeline', 'chart', 'cards', 'list', 'table', 'scene', 'status', 'progress', 'calendar', 'compare', 'heatmap', 'stats', 'matrix', 'waterfall', 'breakdown'].every((t) => examples.some((e) => e.includes(`"type":"${t}"`))), examples.length)
   for (const e of examples) {
     const r = parseVisual(e)
     check(`prompt example is valid: ${e.slice(0, 50)}…`, r.ok && !r.warnings.length, r.ok ? r.warnings : r.errors)

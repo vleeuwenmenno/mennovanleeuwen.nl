@@ -483,7 +483,8 @@
 /* Cards and tables. */
 .vis .vis-cards {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 170px), 1fr));
+  /* As many as fit at 170px, up to --card-cols (balancedCols), so they fill the width evenly. */
+  grid-template-columns: repeat(auto-fit, minmax(max(min(100%, 170px), (100% - (var(--card-cols, 4) - 1) * 8px) / var(--card-cols, 4)), 1fr));
   gap: 8px;
 }
 .vis-card {
@@ -494,14 +495,23 @@
 }
 .vis-card-head {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  gap: 4px 8px;
   color: var(--fg-bright);
 }
-.vis-card-head strong {
-  flex: 1;
+/* The title keeps its words whole, so a badge that does not fit beside it goes under it. */
+.vis-card-title {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  gap: 8px;
   min-width: 0;
-  overflow-wrap: anywhere;
+  max-width: 100%;
+}
+.vis-card-title strong {
+  min-width: 0;
+  overflow-wrap: break-word;
 }
 .vis .vis-card p {
   margin: 6px 0 0;
@@ -637,6 +647,7 @@
 .vis .vis-table {
   overflow-x: auto;
   max-width: 100%;
+  margin-bottom: 0;
 }
 .vis .vis-table table {
   border-collapse: collapse;
@@ -654,6 +665,14 @@
   background: var(--panel-2);
   text-align: left;
 }
+/* A result row (Total, Net): bold, with a rule above it. */
+.vis .vis-table tr.is-total > td {
+  border-top: 2px solid var(--line-strong);
+  font-weight: 700;
+}
+.vis .vis-table tr.is-total > td:not(.is-good, .is-bad) {
+  color: var(--fg-bright);
+}
 .vis-cell {
   display: inline-flex;
   align-items: center;
@@ -661,14 +680,23 @@
 }
 
 /* Charts: thin marks, recessive grid, the hover layer in HTML. */
-.vis-chart {
+/* The Table button: over the bottom border on hover, in the margin around it, as Spec and Copy are at
+   the top, so it covers nothing and keeps no room free. On the left, since the next visual's own
+   buttons are on the right. Touch screens show it (below). */
+.vis .vis-one {
   position: relative;
 }
 .vis .vis-chart-toggle {
-  display: block;
-  margin: 6px 0 0 auto;
+  position: absolute;
+  z-index: 1;
+  left: 0;
+  bottom: -20px;
   opacity: 0;
   transition: opacity 0.12s;
+}
+/* Room for it above the spec shown under the visual. */
+.vis > .vis-one:has(.vis-chart-toggle) ~ .vis-source {
+  margin-top: 20px;
 }
 .vis:hover .vis-chart-toggle,
 .vis .vis-chart-toggle:focus-visible {
@@ -770,9 +798,6 @@
 }
 
 /* Progress: values measured against a limit or goal (progress.tsx). */
-.vis-progress {
-  position: relative;
-}
 .vis .vis-prog-list {
   display: flex;
   flex-direction: column;
@@ -829,6 +854,9 @@
   left: 0;
   border-radius: 4px;
   background: var(--green);
+}
+.vis-prog-fill.is-going {
+  background: var(--accent);
 }
 .vis-prog-fill.is-near {
   background: var(--yellow);
@@ -937,15 +965,18 @@
   background: var(--accent);
 }
 .vis .vis-cmp-list {
+  display: grid;
+  grid-template-columns: fit-content(200px) minmax(60px, 1fr) max-content max-content;
+  gap: 0 14px;
   list-style: none;
   margin: 0;
   padding: 0;
 }
 .vis .vis-cmp-row {
   display: grid;
-  grid-template-columns: 140px minmax(60px, 1fr) 184px;
+  grid-template-columns: subgrid;
+  grid-column: 1 / -1;
   align-items: center;
-  gap: 4px 10px;
   padding: 7px 0;
   border-top: 1px solid var(--line);
 }
@@ -987,37 +1018,306 @@
 .vis .vis-cmp-fill.is-empty {
   min-width: 0;
 }
-.vis .vis-cmp-change {
+.vis :is(.vis-cmp-values, .vis-cmp-change) {
   color: var(--fg);
   font-size: 12px;
   text-align: right;
-  white-space: normal;
-  overflow-wrap: anywhere;
+  white-space: nowrap;
   font-variant-numeric: tabular-nums;
 }
-.vis .vis-cmp-change.is-good {
+.vis :is(.vis-cmp-change, .vis-cmp-step).is-good {
   color: var(--green);
 }
-.vis .vis-cmp-change.is-bad {
+.vis :is(.vis-cmp-change, .vis-cmp-step).is-bad {
   color: var(--red);
 }
-@container (max-width: 460px) {
-  .vis .vis-cmp-row {
-    grid-template-columns: minmax(0, 1fr);
-    gap: 5px;
+.vis :is(.vis-cmp-row, .vis-cmp-line).is-total {
+  border-top: 2px solid var(--line-strong);
+  font-weight: 700;
+}
+.vis .is-total .vis-cmp-values {
+  color: var(--fg-bright);
+}
+
+/* Three or more periods: aligned columns, a thin bar under each number, the last change at the end. */
+.vis .vis-cmp-scroll {
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+}
+.vis .vis-cmp-periods {
+  display: grid;
+  grid-template-columns: fit-content(200px) repeat(var(--n), minmax(max-content, 1fr)) max-content;
+  gap: 0 14px;
+}
+.vis .vis-cmp-line {
+  display: grid;
+  grid-template-columns: subgrid;
+  grid-column: 1 / -1;
+  align-items: center;
+  padding: 7px 0;
+  border-top: 1px solid var(--line);
+}
+.vis .vis-cmp-line.is-head {
+  border-top: 0;
+  padding: 0 0 5px;
+  color: var(--muted);
+}
+.vis .vis-cmp-line.is-head + .vis-cmp-line {
+  border-top-color: var(--line-strong);
+}
+/* The name stays in view while the periods scroll. */
+.vis .vis-cmp-periods .vis-cmp-label {
+  position: sticky;
+  z-index: 1;
+  left: 0;
+  display: flex;
+  align-items: center;
+  align-self: stretch;
+  min-width: 90px;
+  padding-right: 6px;
+  background: linear-gradient(var(--panel-2) 0 0), var(--panel-solid);
+}
+.vis :is(.vis-cmp-cell, .vis-cmp-step) {
+  color: var(--fg);
+  font-size: 12px;
+  text-align: right;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.vis .is-head :is(.vis-cmp-cell, .vis-cmp-step) {
+  color: var(--muted);
+}
+.vis .vis-cmp-cell .vis-cmp-track {
+  height: 4px;
+  margin-top: 3px;
+}
+.vis .vis-cmp-step small {
+  display: block;
+  font-size: 11px;
+}
+/* Narrow: the name on a line of its own, then the bars, then the numbers with the change beside them. */
+@container (max-width: 560px) {
+  .vis .vis-cmp-list {
+    display: block;
   }
-  .vis .vis-cmp-change {
-    text-align: left;
+  .vis .vis-cmp-row {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: 5px 12px;
+  }
+  .vis .vis-cmp-row > :is(.vis-cmp-label, .vis-cmp-bars) {
+    flex: 1 0 100%;
+  }
+  .vis .vis-cmp-periods {
+    grid-template-columns: repeat(var(--n), minmax(max-content, 1fr)) max-content;
+    gap: 0 10px;
+  }
+  .vis .vis-cmp-periods .vis-cmp-label {
+    grid-column: 1 / -1;
+    justify-self: start;
+    max-width: 100cqw;
+    margin-bottom: 3px;
+    background: none;
   }
 }
-@media (max-width: 480px) {
-  .vis .vis-cmp-row {
-    grid-template-columns: minmax(0, 1fr);
-    gap: 5px;
+
+/* Waterfall: a floating bar per amount on one scale, the signed amount and the running balance. */
+.vis :is(.vis-wf, .vis-bd) {
+  container-type: inline-size;
+}
+.vis .vis-wf-list {
+  display: grid;
+  grid-template-columns: fit-content(220px) minmax(60px, 1fr) max-content max-content;
+  gap: 0 14px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.vis .vis-wf-row {
+  display: grid;
+  grid-template-columns: subgrid;
+  grid-column: 1 / -1;
+  align-items: center;
+  margin: 0;
+  padding: 4px 0;
+}
+.vis .vis-wf-head {
+  padding: 0;
+  color: var(--muted);
+  font-size: 11px;
+}
+.vis .vis-wf-head .vis-wf-amount {
+  grid-column: 3;
+}
+.vis :is(.vis-wf-label, .vis-bd-label) {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  color: var(--fg-bright);
+  overflow-wrap: anywhere;
+}
+.vis .vis-row-note {
+  display: block;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 400;
+}
+.vis .vis-wf-track {
+  position: relative;
+  align-self: stretch;
+  min-height: 14px;
+}
+/* Where the balance is zero, only when it goes below. */
+.vis .has-zero .vis-wf-track::before {
+  content: '';
+  position: absolute;
+  top: -4px;
+  bottom: -4px;
+  left: var(--zero);
+  width: 1px;
+  background: var(--muted);
+}
+.vis .vis-wf-fill {
+  position: absolute;
+  top: 50%;
+  height: 12px;
+  min-width: 2px;
+  border-radius: 3px;
+  background: var(--accent);
+  transform: translateY(-50%);
+}
+.vis .is-in .vis-wf-fill {
+  background: var(--green);
+}
+.vis .is-out .vis-wf-fill {
+  background: var(--orange);
+}
+.vis .is-gap .vis-wf-fill {
+  border: 1px solid var(--yellow);
+  background: repeating-linear-gradient(135deg, transparent 0 3px, var(--yellow) 3px 5px);
+}
+.vis :is(.vis-wf-amount, .vis-wf-balance, .vis-bd-amount, .vis-bd-pct) {
+  text-align: right;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.vis .is-in .vis-wf-amount {
+  color: var(--green);
+}
+.vis .is-out .vis-wf-amount {
+  color: var(--orange);
+}
+.vis .is-gap .vis-wf-amount {
+  color: var(--yellow);
+}
+.vis .vis-wf-row:is(.is-start, .is-subtotal, .is-end) {
+  color: var(--fg-bright);
+  font-weight: 700;
+}
+.vis .vis-wf-row:is(.is-subtotal, .is-end) {
+  border-top: 1px solid var(--line-strong);
+}
+@container (max-width: 480px) {
+  .vis .vis-wf-list {
+    grid-template-columns: minmax(0, 1fr) max-content max-content;
+    gap: 0 12px;
   }
-  .vis .vis-cmp-change {
-    text-align: left;
+  .vis .vis-wf-row {
+    row-gap: 3px;
+    padding: 5px 0;
   }
+  .vis .vis-wf-head .vis-wf-amount {
+    grid-column: 2;
+  }
+  .vis .vis-wf-track {
+    grid-row: 2;
+    grid-column: 1 / -1;
+  }
+  .vis .has-zero .vis-wf-track::before {
+    top: 0;
+    bottom: 0;
+  }
+}
+
+/* Breakdown: one stacked bar, then a row per part of the whole. */
+.vis .vis-bd-bar {
+  position: relative;
+  display: flex;
+  gap: 1px;
+  height: 18px;
+  margin-bottom: 8px;
+}
+.vis .vis-bd-part {
+  flex: 1 1 0;
+  min-width: 1px;
+}
+.vis .vis-bd-part:first-child {
+  border-radius: 4px 0 0 4px;
+}
+.vis .vis-bd-part:is(:last-child, :has(+ .vis-bd-limit)) {
+  border-radius: 0 4px 4px 0;
+}
+.vis .vis-bd-part:only-child {
+  border-radius: 4px;
+}
+.vis :is(.vis-bd-part, .vis-swatch).is-rest,
+.vis .vis-bd-row.is-rest .vis-swatch {
+  border: 1px solid var(--line-strong);
+  background: var(--bg-dark);
+}
+/* Parts past the total: where the total sits in the bar. */
+.vis .vis-bd-limit {
+  position: absolute;
+  top: -4px;
+  bottom: -4px;
+  width: 3px;
+  margin-left: -1.5px;
+  border: solid var(--bg);
+  border-width: 0 1px;
+  background: var(--red);
+  box-sizing: content-box;
+}
+.vis .vis-bd-list {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr) max-content max-content;
+  gap: 0 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.vis .vis-bd-row {
+  display: grid;
+  grid-template-columns: subgrid;
+  grid-column: 1 / -1;
+  align-items: center;
+  margin: 0;
+  padding: 4px 0;
+  border-top: 1px solid var(--line);
+}
+.vis .vis-bd-row:first-child {
+  border-top: 0;
+}
+.vis .vis-bd-row .vis-swatch {
+  margin: 0;
+}
+.vis .vis-bd-row:is(.is-over, .is-total) .vis-swatch {
+  visibility: hidden;
+}
+.vis .vis-bd-pct {
+  min-width: 3em;
+}
+.vis .vis-bd-row.is-rest .vis-bd-label {
+  color: var(--muted);
+}
+.vis .vis-bd-row.is-over > * {
+  color: var(--red);
+}
+.vis .vis-bd-row.is-total {
+  border-top: 2px solid var(--line-strong);
+  color: var(--fg-bright);
+  font-weight: 700;
 }
 
 /* Touch: the buttons always show and are easier to hit. */
@@ -1031,6 +1331,25 @@
     position: static;
     justify-content: flex-end;
     margin-top: 8px;
+  }
+  .vis .vis-chart-toggle {
+    position: static;
+    display: block;
+    height: 28px;
+    margin-top: 8px;
+  }
+  /* The last visual's Table button hangs under it, on the line of Spec and Copy. */
+  .vis > .vis-one:last-of-type .vis-chart-toggle {
+    margin-bottom: -36px;
+  }
+  .vis .vis-one > :has(> .vis-chart-toggle) {
+    display: flow-root;
+  }
+  .vis > .vis-one:last-of-type:has(.vis-chart-toggle) ~ .vis-tools {
+    margin-left: 90px;
+  }
+  .vis > .vis-one:has(.vis-chart-toggle) ~ .vis-source {
+    margin-top: 10px;
   }
   .vis .vis-tools button,
   .vis .vis-zoom button,

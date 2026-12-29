@@ -85,8 +85,45 @@ export type VisualSpec =
       unit?: string
       /** Each a row: a label/picture, its value and the max (limit or goal) it is measured against */
       items: (string | (ItemObject & { value?: number | string; max?: number | string; percent?: number | boolean }))[]
-      /** A total row under the list (default when two or more rows share the unit) */
+      /** A total row under the list (default when two or more rows have different limits) */
       total?: boolean
+      /** "up": reaching the max is good (also implied by a row's `goal`/`target`); the default is a limit */
+      good?: string
+    }
+  | {
+      type: 'waterfall'
+      title?: string
+      unit?: string
+      /** What there was before; left out it counts as 0 and gets no row */
+      start?: number | { label?: string; value: number }
+      /** In order, money in above zero and money out below; `subtotal` shows the running balance */
+      items: (ItemObject & { value?: number | string; subtotal?: boolean })[]
+      /** What is left; worked out when left out. A given end the items do not add up to gets an "Unaccounted" row */
+      end?: number | { label?: string; value?: number }
+    }
+  | {
+      type: 'breakdown'
+      title?: string
+      unit?: string
+      /** The whole (default: the parts added up); what the parts do not fill shows as "Left" */
+      total?: number
+      /** The parts of it, in order */
+      items: (ItemObject & { value?: number | string })[]
+      /** Another name for "Left" */
+      rest?: string
+    }
+  | {
+      type: 'compare'
+      title?: string
+      unit?: string
+      /** Two or more named periods or sides, with `values` on the rows; or `a` and `b` for two */
+      columns?: string[]
+      a?: string
+      b?: string
+      /** Which way a change is good, "up" or "down"; a row's own `good` wins */
+      good?: string
+      /** `total` makes a row a result: bold, with a rule above it */
+      items: { label: string; values?: (number | null)[]; a?: number; b?: number; good?: string; total?: boolean }[]
     }
   | {
       type: 'heatmap'
@@ -260,7 +297,14 @@ export type Rating = { value: number; max: number }
 export type Card = VItem & { text?: string; value?: string; tags: string[]; rating?: Rating }
 export type TimelineEvent = VItem & { when?: string; done?: boolean; current?: boolean }
 export type ListRow = { title: string; picture?: VItem; text?: string; fields: [string, string][]; note?: string; checked?: boolean; value?: string; tags: string[]; group?: string; rating?: Rating }
-export type ProgressRow = VItem & { value: number; max: number }
+/** `goal`: the max is something to reach, not a limit to stay under. */
+export type ProgressRow = VItem & { value: number; max: number; goal?: boolean }
+/**
+ * A row of a waterfall, worked out: `value` is the signed amount (the balance itself for start,
+ * subtotal and end), `balance` what there is after it. `gap` is what a given end does not explain.
+ */
+export type WaterfallRow = VItem & { kind: 'start' | 'change' | 'subtotal' | 'gap' | 'end'; value: number; balance: number }
+export type BreakdownPart = VItem & { value: number }
 export type Stat = { label: string; value: string; change?: string; dir?: 'up' | 'down'; good: 'up' | 'down' | 'none'; trend?: number[]; note?: string }
 
 export type StatusState = 'ok' | 'warn' | 'down' | 'info' | 'off' | 'pending'
@@ -268,7 +312,9 @@ export type StatusRow = VItem & { state: StatusState; group?: string }
 export type CalendarHue = 'accent' | 'red' | 'orange' | 'yellow' | 'green' | 'cyan' | 'blue' | 'magenta'
 export type CalendarDay = { date: string; value?: number; label?: string; mark?: string; color?: CalendarHue }
 export type CalendarMonth = { title?: string; year: number; month: number; days: CalendarDay[] }
-export type CompareRow = { label: string; a: number | null; b: number | null }
+export type Good = 'up' | 'down' | 'none'
+/** `values` holds every column when there are three or more; `a` and `b` are then the last two of them. */
+export type CompareRow = { label: string; a: number | null; b: number | null; values?: (number | null)[]; good?: Good; total?: boolean }
 export type MatrixCell = { kind: 'num'; value: number } | { kind: 'bool'; value: boolean } | { kind: 'text'; text: string }
 export type MatrixCriterion = { label: string; weight: number }
 export type MatrixOption = VItem & { pros: string[]; cons: string[] }
@@ -282,10 +328,13 @@ export type Visual =
   | { type: 'chart'; title?: string; chart: 'bar' | 'line' | 'pie'; labels: string[]; series: Series[]; unit?: string; x?: string; y?: string }
   | Heatmap
   | { type: 'progress'; title?: string; unit?: string; items: ProgressRow[]; total: boolean }
+  | { type: 'waterfall'; title?: string; unit?: string; rows: WaterfallRow[] }
+  /** `sum`: the parts added up; `rest`: what they leave of the total; `over`: what they are past it. */
+  | { type: 'breakdown'; title?: string; unit?: string; total: number; sum: number; items: BreakdownPart[]; rest?: { label: string; value: number }; over?: number }
   | { type: 'cards'; title?: string; cards: Card[] }
   | { type: 'list'; title?: string; numbered: boolean; items: ListRow[]; hideDone?: boolean }
   | { type: 'table'; title?: string; columns: string[]; rows: (VItem | null)[][] }
-  | { type: 'compare'; title?: string; a?: string; b?: string; unit?: string; good?: 'up' | 'down'; items: CompareRow[] }
+  | { type: 'compare'; title?: string; a?: string; b?: string; unit?: string; good?: 'up' | 'down'; /** Three or more named periods */ columns?: string[]; items: CompareRow[] }
   | { type: 'matrix'; title?: string; options: MatrixOption[]; criteria: MatrixCriterion[]; scores: (MatrixCell | null)[][]; best?: number; totals?: number[]; pros?: string[]; cons?: string[]; note?: string }
   | { type: 'scene'; title?: string; caption?: string; scene: SceneSvg }
   | { type: 'stats'; title?: string; stats: Stat[] }
@@ -293,14 +342,18 @@ export type Visual =
   | { type: 'calendar'; title?: string; weekStart: 0 | 1; unit?: string; months: CalendarMonth[] }
 
 export type VisualType = Visual['type']
-export const VISUAL_TYPES: VisualType[] = ['flow', 'grid', 'tree', 'timeline', 'chart', 'cards', 'list', 'table', 'scene', 'stats', 'status', 'progress', 'calendar', 'compare', 'matrix', 'heatmap']
+export const VISUAL_TYPES: VisualType[] = ['flow', 'grid', 'tree', 'timeline', 'chart', 'cards', 'list', 'table', 'scene', 'stats', 'status', 'progress', 'waterfall', 'breakdown', 'calendar', 'compare', 'matrix', 'heatmap']
 
-/** A parse problem. `kind: 'info'` marks a size cap ("Only the first N are shown"): not a mistake in the spec. */
-export type VisualProblem = { path: string; message: string; kind?: 'info' }
+/**
+ * A parse problem. `kind: 'info'` marks a size cap ("Only the first N are shown"): not a mistake in
+ * the spec. `kind: 'hint'` marks a spec that drew fine but says it poorly, with the type that would
+ * say it better; it only goes to the model (server/agentVisualFeedback.ts), never on screen.
+ */
+export type VisualProblem = { path: string; message: string; kind?: 'info' | 'hint'; suggest?: VisualType }
 export type VisualResult = { ok: true; visuals: Visual[]; warnings: VisualProblem[] } | { ok: false; errors: VisualProblem[]; warnings: VisualProblem[] }
 
 /** Limits that keep a spec cheap to lay out and draw; past them the rest is left out (a warning). */
-export const LIMITS = { visuals: 12, nodes: 150, edges: 300, gridSide: 12, grids: 24, results: 6, series: 8, points: 400, cards: 100, items: 100, fields: 12, events: 200, treeNodes: 300, columns: 20, rows: 300, text: 200, stats: 12, trend: 24, calendarMonths: 12, calendarDays: 400, heatmapRows: 60, heatmapCols: 24 }
+export const LIMITS = { visuals: 12, nodes: 150, edges: 300, gridSide: 12, grids: 24, results: 6, series: 8, points: 400, cards: 100, items: 100, fields: 12, events: 200, treeNodes: 300, columns: 20, rows: 300, text: 200, stats: 12, trend: 24, calendarMonths: 12, calendarDays: 400, heatmapRows: 60, heatmapCols: 24, compareCols: 8, waterfall: 60, breakdown: 40 }
 
 import { sanitizeSvg, type IconPlacement, type SceneSvg } from './svg.ts'
 
@@ -588,6 +641,15 @@ function guessType(o: Obj): VisualType | undefined {
   // Rows with a number before and after: {"label": "Food", "a": 312, "b": 380}.
   const rows = pick(o, 'items', 'rows', 'data')
   if (Array.isArray(rows) && rows.some((r) => isObj(r) && num(pick(r, 'a', 'before', 'from', 'old', 'previous', 'last')) !== null && num(pick(r, 'b', 'after', 'to', 'new', 'current', 'this')) !== null)) return 'compare'
+  // Rows of numbers under named periods: {"columns": ["Oct", "Nov"], "items": [{"label": "Food", "values": [1, 2]}]}.
+  if (list(pick(o, 'columns', 'periods')) && Array.isArray(o.items) && o.items.some((r) => isObj(r) && Array.isArray(r.values))) return 'compare'
+  const valued = Array.isArray(o.items) && o.items.length > 0 && o.items.every((r) => isObj(r) && typeof pick(r, 'value', 'amount') === 'number')
+  // Amounts between a start and an end balance.
+  const balance = (v: unknown) => typeof v === 'number' || (isObj(v) && typeof pick(v, 'value', 'amount') === 'number')
+  if (valued && (balance(o.start) || balance(o.end))) return 'waterfall'
+  // Plain amounts and the whole they are part of (a list's rows have more to say, a progress row its own max).
+  const plain = (r: unknown) => isObj(r) && pick(r, 'max', 'limit', 'budget', 'goal', 'target', 'image', 'text', 'checked') === undefined
+  if (list(o.parts) || (valued && typeof o.total === 'number' && (o.items as unknown[]).every(plain))) return 'breakdown'
   if (o.stats || o.kpis || o.metrics || o.tiles) return 'stats'
   // A grid of numbers (rows of values, or a map of maps) is a heatmap, not a chart.
   if (!o.series && o.values && ((Array.isArray(o.values) && o.values.some(Array.isArray)) || (isObj(o.values) && Object.values(o.values).some(isObj)))) return 'heatmap'
@@ -609,9 +671,11 @@ function guessType(o: Obj): VisualType | undefined {
   return undefined
 }
 
-const TYPE_ALIASES: Record<string, VisualType> = { status: 'status', statuses: 'status', health: 'status', monitor: 'status', uptime: 'status', services: 'status', checks: 'status', statusboard: 'status', status_board: 'status', flowchart: 'flow', diagram: 'flow', graph: 'flow', process: 'flow', recipe: 'grid', recipes: 'grid', crafting: 'grid', bar: 'chart', line: 'chart', pie: 'chart', card: 'cards', list: 'list', checklist: 'list', todo: 'list', todos: 'list', packing: 'list', tasks: 'list', shopping: 'list', shopping_list: 'list', shoppinglist: 'list', items: 'list', timeline: 'timeline', events: 'timeline', table: 'table', tree: 'tree', mindmap: 'tree', drawing: 'scene', svg: 'scene', picture: 'scene', illustration: 'scene', sketch: 'scene', kpi: 'stats', kpis: 'stats', metrics: 'stats', numbers: 'stats', stat: 'stats', summary: 'stats', tiles: 'stats', progress: 'progress', meter: 'progress', meters: 'progress', budget: 'progress', budgets: 'progress', gauge: 'progress', gauges: 'progress', goal: 'progress', goals: 'progress', quota: 'progress', quotas: 'progress', month: 'calendar', months: 'calendar', habits: 'calendar', habit: 'calendar', streak: 'calendar', streaks: 'calendar', heatcalendar: 'calendar', dates: 'calendar', comparison: 'compare', versus: 'compare', vs: 'compare', delta: 'compare', diff: 'compare', change: 'compare', changes: 'compare', decision: 'matrix', decision_matrix: 'matrix', decisionmatrix: 'matrix', comparison_table: 'matrix', proscons: 'matrix', pros_cons: 'matrix', pros_and_cons: 'matrix', scorecard: 'matrix', score_card: 'matrix', versus_table: 'matrix', heat: 'heatmap', heat_map: 'heatmap', heat_map_chart: 'heatmap', matrixmap: 'heatmap', grid_values: 'heatmap', intensity: 'heatmap' }
+const TYPE_ALIASES: Record<string, VisualType> = { status: 'status', statuses: 'status', health: 'status', monitor: 'status', uptime: 'status', services: 'status', checks: 'status', statusboard: 'status', status_board: 'status', flowchart: 'flow', diagram: 'flow', graph: 'flow', process: 'flow', recipe: 'grid', recipes: 'grid', crafting: 'grid', bar: 'chart', line: 'chart', pie: 'chart', card: 'cards', list: 'list', checklist: 'list', todo: 'list', todos: 'list', packing: 'list', tasks: 'list', shopping: 'list', shopping_list: 'list', shoppinglist: 'list', items: 'list', timeline: 'timeline', events: 'timeline', table: 'table', tree: 'tree', mindmap: 'tree', drawing: 'scene', svg: 'scene', picture: 'scene', illustration: 'scene', sketch: 'scene', kpi: 'stats', kpis: 'stats', metrics: 'stats', numbers: 'stats', stat: 'stats', summary: 'stats', tiles: 'stats', progress: 'progress', meter: 'progress', meters: 'progress', budget: 'progress', budgets: 'progress', gauge: 'progress', gauges: 'progress', goal: 'progress', goals: 'progress', quota: 'progress', quotas: 'progress', cashflow: 'waterfall', cash_flow: 'waterfall', bridge: 'waterfall', balance: 'waterfall', split: 'breakdown', share: 'breakdown', shares: 'breakdown', allocation: 'breakdown', composition: 'breakdown', month: 'calendar', months: 'calendar', habits: 'calendar', habit: 'calendar', streak: 'calendar', streaks: 'calendar', heatcalendar: 'calendar', dates: 'calendar', comparison: 'compare', versus: 'compare', vs: 'compare', delta: 'compare', diff: 'compare', change: 'compare', changes: 'compare', decision: 'matrix', decision_matrix: 'matrix', decisionmatrix: 'matrix', comparison_table: 'matrix', proscons: 'matrix', pros_cons: 'matrix', pros_and_cons: 'matrix', scorecard: 'matrix', score_card: 'matrix', versus_table: 'matrix', heat: 'heatmap', heat_map: 'heatmap', heat_map_chart: 'heatmap', matrixmap: 'heatmap', grid_values: 'heatmap', intensity: 'heatmap' }
 /** Aliases that make every row a checkbox (items without `checked` start unchecked). */
 const CHECKLIST_ALIASES = new Set(['checklist', 'todo', 'todos', 'packing', 'tasks'])
+/** Aliases whose rows are measured against something to reach. */
+const GOAL_ALIASES = new Set(['goal', 'goals'])
 
 type Ctx = { errors: VisualProblem[]; warnings: VisualProblem[] }
 const warn = (c: Ctx, path: string, message: string) => void c.warnings.push({ path, message })
@@ -809,6 +873,46 @@ function num(v: unknown): number | null {
     return Number.isFinite(n) ? n : null
   }
   return null
+}
+
+/** num(), and also a sign before a currency symbol: "-€1,600", "€-12", "−5", "(40)". */
+function amount(v: unknown): number | null {
+  if (typeof v !== 'string') return num(v)
+  const s = v.trim().replace(/[−–]/g, '-')
+  const n = num(s.replace(/^[^\d.]*/, ''))
+  return n !== null && (/^(?:[A-Z]{3}\s*)?[^\p{L}\d.]*-/u.test(s) || /^\([^()]*\)$/.test(s)) ? -n : n
+}
+
+/** A sum without the binary dust (0.1 + 0.2), so money adds up to the cent it says. */
+export const undust = (n: number) => Math.round(n * 1e6) / 1e6 + 0
+/** How far two sums may be apart before they differ: a cent of rounding. */
+const CENT = 0.0101
+
+type AmountRow = { it: VItem; raw: Obj; value: number | null; path: string }
+/** The labelled amounts of a waterfall or a breakdown: objects, [label, value], "Label: value" or a map. */
+function readAmounts(v: unknown, c: Ctx, path: string): AmountRow[] | null {
+  const raw = isObj(v) ? Object.entries(v).map(([k, x]): Obj => (isObj(x) ? { label: k, ...x } : { label: k, value: x })) : list(v)
+  if (!raw) return null
+  const out: AmountRow[] = []
+  raw.forEach((x, i) => {
+    const at = `${path}[${i}]`
+    const colon = typeof x === 'string' ? x.lastIndexOf(':') : -1
+    const r: Obj | null = isObj(x) ? x : Array.isArray(x) ? { label: x[0], value: x[1] } : colon > 0 ? { label: (x as string).slice(0, colon), value: (x as string).slice(colon + 1) } : null
+    // `amount` is the money here, not how many of the item there are.
+    const it = r && readItem({ ...r, amount: undefined })
+    if (!r || !it) return warn(c, at, 'A row is {"label": "...", "value": 900}; left out')
+    if (!it.label) {
+      it.label = `Item ${i + 1}`
+      warn(c, `${at}.label`, `Missing label; called "${it.label}"`)
+    }
+    out.push({ it, raw: r, value: amount(pick(r, 'value', 'amount', 'delta', 'change')), path: at })
+  })
+  return out
+}
+
+const readUnit = (o: Obj) => {
+  const u = text(pick(o, 'unit', 'units', 'suffix', 'currency', 'prefix'))
+  return u ? clip(u, 12) : undefined
 }
 
 /** A loose true/false: booleans, 1/0 and words like yes/no or done/todo. */
@@ -1034,11 +1138,15 @@ function readStats(o: Obj, c: Ctx, p: string): Visual | null {
   return { type: 'stats', title: text(o.title), stats }
 }
 
-function readProgress(o: Obj, c: Ctx, p: string): Visual | null {
+function readProgress(o: Obj, c: Ctx, p: string, goals = false): Visual | null {
   const raw = list(pick(o, 'items', 'data', 'entries', 'rows', 'goals', 'budgets'))
   if (!raw) return (err(c, `${p}items`, 'Progress needs "items": [{"label": "Entertainment", "value": 81.99, "max": 125}]'), null)
   let unit = text(pick(o, 'unit', 'units', 'suffix'))
   let percent = false
+  const rawGood = pick(o, 'good', 'better', 'goodDirection')
+  const good = typeof rawGood === 'string' ? GOOD_DIRS[rawGood.trim().toLowerCase()] : undefined
+  if (rawGood !== undefined && !good) warn(c, `${p}good`, 'Use "good": "up" when the max is a goal to reach, "down" when it is a limit')
+  const allGoals = good ? good === 'up' : goals || o.goals !== undefined
   const items: ProgressRow[] = []
   for (const [i, x] of capped(c, `${p}items`, raw, LIMITS.items).entries()) {
     const path = `${p}items[${i}]`
@@ -1075,7 +1183,8 @@ function readProgress(o: Obj, c: Ctx, p: string): Visual | null {
       continue
     }
     if (value < 0) warn(c, path, 'A negative value is shown as zero')
-    items.push({ ...it, value: Math.max(0, value), max })
+    const goal = allGoals || (good === undefined && pick(x, 'max', 'limit', 'budget') === undefined && pick(x, 'goal', 'target') !== undefined)
+    items.push({ ...it, value: Math.max(0, value), max, ...(goal ? { goal } : {}) })
   }
   if (!items.length) {
     if (!c.errors.length) err(c, `${p}items`, 'The progress list has no rows with a value')
@@ -1083,8 +1192,132 @@ function readProgress(o: Obj, c: Ctx, p: string): Visual | null {
   }
   if (percent && !unit) unit = '%'
   const t = pick(o, 'total', 'showTotal', 'grandTotal')
-  const total = t === true || t === 'true' ? true : t === false || t === 'false' ? false : items.length >= 2 && unit !== '%'
+  // Rows that all share one max are parts of it (or the same limit again): adding that max up says nothing.
+  const total = t === true || t === 'true' ? true : t === false || t === 'false' ? false : items.length >= 2 && unit !== '%' && items.some((it) => it.max !== items[0].max)
   return { type: 'progress', title: text(o.title), ...(unit ? { unit: clip(unit, 12) } : {}), items, total }
+}
+
+const OUT_WORDS = /^(out|outgoing|expenses?|costs?|debit|spend|spent|minus)$/i
+
+function readWaterfall(o: Obj, c: Ctx, p: string): Visual | null {
+  const unit = readUnit(o)
+  const rawItems = pick(o, 'items', 'rows', 'steps', 'changes', 'flows', 'entries', 'data')
+  const amounts = rawItems === undefined ? null : readAmounts(rawItems, c, `${p}items`)
+  if (!amounts) return (err(c, `${p}items`, 'A waterfall needs "items": [{"label": "Salary", "value": 3000}, {"label": "Bills", "value": -1600}]'), null)
+  /** The start or end balance: a number, {label, value}, or only words for its label. */
+  const anchor = (raw: unknown, name: string, key: string): VItem & { value: number | null } => {
+    if (raw === undefined) return { label: name, value: null }
+    const value = isObj(raw) ? amount(pick(raw, 'value', 'amount', 'balance')) : amount(raw)
+    const it = isObj(raw) ? readItem({ ...raw, amount: undefined }) : null
+    const label = it?.label || (typeof raw === 'string' && value === null ? text(raw) : undefined) || name
+    if (value === null && (key === 'start' || label === name)) warn(c, `${p}${key}`, `Should be a number or {"label": "${name}", "value": 400}; ${key === 'end' ? 'worked out from the items' : 'left out'}`)
+    return { ...it, label, value: value === null ? null : undust(value) }
+  }
+  const start = anchor(pick(o, 'start', 'opening', 'from', 'begin'), 'Start', 'start')
+  const end = anchor(pick(o, 'end', 'closing', 'to', 'final', 'result'), 'End', 'end')
+  let balance = start.value ?? 0
+  const rows: WaterfallRow[] = start.value === null ? [] : [{ ...start, kind: 'start', value: balance, balance }]
+  let changes = 0
+  let folded = 0
+  let more = 0
+  for (const { it, raw, value: given, path } of amounts) {
+    if (flagOf(raw.subtotal) === true || flagOf(raw.total) === true) {
+      if (given !== null && Math.abs(given - balance) > CENT) warn(c, path, `The subtotal says ${withUnit(given, unit)}, but the rows before it add up to ${withUnit(balance, unit)}; that is shown`)
+      if (changes < LIMITS.waterfall) rows.push({ ...it, kind: 'subtotal', value: balance, balance })
+      continue
+    }
+    const inn = amount(raw.in)
+    const out = amount(raw.out)
+    const word = text(pick(raw, 'type', 'kind', 'direction', 'flow'))
+    let value = given ?? (inn !== null || out !== null ? Math.abs(inn ?? 0) - Math.abs(out ?? 0) : null)
+    if (value === null) {
+      warn(c, path, 'Needs a number: "value" (below zero for money out); left out')
+      continue
+    }
+    if (word && OUT_WORDS.test(word)) value = -Math.abs(value)
+    value = undust(value)
+    balance = undust(balance + value)
+    if (++changes > LIMITS.waterfall) {
+      folded = undust(folded + value)
+      more++
+    } else rows.push({ ...it, kind: 'change', value, balance })
+  }
+  if (!changes) {
+    if (!c.errors.length) err(c, `${p}items`, 'The waterfall has no items with a number')
+    return null
+  }
+  if (more) {
+    cap(c, `${p}items`, `Only the first ${LIMITS.waterfall} of ${changes} are shown; the others are added together`)
+    rows.push({ label: `${more} more`, kind: 'change', value: folded, balance })
+  }
+  const last = end.value ?? balance
+  const gap = undust(last - balance)
+  if (Math.abs(gap) > CENT) {
+    warn(c, `${p}end`, `The items add up to ${withUnit(balance, unit)}, but "end" says ${withUnit(last, unit)}; the difference is shown as "Unaccounted" (money out needs a minus)`)
+    rows.push({ label: 'Unaccounted', kind: 'gap', value: gap, balance: last })
+  }
+  rows.push({ ...end, kind: 'end', value: last, balance: last })
+  return { type: 'waterfall', title: text(o.title), ...(unit ? { unit } : {}), rows }
+}
+
+function readBreakdown(o: Obj, c: Ctx, p: string): Visual | null {
+  let unit = readUnit(o)
+  const rawItems = pick(o, 'items', 'parts', 'rows', 'segments', 'slices', 'categories', 'entries', 'data')
+  const amounts = rawItems === undefined ? null : readAmounts(rawItems, c, `${p}items`)
+  if (!amounts) return (err(c, `${p}items`, 'A breakdown needs "items": [{"label": "Rent", "value": 900}]'), null)
+  const rawTotal = pick(o, 'total', 'whole', 'of', 'max')
+  let total = typeof rawTotal === 'boolean' ? null : amount(isObj(rawTotal) ? pick(rawTotal, 'value', 'amount') : rawTotal)
+  if (rawTotal !== undefined && typeof rawTotal !== 'boolean' && (total === null || total <= 0)) {
+    warn(c, `${p}total`, 'Should be a number above zero; the parts added up are used')
+    total = null
+  }
+  const items: BreakdownPart[] = []
+  let sum = 0
+  let folded = 0
+  let more = 0
+  for (const { it, raw, value: given, path } of amounts) {
+    let value = given
+    const pct = amount(pick(raw, 'percent', 'percentage', 'pct'))
+    if (value === null && pct !== null) {
+      if (total !== null && unit !== '%') value = (pct / 100) * total
+      else {
+        value = pct
+        unit ??= '%'
+      }
+    }
+    if (value === null || value < 0) {
+      warn(c, path, value === null ? 'Needs a number: "value"; left out' : 'A part cannot be below zero; left out (a "waterfall" shows money in and out)')
+      continue
+    }
+    value = undust(value)
+    sum = undust(sum + value)
+    if (items.length >= LIMITS.breakdown) {
+      folded = undust(folded + value)
+      more++
+    } else items.push({ ...it, value })
+  }
+  if (!items.length || (sum <= 0 && total === null)) {
+    if (!c.errors.length) err(c, `${p}items`, 'The breakdown has no parts above zero')
+    return null
+  }
+  if (more) {
+    cap(c, `${p}items`, `Only the first ${LIMITS.breakdown} of ${items.length + more} are shown; the others are added together`)
+    items.push({ label: `${more} more`, value: folded })
+  }
+  total = undust(total ?? (unit === '%' ? Math.max(100, sum) : sum))
+  const left = undust(total - sum)
+  const rest = pick(o, 'rest', 'left', 'remainder', 'restLabel')
+  const label = text(isObj(rest) ? pick(rest, 'label', 'name') : rest)
+  return {
+    type: 'breakdown',
+    title: text(o.title),
+    ...(unit ? { unit } : {}),
+    total,
+    sum,
+    items,
+    // A name for the rest, unless the model gave its amount there (which is worked out here).
+    ...(left > CENT ? { rest: { label: label && amount(label) === null ? label : 'Left', value: left } } : left < -CENT ? { over: -left } : {}),
+  }
 }
 
 function readHeatmap(o: Obj, c: Ctx, p: string): Visual | null {
@@ -1980,53 +2213,88 @@ function readStatus(o: Obj, c: Ctx, p: string): Visual | null {
 
 const GOOD_DIRS: Record<string, 'up' | 'down'> = { down: 'down', lower: 'down', decrease: 'down', decreasing: 'down', less: 'down', fall: 'down', falling: 'down', save: 'down', savings: 'down', up: 'up', higher: 'up', increase: 'up', increasing: 'up', more: 'up', rise: 'up', rising: 'up', grow: 'up', growth: 'up' }
 
+/** Heads a model puts over the label column, which is not a period. */
+const LABEL_HEAD = /^(category|item|label|name|type|what|post|row|)$/i
+
 function readCompare(o: Obj, c: Ctx, p: string): Visual | null {
-  const labels = list(pick(o, 'labels', 'names', 'periods', 'legend'))
-  const name = (v: unknown) => (typeof v === 'string' && v.trim() ? clip(v.trim(), 40) : undefined)
-  const labelA = name(pick(o, 'a', 'before', 'from', 'old', 'previous', 'last')) ?? name(labels?.[0])
-  const labelB = name(pick(o, 'b', 'after', 'to', 'new', 'current', 'this')) ?? name(labels?.[1])
-  const rawGood = pick(o, 'good', 'better', 'desired', 'direction', 'goodDirection', 'prefer')
-  const good = typeof rawGood === 'string' ? GOOD_DIRS[rawGood.trim().toLowerCase()] : rawGood === true ? 'up' : undefined
-  if (rawGood !== undefined && !good) warn(c, `${p}good`, 'Use "good": "up" or "down" (or leave it out for no colour)')
+  const name = (v: unknown) => {
+    const t = text(isObj(v) ? pick(v, 'label', 'name', 'title') : v)
+    return t ? clip(t, 40) : undefined
+  }
+  const goodOf = (v: unknown, path: string): Good | undefined => {
+    if (v === undefined) return undefined
+    const k = typeof v === 'string' ? v.trim().toLowerCase() : v === true ? 'up' : ''
+    const g = GOOD_DIRS[k] ?? (k === 'none' || k === 'neutral' ? 'none' : undefined)
+    if (!g) warn(c, path, 'Use "good": "up" or "down" (or leave it out for no colour)')
+    return g
+  }
+  const rawColumns = list(pick(o, 'columns', 'headers'))
+  let names = (rawColumns ?? list(pick(o, 'labels', 'names', 'periods', 'legend')) ?? []).map(name)
+  const good = goodOf(pick(o, 'good', 'better', 'desired', 'direction', 'goodDirection', 'prefer'), `${p}good`)
   const rawUnit = pick(o, 'unit', 'units', 'suffix', 'currency')
   const unit = typeof rawUnit === 'string' && rawUnit.trim() ? clip(rawUnit.trim(), 12) : undefined
   const rawRows = pick(o, 'items', 'rows', 'data', 'categories', 'entries')
   let rowsIn: unknown[] | undefined
   if (Array.isArray(rawRows)) rowsIn = rawRows
   else if (isObj(rawRows)) {
-    rowsIn = Object.entries(rawRows).map(([k, v]) => (Array.isArray(v) ? { label: k, a: v[0], b: v[1] } : isObj(v) ? { label: k, ...v } : { label: k, a: v }))
-  } else if (rawRows !== undefined) return (err(c, `${p}items`, 'Should be a list of rows with a label, a and b'), null)
-  if (rawRows === undefined) return (err(c, `${p}items`, 'A compare needs "items": [{"label": "Groceries", "a": 312, "b": 380}]'), null)
-  const rows: CompareRow[] = []
+    rowsIn = Object.entries(rawRows).map(([k, v]) => (Array.isArray(v) ? { label: k, values: v } : isObj(v) ? { label: k, ...v } : { label: k, a: v }))
+  } else if (rawRows !== undefined) return (err(c, `${p}items`, 'Should be a list of rows with a label and values'), null)
+  if (rawRows === undefined) return (err(c, `${p}items`, 'A compare needs "columns": ["Oct", "Nov"] and "items": [{"label": "Groceries", "values": [312, 380]}]'), null)
+  if (names.length > 2 && LABEL_HEAD.test(names[0] ?? '')) names = names.slice(1)
+  type Raw = { path: string; label?: string; values: unknown[]; /** Written as a list or by column name, so it should fill the columns */ listed: boolean; good?: Good; total: boolean }
+  const read: Raw[] = []
   capped(c, `${p}items`, rowsIn ?? [], LIMITS.items).forEach((raw, i) => {
     const path = `${p}items[${i}]`
-    let label: string | undefined
-    let aRaw: unknown
-    let bRaw: unknown
-    if (Array.isArray(raw)) {
-      ;[label, aRaw, bRaw] = [text(raw[0]), raw[1], raw[2]]
-    } else if (isObj(raw)) {
-      label = text(pick(raw, 'label', 'name', 'title', 'category', 'item', 'key'))
-      aRaw = pick(raw, 'a', 'before', 'from', 'old', 'previous', 'last', 'was')
-      bRaw = pick(raw, 'b', 'after', 'to', 'new', 'current', 'this', 'now')
-    } else {
-      warn(c, path, 'A row is {"label": "...", "a": 312, "b": 380}; left out')
+    if (Array.isArray(raw)) return void read.push({ path, label: text(raw[0]), values: raw.slice(1), listed: raw.length > 3, total: false })
+    if (!isObj(raw)) return warn(c, path, 'A row is {"label": "...", "values": [312, 380]}; left out')
+    const label = text(pick(raw, 'label', 'name', 'title', 'category', 'item', 'key'))
+    const given = pick(raw, 'values', 'data', 'amounts', 'numbers')
+    const byName = (r: Obj) => names.map((n) => (n === undefined ? undefined : r[n]))
+    const a = pick(raw, 'a', 'before', 'from', 'old', 'previous', 'last', 'was')
+    const b = pick(raw, 'b', 'after', 'to', 'new', 'current', 'this', 'now')
+    let values: unknown[]
+    let listed = true
+    if (Array.isArray(given)) values = given
+    else if (isObj(given)) values = names.length ? byName(given) : Object.values(given)
+    else if (a === undefined && b === undefined && byName(raw).some((v) => v !== undefined)) values = byName(raw)
+    else {
+      values = a === undefined && b === undefined ? [] : [a, b]
+      listed = false
+    }
+    read.push({ path, label, values, listed, good: goodOf(pick(raw, 'good', 'better', 'prefer'), `${path}.good`), total: flagOf(raw.total) === true })
+  })
+  // How many columns there are: what the rows hold, and the names when a row was written out as a list.
+  const width = Math.max(2, ...read.map((r) => r.values.length), read.some((r) => r.listed) || rawColumns ? names.length : 0)
+  if (width > 2 && names.filter(Boolean).length < width) warn(c, `${p}columns`, `Missing: a name for each of the ${width} columns`)
+  // Past the limit the oldest columns go, since the change is between the last two.
+  const from = Math.max(0, width - LIMITS.compareCols)
+  if (from) cap(c, `${p}columns`, `Only the last ${LIMITS.compareCols} of ${width} columns are shown`)
+  const rows: CompareRow[] = []
+  read.forEach((r, i) => {
+    const values = Array.from({ length: width }, (_, j) => amount(r.values[j]))
+    if (values.every((v) => v === null)) {
+      warn(c, r.path, r.values.every((v) => v === undefined) ? 'A row needs numbers in "values" (or "a" and "b"); left out' : 'The values are not numbers; row left out')
       return
     }
-    const a = num(aRaw)
-    const b = num(bRaw)
-    if (a === null && b === null) {
-      warn(c, path, aRaw === undefined && bRaw === undefined ? 'A row needs "a" and "b" numbers; left out' : 'The values are not numbers; row left out')
-      return
-    }
+    let label = r.label
     if (!label) {
       label = `Item ${i + 1}`
-      warn(c, `${path}.label`, `Missing label; called "${label}"`)
+      warn(c, `${r.path}.label`, `Missing label; called "${label}"`)
     }
-    rows.push({ label, a, b })
+    if (width > 2) {
+      if (r.values.length !== width) warn(c, `${r.path}.values`, `Has ${r.values.length} values for ${width} columns; the missing ones are empty (use null)`)
+      const word = r.values.findIndex((v, j) => v !== null && v !== undefined && v !== '' && values[j] === null)
+      if (word >= 0) warn(c, `${r.path}.values[${word}]`, 'Is not a number; shown as empty')
+    }
+    rows.push({ label, a: values[width - 2], b: values[width - 1], ...(width > 2 ? { values: values.slice(from) } : {}), ...(r.good ? { good: r.good } : {}), ...(r.total ? { total: true } : {}) })
   })
   if (!rows.length) return (err(c, `${p}items`, 'The comparison has no rows with numbers'), null)
-  return { type: 'compare', title: text(o.title), ...(labelA ? { a: labelA } : {}), ...(labelB ? { b: labelB } : {}), ...(unit ? { unit } : {}), ...(good ? { good } : {}), items: rows }
+  const base = { type: 'compare' as const, title: text(o.title), ...(unit ? { unit } : {}), ...(good && good !== 'none' ? { good } : {}), items: rows }
+  if (width > 2) return { ...base, columns: Array.from({ length: width }, (_, j) => names[j] ?? String(j + 1)).slice(from) }
+  const sideName = (v: unknown) => (typeof v === 'string' ? name(v) : undefined)
+  const labelA = sideName(pick(o, 'a', 'before', 'from', 'old', 'previous', 'last')) ?? names[0]
+  const labelB = sideName(pick(o, 'b', 'after', 'to', 'new', 'current', 'this')) ?? names[1]
+  return { ...base, ...(labelA ? { a: labelA } : {}), ...(labelB ? { b: labelB } : {}) }
 }
 
 function readMatrix(o: Obj, c: Ctx, p: string): Visual | null {
@@ -2382,7 +2650,7 @@ function readMatrix(o: Obj, c: Ctx, p: string): Visual | null {
 function typeOf(o: Obj): { rawType: string; type: VisualType | undefined } {
   const rawType = typeof pick(o, 'type', 'kind') === 'string' ? String(pick(o, 'type', 'kind')).trim().toLowerCase() : ''
   // The fields only decide when no type was given: a type that is not known is an error, not a guess.
-  let type: VisualType | undefined = (VISUAL_TYPES as string[]).includes(rawType) ? (rawType as VisualType) : rawType ? TYPE_ALIASES[rawType] : guessType(o)
+  let type: VisualType | undefined = (VISUAL_TYPES as string[]).includes(rawType) ? (rawType as VisualType) : rawType ? (TYPE_ALIASES[rawType] ?? TYPE_ALIASES[rawType.replace(/[\s-]+/g, '_')]) : guessType(o)
   if (type === 'chart' && String(pick(o, 'chart', 'style', 'mark') ?? '').toLowerCase() === 'progress') type = 'progress'
   return { rawType, type }
 }
@@ -2587,7 +2855,11 @@ function readOne(raw: unknown, c: Ctx, p: string): Visual | null {
     case 'chart':
       return readChart(o, c, p)
     case 'progress':
-      return readProgress(o, c, p)
+      return readProgress(o, c, p, GOAL_ALIASES.has(rawType))
+    case 'waterfall':
+      return readWaterfall(o, c, p)
+    case 'breakdown':
+      return readBreakdown(o, c, p)
     case 'heatmap':
       return readHeatmap(o, c, p)
     case 'cards': {
@@ -2645,6 +2917,24 @@ function readOne(raw: unknown, c: Ctx, p: string): Visual | null {
   }
 }
 
+/** Whether a unit is money: a currency symbol or a common code. */
+const isMoney = (unit?: string) => !!unit && (/^\p{Sc}+$/u.test(unit) || /^(eur|usd|gbp|chf|jpy|sek|nok|dkk|pln|cad|aud|euros?|dollars?|pounds?)$/i.test(unit))
+/** How many amounts of money a text names: "€12.50", "12 EUR". */
+const moneyIn = (s: string) => s.match(/\p{Sc}\s?\d[\d.,]*|\d[\d.,]*\s?(?:\p{Sc}|EUR\b|USD\b|GBP\b)/gu)?.length ?? 0
+
+/** What a visual that drew fine would have said better, for the model only: at most one hint each. */
+function hintFor(v: Visual): VisualProblem | null {
+  const hint = (path: string, suggest: VisualType, message: string): VisualProblem => ({ path, message, kind: 'hint', suggest })
+  if (v.type === 'compare' && !v.columns && (!v.a || !v.b)) return hint('columns', 'compare', 'the two sides have no names: name them in "columns"')
+  if (v.type === 'progress' && v.items.length >= 3 && isMoney(v.unit) && v.items.every((it) => !it.goal && it.max === v.items[0].max)) {
+    // A row that fills the whole is the money that came in: that is a balance, not parts of a whole.
+    const flow = v.items.some((it) => it.value === it.max)
+    return hint('items', flow ? 'waterfall' : 'breakdown', 'every progress row has the same max: use "breakdown" for parts of one total, or "waterfall" for money in and out')
+  }
+  if (v.type === 'cards' && v.cards.filter((x) => moneyIn(`${x.text ?? ''} ${x.note ?? ''}`) >= 3).length >= 2) return hint('cards', 'compare', 'amounts in card text are hard to compare: use "compare" with "columns", or a "table"')
+  return null
+}
+
 /** Checks a spec that is already a value (parsed JSON) and normalises it. */
 export function validateVisual(value: unknown): VisualResult {
   const c: Ctx = { errors: [], warnings: [] }
@@ -2654,7 +2944,7 @@ export function validateVisual(value: unknown): VisualResult {
   // Paths at the top level read better without the trailing dot ("type", not ".type").
   const tidy = (ps: VisualProblem[]) => ps.map((e) => ({ ...e, path: e.path.replace(/\.$/, '') || '(spec)' }))
   if (!visuals.length || c.errors.length) return { ok: false, errors: tidy(c.errors.length ? c.errors : [{ path: '(spec)', message: 'Nothing to draw' }]), warnings: tidy(c.warnings) }
-  return { ok: true, visuals, warnings: tidy(c.warnings) }
+  return { ok: true, visuals, warnings: tidy([...c.warnings, ...visuals.map(hintFor).filter((h): h is VisualProblem => !!h)]) }
 }
 
 /** Reads a ```visual block's text: loose JSON, then validateVisual. */
@@ -2694,31 +2984,71 @@ export function withUnit(n: number, unit?: string): string {
 export const fmtCompare = withUnit
 const signedNum = (n: number, unit?: string) => `${n > 0 ? '+' : n < 0 ? '-' : ''}${fmtCompare(Math.abs(n), unit)}`
 const signedPct = (n: number) => `${n > 0 ? '+' : n < 0 ? '-' : ''}${fmt(Math.abs(n) >= 10 ? Math.round(Math.abs(n)) : Math.round(Math.abs(n) * 10) / 10)}%`
-export type CompareChange = { text: string; tone: 'good' | 'bad' | 'neutral' }
-/** A compare row's change written out, and whether it is good, bad or neutral for the given direction. */
-export function compareChange(row: CompareRow, unit?: string, good?: 'up' | 'down'): CompareChange {
+/** `text` is `values` and `change` together: "€312 → €380 (+€68, +22%)". */
+export type CompareChange = { text: string; values: string; change: string; tone: 'good' | 'bad' | 'neutral' }
+const changeTone = (diff: number, want?: Good): CompareChange['tone'] => (!diff || !want || want === 'none' ? 'neutral' : (diff > 0 ? 'up' : 'down') === want ? 'good' : 'bad')
+/** A compare row's change written out, and whether it is good, bad or neutral for the given direction (a row's own wins). */
+export function compareChange(row: CompareRow, unit?: string, good?: Good): CompareChange {
   const { a, b } = row
-  const dirTone = (dir: 'up' | 'down'): CompareChange['tone'] => (!good ? 'neutral' : dir === good ? 'good' : 'bad')
-  const hasA = a !== null && a !== 0
-  const hasB = b !== null && b !== 0
-  if (hasA && hasB) {
-    const diff = b! - a!
-    if (diff === 0) return { text: `${fmtCompare(a!, unit)} → ${fmtCompare(b!, unit)} (no change)`, tone: 'neutral' }
-    const pct = (diff / Math.abs(a!)) * 100
-    return { text: `${fmtCompare(a!, unit)} → ${fmtCompare(b!, unit)} (${signedNum(diff, unit)}, ${signedPct(pct)})`, tone: dirTone(diff > 0 ? 'up' : 'down') }
-  }
-  if (hasB) return { text: `${fmtCompare(b!, unit)} (new)`, tone: dirTone('up') }
-  if (hasA) return { text: `${fmtCompare(a!, unit)} (gone)`, tone: dirTone('down') }
-  const aTxt = a === null ? '–' : fmtCompare(a, unit)
-  const bTxt = b === null ? '–' : fmtCompare(b, unit)
-  return { text: `${aTxt} → ${bTxt}${a === 0 && b === 0 ? ' (no change)' : ''}`, tone: 'neutral' }
+  const diff = undust((b ?? 0) - (a ?? 0))
+  const make = (values: string, change: string): CompareChange => ({ text: change ? `${values} (${change})` : values, values, change, tone: changeTone(diff, row.good ?? good) })
+  if (a && b) return make(`${fmtCompare(a, unit)} → ${fmtCompare(b, unit)}`, diff ? `${signedNum(diff, unit)}, ${signedPct((diff / Math.abs(a)) * 100)}` : 'no change')
+  if (b) return make(fmtCompare(b, unit), 'new')
+  if (a) return make(fmtCompare(a, unit), 'gone')
+  return make(`${a === null ? '–' : fmtCompare(a, unit)} → ${b === null ? '–' : fmtCompare(b, unit)}`, a === 0 && b === 0 ? 'no change' : '')
 }
+/** The change column of a compare with several periods: the last against the one before it. */
+export function compareStep(row: CompareRow, unit?: string, good?: Good): { diff: string; pct: string; tone: CompareChange['tone'] } {
+  const { a, b } = row
+  // A period without a number says nothing about the change, unlike a zero.
+  if (a === null || b === null) return { diff: '–', pct: '', tone: 'neutral' }
+  const diff = undust(b - a)
+  if (!diff) return { diff: '=', pct: '', tone: 'neutral' }
+  return { diff: signedNum(diff, unit), pct: a === 0 ? '' : signedPct((diff / Math.abs(a)) * 100), tone: changeTone(diff, row.good ?? good) }
+}
+
+/**
+ * Where a progress row stands: a limit goes near and then over, a goal is on its way and then
+ * reached. `detail` goes after the numbers, `cell` in the table's last column.
+ */
+export function progressState(value: number, max: number, unit?: string, goal = false): { tone: 'ok' | 'near' | 'over' | 'going' | 'reached'; detail: string; cell: string } {
+  const left = undust(max - value)
+  const by = withUnit(Math.abs(left), unit)
+  if (goal) {
+    const detail = left > 0 ? `${by} to go` : left < 0 ? `reached, ${by} extra` : 'reached'
+    return { tone: left > 0 ? 'going' : 'reached', detail, cell: detail }
+  }
+  if (left < 0) return { tone: 'over', detail: `${by} over`, cell: `${by} over` }
+  return { tone: value / max >= 0.75 ? 'near' : 'ok', detail: `${by} left`, cell: by }
+}
+/** The total row under a progress list, or null when it has none. */
+export function progressTotal(v: Extract<Visual, { type: 'progress' }>): { value: number; max: number; goal: boolean } | null {
+  if (!v.total || v.items.length < 2) return null
+  const add = (key: 'value' | 'max') => undust(v.items.reduce((a, it) => a + it[key], 0))
+  return { value: add('value'), max: add('max'), goal: v.items.every((it) => it.goal) }
+}
+
+/** A signed amount: "+€3,000", "-€1,600", "€0". */
+export const signedAmount = signedNum
+/** A part's share of the whole: "30%", "<1%". */
+export function sharePct(value: number, total: number): string {
+  const pct = (value / total) * 100
+  return pct > 0 && pct < 1 ? '<1%' : `${Math.round(pct)}%`
+}
+
+/** Whether a table cell is only a number, with a sign, a currency and a short unit at most (or a dash for none). */
+export const isNumberCell = (s: string) => /^[-+−±~]?\s*(?:\p{Sc}|[A-Z]{3}(?=\s?[-+−\d]))?\s*[-+−]?\s?[\d.,]*\d[\d.,]*\s*\S{0,4}$/u.test(s.trim()) || /^[–—]$/.test(s.trim())
+/** Whether a table's last row is its result, by its first cell: "Total", "Net", "Grand total". */
+export const isTotalLabel = (s: string) => /^(?:grand\s+)?(?:totals?|totaal|net|netto|sum|som|subtotal)(?:\s+(?:total|result|income|costs?|spent|spending|savings|balance|left|profit|loss|in|out|per\s+\w+))?\s*:?$/i.test(s.trim())
 
 function treeLines(n: TreeNode, prefix: string, last: boolean, top: boolean, out: string[]) {
   out.push(top ? itemText(n) : `${prefix}${last ? '└─ ' : '├─ '}${itemText(n)}${n.note ? ` (${n.note})` : ''}`)
   const next = top ? '' : prefix + (last ? '   ' : '│  ')
   n.children.forEach((k, i) => treeLines(k, next, i === n.children.length - 1, false, out))
 }
+
+/** Ten characters of bar for a share of the whole. */
+const textBar = (share: number) => '█'.repeat(Math.max(0, Math.min(10, Math.round(share * 10)))).padEnd(10)
 
 /** A visual as plain lines of text (no colour), for the terminal and for shared pages. */
 export function visualText(v: Visual): string[] {
@@ -2780,15 +3110,22 @@ export function visualText(v: Visual): string[] {
       break
     }
     case 'progress': {
-      const fu = (n: number) => withUnit(n, v.unit)
       const lw = Math.max(0, ...v.items.map((it) => it.label.length))
-      const row = (label: string, value: number, max: number) => {
-        const bar = '█'.repeat(Math.max(0, Math.min(10, Math.round((value / max) * 10))))
-        const left = max - value
-        return `${label.padEnd(lw)} ${bar.padEnd(10)} ${fu(value)} / ${fu(max)} · ${left >= 0 ? `${fu(left)} left` : `${fu(-left)} over`}`
-      }
-      for (const it of v.items) out.push(row(it.label, it.value, it.max))
-      if (v.total && v.items.length > 1) out.push(row('Total', v.items.reduce((a, it) => a + it.value, 0), v.items.reduce((a, it) => a + it.max, 0)))
+      const row = (label: string, value: number, max: number, goal?: boolean) =>
+        `${label.padEnd(lw)} ${textBar(value / max)} ${withUnit(value, v.unit)} / ${withUnit(max, v.unit)} · ${progressState(value, max, v.unit, goal).detail}`
+      for (const it of v.items) out.push(row(it.label, it.value, it.max, it.goal))
+      const total = progressTotal(v)
+      if (total) out.push(row('Total', total.value, total.max, total.goal))
+      break
+    }
+    case 'waterfall':
+      for (const r of v.rows) out.push(r.kind === 'change' || r.kind === 'gap' ? `${itemText(r)}: ${signedAmount(r.value, v.unit)} → ${withUnit(r.balance, v.unit)}` : `${itemText(r)}: ${withUnit(r.value, v.unit)}`)
+      break
+    case 'breakdown': {
+      const rows = [...v.items.map((it) => ({ label: itemText(it), value: it.value })), ...(v.rest ? [v.rest] : [])]
+      const lw = Math.max(5, ...rows.map((r) => r.label.length))
+      for (const r of rows) out.push(`${r.label.padEnd(lw)} ${textBar(r.value / v.total)} ${withUnit(r.value, v.unit)} (${sharePct(r.value, v.total)})`)
+      out.push(v.over ? `${withUnit(v.sum, v.unit)} of ${withUnit(v.total, v.unit)} · ${withUnit(v.over, v.unit)} over` : `Total: ${withUnit(v.total, v.unit)}`)
       break
     }
     case 'cards':
@@ -2826,6 +3163,14 @@ export function visualText(v: Visual): string[] {
       for (const r of v.rows) out.push(r.map((it) => (it?.spark ? `${sparkText(it.spark)}${it.label ? ` ${it.label}` : ''}` : itemText(it))).join(' | '))
       break
     case 'compare':
+      if (v.columns) {
+        out.push(['', ...v.columns, 'Change'].join(' | '))
+        for (const r of v.items) {
+          const step = compareStep(r, v.unit, v.good)
+          out.push([r.label, ...r.values!.map((n) => (n === null ? '–' : withUnit(n, v.unit))), [step.diff, step.pct].filter(Boolean).join(', ')].join(' | '))
+        }
+        break
+      }
       if (v.a || v.b) out.push(`${v.a ?? 'A'} vs ${v.b ?? 'B'}`)
       for (const r of v.items) out.push(`${r.label}: ${compareChange(r, v.unit, v.good).text}`)
       break

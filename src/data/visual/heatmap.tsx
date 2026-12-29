@@ -3,6 +3,7 @@
 // diverging) and the panel colour; the value text picks the more readable of the theme's bg and
 // fg-bright for the mixed colour, so it holds in light and dark themes.
 
+import { TableToggle } from './TableToggle.tsx'
 import { useLayoutEffect, useState } from 'react'
 import { withUnit, type Visual } from './spec.ts'
 import { useTheme } from '../../os/theme'
@@ -216,9 +217,7 @@ export function HeatmapView({ v }: { v: V }) {
           </div>
         </>
       )}
-      <button type="button" className="vis-chart-toggle" onClick={() => setAsTable(!asTable)} aria-pressed={asTable}>
-        {asTable ? 'Heatmap' : 'Table'}
-      </button>
+      <TableToggle on={asTable} set={setAsTable} picture="Heatmap" />
     </div>
   )
 }

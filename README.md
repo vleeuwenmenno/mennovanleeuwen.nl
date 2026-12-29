@@ -669,8 +669,8 @@ model or a note can show a diagram instead of describing one ([`src/data/visual/
   nodes together), `grid` (rows × cols of slots, an arrow with `via` on it, the result with counts:
   a Minecraft recipe, cooking or smelting; several in `grids` for a chain; `pattern` and `key` as
   Minecraft writes them), `tree`, `timeline`, `chart` (bar, line or pie), `cards`, `list` (below),
-  `table`, `scene` (a free drawing, below) and the data kinds below: `progress`, `stats`, `compare`,
-  `calendar`, `heatmap`, `status` and `matrix`. A list of specs in one block draws them one under
+  `table`, `scene` (a free drawing, below) and the data kinds below: `waterfall`, `breakdown`,
+  `compare`, `progress`, `stats`, `calendar`, `heatmap`, `status` and `matrix`. A list of specs in one block draws them one under
   the other. Table cells can hold a tiny sparkline: `"spark:1,4,2,6 €380"` or `{"spark": [1,4,2,6]}`.
   A timeline marks the current step with `"current": true` on an event (or `"current": 2` on the
   timeline); earlier events show as done and later ones muted. The whole schema is the `VisualSpec`
@@ -719,21 +719,47 @@ model or a note can show a diagram instead of describing one ([`src/data/visual/
   hidden). `"group": "Clothes"` on rows (or `"groups": [{"title": "Clothes", "items": [...]}]`) adds
   headings with their own `2/5` count. `checklist`, `todo`, `todos`, `packing` and `tasks` are list
   types with a checkbox on every row.
+- **Waterfall.** `{"type": "waterfall", "unit": "€", "start": {"label": "Start", "value": 400},
+  "items": [{"label": "Salary", "value": 3000}, {"label": "Bills", "value": -1600}], "end":
+  {"label": "End", "value": 1800}}` shows how money (or stock, or hours) got from one balance to the
+  next: a row per amount with a floating bar on one scale, the signed amount and the running balance.
+  In is green, out orange, start and end the accent, and a balance below zero gets a zero line.
+  `start` and `end` may be bare numbers; without a start it counts from 0, without an end it is
+  worked out. An end the items don't add up to gets an *Unaccounted* row with the difference (and
+  the model is told both sums). `"subtotal": true` on a row shows the balance so far. Also
+  `cashflow`, `bridge` or `balance`.
+- **Breakdown.** `{"type": "breakdown", "unit": "€", "total": 3000, "items": [{"label": "Rent",
+  "value": 900}]}` draws the parts of one whole as a stacked bar, with a row per part (colour, name,
+  amount, share) in the order given. What the parts leave of `total` is a muted *Left* (`"rest":
+  "Free"` renames it); without a total it is their sum, and parts past it say how much over, with a
+  line where the total sits. More parts than theme hues repeat them in lighter tints. Also `split`,
+  `share`, `allocation` or `composition`.
 - **Progress.** `{"type": "progress", "unit": "€", "items": [{"label": "Entertainment", "value":
   81.99, "max": 125}]}` draws a bar per row filled `value`/`max` with `€81.99 / €125 · €43.01 left`
   (or `€12 over`, with a line at the limit); green under 75%, yellow to 100%, red past it. Two or
-  more rows get a total (`"total": false` drops it). Aliases: `budget`, `meter`, `goal`, `quota`;
+  more rows with different limits get a total (`"total": false` drops it, `true` always shows it).
+  Something to reach instead of stay under is a goal: `"good": "up"`, a row's `goal` or `target`, or
+  the `goal` type; its bar is the accent colour with `€20 to go`, then green and *reached*.
+  Aliases: `budget`, `meter`, `goal`, `quota`;
   `spent`/`used`/`current` for `value`, `limit`/`budget`/`goal`/`target` for `max`; a value without
   a max up to 100 reads as a percentage.
 - **Stats.** `{"type": "stats", "stats": [{"label": "Spent", "value": "€192.27", "change": "+12%",
   "good": "down", "trend": [120, 150, 192], "note": "vs November"}]}` draws up to four KPI tiles
-  across (two on a phone): label, big value, a ▲/▼ change coloured by whether it goes the `good`
+  across, in even rows (six as 3 + 3; two across on a phone): label, big value, a ▲/▼ change coloured by whether it goes the `good`
   way (screen readers hear "up"/"down"), a sparkline from `trend` and a note. Also `kpi`, `metrics`
   or a `{"Spent": "€192"}` map.
-- **Compare.** `{"type": "compare", "a": "November", "b": "December", "unit": "€", "good": "down",
-  "items": [{"label": "Groceries", "a": 312, "b": 380}]}` draws two thin bars per category on one
-  scale and the change written out (`€312 → €380 (+€68, +22%)`), green/red by `good`; a missing a is
-  *new*, a missing b *gone*. Rows also take `before`/`after`, `old`/`new`, `last`/`this`.
+- **Compare.** `{"type": "compare", "unit": "€", "columns": ["Oct", "Nov", "Dec"], "items":
+  [{"label": "Income", "values": [2900, 2900, 3100], "good": "up"}, {"label": "Bills", "values":
+  [900, null, 940], "good": "down"}]}` puts the same categories side by side over 2 to 8 named
+  periods. Two draw as two thin bars per row on one scale with the numbers and the change beside
+  them (`€312 → €380`, `+€68, +22%`); three or more as columns of numbers with a thin bar under each
+  and the last change at the end, scrolling under the fixed name when they don't fit. The change is
+  green or red by `good`, for the whole visual or per row; `"total": true` makes a row a bold result
+  with a rule above it. Two sides may also be `"a": "Nov", "b": "Dec"` with `a` and `b` on the rows
+  (or `before`/`after`, `old`/`new`, `last`/`this`), where a missing a is *new*, a missing b *gone*.
+- **Tables and cards.** A table column of numbers, currencies, signed amounts or percentages is
+  aligned right, and a last row called *Total*, *Net* or *Sum* is bold with a rule above it. Cards
+  fill the width in even rows, and a badge that doesn't fit beside the title goes under it.
 - **Calendars.** `{"type": "calendar", "month": "2026-12", "unit": "€", "days": {"3": {"value":
   42.5, "label": "Groceries"}, "15": {"mark": "✓"}, "24": {"label": "Rent due", "color": "red"}}}`
   draws a month grid (Monday first unless `"weekStart": "sunday"`, today outlined): numbers tint
@@ -757,7 +783,7 @@ model or a note can show a diagram instead of describing one ([`src/data/visual/
   a weighted total, and the pick (`best`, else the highest total) in the accent colour with a *Best
   pick* badge. A narrow container shows one card per option; `pros`/`cons` per option show under
   it, and a bare `{"pros": [...], "cons": [...]}` draws a pros/cons card.
-- **Numbers and units.** Progress, compare, heatmap and calendar values share one format: a
+- **Numbers and units.** Waterfall, breakdown, progress, compare, heatmap and calendar values share one format: a
   currency symbol goes first with cents unless the value is whole (`€125.50`, `€125`), `%` sticks
   on, and words go after (`12 GB`).
 - **Pictures.** Any item can be `"icon:<slug>"` (the account's icon library,
@@ -765,23 +791,25 @@ model or a note can show a diagram instead of describing one ([`src/data/visual/
   (`"🍞 Bread"`) or `"app:<id>"` (an MvL OS app's icon), with `"4x Stick"` for a count; cards,
   tables, grids, lists and scenes (`<image href="image:<id>">`, inlined like icons) all take them.
   A missing picture falls back to the item's icon, then its emoji, else its first letter in a
-  tinted tile; grids list what each picture is under the slots, since a finger gets no tooltip.
+  tinted tile (in table cells, cards and rows of numbers it just disappears); grids list what each
+  picture is under the slots, since a finger gets no tooltip.
 - **Theme, touch and phones.** Colours come from the theme's variables (a scene may also name its own; charts use the accent
   hues in a fixed order). A big flow fits the width (down to half size, then scrolls); Ctrl+wheel and
   pinch zoom it, a mouse drags it, and − ⤢ + buttons zoom and fit. On a phone a flow that runs
   sideways runs down instead. Charts have a hover (or tap) tooltip, a legend for two or more series
   and a *Table* view. Bar charts whose category labels would not fit under the bars (a week of
   budgets, a phone screen) draw as horizontal bars with the labels on the left instead of hiding
-  every other label; line charts keep their vertical layout. *Spec* and *Copy* show and copy the JSON; they show on hover on the block's top border, and always on touch, in a row under the visual, so they cover none of it.
+  every other label; line charts keep their vertical layout. *Spec* and *Copy* show and copy the JSON; they show on hover on the block's top border, and always on touch, in a row under the visual, so they cover none of it. *Table* sits on the bottom border the same way (Tab reaches it too), and in that same row on touch.
 - **Elsewhere.** The terminal's `agents` and shared answer links (`/s/<token>`) show a text
   version: `a → b` lines, grids as `[slots] ─ via ─▶ result`, trees with branches, charts as bars,
   a scene as its title, caption and `(drawing: its labels)`, a list as numbered lines with its
   text, `Label: value` rows and `[ ]` for a checkbox (a checklist adds its `4 of 9 done` line and
   `Clothes (2/5)` group counts), progress as block bars with what is left, stats as `• Label:
-  value (▲ 12%)` lines, a comparison as `Label: €312 → €380 (+€68, +22%)`, a calendar as its marked
-  days, a heatmap or matrix as a table (a matrix adds `Best pick: X`), and a status board as `✓
+  value (▲ 12%)` lines, a waterfall as `Bills: -€1,600 → €1,800` lines, a breakdown as block bars
+  with amounts and shares, a comparison as `Label: €312 → €380 (+€68, +22%)` (three or more periods
+  as a table), a calendar as its marked days, a heatmap or matrix as a table (a matrix adds `Best pick: X`), and a status board as `✓
   Backups — Last run 03:00` lines.
-- **Cost.** The renderer is its own chunk (about 55 KB, 17 KB gzipped), loaded the first time a visual block shows;
+- **Cost.** The renderer is its own chunk (about 63 KB, 19 KB gzipped), loaded the first time a visual block shows;
   it draws once, and zooming only sets two styles. `pnpm check:visual` checks good and bad specs,
   the loose JSON, the text version, the layout, the scene sanitizer against a list of XSS tricks
   (handlers, `javascript:` and encoded links, `foreignObject`, outside `use`, CSS `url()` and
@@ -791,7 +819,10 @@ model or a note can show a diagram instead of describing one ([`src/data/visual/
   only with warnings, the model's next request ends with one short note from the app (at most three
   problems with their paths, plus the prompt's example for the type it was drawn as, aliases such as
   `budget` and guessed types included), so a small model learns the shape within the conversation.
-  Size caps ("Only the first N are shown") are not the model's mistake and add no note on their own. It goes in the transient note after the history, never in the
+  Size caps ("Only the first N are shown") are not the model's mistake and add no note on their own.
+  A block that drew fine but was a poor pick gets a hint in that note, worded as "drew, but…", with
+  the example of the type that says it better: a comparison without names, three or more progress
+  rows in money that all have the same max, or cards with amounts in their text. The note goes in the transient note after the history, never in the
   cached system prompt, is never saved or shown, and is gone once the model has replied again; clean
   blocks add nothing ([`server/agentVisualFeedback.ts`](server/agentVisualFeedback.ts),
   `pnpm check:agents-visual-feedback`).

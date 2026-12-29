@@ -27,6 +27,12 @@ export function Sparkline({ points, width = 56, height = 18, className = 'vis-st
   )
 }
 
+/**
+ * How many columns `n` tiles go in at full width, so the last row is not nearly empty: up to four
+ * in one row, then rows of three or four (6 as 3 + 3, 7 as 4 + 3).
+ */
+export const balancedCols = (n: number) => (n <= 4 ? Math.max(1, n) : n <= 6 || n === 9 ? 3 : 4)
+
 /** One change's colour class: green when the direction is the good one, red when it is not. */
 function tone(s: Stat): 'is-good' | 'is-bad' | 'is-neutral' {
   if (!s.dir || s.good === 'none') return 'is-neutral'
@@ -34,9 +40,8 @@ function tone(s: Stat): 'is-good' | 'is-bad' | 'is-neutral' {
 }
 
 export function StatsView({ v }: { v: Extract<Visual, { type: 'stats' }> }) {
-  const cols = Math.max(1, Math.min(4, v.stats.length))
   return (
-    <div className="vis-stats" style={{ ['--stat-cols' as string]: cols }}>
+    <div className="vis-stats" style={{ ['--stat-cols' as string]: balancedCols(v.stats.length) }}>
       {v.stats.map((s, i) => {
         const cls = tone(s)
         return (
