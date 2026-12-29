@@ -20,6 +20,7 @@ export const BANK_FREE: ReadonlySet<string> = new Set([
   'calendar_list_calendars', 'calendar_list_events',
   'mail_list_accounts', 'mail_search', 'mail_read',
   'seafile_list', 'seafile_search', 'seafile_read',
+  'photos_search', 'photos_view',
   'read_file', 'list_dir', 'glob', 'grep',
   'artifact_list', 'artifact_read', 'artifact_console', 'artifact_git_status',
   'use_skill', 'read_skill_file',

@@ -11,7 +11,8 @@
 // trash listing and restoring from it, moving and copying, and read-only libraries. Immich: the server version, the
 // account, timeline buckets and their assets (in Immich 2's or 3's format), an asset's details,
 // thumbnails, originals and video with Range, albums and favourites, its trash (and restoring
-// from it), adding to albums, and assets that belong to someone else, all behind its x-api-key.
+// from it), adding to albums, searching (text in photos, people, places, albums, dates), and assets
+// that belong to someone else, all behind its x-api-key, which can lack permissions.
 
 import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
@@ -319,13 +320,19 @@ export async function seafileMock(libs: SfLib[], port = 0): Promise<SeafileMock>
 
 // --- Immich ---------------------------------------------------------------------------------------------
 
-export type ImAsset = { id: string; name: string; video: boolean; taken: string; offsetHours: number; favourite: boolean; ratio: number; albums: string[]; bytes: Buffer; /** Someone else's (a partner's, or in a shared album): the account's own when left out */ owner?: string; trashed?: boolean }
+export type ImAsset = { id: string; name: string; video: boolean; taken: string; offsetHours: number; favourite: boolean; ratio: number; albums: string[]; bytes: Buffer; /** Someone else's (a partner's, or in a shared album): the account's own when left out */ owner?: string; trashed?: boolean; /** Text in the picture, as Immich's recognition has it */ ocr?: string; /** What smart search finds it by */ about?: string; people?: string[]; /** Paris, France when left out; null: no place */ place?: { city: string; state: string; country: string } | null; visibility?: 'timeline' | 'archive' | 'hidden' | 'locked'; /** The preview's bytes and type, instead of a PNG */ preview?: { bytes: Buffer; type: string } }
 export type ImmichMock = {
   base: string
   server: Server
   assets: ImAsset[]
   version: { major: number; minor: number; patch: number }
   key: string
+  /** People Immich knows, by name */
+  people: { id: string; name: string; isHidden?: boolean }[]
+  /** Permissions the key lacks: Immich refuses what needs them */
+  denied: Set<string>
+  /** What /server/features says of text recognition */
+  ocrOn: boolean
   log: { method: string; path: string; key: string | null; body: string }[]
   close: () => void
 }
@@ -333,8 +340,8 @@ export type ImmichMock = {
 /** The account's own id in the Immich stand-in. */
 export const ME = 'eeeeeeee-0000-4000-8000-000000000001'
 
-export async function immichMock(assets: ImAsset[], opts: { key: string; version?: { major: number; minor: number; patch: number }; albums?: { id: string; name: string }[]; port?: number }): Promise<ImmichMock> {
-  const mock = { assets, version: opts.version ?? { major: 3, minor: 3, patch: 1 }, key: opts.key, log: [] as ImmichMock['log'] }
+export async function immichMock(assets: ImAsset[], opts: { key: string; version?: { major: number; minor: number; patch: number }; albums?: { id: string; name: string }[]; people?: ImmichMock['people']; port?: number }): Promise<ImmichMock> {
+  const mock = { assets, version: opts.version ?? { major: 3, minor: 3, patch: 1 }, key: opts.key, people: opts.people ?? [], denied: new Set<string>(), ocrOn: true, log: [] as ImmichMock['log'] }
   const albums = opts.albums ?? []
   const server = createServer(async (req, res) => {
     const url = new URL(req.url ?? '/', 'http://x')
@@ -349,6 +356,55 @@ export async function immichMock(assets: ImAsset[], opts: { key: string; version
     if (key !== mock.key) return json(401, { message: 'Invalid API key', error: 'Unauthorized', statusCode: 401 })
     if (path === '/api/users/me') return json(200, { id: ME, name: 'Check Person', email: 'check@example.com' })
     if (path === '/api/server/config') return json(200, { trashDays: 30, userDeleteDelay: 7 })
+    const v3 = mock.version.major >= 3
+    if (path === '/api/server/features') return json(200, { ocr: mock.ocrOn, smartSearch: true, search: true })
+    const needed = path.startsWith('/api/search/person') ? 'person.read' : path === '/api/albums' ? 'album.read' : /\/thumbnail$/.test(path) ? 'asset.view' : path.startsWith('/api/search/') || /^\/api\/assets\/[^/]+$/.test(path) ? 'asset.read' : ''
+    if (mock.denied.has(needed)) return json(403, { message: `Missing required permission: ${needed}`, error: 'Forbidden', statusCode: 403 })
+    const PARIS = { city: 'Paris', state: 'Île-de-France', country: 'France' }
+    const placeOf = (a: ImAsset) => (a.place === undefined ? PARIS : a.place)
+    /** An asset as Immich answers it. */
+    const details = (a: ImAsset) => ({
+      id: a.id,
+      ownerId: a.owner ?? ME,
+      type: a.video ? 'VIDEO' : 'IMAGE',
+      originalFileName: a.name,
+      fileCreatedAt: a.taken,
+      localDateTime: new Date(Date.parse(a.taken) + a.offsetHours * 3600_000).toISOString(),
+      isFavorite: a.favourite,
+      isTrashed: !!a.trashed,
+      isArchived: a.visibility === 'archive',
+      visibility: a.visibility ?? 'timeline',
+      people: (a.people ?? []).map((name) => mock.people.find((p) => p.name === name) ?? { name }),
+      duration: a.video ? (v3 ? 12_000 : '0:00:12.000000') : v3 ? null : '0:00:00.00000',
+      exifInfo: { make: 'FUJIFILM', model: 'X100V', lensModel: null, exposureTime: '1/500', fNumber: 5.6, iso: 160, focalLength: 23, exifImageWidth: 6240, exifImageHeight: 4160, orientation: '1', latitude: 48.8584, longitude: 2.2945, ...(placeOf(a) ?? { city: null, state: null, country: null }), fileSizeInByte: a.bytes.length, timeZone: 'Europe/Paris' },
+    })
+    // Searching (the agents' photos_search). Immich 2 shows the timeline only unless asked, Immich 3
+    // everything but locked. `ocr` came in 2.2; before that an unknown field is dropped in silence.
+    if (path === '/api/search/person') {
+      const name = (url.searchParams.get('name') ?? '').toLowerCase()
+      return json(200, mock.people.filter((p) => !p.isHidden && p.name.toLowerCase().split(' ').some((w, i, all) => all.slice(i).join(' ').startsWith(name))))
+    }
+    if (path === '/api/search/suggestions') {
+      const kind = url.searchParams.get('type') as 'city' | 'country', country = url.searchParams.get('country')
+      return json(200, [...new Set(assets.map(placeOf).filter((p) => p && (!country || p.country === country)).map((p) => p![kind]))])
+    }
+    if ((path === '/api/search/metadata' || path === '/api/search/smart') && req.method === 'POST') {
+      const b = JSON.parse(body || '{}') as { ocr?: string; query?: string; personIds?: string[]; albumIds?: string[]; takenAfter?: string; takenBefore?: string; city?: string; country?: string; isFavorite?: boolean; type?: string; page?: number; size?: number }
+      const reads = v3 || mock.version.minor >= 2
+      const list = assets.filter((a) => !a.trashed && (v3 ? a.visibility !== 'locked' : (a.visibility ?? 'timeline') === 'timeline')
+        && (!b.ocr || !reads || !!a.ocr?.toLowerCase().includes(b.ocr.toLowerCase()))
+        && (!b.query || !!a.about?.includes(b.query))
+        && (b.personIds ?? []).every((id) => a.people?.includes(mock.people.find((p) => p.id === id)?.name ?? ''))
+        && (b.albumIds ?? []).every((id) => a.albums.includes(id))
+        && (!b.takenAfter || a.taken >= b.takenAfter) && (!b.takenBefore || a.taken <= b.takenBefore)
+        && (!b.city || placeOf(a)?.city === b.city) && (!b.country || placeOf(a)?.country === b.country)
+        && (b.isFavorite === undefined || a.favourite === b.isFavorite) && (!b.type || b.type === (a.video ? 'VIDEO' : 'IMAGE')))
+        .sort((x, y) => y.taken.localeCompare(x.taken))
+      const page = b.page ?? 1, size = b.size ?? 250
+      // Real Immich does not send the text it read along; this does, to check that it would go no further.
+      const items = list.slice((page - 1) * size, page * size).map((a) => ({ ...details(a), ...(a.ocr ? { ocr: a.ocr } : {}) }))
+      return json(200, { albums: { total: 0, count: 0, items: [], facets: [] }, assets: { total: items.length, count: items.length, items, facets: [], nextPage: list.length > page * size ? String(page + 1) : null } })
+    }
     // The trash: DELETE /api/assets ({ ids, force }) and POST /api/trash/restore/assets ({ ids }).
     if (path === '/api/assets' && req.method === 'DELETE') {
       const b = JSON.parse(body || '{}') as { ids?: string[]; force?: boolean }
@@ -384,7 +440,6 @@ export async function immichMock(assets: ImAsset[], opts: { key: string; version
     }
 
     const q = url.searchParams
-    const v3 = mock.version.major >= 3
     const filtered = assets.filter((a) => !a.trashed && (!q.get('albumId') || a.albums.includes(q.get('albumId')!)) && (q.get('isFavorite') !== 'true' || a.favourite))
     /** The month a photo's bucket is (by its UTC time, as Immich groups). */
     const bucketOf = (a: ImAsset) => (v3 ? `${a.taken.slice(0, 7)}-01T00:00:00.000Z` : `${a.taken.slice(0, 7)}-01`)
@@ -415,7 +470,7 @@ export async function immichMock(assets: ImAsset[], opts: { key: string; version
         createdAt: list.map((a) => a.taken),
       })
     }
-    if (path === '/api/albums') return json(200, albums.map((al) => ({ id: al.id, albumName: al.name, assetCount: assets.filter((a) => a.albums.includes(al.id)).length, albumThumbnailAssetId: assets.find((a) => a.albums.includes(al.id))?.id ?? null, shared: false })))
+    if (path === '/api/albums') return json(200, albums.filter((al) => q.get('shared') !== 'true' && (!q.get('assetId') || assets.some((a) => a.id === q.get('assetId') && a.albums.includes(al.id)))).map((al) => ({ id: al.id, albumName: al.name, assetCount: assets.filter((a) => a.albums.includes(al.id)).length, albumThumbnailAssetId: assets.find((a) => a.albums.includes(al.id))?.id ?? null, shared: false })))
     const m = /^\/api\/assets\/([0-9a-f-]{36})(\/thumbnail|\/original|\/video\/playback)?$/.exec(path)
     const a = m && assets.find((x) => x.id === m[1])
     if (!m || !a) return json(404, { message: 'Not found' })
@@ -424,21 +479,9 @@ export async function immichMock(assets: ImAsset[], opts: { key: string; version
       if (typeof change.isFavorite === 'boolean') a.favourite = change.isFavorite
       return json(200, { id: a.id, isFavorite: a.favourite })
     }
-    if (!m[2]) {
-      const local = new Date(Date.parse(a.taken) + a.offsetHours * 3600_000).toISOString()
-      return json(200, {
-        id: a.id,
-        ownerId: a.owner ?? ME,
-        type: a.video ? 'VIDEO' : 'IMAGE',
-        originalFileName: a.name,
-        fileCreatedAt: a.taken,
-        localDateTime: local,
-        isFavorite: a.favourite,
-        duration: a.video ? (v3 ? 12_000 : '0:00:12.000000') : v3 ? null : '0:00:00.00000',
-        exifInfo: { make: 'FUJIFILM', model: 'X100V', lensModel: null, exposureTime: '1/500', fNumber: 5.6, iso: 160, focalLength: 23, exifImageWidth: 6240, exifImageHeight: 4160, orientation: '1', latitude: 48.8584, longitude: 2.2945, city: 'Paris', state: 'Île-de-France', country: 'France', fileSizeInByte: a.bytes.length, timeZone: 'Europe/Paris' },
-      })
-    }
+    if (!m[2]) return json(200, details(a))
     if (m[2] === '/thumbnail') {
+      if (a.preview && q.get('size') === 'preview') return void res.writeHead(200, { 'Content-Type': a.preview.type }).end(a.preview.bytes)
       const size = q.get('size') === 'preview' ? 512 : 160
       return void res.writeHead(200, { 'Content-Type': 'image/png' }).end(png(a.id, size))
     }

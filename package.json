@@ -114,6 +114,7 @@
     "check:agents-permissions": "node scripts/agents-permissions.ts",
     "check:agents-python": "node scripts/agents-python.ts",
     "check:agents-pdf": "node scripts/agents-pdf.ts",
+    "check:agents-photos": "node scripts/agents-photos.ts",
     "check:python-runner": "node scripts/python-runner-check.ts",
     "check:dictation-vocab": "node scripts/dictation-vocab.ts",
     "check:dictation": "node scripts/dictation-e2e.ts",

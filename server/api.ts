@@ -71,6 +71,7 @@ import { appLoginInfo, redeemAppLogin, redeemNativeGoogle, startAppLogin, startN
 import { createShare, deleteShare, isShareToken, listShares, serveShare } from './shares.ts'
 import { handleMailApi } from './jmap.ts'
 import { bankLinked, finishConnect, handleBankApi } from './bank.ts'
+import { photosLinked } from './agentPhotos.ts'
 
 // Every /api route, shared by the production server (server/index.ts) and Vite's dev and
 // preview servers (vite.config.ts), plus the one page outside /api the server renders itself:
@@ -151,7 +152,7 @@ export async function handleApi(req: IncomingMessage, res: ServerResponse): Prom
         googleEnabled: googleEnabled(),
         google: user ? googleAccount(user) : null,
         caldav: user ? listCaldav(user) : [],
-        integrations: { updown: user ? updownSource(user) : null, ollama: user ? ollamaSource(user) : null, openai: user ? chatProviderReady(user, 'chatgpt') || chatProviderReady(user, 'openai') : false, chatgpt: !!user && chatProviderReady(user, 'chatgpt'), openaiKey: !!user && chatProviderReady(user, 'openai'), claude: user ? claudeSource(user) : null, claudeCredit: !!user && hasIncluded(user), customOpenAI: user ? customOpenAICount(user) : 0, bank: user ? bankLinked(user) : false },
+        integrations: { updown: user ? updownSource(user) : null, ollama: user ? ollamaSource(user) : null, openai: user ? chatProviderReady(user, 'chatgpt') || chatProviderReady(user, 'openai') : false, chatgpt: !!user && chatProviderReady(user, 'chatgpt'), openaiKey: !!user && chatProviderReady(user, 'openai'), claude: user ? claudeSource(user) : null, claudeCredit: !!user && hasIncluded(user), customOpenAI: user ? customOpenAICount(user) : 0, bank: user ? bankLinked(user) : false, immich: user ? photosLinked(user) : false },
         seafile: user ? seafileInfo(user) : null,
       }, mergeHeaders(fix.length ? { 'Set-Cookie': fix } : {}, cachePurge(req)))
       return true
