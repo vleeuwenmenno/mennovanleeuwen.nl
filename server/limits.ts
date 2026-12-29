@@ -110,6 +110,7 @@ function usage(userId: number, storageBytes: number | null): Record<LimitId, num
     mailAccounts: count('SELECT COUNT(*) AS n FROM jmap_accounts WHERE user_id = ?'),
     pythonRuns: usedThisHour('pythonRuns', userId),
     artifactViews: usedThisHour('artifactViews', userId),
+    pdfReads: usedThisHour('pdfReads', userId),
   }
 }
 

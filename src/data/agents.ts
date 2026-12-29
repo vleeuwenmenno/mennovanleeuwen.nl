@@ -866,6 +866,11 @@ export function subagentName(result: string | undefined): string {
   const quoted = /^\{"id":"[^"]*","name":("(?:[^"\\]|\\.)*")/.exec(result ?? '')?.[1]
   return quoted ? String(JSON.parse(quoted)).slice(0, 80) : ''
 }
+/** A PDF's pages as asked for, for the label: "page 3 of ", "pages 2-6 of ". */
+const readPagesOf = (pages: unknown): string => {
+  const p = String(pages ?? '').trim().slice(0, 40)
+  return p ? `${/^\d+$/.test(p) ? 'page' : 'pages'} ${p} of ` : ''
+}
 /** What a tool call did, in a few words, for its card; `result`, when it is in, can say more (a calendar event's title). */
 export function toolLabel(call: ToolCall, result?: string): string {
   const a = call.arguments ?? {}
@@ -1022,7 +1027,7 @@ export function toolLabel(call: ToolCall, result?: string): string {
     case 'seafile_list':
       return s('library') ? `Listed ${s('library')}${s('path') && s('path') !== '/' ? ` ${s('path')}` : ''}` : 'Listed Seafile libraries'
     case 'seafile_read':
-      return `Read ${s('path').split('/').pop() || s('path')} in ${s('library')}`
+      return `Read ${readPagesOf(a.pages)}${s('path').split('/').pop() || s('path')} in ${s('library')}`
     case 'seafile_search':
       return `Searched ${s('library') || 'Seafile'} for “${s('query')}”`
     case 'photos_search': {

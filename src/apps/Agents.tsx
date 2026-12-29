@@ -3723,6 +3723,8 @@ function ToolCard({ tag, whole, call: shortCall, result: shortResult, checked, p
   // A finished successful artifact step's saved id, to show its card under the step.
   // artifact_view's screenshots: their sizes, said on the step.
   const viewed = call.name === 'artifact_view' && parsed && typeof parsed === 'object' && Array.isArray((parsed as { screenshots?: unknown }).screenshots) ? (parsed as { screenshots: { size?: unknown }[] }).screenshots.flatMap((s) => (typeof s?.size === 'string' ? [s.size] : [])) : []
+  // seafile_read of a PDF: which of its pages were read.
+  const pdfRead = call.name === 'seafile_read' && parsed && typeof parsed === 'object' ? (parsed as { pdf?: { pages?: unknown; read?: unknown } }).pdf : undefined
   const artifactId = (call.name === 'artifact_create' || call.name === 'artifact_update') && !pending && parsed && typeof parsed === 'object' && !Array.isArray(parsed) && !('error' in parsed) && typeof (parsed as { id?: unknown }).id === 'string' && /^[0-9a-f]{16}$/.test((parsed as { id: string }).id) ? (parsed as { id: string }).id : python?.artifact && /^[0-9a-f]{16}$/.test(python.artifact.id) ? python.artifact.id : ''
   const readFailed = !!failedWebRead(call, result)
   const helper = subagentOfStep(call.name, result)
@@ -3806,6 +3808,7 @@ function ToolCard({ tag, whole, call: shortCall, result: shortResult, checked, p
         {pythonFailed && <span className="t-red"> · {pythonFailed}</span>}
         {python && pythonStatus(python) && <span className="muted"> · {pythonStatus(python)}</span>}
         {viewed.length > 0 && <span className="muted"> · {[...new Set(viewed)].join('; ')}</span>}
+        {typeof pdfRead?.pages === 'number' && <span className="muted"> · {pdfRead.pages === 1 ? '1 page' : `pages ${String(pdfRead.read)} of ${pdfRead.pages}`}</span>}
         {found && <span className="muted"> · {found.length} {found.length === 1 ? 'picture' : 'pictures'}</span>}
         {photos !== null && <span className="muted"> · {photos} {photos === 1 ? 'photo' : 'photos'}</span>}
         {events && (

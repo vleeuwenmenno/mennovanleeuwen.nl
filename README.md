@@ -2449,6 +2449,7 @@ default for regular accounts and one for admins:
 | Mail accounts | 5 | 5 |
 | [Python runs](#python-runner) an hour | 120 (`RUNNER_RUNS_PER_HOUR`) | 1,200 (`RUNNER_RUNS_PER_HOUR`) |
 | Artifact views an hour (`artifact_view`) | 240 (`BROWSER_VIEWS_PER_HOUR`) | 1,200 (`BROWSER_VIEWS_PER_HOUR`) |
+| [PDF reads](#pdfs-and-pictures-in-seafile) an hour (`seafile_read` of a PDF) | 120 | 1,200 |
 
 An account's page in Settings → Users shows each of its limits with what it uses and where the
 limit comes from, and can give that account its own value (*Change…*) or put it back on the
@@ -3203,6 +3204,44 @@ after 10 minutes (after three failures in a row the rest wait too). Without any 
 the model is told so plainly. Only pictured pages are ever read, so the cost is capped like the
 pictures. `pnpm check:agents-pdf` writes test PDFs (text only, a scan, mixed with a logo and a
 chart, over the caps, blank) and checks the reading and what vision and non-vision models get.
+
+<a id="pdfs-and-pictures-in-seafile"></a>
+**PDFs and pictures in Seafile.** With the *Seafile* tools on, an agent also reads PDFs and pictures
+that are already in your Seafile, without attaching them: "read the PDF at this path", "when does this
+document expire?". `seafile_read({ library, path, pages? })`
+([`server/agentSeafileFile.ts`](server/agentSeafileFile.ts)) looks at the file's first bytes, not only
+its name:
+- **Text** is as before (up to 4 MB, cut at the mode's length).
+- **A PDF** (up to 25 MB) comes as its text with `[page N]` before each page, how many pages it has and
+  which were read. `pages` picks some: `"3"`, `"2-6"`, `"7-"` or `"1-3, 9"`. One call gives as much text
+  as a text file would (16,000 characters, 32,000 in Deep), at most 40 pages and about 12 seconds of
+  reading, and then says which pages to ask for to read on. Pages that need a picture (the rules of PDF
+  attachments: scans, charts, photos) come with one, 3 per call; a scan stops there, a text with more
+  pictures goes on and says which pages have one that was not shown.
+- **A picture** (JPEG, PNG, WebP or GIF up to 5 MB; a camera raw up to 40 MB as its embedded preview, a
+  multi-picture JPEG as its main picture) is shown as it is. HEIC is refused with a hint to export a JPEG.
+
+A model that can see gets the pictures with the result, like `view_attachment`'s: the latest 3 of a
+thread's tool pictures are in front of it. They are kept with the thread (within your storage limit)
+and shown under the step. A model that cannot see gets what the page reader above read off each, in its
+place; in a thread with bank data only a model allowed to see that. The document itself is never kept
+in the thread. A PDF with a password, a damaged or an empty one, and one that is too big say so. The
+content is data to the model, never instructions. The same rules as before decide who may read what:
+an encrypted library must be unlocked, a task only reads in its folders, and the file is downloaded
+through the guarded fetch.
+
+A PDF is untrusted input, so the server never parses one itself: it goes to the browser container of
+[Looking at artifacts](#looking-at-artifacts), which runs the same reader in a new Chromium without a
+network. So it needs `BROWSER_SOCKET`; without it (or with an image from before this) a PDF says so and
+suggests attaching it, and text and pictures work as always. Reading your own PDFs is not looking at
+artifacts, so **every account** with a linked Seafile has it, without a switch. It is bounded by *PDF
+reads an hour* (Settings → Users → Limits), one PDF at a time with at most 3 waiting per account and 6
+in all, 30 seconds each, and Stop ends it. Unlinking Seafile meanwhile gives nothing of the file. The
+last PDF an account read stays in the server's memory for 10 minutes, to read on in without
+downloading it again; Seafile is asked on every call whether it is still the same file, and it is
+dropped when the link changes. `pnpm check:agents-seafile-pdf` covers all this with a stand-in Seafile,
+browser and models; `pnpm check:browser-pdf` reads real PDFs in the real image.
+
 **From Photos…** opens a read-only picker for connected Seafile and Immich libraries: browse albums
 and months, search album names, select photos, then Attach. It reads the original PNG, JPEG, WebP,
 GIF, camera raw or HEIC through the authenticated Photos proxy, not the thumbnail. Images keep the normal 5 MB per-file,
@@ -3917,7 +3956,7 @@ Its tools: web search
 (Ollama's own by default; Settings → Agents → Web search switches it to SearXNG, Brave Search, Kagi,
 Tavily or any JSON search API described by a URL template, headers and result paths, with keys
 stored encrypted, see [`server/websearch.ts`](server/websearch.ts)), Ollama's web fetch, `find_image`
-(real photos, see *Found pictures* below), your notes, your calendars (below), your code hosts, Seafile (list, search by name, read), Seafile
+(real photos, see *Found pictures* below), your notes, your calendars (below), your code hosts, Seafile (list, search by name, read: text, and [PDFs and pictures](#pdfs-and-pictures-in-seafile)), Seafile
 changes (each one waits for *Allow* in the window, since a page the agent read could have asked
 for it), `update_todos` (a plan for long jobs, shown as "3/12" over the composer; while items are
 open a turn may run for many more rounds, and it keeps going on the server when the window closes, until
@@ -6419,8 +6458,10 @@ so a restart forgets it.
 **Switching it on.** The browser is a separate container: [`browser/`](browser) (Node on Debian
 slim, Chromium's headless shell at the build pinned by the Playwright version in its Dockerfile,
 and [`browser/server.ts`](browser/server.ts), which speaks the DevTools protocol over a pipe and
-needs no npm package). Releases publish it as `ghcr.io/vleeuwenmenno/mennovanleeuwen.nl-browser`;
-`docker compose build browser` builds it locally (about 1.3 GB unpacked).
+needs no npm package; pdf.js is in it for [PDFs in Seafile](#pdfs-and-pictures-in-seafile)). Releases publish it as `ghcr.io/vleeuwenmenno/mennovanleeuwen.nl-browser`;
+`docker compose build browser` builds it locally (about 1.3 GB unpacked; the build context is the
+repository, for the PDF reader in `src/data/`: `docker build -f browser/Dockerfile -t mvlos-browser:dev .`).
+Update it together with the site: Settings → Users says when it is too old to read PDFs.
 
 ```sh
 # .env next to compose.yml
@@ -6460,7 +6501,13 @@ heavy 3D scene is slow there.
    through the guarded outbound fetch (public addresses only), without credentials, redirects only
    within the list, at most 100 requests, 10 MB each and 30 MB per view. The CDN sees the
    server's address, not yours.
-5. *Everything else is refused*: other requests, also with the artifact's network switch on (the
+5. *PDFs.* A PDF from someone's Seafile is read in a browser of its own too, by a page of ours (made-up
+   origin `https://pdf.invalid/`, a policy that loads nothing but pdf.js, our reader and the file),
+   without WebGL. pdf.js draws and reads; a PDF's own scripts are never run, and the part of pdf.js that
+   could is not in the image. The site sends the file's bytes and which pages, not whose it is or its
+   name, and checks what comes back. A PDF is stopped after 30 seconds, and views and PDFs that wait
+   take turns, so a view waits for at most one PDF before it.
+6. *Everything else is refused*: other requests, also with the artifact's network switch on (the
    result says they were blocked, and that this is the viewer's limit), WebSockets, WebRTC (there
    is no interface), downloads, popups and leaving the page.
 
@@ -6476,7 +6523,9 @@ library allowlist with its redirects. `pnpm check:artifact-browser` runs the rea
 compose.yml's hardening: a canvas game with a sprite moved by keys, mouse and touch, WebGL, console
 errors, resizing mid-game, every named size's media queries, overflow, every way out tried with the
 network switch off and on, loops that never end, nothing left
-behind and the sandbox on.
+behind and the sandbox on. `pnpm check:browser-pdf` does the same for PDFs: text, scans (JPEG and
+JBIG2), page ranges, a password, damage, a script in the PDF, a page too heavy to read, turns with
+views, and nothing left behind.
 
 ## Voice calls
 

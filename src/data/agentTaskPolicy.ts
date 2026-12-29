@@ -79,7 +79,7 @@ export const TASK_TOOLS: Record<string, TaskTool> = {
   search_code: { group: 'code', class: 'read', label: 'Search your code hosts', default: 'allow' },
   seafile_list: { group: 'seafile', class: 'private', label: 'List Seafile folders', default: 'ask' },
   seafile_search: { group: 'seafile', class: 'private', label: 'Find Seafile files', default: 'ask' },
-  seafile_read: { group: 'seafile', class: 'private', label: 'Read Seafile files', default: 'ask' },
+  seafile_read: { group: 'seafile', class: 'private', label: 'Read Seafile files (text, PDFs, pictures)', default: 'ask' },
   photos_search: { group: 'photos', class: 'private', label: 'Search your photos', default: 'ask' },
   photos_view: { group: 'photos', class: 'private', label: 'Look at a photo', default: 'ask' },
   seafile_mkdir: { group: 'seafile_write', class: 'write', label: 'Make Seafile folders', default: 'block' },

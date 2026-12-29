@@ -17,73 +17,14 @@
 //
 // Exits 1 on any failure.
 
-import { createRequire } from 'node:module'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import { randomBytes } from 'node:crypto'
 import { Server, check, finish } from './empires-harness.ts'
 import { asPage } from './as-page.ts'
+import { makePdf, napi, photo, type Napi, type Page } from './pdf-fixtures.ts'
 import { PDF_LIMITS, readPdfWith, type PdfCanvas, type PdfRead } from '../src/data/pdfRead.ts'
 
-// --- PDFs, written by hand ------------------------------------------------------------------------
-
-type Napi = { createCanvas: (w: number, h: number) => { getContext: (k: '2d') => CanvasRenderingContext2D; encode: (f: 'jpeg', q: number) => Promise<Uint8Array> } }
-const napi = createRequire(createRequire(import.meta.url).resolve('pdfjs-dist/package.json'))('@napi-rs/canvas') as Napi
 const pdfjs = await import('pdfjs-dist/legacy/build/pdf.mjs')
-
-/** A photo-like JPEG: noise over a gradient, so it does not compress to nothing. */
-async function photo(w: number, h: number, seed: number): Promise<Uint8Array> {
-  const c = napi.createCanvas(w, h)
-  const g = c.getContext('2d')
-  const img = g.createImageData(w, h)
-  let x = seed
-  for (let i = 0; i < img.data.length; i += 4) {
-    x = (x * 1103515245 + 12345) & 0x7fffffff
-    img.data[i] = ((i / 4) % w) * 255 / w
-    img.data[i + 1] = x & 255
-    img.data[i + 2] = (x >> 8) & 255
-    img.data[i + 3] = 255
-  }
-  g.putImageData(img, 0, 0)
-  return c.encode('jpeg', 85)
-}
-
-type Page = { text?: string[]; image?: [number, number, number, number]; paths?: number; flate?: boolean }
-/** A PDF of US Letter pages: lines of Helvetica, an image placed at x y w h, and filled rectangles. */
-async function makePdf(pages: Page[]): Promise<Uint8Array> {
-  const jpeg = await photo(400, 300, 7)
-  const objs: (string | Uint8Array)[][] = []
-  const add = (...parts: (string | Uint8Array)[]) => (objs.push(parts), objs.length)
-  const catalog = add('')
-  const tree = add('')
-  const font = add('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>')
-  const image = add(`<< /Type /XObject /Subtype /Image /Width 400 /Height 300 /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${jpeg.length} >>\nstream\n`, jpeg, '\nendstream')
-  const kids: number[] = []
-  for (const p of pages) {
-    let ops = ''
-    if (p.text?.length) ops += `BT /F1 12 Tf 72 720 Td 14 TL ${p.text.map((t) => `(${t.replace(/[()\\]/g, '')}) Tj T*`).join(' ')} ET\n`
-    if (p.image) ops += `q ${p.image[2]} 0 0 ${p.image[3]} ${p.image[0]} ${p.image[1]} cm /Im1 Do Q\n`
-    for (let i = 0; i < (p.paths ?? 0); i++) ops += `${(i % 40) * 13 + 40} ${Math.floor(i / 40) * 9 + 60} 10 6 re f\n`
-    const content = add(`<< /Length ${ops.length} >>\nstream\n${ops}\nendstream`)
-    kids.push(add(`<< /Type /Page /Parent ${tree} 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 ${font} 0 R >> /XObject << /Im1 ${image} 0 R >> >> /Contents ${content} 0 R >>`))
-  }
-  objs[catalog - 1] = [`<< /Type /Catalog /Pages ${tree} 0 R >>`]
-  objs[tree - 1] = [`<< /Type /Pages /Kids [${kids.map((k) => `${k} 0 R`).join(' ')}] /Count ${kids.length} >>`]
-  const enc = new TextEncoder()
-  const chunks: Uint8Array[] = [enc.encode('%PDF-1.4\n%âã\n')]
-  let size = chunks[0].length
-  const offsets: number[] = []
-  objs.forEach((parts, i) => {
-    offsets.push(size)
-    for (const part of [`${i + 1} 0 obj\n`, ...parts, '\nendobj\n']) {
-      const b = typeof part === 'string' ? enc.encode(part) : part
-      chunks.push(b)
-      size += b.length
-    }
-  })
-  const xref = `xref\n0 ${objs.length + 1}\n0000000000 65535 f \n${offsets.map((o) => `${String(o).padStart(10, '0')} 00000 n \n`).join('')}trailer\n<< /Size ${objs.length + 1} /Root ${catalog} 0 R >>\nstartxref\n${size}\n%%EOF\n`
-  chunks.push(enc.encode(xref))
-  return new Uint8Array(Buffer.concat(chunks))
-}
 
 const writeTo = process.argv.indexOf('--write')
 if (writeTo > 0) {

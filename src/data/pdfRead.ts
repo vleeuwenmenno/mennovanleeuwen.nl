@@ -2,7 +2,8 @@
 // and a picture (a JPEG) of only the pages whose content is not all in that text: a scanned page
 // (no text, something painted), a page with a photo, chart or diagram that is not a tiny logo, or a
 // page that is mostly vector drawing. Pure: it gets pdf.js and a canvas maker from its caller, so
-// the browser (data/pdfjs.ts) and scripts/agents-pdf.ts (Node) run the same code.
+// the browser (data/pdfjs.ts), the browser sidecar (browser/server.ts, for PDFs in Seafile, a few
+// pages at a time) and scripts/agents-pdf.ts (Node) run the same code.
 
 import type * as PdfJs from 'pdfjs-dist'
 import { PDF_LIMITS } from './pdfLimits.ts'
@@ -73,34 +74,49 @@ const base64 = (bytes: Uint8Array) => {
   return btoa(bin)
 }
 
+/** A PDF opened. `options`: more of pdf.js's own (where its fonts and decoders are). Throws when it has a password or is not a PDF. */
+export async function openPdf(m: PdfLib, data: ArrayBuffer | Uint8Array, options: Record<string, unknown> = {}): Promise<{ doc: PdfJs.PDFDocumentProxy; close: () => void }> {
+  const task = m.getDocument({ ...options, data: data instanceof Uint8Array ? data : new Uint8Array(data) })
+  const close = () => void task.destroy()
+  try {
+    return { doc: await task.promise, close }
+  } catch (e) {
+    close()
+    throw new Error((e as Error).name === 'PasswordException' ? 'it has a password' : 'it could not be read as a PDF')
+  }
+}
+
+/** One page's text, how many letters that is, and whether the page needs a picture beside it. */
+export async function readPage(m: PdfLib, doc: PdfJs.PDFDocumentProxy, n: number, limits = PDF_LIMITS): Promise<{ text: string; letters: number; wanted: boolean }> {
+  const page = await doc.getPage(n)
+  try {
+    const content = await page.getTextContent()
+    let text = ''
+    for (const item of content.items) if ('str' in item) text += item.str + (item.hasEOL ? '\n' : '')
+    const letters = text.replace(/\s/g, '').length
+    const ops = await page.getOperatorList()
+    const [x0, y0, x1, y1] = page.view
+    const look = pageLook(m.OPS, ops.fnArray, ops.argsArray as unknown[][], Math.max(1, Math.abs((x1 - x0) * (y1 - y0))))
+    return { text: text.replace(/[ \t]+\n/g, '\n').trim(), letters, wanted: needsPicture({ text: letters, ...look }, limits) }
+  } finally {
+    page.cleanup()
+  }
+}
+
 /**
  * Reads a PDF: its text, and pictures of the pages that need one within the caps. Throws when it
  * has a password or is not a PDF, and when it has neither text nor a page that could be pictured.
  */
 export async function readPdfWith(m: PdfLib, data: ArrayBuffer | Uint8Array, draw: PdfCanvas, onProgress?: (p: PdfProgress) => void, limits = PDF_LIMITS): Promise<PdfRead> {
-  const task = m.getDocument({ data: data instanceof Uint8Array ? data : new Uint8Array(data) })
-  let doc: Awaited<typeof task.promise>
-  try {
-    doc = await task.promise
-  } catch (e) {
-    void task.destroy()
-    throw new Error((e as Error).name === 'PasswordException' ? 'it has a password' : 'it could not be read as a PDF')
-  }
+  const { doc, close } = await openPdf(m, data)
   try {
     const read = Math.min(doc.numPages, limits.maxPages)
     const texts: string[] = []
     const wanted: number[] = []
     for (let i = 1; i <= read; i++) {
-      const page = await doc.getPage(i)
-      const content = await page.getTextContent()
-      let text = ''
-      for (const item of content.items) if ('str' in item) text += item.str + (item.hasEOL ? '\n' : '')
-      texts.push(text.replace(/[ \t]+\n/g, '\n').trim())
-      const ops = await page.getOperatorList()
-      const [x0, y0, x1, y1] = page.view
-      const look = pageLook(m.OPS, ops.fnArray, ops.argsArray as unknown[][], Math.max(1, Math.abs((x1 - x0) * (y1 - y0))))
-      if (needsPicture({ text: text.replace(/\s/g, '').length, ...look }, limits)) wanted.push(i)
-      page.cleanup()
+      const page = await readPage(m, doc, i, limits)
+      texts.push(page.text)
+      if (page.wanted) wanted.push(i)
       onProgress?.({ phase: 'reading', done: i, total: read })
     }
     const pictures: PdfPicture[] = []
@@ -130,12 +146,12 @@ export async function readPdfWith(m: PdfLib, data: ArrayBuffer | Uint8Array, dra
     if (!texts.some(Boolean) && !pictures.length) throw new Error(wanted.length ? 'its pages could not be pictured' : 'it has no text or pictures in it')
     return { text, pages: doc.numPages, read, pictures, unpictured }
   } finally {
-    void task.destroy()
+    close()
   }
 }
 
 /** One page as a JPEG of at most `max` bytes: smaller and softer until it fits, or null. */
-async function pagePicture(doc: PdfJs.PDFDocumentProxy, n: number, draw: PdfCanvas, limits: typeof PDF_LIMITS, max: number): Promise<PdfPicture | null> {
+export async function pagePicture(doc: PdfJs.PDFDocumentProxy, n: number, draw: PdfCanvas, limits: typeof PDF_LIMITS, max: number): Promise<PdfPicture | null> {
   if (max < 20_000) return null
   const page = await doc.getPage(n)
   try {

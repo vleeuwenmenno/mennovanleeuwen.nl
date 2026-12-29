@@ -4,7 +4,7 @@
 // with a sprite that the keyboard, the mouse and touch move; WebGL; console errors; a page that tries
 // every way out; a loop that never ends; and that nothing is left behind.
 //
-//   docker build -t mvlos-browser:dev browser
+//   docker build -f browser/Dockerfile -t mvlos-browser:dev .
 //   BROWSER_IMAGE=mvlos-browser:dev node scripts/artifact-browser.ts
 //
 // BROWSER_IMAGE defaults to the released tag. SHOT_OUT=<file.png> keeps the game's screenshot.
@@ -26,7 +26,7 @@ const check = (name: string, good: boolean, detail?: unknown) => (good ? pass(na
 const image = process.env.BROWSER_IMAGE || 'ghcr.io/vleeuwenmenno/mennovanleeuwen.nl-browser:latest'
 const docker = (...args: string[]) => spawnSync('docker', args, { encoding: 'utf8' })
 if (docker('image', 'inspect', image).status !== 0) {
-  console.log(`SKIP: no Docker, or no image ${image} (docker build -t mvlos-browser:dev browser; BROWSER_IMAGE=mvlos-browser:dev)`)
+  console.log(`SKIP: no Docker, or no image ${image} (docker build -f browser/Dockerfile -t mvlos-browser:dev .; BROWSER_IMAGE=mvlos-browser:dev)`)
   process.exit(0)
 }
 
