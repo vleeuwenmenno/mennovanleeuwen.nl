@@ -1,5 +1,5 @@
 import { api } from '../os/account'
-import type { ArtifactGitReview, ArtifactGitStatus, CommitGitAnswer, CommitGitRequest, DiffPart, LinkGitRequest, LinkGitResponse, RepoLook } from './artifactGit'
+import type { ArtifactGitReview, ArtifactGitStatus, CommitGitAnswer, CommitGitRequest, DiffPart, LinkGitRequest, LinkGitResponse, RepoEntries, RepoLook } from './artifactGit'
 import type { ArtifactDetail, ArtifactFile, ArtifactListResponse, ArtifactShare, CreateArtifactRequest, CreateShareRequest, NewVersionRequest, RenderResponse, UpdateArtifactRequest, UpdateShareRequest } from './artifacts'
 
 // The browser side of the artifacts API (src/data/artifacts.ts lists the routes; artifactGit.ts those of the linked repository).
@@ -38,3 +38,5 @@ export const lookAtRepo = (at: { source: string; owner: string; repo: string }) 
 /** Hides or shows one public link, or all of them. */
 export const hideShare = (id: string, token: string, hidden: boolean) => api<ArtifactShare>(`${base(id)}/shares/${encodeURIComponent(token)}`, { method: 'PATCH', json: { hidden } })
 export const hideShares = (id: string, hidden: boolean) => api<{ shares: ArtifactShare[] }>(`${base(id)}/publish`, { method: 'POST', json: { hidden } })
+/** The folders of a branch with an index.html, best first. */
+export const lookForEntries = (at: { source: string; owner: string; repo: string; branch: string }, signal?: AbortSignal) => api<RepoEntries>(`/api/artifacts/git/entries?${new URLSearchParams(at)}`, { signal })

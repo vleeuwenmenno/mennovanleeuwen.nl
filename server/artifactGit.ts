@@ -2,11 +2,11 @@ import { randomBytes } from 'node:crypto'
 import type { ArtifactDetail, ArtifactFile, ArtifactFileInput } from '../src/data/artifacts.ts'
 import { ARTIFACT_LIMITS } from '../src/data/artifacts.ts'
 import { checkArtifactPath } from '../src/data/artifactPaths.ts'
-import { cleanFolder, COMMIT_MESSAGE_MAX, findingText, isCiPath, VISIBILITY, type ArtifactGitChange, type ArtifactGitReview, type CommitGitAnswer, type DiffPart, type RepoLook, type RepoVisibility, type ArtifactGitStatus, type CommitGitResponse, type LinkGitResponse } from '../src/data/artifactGit.ts'
+import { cleanFolder, COMMIT_MESSAGE_MAX, findingText, isCiPath, VISIBILITY, type ArtifactGitChange, type ArtifactGitReview, type CommitGitAnswer, type DiffPart, type RepoEntries, type RepoLook, type RepoVisibility, type ArtifactGitStatus, type CommitGitResponse, type LinkGitResponse } from '../src/data/artifactGit.ts'
 import { cutDiffs, diffText, partOf, textOf } from './artifactDiff.ts'
 import { FINDINGS_MAX, maskIn, scanName, scanText, type Found } from './secretScan.ts'
 import { readBlob, hashBytes } from './artifactBlobs.ts'
-import { branchHead, branchUrl, cannotWrite, commitUrl, firstLine, gitSha, inFolder, inParallel, makeCommit, plain, readFolder, readRemoteFile, repoInfo, shortSha, type CommitFile, type Head, type Place, type RemoteFile } from './artifactGitHost.ts'
+import { branchHead, branchUrl, cannotWrite, commitUrl, findEntries, firstLine, gitSha, inFolder, inParallel, makeCommit, plain, readFolder, readRemoteFile, repoInfo, shortSha, type CommitFile, type Head, type Place, type RemoteFile } from './artifactGitHost.ts'
 import { addVersion, createArtifact, ensureArtifactTables, getArtifact, listFiles, readFile, requireArtifact } from './artifactStore.ts'
 import { accounts, type User } from './auth.ts'
 import { database, privateDigest } from './db.ts'
@@ -495,6 +495,13 @@ export async function lookAtRepo(user: User, q: Record<string, unknown>): Promis
   const p = placeOf({ ...q, branch: 'main' })
   const { visibility, defaultBranch } = await repoInfo(sourceOf(user, p.source), p)
   return { visibility, defaultBranch }
+}
+
+/** The folders of a branch with an index.html, before one is linked. Which one is taken stays the user's to say. */
+export async function lookForEntries(user: User, q: Record<string, unknown>): Promise<RepoEntries> {
+  const p = placeOf({ ...q, folder: '' })
+  const src = sourceOf(user, p.source)
+  return findEntries(src, p, (await branchHead(src, p)).root)
 }
 
 /** What a commit would hold now, checked on both sides as far as can be before making it. */

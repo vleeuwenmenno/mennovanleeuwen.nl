@@ -6265,11 +6265,20 @@ account can do this with its own artifacts ([`src/apps/ArtifactGit.tsx`](src/app
 [`server/artifactGit.ts`](server/artifactGit.ts)).
 
 - **Linking.** *≡ → Link to Git…*, or **From Git…** in the gallery for a new artifact: host, repository
-  (also one that isn't yours, as `owner/name`), branch and folder. The folder has to hold an `index.html`,
-  like every version. Nothing is built: for a project with a build step, link the branch or folder with the
-  built files. When the artifact's files are not the repository's, it asks whose to go on with: Git's (a
+  (also one that isn't yours, as `owner/name`), branch and folder. Only that folder comes in and is
+  committed to; the rest of the repository is left alone. It has to hold an `index.html`, like every version.
+  Nothing is built: for a project with a build step, link the branch or folder with the built files. When the artifact's files are not the repository's, it asks whose to go on with: Git's (a
   new version, yours is the one before it) or the artifact's (nothing changes; the difference is ready to
   commit). **Unlink…** keeps the artifact and its versions.
+- **Finding the folder.** Once the branch is picked, the server lists the folders that hold an `index.html`, and the
+  best one is filled in: the repository itself, then folders named like built output or an app (`dist`, `public`, `game`,
+  `web`…), then others, with docs, examples and tests last; the shallower first. The names only decide the order,
+  and `node_modules`, `vendor` and dot-folders are left out. The best five pages are read (up to 128 KB each): one that needs a build (a script
+  in TypeScript or JSX, or from `/src/`) goes below all that don't and says so, and files a page loads from outside its folder (`../…`)
+  are warned about. With several you pick, and any folder can be typed; what you typed or picked is never replaced until you change the
+  repository or branch. A repository too large to list whole is looked at a folder deep, in at most eight folders, and the form says there may be more. The
+  server only takes the folder it is given, but when that has no `index.html` (or is gone, after the app moved), the
+  error names the ones that do.
 - **Pulling.** **Sync now**, or by itself: the server looks every ten minutes (less often for an account
   with more than twenty linked artifacts, and less and less for a host that fails, up to once a day). However
   many commits there are, they become one version, noted as `Git 1a2b3c4: ` and the newest one's first line. A

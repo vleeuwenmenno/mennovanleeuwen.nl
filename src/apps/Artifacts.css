@@ -197,6 +197,11 @@ body:has(.art-app.is-full) :is(.topbar, .dock, .dock-handle, .dock-hotzone) { vi
 .art-git-repos button span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .art-git-repos button:is(:hover, :focus-visible) { background: var(--bg-light); color: var(--fg-bright); outline: 0; }
 .art-git-repos small { flex: none; color: var(--muted); }
+.art-git-folders { max-height: 170px; }
+.art-git-folders button[aria-pressed='true'] { color: var(--fg-bright); font-weight: 600; box-shadow: inset 3px 0 var(--accent); }
+.art-git-found { display: grid; gap: 6px; font-size: 12px; }
+.art-git-found:empty { display: none; }
+.art-git-found p { overflow-wrap: anywhere; }
 .art-git-files { display: grid; gap: 2px; max-height: 160px; margin: 0; padding: 8px 10px; overflow: auto; border: 1px solid var(--line-strong); list-style: none; }
 .art-git-files li { display: flex; gap: 8px; min-width: 0; }
 .art-git-files li > span:last-of-type { min-width: 0; overflow-wrap: anywhere; }

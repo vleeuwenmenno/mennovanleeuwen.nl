@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import { ARTIFACT_LIMITS } from '../src/data/artifacts.ts'
 import { checkArtifactPath, checkFileSet } from '../src/data/artifactPaths.ts'
-import type { RepoVisibility } from '../src/data/artifactGit.ts'
+import { compareEntries, readEntry, skippedFolder, type EntryFolder, type RepoEntries, type RepoVisibility } from '../src/data/artifactGit.ts'
 import type { User } from './auth.ts'
 import type { Source } from './forges.ts'
 import { canWriteGithub } from './git.ts'
@@ -111,16 +111,24 @@ const where = (p: Place) => (p.folder ? `The folder ${p.folder}` : 'The reposito
  */
 export async function readFolder(src: Source, p: Place, head: Pick<Head, 'root'>, known: string | null): Promise<RemoteFolder | null> {
   let tree = head.root
+  const root = head.root
   for (const [i, segment] of (p.folder ? p.folder.split('/') : []).entries()) {
     const entry = (await readTree(src, p, tree, false)).entries.find((e) => e.path === segment)
     const at = p.folder.split('/').slice(0, i + 1).join('/')
-    if (!entry) throw new HttpError(404, `There is no folder ${at} in ${p.owner}/${p.repo} on the branch ${p.branch}`)
+    if (!entry) throw new HttpError(404, `There is no folder ${at} in ${p.owner}/${p.repo} on the branch ${p.branch}${await elsewhere(src, p, root)}`)
     if (isFile(entry) || !isSha(entry.sha)) throw new HttpError(400, `${at} is not a plain folder in ${p.owner}/${p.repo}: a file, a symbolic link or a submodule can't be linked`)
     tree = entry.sha
   }
   if (p.folder && tree === known) return null
-  const { sha, entries } = await readTree(src, p, tree, true)
+  const none = async () => new HttpError(400, `${where(p)} has no index.html, which an artifact starts with${await elsewhere(src, p, root)}. For a project that has to be built, link the branch or folder with the built files (often gh-pages, dist or docs)`)
+  const { sha, entries } = await readTree(src, p, tree, true).catch(async (e) => {
+    // Too much to take over: the wrong folder, most of all when the page isn't even in it.
+    if (!(e instanceof HttpError && e.status === 413)) throw e
+    const top = await readTree(src, p, tree, false).catch(() => null)
+    throw top && !top.entries.some((x) => x.path === 'index.html') ? await none() : e
+  })
   if (sha === known) return null
+  if (!entries.some((e) => e.path === 'index.html' && isFile(e))) throw await none()
   const files: RemoteFile[] = []
   let total = 0
   for (const e of entries.filter(isFile)) {
@@ -136,8 +144,6 @@ export async function readFolder(src: Source, p: Place, head: Pick<Head, 'root'>
     files.push({ path: checked.path, gitPath: e.path, sha: e.sha, mode: e.mode === '100755' ? '100755' : '100644', size })
   }
   if (total > ARTIFACT_LIMITS.versionBytes) throw new HttpError(413, `${where(p)} is larger than ${ARTIFACT_LIMITS.versionBytes / 1024 / 1024} MB, the most a version may be`)
-  if (!files.some((f) => f.path === 'index.html'))
-    throw new HttpError(400, `${where(p)} has no index.html, which an artifact starts with. For a project that has to be built, link the branch or folder with the built files (often gh-pages, dist or docs)`)
   const reason = checkFileSet(files.map((f) => f.path))
   if (reason) throw new HttpError(400, `${where(p)} can't be an artifact: ${plain(reason)}`)
   return { tree: sha, files }
@@ -155,6 +161,85 @@ export async function readRemoteFile(src: Source, p: Place, f: RemoteFile): Prom
   if (gitSha(bytes, f.sha) !== f.sha) throw new HttpError(502, `${src.label} gave other contents for ${name} than the commit has`)
   if (bytes.length < 1024 && bytes.toString('latin1').startsWith('version https://git-lfs.github.com/spec/')) throw new HttpError(400, `${name} is kept in Git LFS, so the repository only has a pointer to it: an artifact needs the file itself`)
   return bytes
+}
+
+// ---- Where the app is ----
+
+/** What looking for it may cost at most: pages of the whole list, and then, when that is not all of it, lists of single folders. */
+const LIST_PAGES = 4
+const FOLDER_LOOKS = 8
+/** How many pages are read to see whether they run as they are, and how large they may be. */
+const ENTRY_READS = 5
+const ENTRY_BYTES = 128 * 1024
+const ENTRIES_MAX = 12
+
+/** The files with a page to start with, wherever they are; `partial` when the repository is too large to be sure. */
+async function findPages(src: Source, p: Place, root: string): Promise<{ pages: Map<string, Entry>; partial: boolean }> {
+  const pages = new Map<string, Entry>()
+  const note = (entries: Entry[], at = '') => {
+    for (const e of entries) {
+      const path = typeof e.path === 'string' ? inFolder(at, e.path) : ''
+      const folder = path === 'index.html' ? '' : path.endsWith('/index.html') ? path.slice(0, -'/index.html'.length) : null
+      // A link or a submodule by that name is no page; a folder that couldn't be asked for as it is written is not offered.
+      if (folder === null || e.type !== 'blob' || (e.mode !== '100644' && e.mode !== '100755') || !isSha(e.sha) || skippedFolder(folder)) continue
+      if (folder) {
+        const checked = checkArtifactPath(folder)
+        if (!checked.ok || checked.path !== folder || folder.trim() !== folder) continue
+      }
+      pages.set(folder, e)
+    }
+  }
+  type Tree = { tree?: Entry[]; truncated?: boolean; total_count?: number }
+  const ask = async (sha: string, query: string) => {
+    const raw = await src.api<Tree>(`${repoPath(p)}/git/trees/${sha}${query}`, { timeout: 15_000 })
+    return raw && { entries: list<Entry>(raw.tree), cut: !!raw.truncated, total: Number(raw.total_count) || 0 }
+  }
+  try {
+    for (let page = 1; page <= LIST_PAGES; page++) {
+      const got = await ask(root, src.kind === 'github' ? '?recursive=1' : `?recursive=true&per_page=${PER_PAGE}&page=${page}`)
+      if (!got) throw new HttpError(404, `${src.label} can't show the files of ${p.owner}/${p.repo}`)
+      note(got.entries)
+      if (!got.cut) return { pages, partial: false }
+      // GitHub has no next page; and no use reading a few of very many.
+      if (src.kind === 'github' || !got.entries.length || got.total > got.entries.length * LIST_PAGES) break
+    }
+  } catch (e) {
+    // Too large, or too slow, to list at once. Not when there is nothing to see, or the host wants to be left alone.
+    if (e instanceof HttpError && [401, 403, 404, 409, 429].includes(e.status)) throw e
+  }
+  const single = src.kind === 'github' ? '' : `?per_page=${PER_PAGE}&page=1`
+  const top = await ask(root, single)
+  note(top?.entries ?? [])
+  const folders = (top?.entries ?? []).filter((e) => !isFile(e) && isSha(e.sha) && typeof e.path === 'string' && !skippedFolder(e.path)).map((e) => ({ folder: e.path!, build: null, sha: e.sha! }))
+  await inParallel(folders.sort(compareEntries).slice(0, FOLDER_LOOKS), async (f) => note((await ask(f.sha, single).catch(() => null))?.entries ?? [], f.folder))
+  return { pages, partial: true }
+}
+
+/** The folders of a branch that an artifact could be made of, best first: the ones with an index.html, and of the best few whether it runs as it is. */
+export async function findEntries(src: Source, p: Place, root: string): Promise<RepoEntries> {
+  const { pages, partial } = await findPages(src, p, root)
+  const found: EntryFolder[] = [...pages.keys()].map((folder) => ({ folder, build: null, outside: [] })).sort(compareEntries)
+  await inParallel(found.slice(0, ENTRY_READS), async (f) => {
+    const e = pages.get(f.folder)!
+    if ((Number(e.size) || 0) > ENTRY_BYTES) return
+    // One that can't be read is offered all the same: making the artifact says what is wrong with it.
+    const bytes = await readRemoteFile(src, p, { path: 'index.html', gitPath: 'index.html', sha: e.sha!, mode: e.mode!, size: 0 }).catch(() => null)
+    if (!bytes || bytes.length > ENTRY_BYTES) return
+    const said = readEntry(bytes.toString('utf8'))
+    f.build = said.build
+    f.outside = said.outside.map(plain)
+  })
+  found.sort(compareEntries)
+  return { folders: found.slice(0, ENTRIES_MAX), more: Math.max(0, found.length - ENTRIES_MAX), partial }
+}
+
+/** For the error that a folder has no page: where there is one, or nothing when that can't be told. */
+async function elsewhere(src: Source, p: Place, root: string): Promise<string> {
+  const found = await findPages(src, p, root).catch(() => null)
+  const names = [...(found?.pages.keys() ?? [])].filter((folder) => folder !== p.folder).map((folder) => ({ folder, build: null })).sort(compareEntries).map((f) => (f.folder ? plain(f.folder) : 'the top folder of the repository'))
+  if (!names.length) return ''
+  const [shown, more] = [names.slice(0, 3), names.length - 3]
+  return `. There is an index.html in ${more > 0 ? `${shown.join(', ')} and ${more} more` : shown.length > 1 ? `${shown.slice(0, -1).join(', ')} and ${shown.at(-1)}` : shown[0]}`
 }
 
 /** Runs `work` over the items, a few at a time. */

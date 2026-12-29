@@ -136,6 +136,24 @@ function applyPatch(old: string, patch: string): string {
 const blobsRead = () => host.seen.filter((s) => s.includes('/git/blobs/') && s.startsWith('GET')).length
 const writes = () => host.seen.filter((s) => !s.startsWith('GET')).length
 
+// Where the app is: the order, and what a page says about itself.
+{
+  const { compareEntries, readEntry, skippedFolder } = await import('../src/data/artifactGit.ts')
+  const order = (...folders: string[]) => folders.map((f) => ({ folder: f.replace('!', ''), build: f.endsWith('!') })).sort(compareEntries).map((f) => f.folder).join()
+  check('entries: the root, app folders, others, then docs and tests', order('tests/game', 'docs', 'zebra', 'web', 'game', '', 'examples/app') === ',game,web,zebra,docs,examples/app,tests/game')
+  check('entries: the shallower first, then by name', order('packages/x/dist', 'b/dist', 'a/dist', 'site', 'other') === 'site,a/dist,b/dist,packages/x/dist,other')
+  check('entries: any name counts', order('mijn-spel') === 'mijn-spel')
+  check('entries: what needs a build comes after all that doesn’t', order('!', 'web!', 'docs', 'dist') === 'dist,docs,,web')
+  check('entries: other people’s code and dot-folders are skipped', ['node_modules/a', 'x/vendor/y', '.github', 'a/.cache'].every(skippedFolder) && !skippedFolder('a/node') && !skippedFolder(''))
+  const page = (html: string) => readEntry(html)
+  check('entries: a build is seen', ['<script type="module" src="/src/main.js"></script>', "<script src='./app.tsx?x'></script>", '<script type=module src=main.ts></script>', '<script type="module">import "./main.jsx"</script>', '<link href="%PUBLIC_URL%/x.css">', '<title><%= title %></title>'].every((h) => page(h).build))
+  check('entries: …and not where there is none', ['<script type="module" src="src/main.js"></script>', '<script src="/assets/index-1a2b.js"></script>', '<!-- <script src="/src/main.ts"></script> --><p>', '<a href="x.ts">source</a>', 'plain'].every((h) => !page(h).build))
+  check('entries: files outside the folder', same(page('<link rel="stylesheet" href="../shared/a.css"><script src="js/../../b.js"></script><img src="a/../c.png"><a href="../">up</a><script src="https://x.org/../y.js"></script><style>b{background:url(../d.png)}</style>').outside, ['../shared/a.css', 'js/../../b.js', '../d.png']))
+  const at = performance.now()
+  for (const h of ['<script '.repeat(16000), '<!--'.repeat(32000), '<a src='.repeat(18000), 'url('.repeat(32000), 'import '.repeat(18000)]) page(h)
+  check('entries: a page made to be slow isn’t', performance.now() - at < 3000)
+}
+
 for (const kind of ['github', 'gitea'] as const) {
   const source = kind === 'github' ? 'github' : 'forge:1'
   const it = (what: string, ok: boolean, extra?: unknown) => {
@@ -371,6 +389,58 @@ for (const kind of ['github', 'gitea'] as const) {
     const res = await call('POST', '/git', { ...at, ...wrong })
     it(`refused before the host is asked: ${JSON.stringify(wrong)}`, res.status === 400 || res.status === 404, res.body)
   }
+
+  // Finding the folder with the app in it.
+  const search = async (files: Record<string, any>, before = () => {}) => {
+    const b = host.repo('octo', `find-${kind}-${host.repos.length}`)
+    host.commit(b, 'main', 'Find', files)
+    before()
+    const from = host.seen.length
+    const said = await call('GET', `/git/entries?${new URLSearchParams({ source, owner: 'octo', repo: b.name, branch: 'main' })}`)
+    return { repo: b, status: said.status, body: said.body, asked: host.seen.length - from, folders: ((said.body.folders ?? []) as J[]).map((f) => f.folder).join() }
+  }
+  const mineToo = { 'AGENTS.md': 'x', 'HANDOFF.md': 'x', 'stamp.mjs': 'x', 'docs/plan.md': 'x', 'tests/run.mjs': 'x', 'game/index.html': '<script type="module" src="js/main.js"></script>', 'game/js/main.js': 'x' }
+  let f = await search({ ...mineToo, sub: { mode: '160000', type: 'commit', sha: 'a'.repeat(40) }, link: { mode: '120000', type: 'blob', sha: host.blob('game') }, 'web/index.html': { mode: '120000', type: 'blob', sha: host.blob('../game/index.html') }, 'big/film.bin': Buffer.alloc(11 * 1024 * 1024) })
+  it('find: game in a repository with docs, tests and loose files, whatever else is in there', f.status === 200 && f.folders === 'game' && f.body.folders[0].build === false && !f.body.partial, f.body)
+  const inRoot = await call('POST', '/git', { source, owner: 'octo', repo: f.repo.name, branch: 'main', folder: '' })
+  it('find: the root asked for stays the root, and the error names game', inRoot.status === 400 && /no index\.html.*There is an index\.html in game\./.test(inRoot.body.error), inRoot.body)
+  const inGame = await call('POST', '/git', { source, owner: 'octo', repo: f.repo.name, branch: 'main', folder: 'game' })
+  it('find: game itself comes in, and nothing else', inGame.status === 200 && same(Object.keys(await filesOf(inGame.body.id, 1)), ['index.html', 'js/main.js']))
+  host.commit(f.repo, 'main', 'Moved', { 'game/index.html': null, 'game/js/main.js': null, 'app/index.html': 'moved' })
+  const lostApp = await call('POST', `/${inGame.body.id}/git/sync`, {})
+  it('find: after the app moved, a sync says where to, and stays where it was', lostApp.status === 404 && /no folder game .*There is an index\.html in app$/.test(lostApp.body.error) && (await call('GET', `/${inGame.body.id}/git`)).body.link.folder === 'game', lostApp.body)
+  await call('DELETE', `/${inGame.body.id}`)
+  const vite = '<script type="module" src="/src/main.ts"></script>'
+  f = await search({ 'index.html': vite, 'src/main.ts': 'x', 'dist/index.html': '<script src="./a.js"></script>', 'dist/a.js': 'x' })
+  it('find: a committed dist before a root that needs a build', f.folders === 'dist,' && f.body.folders[1].build === true, f.body)
+  f = await search({ 'index.html': vite, 'src/main.ts': 'x' })
+  it('find: only one that needs a build says so', f.folders === '' && f.body.folders[0].build === true, f.body)
+  f = await search({ 'index.html': 'runs', 'game/index.html': '<link href="../shared/x.css">', 'tests/game/index.html': 'x', 'docs/index.html': 'x', 'node_modules/a/index.html': 'x', '.old/index.html': 'x', 'zed/deep/index.html': 'x' })
+  it('find: several, best first', f.folders === ',game,zed/deep,docs,tests/game' && same(f.body.folders[1].outside, ['../shared/x.css']), f.body)
+  f = await search({ 'readme.md': 'x' })
+  it('find: none', f.status === 200 && same(f.body, { folders: [], more: 0, partial: false }), f.body)
+  f = await search({ ...mineToo, 'a:b/index.html': 'x', 'c /index.html': 'x', 'big/index.html': 'x'.repeat(200 * 1024) })
+  it('find: folders that can’t be asked for are left out, a page too large to read is not judged', f.folders === 'game,big' && f.body.folders[1].build === null, f.body)
+  f = await search(Object.fromEntries(Array.from({ length: 40 }, (_, i) => [`p${String(i).padStart(2, '0')}/index.html`, `page ${i}`])))
+  it('find: a list that ends, and a few pages read', f.body.folders.length === 12 && f.body.more === 28 && f.asked <= 8, [f.asked, f.body.more])
+  const many = { ...Object.fromEntries(Array.from({ length: 30 }, (_, i) => [`x${i}/f.txt`, 'x'])), ...mineToo }
+  if (kind === 'github') {
+    f = await search(many, () => (host.truncate = true))
+    host.truncate = false
+    it('find: a list GitHub cut short falls back to the folders at the top', f.folders === 'game' && f.body.partial && f.asked <= 14, [f.asked, f.body])
+  } else {
+    f = await search(many, () => (host.page = 25))
+    it('find: a list in a few pages is read whole', f.folders === 'game' && !f.body.partial && f.asked <= 8, [f.asked, f.body])
+    const more = { ...Object.fromEntries(Array.from({ length: 200 }, (_, i) => [`game/a/${i}.txt`, 'x'])), ...mineToo }
+    f = await search(more, () => (host.page = 25))
+    it('find: one in very many falls back to the folders at the top', f.folders === 'game' && f.body.partial && f.asked <= 14, [f.asked, f.body])
+    host.page = 1000
+  }
+  // Too many files at the root, and the page isn't there either.
+  f = await search({ ...mineToo, ...Object.fromEntries(Array.from({ length: 310 }, (_, i) => [`data/${i}.txt`, 'x'])) })
+  const heavy = await call('POST', '/git', { source, owner: 'octo', repo: f.repo.name, branch: 'main', folder: '' })
+  it('find: a root with too many files names the folder as well', /There is an index\.html in game/.test(heavy.body.error), heavy.body)
+  for (const wrong of [{ branch: '../x' }, { owner: '../x' }, { source: 'forge:2' }]) it(`find: refused: ${JSON.stringify(wrong)}`, [400, 404].includes((await call('GET', `/git/entries?${new URLSearchParams({ source, owner: 'octo', repo: r.name, branch: 'main', ...wrong })}`)).status))
 
   // Somebody else's.
   for (const [method, path, body] of [['GET', '/git', undefined], ['GET', '/git?check', undefined], ['POST', '/git', { ...at, source: kind === 'github' ? 'github' : 'forge:2' }], ['DELETE', '/git', undefined], ['POST', '/git/sync', {}], ['POST', '/git/commit', { message: 'x', version: mine }]] as const)
