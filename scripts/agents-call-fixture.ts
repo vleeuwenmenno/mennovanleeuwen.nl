@@ -98,9 +98,17 @@ export async function slowLine(port: number, ms: number, jitter = 0) {
   const open = new Set<Socket>()
   const pipe = (from: Socket, to: Socket) => {
     let last = 0
-    from.on('data', (d) => {
-      const at = (last = Math.max(last, blocked, Date.now() + ms + (Math.random() * 2 - 1) * jitter))
-      setTimeout(() => to.writable && to.write(d), at - Date.now())
+    // One at a time, in the order they came: timers alone do not keep it.
+    const waiting: { at: number; data: Buffer }[] = []
+    let timer = false
+    const next = () => {
+      const now = Date.now()
+      for (let x = waiting[0]; x && x.at <= now; x = waiting[0]) (waiting.shift(), to.writable && to.write(x.data))
+      if ((timer = waiting.length > 0)) setTimeout(next, Math.max(1, waiting[0].at - now))
+    }
+    from.on('data', (data) => {
+      waiting.push({ at: (last = Math.max(last, blocked, Date.now() + ms + (Math.random() * 2 - 1) * jitter)), data })
+      if (!timer) next()
     })
     const end = () => setTimeout(() => to.destroy(), Math.max(0, last - Date.now()) + ms)
     from.on('close', end)

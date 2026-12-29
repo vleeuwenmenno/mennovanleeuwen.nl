@@ -8,7 +8,7 @@ import type { Duplex } from 'node:stream'
 import { acceptWebSocket, type WsConnection } from '../server/ws.ts'
 
 const MAX = 16 * 1024
-const TEXT = 1, CONT = 0, PING = 9, PONG = 10
+const TEXT = 1, BIN = 2, CONT = 0, PING = 9, PONG = 10
 
 const accepted: { ws: WsConnection; socket: Duplex; messages: string[] }[] = []
 const http = createServer()
@@ -104,6 +104,16 @@ await check('split over TCP packets anywhere', async (p) => {
 })
 const ship = Buffer.from('é🚀')
 await check('a character split over fragments', arrives([...ship].map((b, i) => frame(i ? CONT : TEXT, Buffer.from([b]), i === ship.length - 1)), ['é🚀']))
+await check('a binary message closes 1003 where nobody takes them', refused(frame(BIN, Buffer.from([1, 2])), 1003))
+await check('and arrives whole where somebody does, in one frame or in pieces, text beside it', async (p) => {
+  const got: string[] = []
+  p.ws.onBinary = (d) => got.push(d.toString('hex'))
+  p.c.write(Buffer.concat([frame(BIN, Buffer.from([1, 2, 255])), frame(BIN, Buffer.from([3]), false), frame(CONT, Buffer.from([4, 254])), frame(TEXT, 'text')]))
+  await until('all three', () => got.length === 2 && p.messages.length === 1)
+  assert.deepEqual([got, p.messages], [['0102ff', '0304fe'], ['text']])
+  p.ws.sendBinary(Buffer.from([9, 8]))
+  await until('one back', () => p.frames().some((f) => f.op === BIN && f.body.toString('hex') === '0908'))
+})
 await check('a ping between fragments is answered', async (p) => {
   await arrives([frame(TEXT, 'a', false), frame(PING, 'hi'), frame(CONT, 'b')], ['ab'])(p)
   await until('pong', () => p.frames().some((f) => f.op === PONG && f.body.toString() === 'hi'))

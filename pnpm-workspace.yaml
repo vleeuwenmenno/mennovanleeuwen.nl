@@ -1,0 +1,4 @@
+# pnpm refuses to install a package that wants to run a script unless this says what to do.
+allowBuilds:
+  # Comes with onnxruntime-web, which has what it needs of it built in: its script only checks versions.
+  protobufjs: false

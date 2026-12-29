@@ -480,6 +480,13 @@ try {
     check('it ends by itself, and says why', c.of('over')[0]?.why === 'silence', c.got.at(-1))
   })
 
+  await part('Signing out', async (_id, c) => {
+    const res = await fetch(`${server.origin}/api/auth/logout`, { method: 'POST', headers: { Cookie: `mvlos_sid=${sid}`, ...(await asPage(sid)), Origin: server.origin } })
+    await waitFor('the call ends', () => !!c.closed)
+    check('signing out ends the call at once', res.ok && c.of('over')[0]?.why === 'signed-out', [res.status, c.got.at(-1)])
+    db.prepare('INSERT INTO sessions (id, user_id, created_at, expires_at) VALUES (?, 1, ?, ?)').run(sha256(sid), now, now + 86400_000)
+  })
+
   // --- how fast ---------------------------------------------------------------------------------------------
   const speeds: Record<string, CallRecord> = {}
   for (const [name, way, jitter] of [['next door', 0, 0], ['250 ms there and back', 125, 25]] as const)

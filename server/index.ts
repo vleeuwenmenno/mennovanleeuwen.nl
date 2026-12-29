@@ -40,7 +40,8 @@ const TYPES: Record<string, string> = {
   '.ico': 'image/x-icon',
   '.woff2': 'font/woff2',
   '.txt': 'text/plain; charset=utf-8',
-  '.webmanifest': 'application/manifest+json'
+  '.webmanifest': 'application/manifest+json',
+  '.wasm': 'application/wasm',
 }
 
 /** Hashed bundles never change; data snapshots refresh per release; the page itself always revalidates. */
@@ -52,7 +53,7 @@ function cacheFor(path: string) {
 
 // The build writes a Brotli (.br) and a gzip (.gz) copy next to each text file (the precompress
 // plugin in vite.config.ts): sent to browsers that accept them, the raw file to the rest.
-const COMPRESSIBLE = new Set(['.js', '.mjs', '.css', '.html', '.svg', '.json', '.webmanifest', '.txt'])
+const COMPRESSIBLE = new Set(['.js', '.mjs', '.css', '.html', '.svg', '.json', '.webmanifest', '.txt', '.wasm'])
 const VARIANTS = [
   { encoding: 'br', suffix: '.br' },
   { encoding: 'gzip', suffix: '.gz' },

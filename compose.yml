@@ -82,10 +82,9 @@ services:
       # until an admin sets one in Settings → Users → Limits (built in: 240, admins 1200).
       BROWSER_SOCKET: ${BROWSER_SOCKET:-}
       BROWSER_VIEWS_PER_HOUR: ${BROWSER_VIEWS_PER_HOUR:-}
-      # Voice calls in Agents (server/agentCall.ts; README "Voice calls"), for admins. Set
+      # Voice calls in Agents (server/agentCall.ts; README "Voice calls"), for admins, and fast dictation for everyone. Set
       # SPEECH_SOCKET=/run/speech/speech.sock and COMPOSE_PROFILES=speech to run the `speech` service
-      # below. Unset: there is no call button. The same service can also write down dictation, when an
-      # admin picks it in Settings → Users.
+      # below. Unset: there is no call button, and dictation goes to STT_URL as before.
       SPEECH_SOCKET: ${SPEECH_SOCKET:-}
     # Sign-in sessions, linked Gitea/Forgejo instances and synced notes; and the sidecars' sockets.
     volumes:

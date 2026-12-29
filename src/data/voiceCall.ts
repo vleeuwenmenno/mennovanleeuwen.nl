@@ -22,7 +22,7 @@ const SURE = 3
 /** Calm frames after which a noise is over and the voice comes back. */
 const CALM = 6
 /** Silent frames after which the server hears that there is a silence. */
-const SILENT = 7
+const SILENT = 6
 /** What was before the first voiced frame goes along: a word starts softly. */
 const BEFORE = 22
 /** Seconds the voice is kept ahead: at first, and at most after stalls. */

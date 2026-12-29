@@ -120,7 +120,7 @@ const serviceWorker = (): Plugin => ({
 })
 
 /**
- * Brotli (quality 11) and gzip (level 9) copies next to each text file of the build, for
+ * Brotli (quality 11) and gzip (level 9) copies next to each text (and WebAssembly) file of the build, for
  * server/index.ts to send to browsers that accept them. Only kept when smaller than the file.
  */
 const precompress = (): Plugin => {
@@ -130,7 +130,8 @@ const precompress = (): Plugin => {
     apply: 'build',
     configResolved: (c) => void (outDir = resolve(c.root, c.build.outDir)),
     async closeBundle() {
-      const TEXT = /\.(js|mjs|css|html|svg|json|webmanifest|txt)$/
+      // WebAssembly too: ONNX Runtime's, for voice calls, goes from 12 MB to under 3.
+      const TEXT = /\.(js|mjs|css|html|svg|json|webmanifest|txt|wasm)$/
       const walk = (dir: string): string[] => readdirSync(dir, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(join(dir, e.name)) : TEXT.test(e.name) ? [join(dir, e.name)] : []))
       const br = promisify(brotliCompress)
       const gz = promisify(gzip)

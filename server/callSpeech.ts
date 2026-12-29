@@ -212,7 +212,7 @@ export const phrase = (what: Phrase, language: CallLanguage) => PHRASES[what][la
 export function callNote(o: { /** The language the chat is in, when the user wants answers in that one */ language?: CallLanguage; /** Something waits for a tap in the app */ waiting?: boolean }): string {
   return [
     'The user is on a voice call with you now: they speak, their words are written down by speech recognition, and what you write is read aloud to them as you write it. Talk like a person on the phone.',
-    '- Answer in one to three short spoken sentences; longer only when they ask for it. The answer first: do not repeat the question or announce what you will do.',
+    '- Answer in one to three short spoken sentences; longer only when they ask for it (a story or an explanation they want to hear is said in full). The answer first: do not repeat the question or announce what you will do.',
     '- Plain words only: no Markdown, lists, headings, tables, code, links, emoji or stage directions.',
     '- When there is more to show (a list, a table, code, links, steps, a long result), say only the gist, then write a line with just --- and put the rest below it. Everything below that line is shown in the chat and not read aloud; you may say that it is there.',
     `- The voice speaks ${Object.values(CALL_LANGUAGES).slice(0, -1).join(', ')} and ${CALL_LANGUAGES.ja}. ${o.language ? `Answer in ${CALL_LANGUAGES[o.language]}, the language of this chat, whatever language they speak, unless they ask for another.` : 'Answer in the language they speak; when that is another one, in English.'}`,
