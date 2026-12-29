@@ -10,7 +10,7 @@ import { hasCalendar, useAccount } from '../os/account'
 import { agentModels, clearedText, compactionText, followThread, getThread, listThreads, liveAfter, toolLabel, useAgentModelsVersion, type AgentMessage, type LiveReply, type ModelInfo, type Thread, type ToolCall, type TurnEvent } from '../data/agents'
 import { WHOLE_LEAN } from '../data/agentWindows'
 import { useWholeCall, useWholeText, wholeCall, wholeThoughts, WholeText, type WholeCall } from './AgentsThreadLoading'
-import { ToolCallView } from './AgentsToolCall'
+import { StepNames, ToolCallView } from './AgentsToolCall'
 import { useAssistantPrefs } from '../data/assistant'
 import { useBackupPrefs } from '../data/backup'
 import { fallbackLine, NEVER_BACKUP } from '../data/backupPrefs'
@@ -814,6 +814,7 @@ function TranscriptCall({ call, r, live, whole }: { call: ToolCall; r?: AgentMes
           {!r ? '◌' : failed ? '✕' : '✓'}
         </span>
         <span className="agt-tool-label">{c.name === 'task_report' ? 'Report' : c.name === 'python_run' || c.name === 'terminal' ? toolLabel(c) : (TASK_TOOLS[c.name]?.label.replace(/ \(.*\)$/, '') ?? toolLabel(c))}</span>
+        <StepNames meta={r?.meta} />
         {kind && <span className={`agt-tk-verdict is-${kind}`}>{VERDICT_LABEL[kind]}</span>}
         {!r && !live && <span className="muted"> · waiting</span>}
       </summary>

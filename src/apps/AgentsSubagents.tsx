@@ -2,6 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useLayoutEffect, use
 import './AgentsSubagents.css'
 import { MarkdownPreview } from './Zed'
 import { Transcript } from './AgentsTasks'
+import { AboutCall } from './AgentsToolCall'
 import { BottomSheet } from './AgentsSheet'
 import { ModelSelect } from './AgentsModelPicker'
 import { Toggle } from './AppSettings'
@@ -161,6 +162,13 @@ export function TaskQuietLine({ m, onOpenRun }: { m: AgentMessage; onOpenRun: (t
 function ChildCard({ p, onDecide }: { p: PendingApproval; onDecide: (callId: string, allow: boolean) => void }) {
   const call = p.call
   const label = p.summary?.title ?? (call ? (TASK_TOOLS[call.name]?.label.replace(/ \(.*\)$/, '') ?? call.name) : 'A call')
+  // It can't be told what this changes: Decline comes first, as the main one.
+  const careful = p.summary?.about?.warn
+  const decline = (
+    <button type="button" className={`btn btn-small ${careful ? 'btn-primary' : ''}`} onClick={() => onDecide(p.callId, false)}>
+      Decline
+    </button>
+  )
   return (
     <div className="agt-tool is-asking agt-sub-card" role="group" aria-label={`${p.child?.name ?? 'A subagent'} asks`}>
       <p className="agt-ask-title">
@@ -171,7 +179,8 @@ function ChildCard({ p, onDecide }: { p: PendingApproval; onDecide: (callId: str
           <strong>{p.child?.name}</strong> wants to: {label}
         </span>
       </p>
-      {p.summary && (
+      {p.summary?.about && <AboutCall summary={p.summary} />}
+      {p.summary && !p.summary.about && (
         <dl className="agt-answers agt-ask-summary">
           {p.summary.rows.map(([k, v], i) => (
             <div key={i}>
@@ -181,7 +190,7 @@ function ChildCard({ p, onDecide }: { p: PendingApproval; onDecide: (callId: str
           ))}
         </dl>
       )}
-      {call && (
+      {call && !p.summary?.about && (
         <dl className="agt-answers agt-ask-summary agt-tk-args">
           {askArgLines(call.arguments ?? {}, 1500).map(([k, v]) => (
             <div key={k}>
@@ -193,12 +202,11 @@ function ChildCard({ p, onDecide }: { p: PendingApproval; onDecide: (callId: str
       )}
       {p.check && <p className="muted agt-ask-why">{p.check}</p>}
       <div className="agt-ask-actions">
-        <button type="button" className="btn btn-small btn-primary" onClick={() => onDecide(p.callId, true)}>
+        {careful && decline}
+        <button type="button" className={`btn btn-small ${careful ? '' : 'btn-primary'}`} onClick={() => onDecide(p.callId, true)}>
           Allow
         </button>
-        <button type="button" className="btn btn-small" onClick={() => onDecide(p.callId, false)}>
-          Decline
-        </button>
+        {!careful && decline}
       </div>
     </div>
   )

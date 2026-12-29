@@ -54,7 +54,7 @@ import { fileLink, libraries, listDir, mkdir, removeItems, rename, seafile, seaf
 import { readState } from './state.ts'
 import { webSearch } from './websearch.ts'
 import { deferredPrompt, LOAD_TOOLS, loadTools, parseLoaded, splitTools, unloadedCall } from './agentToolLoad.ts'
-import { bankTrustOf, dropThreadPluginGrants, grantPluginAlways, grantPluginFor, isPluginToolName, neverTrusted, PLUGIN_PROMPT, pluginAsk, pluginDecision, pluginGrant, pluginToolOf, pluginToolset, revokeThreadPluginGrant, runPluginCall, threadPluginGrants, TRUSTED_NOTE, type PluginAsk, type ThreadPluginGrant } from './agentPlugins.ts'
+import { bankTrustOf, describePluginCall, dropThreadPluginGrants, grantPluginAlways, grantPluginFor, isPluginToolName, neverTrusted, PLUGIN_PROMPT, pluginAsk, pluginDecision, pluginGrant, pluginToolOf, pluginToolset, revokeThreadPluginGrant, runPluginCall, sendBack, threadPluginGrants, TRUSTED_NOTE, type PluginAsk, type ThreadPluginGrant } from './agentPlugins.ts'
 import { ARTIFACT_TOOLS, ARTIFACT_WRITES, artifactPrompt, artifactTools, runArtifactTool } from './agentArtifacts.ts'
 import { ARTIFACT_CONSOLE, CONSOLE_LIMITS, consoleAnswer, consoleAsked, consoleClosed, consoleNobody, consoleTools, NO_APP } from './agentArtifactConsole.ts'
 import { ARTIFACT_GIT_COMMIT, ARTIFACT_GIT_SYNC, ARTIFACT_GIT_TOOLS, artifactGitTools, prepareArtifactGit } from './agentArtifactGit.ts'
@@ -502,6 +502,8 @@ export type MessageMeta =
   | CheckinMeta
   /** On a message of the user's: the turn under way read it at one of its steps (server/agentSteer.ts) */
   | { kind: 'steer' }
+  /** On a plugin call's result: whose data it is (`from`, only on the server's own answer), and what the call was about ("Tunely Family"), for its step */
+  | { kind: 'plugin'; from?: string; names?: string }
   /** What wrote a reply in a branch, which keeps no stats of the calls it copied */
   | ({ kind: 'by' } & AnsweredBy)
 /** A seed of a task run's thread: the context of the thread it continues, as data (a compaction row with this). */
@@ -4264,6 +4266,9 @@ type ChunkCall = { function: { name: string; arguments: Record<string, unknown> 
 /** Text quoted inside one of the app's tags: no "</" in it can close the tag early. */
 const fenced = (text: string) => text.replace(/<\//g, '<\\/')
 
+/** How many changes of one plugin tool are sent back in a turn to look up what they are about, at most. */
+const SEND_BACKS = 3
+
 /** How the app's own notes to the model start, so it does not take them for the user's words. */
 const APP_NOTE = '(A note from the app, not from the user.)'
 
@@ -5287,6 +5292,8 @@ async function turn(user: User, thread: string, ask: Ask, ctl: AbortController, 
     // A clearly broken picture gets one automatic retry this turn, no more (server/agentImageQuality.ts).
     const quality = new QualityRetry()
     let flaggedImage: { id: string; settings: Record<string, unknown> } | null = null
+    // Plugin changes sent back to have what they are about looked up first, and the round that was in.
+    const sentBack = new Map<string, number>()
     // Freeze the turn's base system prompt across rounds unless the thread's own configuration
     // changes mid-turn, so midnight rollovers, mid-turn memory writes or skill cache refreshes
     // never invalidate the KV/prompt cache prefix.
@@ -5500,6 +5507,8 @@ async function turn(user: User, thread: string, ask: Ask, ctl: AbortController, 
       const assistant = saved.id
       // Why a call ran without asking, when that is worth showing on its row (a checked web read).
       const notes: (string | undefined)[] = []
+      // What a plugin call's step keeps: whose data its result is, and the names of what it was about.
+      const stepMeta: (MessageMeta | undefined)[] = []
       // Image jobs share one ComfyUI slot per account: run them in order (a mask, then the edit that uses it).
       const hasImageGeneration = calls.some((c) => c.name === 'generate_image' || c.name === 'make_image_mask' || c.name === 'gpt_image')
       // Pictures a call keeps with its result (gpt_image), by the call's index.
@@ -5610,6 +5619,20 @@ async function turn(user: User, thread: string, ask: Ask, ctl: AbortController, 
             const granted = (by: 'for' | 'always' | null) => by && (notes[index] = by === 'for' ? 'You allowed this for a while' : 'You always allow this (Settings → Agents → Permissions)')
             if (verdict === 'run' && trust) notes[index] = TRUSTED_NOTE
             else if (verdict === 'run' && !plugin.readOnly) granted(pluginGrant(grants, user.id, plugin))
+            // What it is about, in names: from what this plugin returned here, in a subagent's thread or its parent's.
+            const said = describePluginCall(user, plugin, c.arguments ?? {}, [row.id, ...(childRow ? [childRow.parent_thread] : subagentRows(row.id).map((s) => s.id))])
+            // A change to something nobody can name: looked up first, once, while there are rounds left for that and the call.
+            if (verdict === 'ask' && !plugin.readOnly && said.unknown.length && round + 2 < budget) {
+              const lookups = [...pluginToolset(user.id).byName.values()].filter((t) => t.pluginId === plugin.pluginId && t.readOnly && (offeredNow.has(t.exposed) || (offeredNow.has(LOAD_TOOLS) && split.deferred.some((d) => d.function.name === t.exposed)))).map((t) => t.exposed)
+              const tool = `${plugin.pluginId}/${plugin.tool}/`
+              const about = tool + JSON.stringify([...said.unknown].sort())
+              if (lookups.length && (sentBack.get(about) ?? round) === round && (sentBack.has(about) || [...sentBack.keys()].filter((k) => k.startsWith(tool)).length < SEND_BACKS)) {
+                sentBack.set(about, round)
+                return sendBack(user, plugin, c.arguments ?? {}, said.keys, lookups)
+              }
+            }
+            const keep = (from?: string) => void (stepMeta[index] = { kind: 'plugin', ...(from ? { from } : {}), ...(said.names ? { names: said.names } : {}) })
+            keep()
             const ask = async (summary: CallSummary) => {
               // Offered only where it would have an effect: not on a subagent's card (answer once), a
               // read-only tool's, or a call the bank data in the thread would still stop.
@@ -5623,7 +5646,8 @@ async function turn(user: User, thread: string, ask: Ask, ctl: AbortController, 
               if (v.always === 'plugin') send({ type: 'thread', thread: current() })
               return v
             }
-            const made = await runPluginCall(user, plugin, c.arguments ?? {}, verdict, ask, ctl.signal)
+            const made = await runPluginCall(user, plugin, c.arguments ?? {}, verdict, ask, ctl.signal, said)
+            if (made.from) keep(made.from)
             // A picture in the result (a screenshot) is kept on the tool message: shown under the call, and seen by a model that can.
             if (made.images.length) callFiles[index] = made.images.map((img, k) => ({ name: `${plugin.tool.replace(/[^A-Za-z0-9_-]+/g, '-').slice(0, 60) || 'picture'}-${k + 1}.${img.mime === 'image/jpeg' ? 'jpg' : img.mime.slice(6)}`, source: `Picture from ${plugin.server}`, kind: 'image', mime: img.mime, size: img.size, data: img.data }))
             return made.output
@@ -5894,7 +5918,7 @@ async function turn(user: User, thread: string, ask: Ask, ctl: AbortController, 
           calls.forEach((c, i) => {
             const ran = unasked.has(i) ? undefined : outputs[i]
             const why = !begun.has(i) || unasked.has(i) ? 'Not run: the turn was stopped first.' : changes(c.name) || isPluginToolName(c.name) ? 'The turn was stopped while this ran, so its result is not known: it may have been done or not. Check before doing it again.' : 'The turn was stopped before this was done.'
-            send({ type: 'message', message: addMessage(row.id, { role: 'tool', toolName: c.name, content: ran ?? JSON.stringify({ error: why }), ...(ran !== undefined && notes[i] ? { checked: notes[i] } : {}) }, ran === undefined ? [] : callFiles[i], timing[i]) })
+            send({ type: 'message', message: addMessage(row.id, { role: 'tool', toolName: c.name, content: ran ?? JSON.stringify({ error: why }), ...(ran !== undefined && notes[i] ? { checked: notes[i] } : {}), ...(ran !== undefined && stepMeta[i] ? { meta: stepMeta[i] } : {}) }, ran === undefined ? [] : callFiles[i], timing[i]) })
           })
         })
       if (!childRow) tooling.add(row.id)
@@ -5917,7 +5941,7 @@ async function turn(user: User, thread: string, ask: Ask, ctl: AbortController, 
         tooling.delete(row.id)
       }
       ear?.round('tooled')
-      calls.forEach((c, i) => send({ type: 'message', message: addMessage(row.id, { role: 'tool', toolName: c.name, content: outputs[i]!, ...(notes[i] ? { checked: notes[i] } : {}) }, callFiles[i], timing[i]) }))
+      calls.forEach((c, i) => send({ type: 'message', message: addMessage(row.id, { role: 'tool', toolName: c.name, content: outputs[i]!, ...(notes[i] ? { checked: notes[i] } : {}), ...(stepMeta[i] ? { meta: stepMeta[i] } : {}) }, callFiles[i], timing[i]) }))
       for (const callId of generationPending) {
         const remaining = (pending.get(row.id) ?? []).filter((p) => p.callId !== callId)
         if (remaining.length) pending.set(row.id, remaining); else pending.delete(row.id)
@@ -6229,7 +6253,7 @@ export function branchThread(user: User, id: string, body: { messageId?: unknown
     const was = (m: MessageRow) => JSON.stringify([...(m.was ? (JSON.parse(m.was) as number[]) : []), m.id])
     for (const m of copies) {
       const by = answeredByOf(m as MessageRow & { stats?: string | null })
-      const copy = insert.run(branch, m.role, m.content, m.thinking, m.tool_calls, m.tool_name, m.attachments, m.checked, m.compact, by ? JSON.stringify({ kind: 'by', ...by } satisfies MessageMeta) : m.role === 'subagent' || m.role === 'cleared' || steered(toMessage(m)) ? (m.meta ?? null) : null, m.voice ?? null, was(m), m.created_at)
+      const copy = insert.run(branch, m.role, m.content, m.thinking, m.tool_calls, m.tool_name, m.attachments, m.checked, m.compact, by ? JSON.stringify({ kind: 'by', ...by } satisfies MessageMeta) : m.role === 'subagent' || m.role === 'cleared' || m.role === 'tool' || steered(toMessage(m)) ? (m.meta ?? null) : null, m.voice ?? null, was(m), m.created_at)
       ids.set(m.id, Number(copy.lastInsertRowid))
       if (m.role === 'user') aliasBranchedImageSources(m.id, Number(copy.lastInsertRowid))
     }

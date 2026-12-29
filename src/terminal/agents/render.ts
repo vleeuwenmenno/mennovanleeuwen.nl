@@ -4,6 +4,7 @@ import { calendarTime, clearedText, compactionText, keptText, toolLabel, toolNow
 import { IMAGE_REVIEW_LABEL, isImageReview, modelDetailsLabel, qualityNote } from '../../data/imageToolLabel'
 import { pythonAnswer, pythonDetail, pythonFailure, pythonStatus, plainLine, waitingFor } from '../../data/agentSteps'
 import { visibleText, type ArtifactGitDiffFile } from '../../data/artifactGit'
+import { aboutText, valueText, type AboutRow, type AboutValue, type PluginAbout } from '../../data/toolCard'
 import { diffCounts, diffLines } from './diff'
 import { markdown } from './markdown'
 import { clipLine, count, seg, width, wrap, type Line } from './text'
@@ -228,6 +229,34 @@ const parse = (result: string): Record<string, unknown> | unknown[] | null => {
   } catch {
     return null
   }
+}
+
+/** What a plugin call that asks is about: names first, what it sends, then the tool (`rows`). */
+export function aboutLines(about: PluginAbout, rows: Line[], w: number, zone: string): Line[] {
+  const text = aboutText(about)
+  const said = (v: AboutValue) => (v === null || v === '' ? 'nothing' : valueText(v, zone).text)
+  const row = (r: AboutRow): Line[] => wrap([...(r.from !== undefined ? [seg(`${said(r.from)} → `, 'muted')] : []), seg(said(r.value)), ...(r.same ? [seg(' (as it is now)', 'muted')] : [])], w, [seg(`  ${r.label}: `, 'muted')], [seg('    ')])
+  const few = about.items.length <= 3
+  const shown = few ? about.items : about.items.slice(0, 10)
+  return [
+    ...(text.warn ? wrap([seg(`${text.warn}. Allow it only if you know what it is.`, 'yellow')], w) : []),
+    ...(few ? [] : [[seg(`${about.count} items`, 'bold')]]),
+    ...shown.flatMap((i): Line[] => [
+      ...wrap([...(i.label ? [seg(`${i.label}: `, 'muted')] : []), i.id === undefined ? seg(i.name ?? '', 'bold') : seg(`Unknown (${i.id})`, 'yellow'), ...(few ? [] : (i.details ?? []).slice(0, 3).map((d) => seg(` · ${said(d.value)}`, 'muted')))], w, few ? [] : [seg('  ')], [seg('    ')]),
+      ...(few ? (i.details ?? []).flatMap(row) : []),
+    ]),
+    ...(about.count > shown.length ? [[seg(`  and ${about.count - shown.length} more`, 'muted')]] : []),
+    ...(text.source ? wrap([seg(text.source, 'muted')], w) : []),
+    ...(about.rows.length ? [[seg('What is sent')], ...about.rows.flatMap(row), ...(text.left ? [[seg(`  ${text.left}`, 'muted')]] : [])] : []),
+    ...(text.note ? wrap([seg(text.note)], w) : []),
+    [],
+    ...rows,
+  ]
+}
+
+/** A finished step's lines with the names a plugin call was about after its label. */
+export function withNames(lines: Line[], meta: AgentMessage['meta'], w: number): Line[] {
+  return meta?.kind === 'plugin' && meta.names ? [clipLine([...lines[0], seg(` · ${meta.names}`)], w), ...lines.slice(1)] : lines
 }
 
 /** A finished tool call: its header and what came of it. */

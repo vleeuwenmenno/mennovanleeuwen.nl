@@ -1,4 +1,5 @@
 import type { ArtifactGitReview } from '../src/data/artifactGit.ts'
+import type { PluginAbout } from '../src/data/toolCard.ts'
 import { createHash } from 'node:crypto'
 import type { User } from './auth.ts'
 import { withProviderGuard } from './privateRequest.ts'
@@ -28,7 +29,7 @@ export const CALENDAR_WRITES = new Set(['calendar_create_event', 'calendar_updat
 export const CALENDAR_TOOLS = new Set(['calendar_list_calendars', 'calendar_list_events', ...CALENDAR_WRITES])
 
 /** A short summary of a change for the approval card: a headline, then label and value rows, and a text shown whole (an email's body). */
-export type CallSummary = { /** An artifact_git_commit card: what it would hold, as diffs (src/data/artifactGit.ts) */ commit?: ArtifactGitReview; image?: { name: string; url: string; size: number }; title: string; rows: [string, string][]; body?: string; /** create_task and update_task: the task as the server checked it, for the card's editor */ spec?: unknown; /** A plugin call whose tool can be allowed for a while or always from this card (server/agentPlugins.ts) */ plugin?: { server: string; tool: string; destructive: boolean }; /** A plugin call that asks because of the bank data in the thread: the plugin the user could trust with that (Settings → Agents → Plugins) */ trust?: string }
+export type CallSummary = { /** A plugin call: what it is about, by the names its server returned earlier (server/pluginNames.ts) */ about?: PluginAbout; /** An artifact_git_commit card: what it would hold, as diffs (src/data/artifactGit.ts) */ commit?: ArtifactGitReview; image?: { name: string; url: string; size: number }; title: string; rows: [string, string][]; body?: string; /** create_task and update_task: the task as the server checked it, for the card's editor */ spec?: unknown; /** A plugin call whose tool can be allowed for a while or always from this card (server/agentPlugins.ts) */ plugin?: { server: string; tool: string; destructive: boolean }; /** A plugin call that asks because of the bank data in the thread: the plugin the user could trust with that (Settings → Agents → Plugins) */ trust?: string }
 /** A calendar call checked and ready: what the user is shown (for a change), and running it. `scope`: what it is about, for a task's policy (src/data/agentTaskPolicy.ts). */
 export type Prepared = { summary?: CallSummary; run: () => Promise<string>; scope?: CallScope }
 

@@ -60,7 +60,7 @@ try {
 
   // What a step is called and how it ended, as the agents command prints it.
   {
-    const { runningLines, toolLines, waitingWords } = await load<typeof import('../src/terminal/agents/render.ts')>('/src/terminal/agents/render.ts')
+    const { aboutLines, runningLines, toolLines, waitingWords, withNames } = await load<typeof import('../src/terminal/agents/render.ts')>('/src/terminal/agents/render.ts')
     const { toolLabel, toolNow } = await load<typeof import('../src/data/agents.ts')>('/src/data/agents.ts')
     const plain = (ls: { t: string }[][]) => ls.map((l) => l.map((s) => s.t).join('').trimEnd())
     const term = { name: 'terminal', arguments: { command: 'ls maps', description: 'List the\nmaps' } }
@@ -74,6 +74,21 @@ try {
     eq(plain(toolLines(py, ran({ exit_code: 1, stderr: 'KeyError: 1\n' }), 80, false)), ['● Count the belts (Python)', '  ⎿  failed', '     KeyError: 1'], 'a failed one says so, with the error')
     eq([toolLabel({ name: 'web_search', arguments: { query: 'belts' } }), toolNow({ name: 'web_search', arguments: { query: 'belts' } }), toolNow({ name: 'python_run', arguments: {} }), toolNow({ name: 'terminal', arguments: { command: 'x', description: 'Read it' } })], ['Searched the web for “belts”', 'Searching the web for “belts”', 'Running a Python script', 'Read it'], 'a step under way is named in the present tense, the model’s own words as they are')
     eq(plain(runningLines({ name: 'web_fetch', arguments: { url: 'https://a.example/' } }, 'running', 80, false)), ['● Fetch(https://a.example/)', '  ⎿  Running…'], 'a running step')
+    // A plugin call: what it is about, in names (server/pluginNames.ts works them out).
+    const about = { server: 'budget', items: [{ main: true, name: 'Tunely Family', details: [{ label: 'Amount', value: 1699 }] }], count: 1, unknown: 0, rows: [{ label: 'Active', value: false, from: true }, { label: 'Note', value: 'x', same: true }], left: 0, quiet: [] }
+    eq(plain(aboutLines(about, [[{ t: 'Tool update_planned' }]], 80, 'UTC')), ['Tunely Family', '  Amount: 1699', 'What is sent', '  Active: Yes → No', '  Note: x (as it is now)', '', 'Tool update_planned'], 'a plugin call that asks says its name first, then what changes, then the tool')
+    const lost = plain(aboutLines({ ...about, items: [{ id: '00-1' }], unknown: 1, rows: [], note: 'ids', warn: true }, [], 80, 'UTC'))
+    check(lost[0].startsWith("MvL OS can't tell which item this is.") && lost.includes('Unknown (00-1)') && lost.includes('Nothing is sent besides its ID.'), 'one that nobody can name warns first', lost.join('|'))
+    eq(plain(withNames(toolLines({ name: 'budget__update_planned', arguments: {} }, '{"ok":true}', 80, false), { kind: 'plugin', names: 'Tunely Family' }, 80))[0], '● budget: Update planned · Tunely Family', 'its finished step keeps the name')
+    // Its answers: No is where Enter is when it can't be told what it changes, for a subagent's card too.
+    const { Session } = await load<typeof import('../src/terminal/agents/app.ts')>('/src/terminal/agents/app.ts')
+    const card = (Session.prototype as unknown as { approvalSpec: (a: object, w: number) => { preview: { t: string }[][]; options: { label: string }[] } }).approvalSpec
+    const options = (a: object, warn: boolean, rows = 40) => {
+      const self: object = Object.assign(Object.create(Session.prototype), { ctx: { size: { rows } } })
+      return card.call(self, { call: { name: 'budget__update_planned', arguments: {} }, summary: { title: 'budget: Update planned item', about: { ...about, ...(warn ? { warn } : {}) }, rows: [['Tool', 'update_planned']], body: '{}' }, ...a }, 80)
+    }
+    check(options({}, false).options[0].label === 'Yes' && options({}, true).options[0].label.startsWith('No') && options({ child: { id: 'x', name: 'helper' } }, true).options[0].label.startsWith('No'), 'a call it cannot name has No first')
+    check(plain(options({}, true, 20).preview).at(-1)!.includes('more lines'), 'what does not fit on a small screen is said to be left out')
     eq([waitingWords({ messages: [], approvals: [], model: 'Sonnet 5' }), waitingWords({ messages: [], approvals: [], writing: { tool: 'python_run', chars: 900, lines: 40 } })], ['Waiting for Sonnet 5…', 'Writing a Python script… 40 lines'], 'the status line')
   }
 

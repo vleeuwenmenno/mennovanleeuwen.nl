@@ -4,8 +4,8 @@
 
 import { useId, useMemo, useState } from 'react'
 import { accountZone, deviceZone } from '../os/accountZone'
-import type { ToolCall } from '../data/agents'
-import { clip, columnsOf, compact, fieldsOf, HARD_COLUMNS, HARD_ROWS, isBlock, isEmpty, isLink, isRecord, isTable, leftOut, moreText, nameWords, readAnswer, valueText, type Field } from '../data/toolCard'
+import type { CallSummary, MessageMeta, ToolCall } from '../data/agents'
+import { aboutText, clip, columnsOf, compact, fieldsOf, HARD_COLUMNS, HARD_ROWS, isBlock, isEmpty, isLink, isRecord, isTable, leftOut, moreText, nameWords, readAnswer, valueText, type AboutItem, type AboutRow, type AboutValue, type Field } from '../data/toolCard'
 import './AgentsToolCall.css'
 
 const FIRST_ROWS = 20
@@ -161,3 +161,134 @@ export function ToolCallView({ call, result, none, errorSaid }: { call: ToolCall
     </div>
   )
 }
+
+// --- a plugin call that asks ---------------------------------------------------------------------------
+
+/** This many things or fewer show whole, more as a list. */
+const FEW = 3
+const FIRST_ITEMS = 10
+
+/** Text from a server keeps its own direction, so nothing beside it is turned around. */
+const Said = ({ value, zone }: { value: AboutValue; zone: string }) => <bdi>{value === null || value === '' ? 'nothing' : valueText(value, zone).text}</bdi>
+
+function AboutRows({ rows, zone }: { rows: AboutRow[]; zone: string }) {
+  return (
+    <dl className="agt-answers agt-ask-summary">
+      {rows.map((r, i) => (
+        <div key={i}>
+          <dt>
+            <bdi>{r.label}</bdi>
+          </dt>
+          <dd>
+            {r.from !== undefined && (
+              <>
+                <span className="muted">
+                  <Said value={r.from} zone={zone} />
+                </span>
+                <span aria-hidden> → </span>
+                <span className="agt-about-sr"> becomes </span>
+              </>
+            )}
+            <Said value={r.value} zone={zone} />
+            {r.same && <span className="muted"> (as it is now)</span>}
+          </dd>
+        </div>
+      ))}
+    </dl>
+  )
+}
+
+function AboutThing({ item, zone, short }: { item: AboutItem; zone: string; short?: boolean }) {
+  const name = item.id === undefined ? <bdi>{item.name}</bdi> : <>Unknown <code>{item.id}</code></>
+  const label = item.label && (
+    <span className="muted">
+      <bdi>{item.label}</bdi>{' '}
+    </span>
+  )
+  if (short)
+    return (
+      <li className={item.id === undefined ? undefined : 't-yellow'}>
+        {label}
+        {name}
+        {item.details?.slice(0, 3).map((d, i) => (
+          <span key={i} className="muted" title={d.label}>
+            {' · '}
+            <Said value={d.value} zone={zone} />
+          </span>
+        ))}
+      </li>
+    )
+  return (
+    <div>
+      <p className={`agt-about-name ${item.id === undefined ? '' : 't-yellow'}`}>
+        {label}
+        <strong>{name}</strong>
+      </p>
+      {!!item.details?.length && <AboutRows rows={item.details} zone={zone} />}
+    </div>
+  )
+}
+
+/** What a plugin call that asks would do, to what: names first, then what it sends, the tool, and all of it exactly. */
+export function AboutCall({ summary }: { summary: CallSummary }) {
+  const zone = accountZone.use().zone ?? deviceZone()
+  const about = summary.about!
+  const text = aboutText(about)
+  const few = about.items.length <= FEW
+  const list = (items: AboutItem[]) => (
+    <ul className="agt-about-list">
+      {items.map((item, i) => (
+        <AboutThing key={i} item={item} zone={zone} short />
+      ))}
+    </ul>
+  )
+  return (
+    <div className="agt-about copyable">
+      {text.warn && (
+        <p className="agt-about-warn" role="alert">
+          {text.warn}. Allow it only if you know what it is.
+        </p>
+      )}
+      {few ? (
+        about.items.map((item, i) => <AboutThing key={i} item={item} zone={zone} />)
+      ) : (
+        <div>
+          <p className="agt-about-name">
+            <strong>{about.count.toLocaleString('en-GB')} items</strong>
+          </p>
+          {list(about.items.slice(0, FIRST_ITEMS))}
+          {about.items.length > FIRST_ITEMS && (
+            <details className="agt-data-more">
+              <summary>{about.items.length - FIRST_ITEMS} more</summary>
+              {list(about.items.slice(FIRST_ITEMS))}
+            </details>
+          )}
+          {text.more && <p className="muted">{text.more}</p>}
+        </div>
+      )}
+      {text.source && <p className="muted agt-ask-why">{text.source}</p>}
+      {about.rows.length > 0 && (
+        <section aria-label="What is sent">
+          <h4>What is sent</h4>
+          <AboutRows rows={about.rows} zone={zone} />
+          {text.left && <p className="muted">{text.left}</p>}
+        </section>
+      )}
+      {text.note && <p>{text.note}</p>}
+      <AboutRows rows={summary.rows.map(([label, value]) => ({ label, value }))} zone={zone} />
+      <details className="agt-data-more">
+        <summary>Exactly what is sent{about.quiet.length > 0 && `, with ${about.quiet.join(', ')}`}</summary>
+        <pre className="agt-tool-body">{summary.body}</pre>
+      </details>
+    </div>
+  )
+}
+
+/** The names a finished plugin step was about, after its label. */
+export const StepNames = ({ meta }: { meta?: MessageMeta }) =>
+  meta?.kind === 'plugin' && meta.names ? (
+    <span>
+      {' · '}
+      <bdi>{meta.names}</bdi>
+    </span>
+  ) : null
