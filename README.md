@@ -4561,7 +4561,7 @@ the plugin).
   as given. With no plugin connected the tool list and the system prompt are exactly as before;
   with plugin tools, the prompt gets one line about them. A tool runs without asking only when the
   server marks it `readOnlyHint` and not `destructiveHint`; every other call shows the approval
-  card (server, tool, the full arguments) in every permission mode, Bypass too, unless you allowed
+  card (server, tool by its exact name, the full arguments) in every permission mode, Bypass too, unless you allowed
   that tool (below), and Plan refuses it whatever you allowed (one function, `pluginDecision`,
   decides). Results go to the model
   fenced in `<mcp_result server="…" tool="…">` as data from an outside server, not instructions:
@@ -4623,6 +4623,20 @@ the plugin).
   Permissions lists it too, and *Revoke all* ends it. The names, and so the choices, are the server's
   own: one that lies about what a tool does, or changes what it does without changing how it
   describes it, is not caught. Trust only a server you would hand your statements to.
+- *A step, opened*: a tool without a view of its own (every plugin tool, and the built-in ones that
+  have none) shows what came back in rows and tables
+  ([`AgentsToolCall.tsx`](src/apps/AgentsToolCall.tsx), read by
+  [`toolCard.ts`](src/data/toolCard.ts)), in a thread and in a task run's or subagent's transcript.
+  The step is named in words (*Savuvo: Update planned*; its tooltip has the exact name, and a card
+  that asks always uses that). Field names become words, empty fields are left out, true and false
+  are Yes and No, numbers keep the digits they were sent with, dates are written out (a moment in
+  the account's time zone, a date alone as it is), and web addresses are links. A list of objects is
+  a table that scrolls inside itself, 20 rows and 8 columns at first. IDs and what is over a cap are
+  one click away with a count, and what not even that shows is counted too. *Sent* has the arguments
+  the same way, and *Raw* the call and the result exactly as they were, the fence included. It is
+  display only: what the model reads and what is stored don't change. A result is text to it, never
+  Markdown or HTML, and nothing in it loads by itself. The fence comes off only for a plugin's tool
+  and only when it is exactly the one the server writes.
 - *Pictures in results* (a screenshot from Playwright's MCP server, say): an `image` part is
   kept when its bytes really are a PNG, JPEG, WebP or GIF (the type is read from the first bytes,
   not taken from what the server says; SVG and anything else is never kept), at most 4 MB each,
@@ -4657,6 +4671,7 @@ the plugin).
 
 ```sh
 pnpm check:agents-plugin-allow  # allowing a plugin tool for a while or always: scope, confirmation, fingerprint, revoke, bank data, subagents, background tasks; and trusting a plugin with bank data: what runs, asks and ends it
+pnpm check:agents-tool-cards  # how a tool call without a view of its own is read: the fence and look-alikes, data in text, names, dates and zones, IDs, links, tables, caps, malformed and very deep results
 pnpm check:agents-mcp     # OAuth (discovery, path insertion, PKCE, CIMD vs DCR, scopes, encryption at rest, refresh ahead of expiry and after a 401, failed refresh, one refresh at a time, nothing sent to the LAN for a public server), then end to end: Streamable HTTP (JSON, SSE, sessions), list_changed, HTTP+SSE fallback, header and OAuth servers, stdio and its flag, names, results (pictures in them: kept, shown, seen by a vision model, words for one that can't see, private to the owner), approvals in every mode, the call log, names learned for dictation (tool choice, once a day, tombstones, removal), isolation between accounts, and the unchanged tool list without plugins
 ```
 

@@ -1,0 +1,137 @@
+/* A tool call in rows and tables (AgentsToolCall.tsx), in the look of .agt-answers and .agt-hits. */
+.agt-toolview {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  justify-items: start;
+  gap: 6px;
+  margin: 6px 0 2px;
+  overflow-wrap: anywhere;
+}
+.agt-toolview > *,
+.agt-toolview dd > :not(a, button, time) {
+  justify-self: stretch;
+  min-width: 0;
+}
+.agt-toolview p,
+.agt-toolview .agt-tool-body {
+  margin: 0;
+}
+.agt-toolview p {
+  white-space: pre-wrap;
+}
+.agt-data {
+  margin: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 3px;
+}
+.agt-data > div {
+  display: grid;
+  grid-template-columns: minmax(90px, 30%) minmax(0, 1fr);
+  gap: 10px;
+}
+.agt-data > .is-block {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 3px;
+  margin-top: 3px;
+}
+.agt-data dt {
+  color: var(--muted);
+}
+.agt-data dd {
+  margin: 0;
+  color: var(--fg-bright);
+}
+.agt-data dd .agt-data {
+  padding-left: 10px;
+  border-left: 1px solid var(--line-strong);
+}
+.agt-data-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 14px;
+}
+.agt-data-json {
+  font-size: 11px;
+}
+.agt-data-table {
+  max-width: 100%;
+  max-height: 340px;
+  overflow: auto;
+  border: 1px solid var(--line);
+}
+.agt-data-table table {
+  border-collapse: collapse;
+  /* As wide as its cells want (each up to its own limit): it scrolls instead of breaking every word. */
+  width: max-content;
+  min-width: 100%;
+  overflow-wrap: normal;
+}
+.agt-data-table :is(th, td) {
+  min-width: 40px;
+  max-width: 260px;
+  padding: 3px 8px;
+  text-align: left;
+  vertical-align: top;
+  overflow-wrap: break-word;
+  border-bottom: 1px solid var(--line);
+}
+.agt-data-table tr:last-child td {
+  border-bottom: 0;
+}
+.agt-data-table th {
+  position: sticky;
+  top: 0;
+  background: var(--bg-dark);
+  color: var(--muted);
+  font-weight: normal;
+  white-space: nowrap;
+}
+.agt-data-table td {
+  color: var(--fg-bright);
+}
+.agt-toolview .btn {
+  margin-top: 4px;
+}
+.agt-toolview-sent {
+  font-size: 0.92em;
+}
+.agt-toolview-sent h4 {
+  margin: 0 0 2px;
+  font-size: inherit;
+  font-weight: normal;
+  color: var(--muted);
+}
+.agt-toolview-sent .agt-data dd {
+  color: var(--fg);
+}
+.agt-data-more > summary {
+  width: fit-content;
+  color: var(--muted);
+}
+.agt-data-more > summary:hover {
+  color: var(--fg);
+}
+.agt-data-more > summary::before {
+  content: '›';
+  display: inline-block;
+  width: 1em;
+  text-align: center;
+}
+.agt-data-more[open] > summary::before {
+  transform: rotate(90deg);
+}
+.agt-data-more > :not(summary) {
+  margin: 4px 0 0 1em;
+}
+.agp .agt-data-table {
+  border-radius: 10px;
+}
+@media (pointer: coarse) {
+  .agt-data-more > summary {
+    padding: 8px 12px 8px 0;
+  }
+}

@@ -92,6 +92,7 @@ import {
   threadMatches,
   alsoKnownAs,
   tokenCount,
+  askLabel,
   toolLabel,
   toolNow,
   liveAfter,
@@ -201,6 +202,8 @@ import { ASSISTANT_FRESH, useAssistantPrefs, bankWarning } from '../data/assista
 import { forgetWindow, keepWindow, lastWindow, mergeWindow, OLDER_PAGE, OPEN_PAGE, TURN_PAGE, WHOLE_LEAN, wholeMessage, type LastWindow } from '../data/agentWindows'
 import { anchorsItself, holdPlace, messageAt, placeIn, toMessage, watchHand, type Place } from './agentsScroll'
 import { NotRefreshed, OlderRow, ThreadOpening, useBackOnline, useWholeCall, useWholeText, wholeCall, wholeThoughts, WholeText, type WholeCall } from './AgentsThreadLoading'
+import { ToolCallView } from './AgentsToolCall'
+import { isPluginTool } from '../data/toolCard'
 import { assistantName } from '../data/assistantPrefs'
 import { lastAnswered, modelSwitches, pendingModel, type ModelSwitch } from '../data/modelSwitch'
 
@@ -3709,6 +3712,8 @@ const CommitDiff = lazy(() => import('./ArtifactDiff').then((m) => ({ default: m
 /** One tool call: what it did in a line, and when opened, what it was given and what came back. */
 function ToolCard({ tag, whole, call: shortCall, result: shortResult, checked, pending, approval, inTerminal, summary, check, mailAlways, paste, onOpenArtifact, onOpenArtifactFull }: { /** The step in full, when it came short: read when the card is opened */ whole: (() => Promise<WholeCall>) | null; /** Where pasted page text goes, for a web read that failed */ paste?: PastePage; /** Mail reads are always allowed already */ mailAlways?: boolean; tag: string; call: ToolCall; result?: string; /** Why it ran without asking (a checked web read) */ checked?: string; pending: boolean; approval?: (allow: boolean, extra?: Parameters<typeof answerApproval>[3]) => void; inTerminal?: boolean; summary?: CallSummary; /** What Auto's check said about a web read it would not clear */ check?: string; /** Shows an artifact beside the chat (absent where ToolCard is shown without one) */ onOpenArtifact?: (id: string) => void; onOpenArtifactFull?: (id: string) => void }) {
   const all = useWholeCall(whole)
+  /** Opened at least once: a closed card's general view is not worked out. */
+  const [opened, setOpened] = useState(false)
   const call = all.got?.call ?? shortCall
   const result = all.got ? all.got.result : shortResult
   let parsed: unknown = null
@@ -3742,7 +3747,7 @@ function ToolCard({ tag, whole, call: shortCall, result: shortResult, checked, p
           <span className="agt-tool-icon" aria-hidden>
             ?
           </span>
-          <span className="agt-tool-label">{summary?.title ?? toolLabel(call)}</span>
+          <span className="agt-tool-label">{summary?.title ?? askLabel(call)}</span>
         </p>
         {summary?.image && /^\/api\/agents\/(?:images\/[0-9a-f-]{36}|threads\/[0-9a-f-]{36}\/messages\/[0-9]+\/attachments\/[0-9])$/.test(summary.image.url) && <Thumbnails pictures={[{ name: summary.image.name, src: summary.image.url, source: 'Image-to-image source', size: summary.image.size, preview: true }]} />}
         {summary && (
@@ -3789,12 +3794,12 @@ function ToolCard({ tag, whole, call: shortCall, result: shortResult, checked, p
     )
   return (
     <>
-    <details className={`agt-tool ${failed ? 'is-failed' : ''}`} data-tool={tag} open={readFailed || undefined} onToggle={(e) => e.target === e.currentTarget && e.currentTarget.open && all.read()}>
+    <details className={`agt-tool ${failed ? 'is-failed' : ''}`} data-tool={tag} open={readFailed || undefined} onToggle={(e) => e.target === e.currentTarget && e.currentTarget.open && (setOpened(true), all.read())}>
       <summary>
         <span className="agt-tool-icon" aria-hidden>
           {pending ? '◌' : failed ? '✕' : '✓'}
         </span>
-        <span className="agt-tool-label" title={call.name === 'web_fetch' && typeof call.arguments?.url === 'string' ? call.arguments.url : undefined}>{step?.python ? step.label : pending ? toolNow(call) : toolLabel(call, result)}</span>
+        <span className="agt-tool-label" title={call.name === 'web_fetch' && typeof call.arguments?.url === 'string' ? call.arguments.url : isPluginTool(call.name) ? call.name : undefined}>{step?.python ? step.label : pending ? toolNow(call) : toolLabel(call, result)}</span>
         {step?.python && <span className="muted"> · Python</span>}
         {inTerminal && <span className="muted"> · running…</span>}
         {helper && <OpenSubagentButton id={helper.id} name={helper.name} />}
@@ -3890,7 +3895,7 @@ function ToolCard({ tag, whole, call: shortCall, result: shortResult, checked, p
       ) : call.name === 'terminal' && parsed && typeof parsed === 'object' && typeof (parsed as { stdout?: unknown }).stdout === 'string' ? (
         <TerminalResult call={call} r={parsed as TerminalAnswer} />
       ) : (
-        <pre className="agt-tool-body">{[`${call.name}(${JSON.stringify(call.arguments)})`, result ? (typeof parsed === 'string' ? parsed : JSON.stringify(parsed, null, 2)).slice(0, 6000) : pending ? 'Running…' : 'No result (the turn stopped).'].join('\n\n')}</pre>
+        opened && <ToolCallView call={call} result={result || undefined} none={pending ? 'Running…' : 'No result (the turn stopped).'} errorSaid />
       )}
       </WholeText>
     </details>

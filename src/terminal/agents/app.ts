@@ -72,6 +72,7 @@ import {
   TOOL_GROUPS,
   groupOffered,
   toolState,
+  askLabel,
   toolLabel,
   updateThread,
   type AgentMessage,
@@ -770,8 +771,8 @@ export class Session {
       default: {
         const content = sarg('content') || sarg('text')
         // A call that only asks because of what is in the thread (bank data): why, and everything it would send along.
-        if (a.check) return { title: 'Allow this', preview: [[seg(toolLabel(call))], ...wrap([seg(a.check, 'muted')], inner), ...filePreview(JSON.stringify(call.arguments ?? {}, null, 2), inner, 30)], question: 'Allow it?', options: [{ label: 'Yes', run: allow() }, no] }
-        return { title: 'Allow a change', preview: [[seg(toolLabel(call))], ...(content ? filePreview(content, inner, 12) : [])], question: 'Allow it?', options: [{ label: 'Yes', run: allow() }, no] }
+        if (a.check) return { title: 'Allow this', preview: [[seg(askLabel(call))], ...wrap([seg(a.check, 'muted')], inner), ...filePreview(JSON.stringify(call.arguments ?? {}, null, 2), inner, 30)], question: 'Allow it?', options: [{ label: 'Yes', run: allow() }, no] }
+        return { title: 'Allow a change', preview: [[seg(askLabel(call))], ...(content ? filePreview(content, inner, 12) : [])], question: 'Allow it?', options: [{ label: 'Yes', run: allow() }, no] }
       }
     }
   }
