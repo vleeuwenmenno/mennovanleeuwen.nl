@@ -31,7 +31,7 @@ import { recallable, recallTool, runRecall } from './agentRecall.ts'
 import { keepLevelOf, type KeepLevel } from '../src/data/compactKeep.ts'
 import { incomingTokens, messageSize, NO_MESSAGE, type MessageSize } from '../src/data/messageSize.ts'
 import { STEER_NOTE, steered, steersFirst, turnRequest, turnStart, unsteered } from './agentSteer.ts'
-import { callNote, heardNote, type VoiceMark } from './callSpeech.ts'
+import { callNote, heardNote, wholeSentences, type VoiceMark } from './callSpeech.ts'
 import { leanMessage, pageOf, type Older, type Page } from './agentWindows.ts'
 import { ASSISTANT_FIXED, assistantLines, assistantPrefs, assistantShown, assistantThreadId, BANK_NOTICE, isAssistant, keptFromAssistant, setAsideBank, syncAssistantTitle } from './agentAssistant.ts'
 import type { AnsweredBy } from '../src/data/modelSwitch.ts'
@@ -655,7 +655,7 @@ type Verdict = { allow: boolean; always?: 'edits' | 'command' | 'domain' | 'mail
 type Queued = { id: string; text: string; attachments: Attachment[]; zone: string | null; createdAt: number; /** For the running turn to read at its next step (server/agentSteer.ts); such ones come first */ steer?: boolean; /** Said in a call */ spoken?: boolean }
 export type QueuedInfo = { id: string; text: string; attachments: AttachmentInfo[]; createdAt: number; /** A window is editing it: the queue waits */ editing: boolean; /** The running turn reads it at its next step */ steer?: boolean }
 /** What a turn starts from: the user's message, its files and the time zone they are in. */
-type Ask = { text: string; files: Attachment[]; zone: string; again?: string; upscale?: ImageInput; inpaint?: ImageInput; /** Saved as: the user's message (default), or in a subagent's thread its parent agent's */ role?: 'user' | 'agent'; /** No message: the turn goes on from what waits in the thread's inbox (subagent results, messages for a subagent) */ continuation?: boolean; /** "Answer with …": this turn only runs on that model, the thread keeps its own */ model?: string; effort?: Effort | null; /** No message: the turn goes on from the rounds already saved, so no call is run twice */ resume?: boolean; /** With /compact: only as much as an automatic one would do (CompactStep) */ asNeeded?: boolean; /** Said in a call */ spoken?: boolean; /** The message is there already (what was said went on: callSay) */ said?: number }
+type Ask = { text: string; files: Attachment[]; zone: string; again?: string; upscale?: ImageInput; inpaint?: ImageInput; /** Saved as: the user's message (default), or in a subagent's thread its parent agent's */ role?: 'user' | 'agent'; /** No message: the turn goes on from what waits in the thread's inbox (subagent results, messages for a subagent) */ continuation?: boolean; /** "Answer with …": this turn only runs on that model, the thread keeps its own */ model?: string; effort?: Effort | null; /** No message: the turn goes on from the rounds already saved, so no call is run twice */ resume?: boolean; /** With /compact: only as much as an automatic one would do (CompactStep) */ asNeeded?: boolean; /** Said in a call */ spoken?: boolean; /** The message is there already (what was said went on: callSay) */ said?: number; /** With `resume`: only a noise cut the turn off (callGoOn) */ noise?: boolean }
 const MAX_QUEUE = 20
 /**
  * The queued message a window is editing, by thread. The queue waits while one is, so a message is
@@ -1000,16 +1000,36 @@ export const callState = (thread: string) => ({ running: running.has(thread), to
  * The user talks over a turn whose model is writing: it is stopped, as Stop does, but nothing says
  * "stopped", and the queue is left as it is. Not while tools run (see above). `keep`: the reply so far
  * is saved. `forget`: the message it was answering, when it is not saved yet, will be said again
- * whole. Answers when the turn is over.
+ * whole. Answers when the turn is over: whether there was one to stop. A /compact is left alone.
  */
-export async function callHush(thread: string, o: { keep: boolean; forget: boolean }): Promise<void> {
+export async function callHush(thread: string, o: { keep: boolean; forget: boolean }): Promise<boolean> {
   const ctl = running.get(thread)
-  if (!ctl || tooling.has(thread) || waitsOnUser(thread)) return
+  if (!ctl || tooling.has(thread) || waitsOnUser(thread) || compacting.get(thread)?.manual) return false
   if (o.forget && unsaved.get(thread)?.spoken) (unsaved.delete(thread), departing.delete(thread))
   if (o.forget && sendNext.get(thread)?.spoken) (sendNext.delete(thread), departing.delete(thread))
   hushed.set(thread, { keep: o.keep })
   ctl.abort()
   await chains.get(thread)
+  return true
+}
+
+/**
+ * What stopped the turn (callHush) was only a noise: it goes on from what is saved, and what it was
+ * writing from its last whole sentence. Answers what that reply says so far ('' when nothing of it
+ * was kept); null when there is nothing to go on from. Throws like callSay.
+ */
+export function callGoOn(user: User, id: string, zone: unknown): string | null {
+  const row = ownThread(user, id)
+  const last = messagesOf(row.id).at(-1)
+  if (running.has(row.id) || !last || last.role === 'compact' || last.role === 'cleared') return null
+  checkTurnRoom(user)
+  requireKey(user, row.model)
+  assertBankModel(row.id, row.model)
+  const cut = last.role === 'assistant' && !last.toolCalls?.length
+  const kept = cut ? wholeSentences(last.content) : ''
+  if (kept) database().prepare('UPDATE agent_messages SET content = ? WHERE id = ?').run(kept, last.id)
+  startChain(user, row.id, { text: '', files: [], zone: zoneFor(zone), resume: true, ...(cut ? { noise: true } : {}) })
+  return kept
 }
 
 /** The spoken message `id`, while nothing but words came after it: what is said next can still belong to it. */
@@ -5286,6 +5306,7 @@ async function turn(user: User, thread: string, ask: Ask, ctl: AbortController, 
       } else if (wrapUp) {
         trailingNotes.push(`You have answered, but your todo list still has ${open} open ${open === 1 ? 'item' : 'items'}. Call update_todos now: mark what is finished as done, or send an empty list to clear it if the job is over or the user has moved on. Do not repeat your answer.`)
       }
+      if (ask.noise && round === 0) trailingNotes.push('Your last reply was cut off by a noise, not by the user. Go on writing it exactly where it stops, from the next sentence: do not repeat any of it, and do not mention this. If it was complete, end it in a few words.')
       // In a voice call: how to answer in one, last of all, while it lasts.
       const ear = childRow ? undefined : ears.get(row.id)
       if (ear) trailingNotes.push(callNote(ear.note()))

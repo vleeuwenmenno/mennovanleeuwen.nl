@@ -188,6 +188,9 @@ export class Speakable {
   }
 }
 
+/** What was written of an answer up to its last whole sentence: '' when it has none yet. */
+export const wholeSentences = (text: string) => /^[\s\S]*(?:[。？！]+[」』）]*|[.?!…]+["'”’)\]*_]*(?=\s|$)|\n)/.exec(text)?.[0].trimEnd() ?? ''
+
 /** The part of a sentence that was heard when the voice stopped `part` of the way through it. */
 export function heardPart(text: string, part: number): string {
   if (part >= 0.98) return text

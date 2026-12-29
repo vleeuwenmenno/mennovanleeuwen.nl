@@ -114,7 +114,9 @@ const ollama = createServer((req, res) => {
     await sleep(modelMs)
     const say = (content: string) => !res.destroyed && res.write(`${JSON.stringify({ message: { content } })}\n`)
     const call = (name: string, args: unknown) => res.write(`${JSON.stringify({ message: { content: '', tool_calls: [{ function: { name, arguments: args } }] } })}\n`)
-    if (/story/.test(text)) for (const s of STORY) (say(`${s} `), await sleep(120))
+    // Asked to go on with a story that was cut off: from the sentence after the last it has.
+    const told = STORY.findLastIndex((s) => body.messages.slice(from + 1).some((m) => m.role === 'assistant' && m.content.includes(s)))
+    if (/story/.test(text)) for (const s of STORY.slice(told + 1)) (say(`${s} `), await sleep(120))
     else if (/look it up/.test(text) && !done) call('web_search', { query: 'lanterns' })
     else if (/look it up/.test(text)) say('I found paper lanterns.')
     else if (/learn the word/.test(text) && done < 2) call('add_vocabulary_term', { term: 'NetBird', variants: ['netburt'] })
@@ -317,6 +319,25 @@ try {
     modelMs = 40
     const h = await get(id)
     check('one while it thinks: the same message is answered after all', roles(h) === 'user assistant user assistant' && h.messages[2].content === 'Hello, and good night.', h.messages.slice(2))
+  })
+
+  await part('A sound without words while the answer is written', async (id, c) => {
+    speech.msPerChar = 5
+    await c.say('Tell me a long story.')
+    await c.wait('the ninth sentence', () => c.lines.length >= 9 && c.lines[8].at !== null && performance.now() > c.lines[8].at! + 100)
+    check('it is still being written', (await get(id)).thread.running)
+    const at = c.begin('', 0)!
+    await c.quiet()
+    await c.wait('nothing was said', () => c.of('nothing').length === 1)
+    await waitFor('the story is written to its end', async () => (await get(id)).messages.some((m) => m.content.includes(STORY[39])), 12_000)
+    await c.wait('and heard to its end', () => c.lines.some((l) => l.text === STORY[39] && l.told), 12_000)
+    const lines = c.of('line').map((l) => String(l.text))
+    const again = lines.slice(lines.lastIndexOf(STORY.find((s) => c.of('line').some((l) => l.id === at.line && l.text === s))!))
+    check('every sentence after it, once, and none by halves', same(again, STORY.slice(STORY.indexOf(again[0]))), again)
+    const g = await get(id)
+    check('no message of the user, and the whole story once', g.messages.filter((m) => m.role === 'user').length === 1 && STORY.every((s) => g.messages.map((m) => m.content).join(' ').split(s).length === 2), g.messages)
+    check('the model is told to go on where it was', asked.length === 2 && /cut off by a noise/.test(saidTo(lastAsked())), saidTo(lastAsked()).slice(-900))
+    speech.msPerChar = 25
   })
 
   await part('Tools', async (id, c) => {

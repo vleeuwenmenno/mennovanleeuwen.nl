@@ -3,8 +3,8 @@ import { HttpError } from './http.ts'
 import type { CallLanguage, CallVoice } from '../src/data/callPrefs.ts'
 
 // Talking to the speech service (speech/server.py; README "Voice calls"): HTTP over its Unix socket.
-// It writes down what is said and reads text aloud, for calls (server/agentCall.ts) and, when an
-// admin picks it, for dictation (server/agentTranscribe.ts). SPEECH_SOCKET says where it is; without
+// It writes down what is said and reads text aloud, for calls (server/agentCall.ts) and
+// for dictation (server/agentTranscribe.ts). SPEECH_SOCKET says where it is; without
 // that there are no calls. No database here, so scripts/speech-check.ts can use it alone.
 
 export const speechSocket = () => (process.env.SPEECH_SOCKET ?? '').trim()

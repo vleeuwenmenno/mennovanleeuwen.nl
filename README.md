@@ -3352,7 +3352,7 @@ microphone button ([`src/data/dictation.ts`](src/data/dictation.ts),
 4. Otherwise (Firefox), with an **OpenAI API key** for Agents (Settings → Agents → Images): recorded,
    and OpenAI's transcription API writes it down with that key (which stays on the server), with
    the vocabulary as its `prompt`.
-4. With none of them there is no button. A browser that can't record where recording is the only
+5. With none of them there is no button. A browser that can't record where recording is the only
    way (an `http` address, no MediaRecorder) shows the button dimmed, and a tap says why.
 
 *Recording* is push-to-talk: hold the button and let go to write it down; a quick tap (under
@@ -6502,13 +6502,14 @@ chat show it all as usual.
 | --- | --- |
 | The model is writing | Stopped at your first word, by the way Stop takes. What it wrote so far stays when you heard some of it; nothing says "stopped" |
 | It has only just been asked, or began to speak less than 1.2 s ago | The same message goes on (above). Not once a tool has run |
-| Tools are running | They are not cut off. What you say waits and is read at the next step (steering, as with typed messages), so what a tool did is always in the thread and never done twice. The same when a turn works without having said anything |
+| Tools are running | They are not cut off. What you say waits and is read at the next step (steering, as with typed messages), so what a tool did is always in the thread and never done twice |
 | A card or form waits | Neither allowed nor declined: only a tap or a key does that, in every mode. What you say waits until then, and the voice says that something is on the screen |
 
 With an answer that was cut off is kept what you heard of it (`agent_messages.voice`). The next
 message tells the model where it stopped, word for word the same in every later request, and a
 compaction reads it too. In the chat a line under the answer says so. A sound in which nothing was said
-changes nothing: the answer goes on from the sentence it was in. *Stop* while tools run now also
+changes nothing: the answer goes on from the sentence it was in, and when the model was still writing
+it, that goes on too, from its last whole sentence (`callGoOn`). *Stop* while tools run now also
 leaves nothing open, in a call or not: each call gets its result, or says that it was not run or that
 it is not known whether it was done.
 
