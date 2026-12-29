@@ -330,8 +330,8 @@ export function browserHealth(): Promise<{ configured: boolean; ok: boolean; mes
       res.on('data', (c: string) => (text = (text + c).slice(0, 2000)))
       res.on('end', () => {
         try {
-          const d = JSON.parse(text) as { ok?: boolean; chromium?: string; error?: string }
-          if (d.ok) resolve({ configured: true, ok: true, message: `${String(d.chromium).slice(0, 60)} is ready` })
+          const d = JSON.parse(text) as { ok?: boolean; chromium?: string; pdf?: boolean; error?: string }
+          if (d.ok) resolve({ configured: true, ok: true, message: `${String(d.chromium).slice(0, 60)} is ready${d.pdf ? '' : ', but its image is too old to read PDFs: update it'}` })
           else no(String(d.error ?? 'It answers, but not well').slice(0, 300))
         } catch {
           no('It sent back something unreadable')

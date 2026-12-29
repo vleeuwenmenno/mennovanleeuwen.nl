@@ -241,6 +241,10 @@ export function toolLines(call: ToolCall, result: string, w: number, verbose: bo
   }
   const ok = (body: Line[]) => [header(call, 'green', w), ...body]
   const max = verbose ? 200 : 6
+  // A PDF or a picture in Seafile (server/agentSeafileFile.ts); a text shows like any other result.
+  const pdf = call.name === 'seafile_read' ? (obj?.pdf as { pages?: unknown; read?: unknown; pictures?: unknown[] } | undefined) : undefined
+  if (pdf) return ok([under(`Read ${String(pdf.read)} of ${String(pdf.pages)} ${pdf.pages === 1 ? 'page' : 'pages'}${pdf.pictures?.length ? ` · ${pdf.pictures.length} with a picture (see the Agents app)` : ''}`)])
+  if (call.name === 'seafile_read' && obj?.picture) return ok([under(`A picture, ${String((obj.picture as { type?: unknown }).type)} (see the Agents app)`)])
   switch (call.name) {
     case 'artifact_view': {
       // The screenshots are pictures: the Agents app shows them, the terminal says what was found.

@@ -6,19 +6,29 @@
 //                     "width", "height", "size" (its name), "touch", "steps": [{action, …}]}
 //                 -> NDJSON: any number of {"fetch": {job, id, url}}, then {"result": …} or {"error": "…"}
 //   POST /fetched <- {"job", "id", "status", "headers", "data"} or {"job", "id", "error"}
+//   GET  /pdf     -> {"ok": true}: this version reads PDFs (an older one answers 404)
+//   POST /pdf?ask=<JSON: {"ranges": [[from, to or null]], "chars", "pictures"}>  <- the PDF's bytes
+//                 -> {"result": {"pages", "read": [{page, text, wanted}], "pictures": [{page, data, width, height}],
+//                     "stopped", "stuck"}}, {"refused": why} (a password, not a PDF) or {"error"}
 //
 // The version is shown as the app shows it: in a sandboxed iframe of a host page, both under a
 // made-up origin. The files are answered by request interception with the headers the site sent
 // (its own CSP and Permissions-Policy). A request to one of `hosts` (the library CDNs)
 // is handed to the site as a {"fetch"} line; everything else is refused. Each view is a new Chromium
 // with a new profile, killed and deleted afterwards. One at a time.
+//
+// PDFs (README "PDFs and pictures in Seafile") are read the same way, in a new Chromium each: pdf.js
+// and the site's own reader (src/data/pdfRead.ts) in a page of ours, which gets the file and nothing
+// else. A PDF's own scripts are never run: pdf.js only runs them in a viewer, with a part that is not
+// in this image. When views and PDFs both wait they take turns, so neither holds the other up for long.
 
 import { spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { chmodSync, mkdirSync, mkdtempSync, readdirSync, rmSync, unlinkSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, unlinkSync } from 'node:fs'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
+import { stripTypeScriptTypes } from 'node:module'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { extname, join } from 'node:path'
 import type { Readable, Writable } from 'node:stream'
 
 const SOCKET = process.env.BROWSER_SOCKET || '/run/browser/browser.sock'
@@ -70,6 +80,15 @@ const LIMITS = {
   failed: 20,
   line: 500,
   text: 4_000,
+  /** A PDF, start to kill; past the soft limit no further page is started */
+  pdfTotalMs: envInt('BROWSER_PDF_MS', 30_000),
+  pdfSoftMs: 12_000,
+  pdfPageMs: 10_000,
+  pdfBytes: 25 * 1024 * 1024,
+  pdfPages: 40,
+  pdfPageChars: 60_000,
+  pdfPictures: 3,
+  pdfPictureBytes: 900 * 1024,
 }
 
 type J = Record<string, any> // eslint-disable-line @typescript-eslint/no-explicit-any
@@ -98,7 +117,8 @@ class Browser {
   dead = false
   profile = mkdtempSync(join(tmpdir(), 'view-'))
 
-  constructor(width: number, height: number) {
+  /** `gl` off: no WebGL or WebGPU at all, for our own page. */
+  constructor(width: number, height: number, gl = true) {
     this.child = spawn(
       CHROMIUM,
       [
@@ -107,9 +127,7 @@ class Browser {
         `--user-data-dir=${this.profile}`,
         `--window-size=${width},${height}`,
         // WebGL in software: there is no GPU in here.
-        '--use-angle=swiftshader-webgl',
-        '--enable-unsafe-swiftshader',
-        '--ignore-gpu-blocklist',
+        ...(gl ? ['--use-angle=swiftshader-webgl', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] : ['--disable-gpu', '--disable-3d-apis']),
         // The sandboxed frame stays in the page's process, so its console and errors come here.
         '--disable-features=IsolateSandboxedIframes',
         '--mute-audio',
@@ -571,18 +589,183 @@ async function view(req: View, ask: (url: string) => Promise<Fetched>) {
   }
 }
 
+// --- one PDF ---------------------------------------------------------------------------------------
+
+/** pdfRead.ts and pdfLimits.ts (src/data/) and pdf.js (pdfjs/), as the Dockerfile puts them there. */
+const PDF_DIR = process.env.BROWSER_PDF_DIR || join(import.meta.dirname, 'pdf')
+const canReadPdfs = existsSync(join(PDF_DIR, 'pdfRead.ts')) && existsSync(join(PDF_DIR, 'pdfjs/legacy/build/pdf.min.mjs'))
+const PDF_ORIGIN = 'https://pdf.invalid'
+const PDF_TYPES: Record<string, string> = { '.mjs': 'text/javascript', '.js': 'text/javascript', '.ts': 'text/javascript', '.wasm': 'application/wasm' }
+/** What the page may load: our reader and pdf.js's code, fonts, character maps and decoders, by their exact shape. */
+const PDF_FILES = /^\/(?:pdfRead\.ts|pdfLimits\.ts|pdfjs\/(?:legacy\/build\/pdf(?:\.worker)?\.min\.mjs|(?:cmaps|standard_fonts|wasm|iccs)\/[\w-]+(?:\.[\w-]+)?))$/
+const PDF_PAGE = `<!doctype html><meta charset="utf-8"><script type="module">
+import * as m from '/pdfjs/legacy/build/pdf.min.mjs'
+import { openPdf, pagePicture, readPage, PDF_LIMITS } from '/pdfRead.ts'
+m.GlobalWorkerOptions.workerSrc = '/pdfjs/legacy/build/pdf.worker.min.mjs'
+const at = (dir) => location.origin + '/pdfjs/' + dir + '/'
+const draw = {
+  make(width, height) {
+    const canvas = document.createElement('canvas')
+    canvas.width = width
+    canvas.height = height
+    return { canvas, context: canvas.getContext('2d') }
+  },
+  async jpeg(canvas, quality) {
+    const blob = await new Promise((done) => canvas.toBlob(done, 'image/jpeg', quality))
+    if (!blob) throw new Error('the page could not be drawn')
+    return new Uint8Array(await blob.arrayBuffer())
+  },
+}
+let doc
+globalThis.job = {
+  async open() {
+    const data = await (await fetch('/document')).arrayBuffer()
+    try {
+      ;({ doc } = await openPdf(m, data, { cMapUrl: at('cmaps'), cMapPacked: true, standardFontDataUrl: at('standard_fonts'), wasmUrl: at('wasm'), iccUrl: at('iccs') }))
+      return { pages: doc.numPages }
+    } catch (e) {
+      return { refused: e.message }
+    }
+  },
+  read: (n) => readPage(m, doc, n),
+  picture: (n, max) => pagePicture(doc, n, draw, PDF_LIMITS, max).catch(() => null),
+}
+</script>`
+const PDF_HEADERS = {
+  'Content-Security-Policy': `default-src 'none'; script-src ${PDF_ORIGIN} 'unsafe-inline' 'wasm-unsafe-eval'; worker-src ${PDF_ORIGIN}; connect-src ${PDF_ORIGIN}; font-src data: blob:; img-src data: blob:; style-src 'unsafe-inline'`,
+  'X-Content-Type-Options': 'nosniff',
+}
+
+type PdfAsk = { ranges: [number, number | null][]; chars: number; pictures: number }
+type PdfAnswer = { pages: number; read: { page: number; text: string; wanted: boolean }[]; pictures: { page: number; data: string; width: number; height: number }[]; stopped: '' | 'more' | 'time' | 'stuck'; stuck?: number }
+
+/**
+ * The pages asked for, in order, until the text is long enough, the time is up or a page that is
+ * only a picture comes after the last picture there is room for. Always at least the first of them.
+ * A page that hangs or crashes the browser ends it there: what was read before it still counts.
+ */
+async function readPdf(bytes: Buffer, ask: PdfAsk, gone: AbortSignal): Promise<{ result: PdfAnswer } | { refused: string }> {
+  const started = Date.now()
+  const browser = new Browser(800, 600, false)
+  const kill = () => browser.close()
+  const deadline = setTimeout(kill, LIMITS.pdfTotalMs)
+  gone.addEventListener('abort', kill, { once: true })
+  try {
+    const { targetId } = await browser.send('Target.createTarget', { url: 'about:blank' })
+    const { sessionId: page } = await browser.send('Target.attachToTarget', { targetId, flatten: true })
+    let loaded: () => void = () => {}
+    const ready = new Promise<void>((resolve) => (loaded = resolve))
+    const serve = (p: J, session?: string) => {
+      const url: string = p.request.url
+      const path = url.startsWith(`${PDF_ORIGIN}/`) ? url.slice(PDF_ORIGIN.length) : ''
+      let body: Buffer | null = null
+      let type = 'application/octet-stream'
+      if (p.request.method !== 'GET') body = null
+      else if (path === '/') (body = Buffer.from(PDF_PAGE)), (type = 'text/html; charset=utf-8')
+      else if (path === '/document') body = bytes
+      else if (PDF_FILES.test(path)) {
+        try {
+          body = readFileSync(join(PDF_DIR, path))
+          type = PDF_TYPES[extname(path)] ?? type
+          if (path.endsWith('.ts')) body = Buffer.from(stripTypeScriptTypes(body.toString('utf8')))
+        } catch {
+          /* not in this version of pdf.js */
+        }
+      }
+      if (!body) return browser.send('Fetch.failRequest', { requestId: p.requestId, errorReason: 'BlockedByClient' }, session)
+      return browser.send('Fetch.fulfillRequest', { requestId: p.requestId, responseCode: 200, responseHeaders: Object.entries({ ...PDF_HEADERS, 'Content-Type': type }).map(([name, value]) => ({ name, value })), body: body.toString('base64') }, session)
+    }
+    browser.on = (method, p, session) => {
+      if (method === 'Fetch.requestPaused') serve(p, session).catch(() => {})
+      else if (method === 'Page.loadEventFired' && session === page) loaded()
+      else if (method === 'Page.javascriptDialogOpening') browser.send('Page.handleJavaScriptDialog', { accept: false }, session).catch(() => {})
+      else if (method === 'Inspector.targetCrashed') browser.close()
+    }
+    await browser.send('Fetch.enable', { patterns: [{ urlPattern: '*' }] })
+    await browser.send('Browser.setDownloadBehavior', { behavior: 'deny' })
+    for (const domain of ['Page', 'Inspector']) await browser.send(`${domain}.enable`, {}, page)
+    await browser.send('Page.navigate', { url: `${PDF_ORIGIN}/` }, page)
+    await Promise.race([ready, sleep(LIMITS.loadMs)])
+    const run = async (expression: string) => {
+      const r = await browser.send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true }, page, LIMITS.pdfPageMs)
+      if (r.exceptionDetails) throw new Error(cut(r.exceptionDetails.exception?.description ?? r.exceptionDetails.text))
+      return r.result?.value
+    }
+    const opened = (await run('job.open()')) as { pages?: number; refused?: string }
+    if (opened.refused) return { refused: cut(opened.refused, 200) }
+    const pages = Number(opened.pages) || 0
+    const answer: PdfAnswer = { pages, read: [], pictures: [], stopped: '' }
+    let chars = 0
+    const stop = (why: PdfAnswer['stopped']) => ((answer.stopped = why), { result: answer })
+    for (const [from, to] of ask.ranges) {
+      for (let n = from; n <= Math.min(to ?? pages, pages); n++) {
+        if (answer.read.length >= LIMITS.pdfPages) return stop('more')
+        if (answer.read.length && Date.now() - started > LIMITS.pdfSoftMs) return stop('time')
+        try {
+          const got = (await run(`job.read(${n})`)) as { text: string; letters: number; wanted: boolean }
+          const text = cut(got.text, LIMITS.pdfPageChars)
+          const room = answer.pictures.length < ask.pictures
+          if (answer.read.length && (chars + text.length > ask.chars || (got.wanted && got.letters < 20 && !room))) return stop('more')
+          answer.read.push({ page: n, text, wanted: got.wanted })
+          chars += text.length
+          if (got.wanted && room) {
+            const picture = (await run(`job.picture(${n}, ${LIMITS.pdfPictureBytes})`)) as { data: string; width: number; height: number } | null
+            if (picture) answer.pictures.push({ page: n, data: picture.data, width: picture.width, height: picture.height })
+          }
+        } catch (e) {
+          if (gone.aborted) throw e
+          process.stderr.write(`browser: a PDF page could not be read: ${(e as Error).message}\n`)
+          answer.stuck = n
+          return stop('stuck')
+        }
+      }
+    }
+    return { result: answer }
+  } finally {
+    clearTimeout(deadline)
+    gone.removeEventListener('abort', kill)
+    browser.close()
+  }
+}
+
 // --- the server ------------------------------------------------------------------------------------
 
 const jobs = new Map<string, Map<number, (f: Fetched) => void>>()
-let chain: Promise<unknown> = Promise.resolve()
-let waitingRuns = 0
+
+// One Chromium at a time. Views and PDFs wait in lines of their own, and when both wait they take turns.
+type Kind = 'view' | 'pdf'
+const lines: Record<Kind, (() => Promise<void>)[]> = { view: [], pdf: [] }
+let busy = false
+let last: Kind = 'pdf'
+function next() {
+  if (busy) return
+  const other: Kind = last === 'view' ? 'pdf' : 'view'
+  const kind = lines[other].length ? other : last
+  const work = lines[kind].shift()
+  if (!work) return
+  busy = true
+  last = kind
+  work()
+    .catch((e) => process.stderr.write(`browser: ${(e as Error).message}\n`))
+    .finally(() => {
+      busy = false
+      next()
+    })
+}
+/** False when that line is full. */
+function enqueue(kind: Kind, work: () => Promise<void>): boolean {
+  if (lines[kind].length >= LIMITS.queue) return false
+  lines[kind].push(work)
+  next()
+  return true
+}
 
 const reply = (res: ServerResponse, status: number, body: unknown) => {
   res.writeHead(status, { 'Content-Type': 'application/json', Connection: 'close' })
   res.end(JSON.stringify(body))
 }
 
-async function body(req: IncomingMessage, cap: number): Promise<J | null> {
+async function raw(req: IncomingMessage, cap: number): Promise<Buffer | null> {
   const chunks: Buffer[] = []
   let size = 0
   for await (const c of req) {
@@ -590,12 +773,48 @@ async function body(req: IncomingMessage, cap: number): Promise<J | null> {
     if (size > cap) return null
     chunks.push(c as Buffer)
   }
+  return Buffer.concat(chunks)
+}
+
+function parsed(text: string): J | null {
   try {
-    const v = JSON.parse(Buffer.concat(chunks).toString('utf8'))
+    const v = JSON.parse(text)
     return v && typeof v === 'object' ? (v as J) : null
   } catch {
     return null
   }
+}
+
+const body = async (req: IncomingMessage, cap: number) => parsed((await raw(req, cap))?.toString('utf8') ?? '')
+
+/** What to read of a PDF, checked; null when it is not as expected. */
+function pdfAsk(v: J | null): PdfAsk | null {
+  const whole = (n: unknown, min: number) => Number.isInteger(n) && (n as number) >= min
+  if (!v || !Array.isArray(v.ranges) || !v.ranges.length || v.ranges.length > 100 || !whole(v.chars, 1) || !whole(v.pictures, 0)) return null
+  if (!v.ranges.every((r: unknown) => Array.isArray(r) && whole(r[0], 1) && (r[1] === null || whole(r[1], r[0])))) return null
+  return { ranges: v.ranges, chars: v.chars, pictures: Math.min(v.pictures, LIMITS.pdfPictures) }
+}
+
+async function handlePdf(req: IncomingMessage, res: ServerResponse, url: URL) {
+  if (req.method === 'GET') return reply(res, 200, { ok: true })
+  if (req.method !== 'POST') return reply(res, 405, { error: 'not found' })
+  const ask = pdfAsk(parsed(url.searchParams.get('ask') ?? ''))
+  if (!ask) return reply(res, 400, { error: 'bad request' })
+  const bytes = await raw(req, LIMITS.pdfBytes)
+  if (!bytes) return reply(res, 413, { error: 'too large' })
+  const gone = new AbortController()
+  res.on('close', () => gone.abort())
+  const queued = enqueue('pdf', async () => {
+    if (gone.signal.aborted) return
+    try {
+      reply(res, 200, await readPdf(bytes, ask, gone.signal))
+    } catch (e) {
+      if (gone.signal.aborted) return
+      process.stderr.write(`browser: a PDF failed: ${(e as Error).message}\n`)
+      reply(res, 200, { error: e instanceof Unresponsive ? 'slow' : 'failed' })
+    }
+  })
+  if (!queued) reply(res, 503, { error: 'busy' })
 }
 
 async function handle(req: IncomingMessage, res: ServerResponse) {
@@ -604,7 +823,7 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
     const b = new Browser(200, 200)
     try {
       const v = await b.send('Browser.getVersion')
-      return reply(res, 200, { ok: true, chromium: v.product })
+      return reply(res, 200, { ok: true, chromium: v.product, pdf: canReadPdfs })
     } catch {
       return reply(res, 503, { error: 'Chromium does not start here (see the browser container\'s log)' })
     } finally {
@@ -619,15 +838,14 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
     waiting?.delete(Number(got.id))
     return reply(res, 200, { ok: true })
   }
+  const url = new URL(req.url ?? '/', 'http://browser')
+  if (canReadPdfs && url.pathname === '/pdf') return handlePdf(req, res, url)
   if (req.method !== 'POST' || req.url !== '/view') return reply(res, 404, { error: 'not found' })
   const request = await body(req, LIMITS.requestBytes)
   if (!request || !Array.isArray(request.files) || !Array.isArray(request.steps) || !Array.isArray(request.hosts) || typeof request.headers !== 'object') return reply(res, 400, { error: 'bad request' })
-  if (waitingRuns >= LIMITS.queue) return reply(res, 503, { error: 'the viewer is busy: try again in a minute' })
-  waitingRuns++
   let gone = false
   res.on('close', () => (gone = true))
-  const mine = chain.then(async () => {
-    waitingRuns--
+  const queued = enqueue('view', async () => {
     if (gone) return
     const job = randomUUID()
     const asked = new Map<number, (f: Fetched) => void>()
@@ -653,7 +871,7 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
       res.end()
     }
   })
-  chain = mine.catch(() => {})
+  if (!queued) reply(res, 503, { error: 'the viewer is busy: try again in a minute' })
 }
 
 mkdirSync(tmpdir(), { recursive: true })

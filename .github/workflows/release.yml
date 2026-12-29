@@ -108,7 +108,7 @@ jobs:
           cache-from: type=gha,scope=runner
           cache-to: type=gha,mode=max,scope=runner
 
-  # The browser for looking at artifacts (browser/; README "Looking at artifacts"):
+  # The browser for looking at artifacts and reading PDFs (browser/; README "Looking at artifacts"):
   # ghcr.io/<owner>/<repo>-browser, tagged like the site's, in a job of its own like the runner.
   browser:
     runs-on: ubuntu-latest
@@ -139,7 +139,8 @@ jobs:
             type=sha,enable=${{ github.event_name == 'workflow_dispatch' }}
       - uses: docker/build-push-action@v6
         with:
-          context: browser
+          context: .
+          file: browser/Dockerfile
           platforms: linux/amd64,linux/arm64
           push: true
           tags: ${{ steps.meta.outputs.tags }}
