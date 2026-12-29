@@ -94,6 +94,7 @@ import {
   siteOf,
   MAIL_READ_TOOLS,
 } from '../../data/agents'
+import { answerLine, callLines } from '../../data/callStats'
 import { callLine, costShort, duration, percent, summarize, summaryLines, threadSummary } from '../../data/agentStats'
 import { seafileAt } from '../../data/agentPlaces'
 import { imageProgressLabel, type ImageProgress } from '../../data/imageModels'
@@ -2360,6 +2361,14 @@ export class Session {
         if (!sum.calls && !sum.toolCalls) return this.say('No model calls yet'), true
         const out: Line[] = [[seg('Stats ', 'bold'), seg(st.model, 'muted')]]
         for (const [k, v] of summaryLines(sum, st.subagents)) out.push(...wrap([seg(`  ${k.padEnd(11)}`, 'muted'), seg(v)], w, [seg(' '.repeat(13))]))
+        if (st.voice) {
+          const last = st.voice.calls[0]
+          for (const [title, calls] of [['Last voice call', [last]], [`All voice calls (${st.voice.all.length})`, st.voice.all]] as const) {
+            out.push([], [seg(title, 'bold')])
+            for (const [k, v] of callLines(calls)) out.push(...wrap([seg(`  ${k.padEnd(25)}`, 'muted'), seg(v)], w, [seg(' '.repeat(27))]))
+          }
+          if (arg === 'all') for (const a of last.answers) out.push(...wrap([seg('  '), seg(answerLine(a), 'muted')], w, [seg('    ')]))
+        }
         // Per turn; "/stats all" adds each model call and tool call under its turn.
         const every = arg === 'all'
         const turns = every ? st.turns : st.turns.slice(-10)

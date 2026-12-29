@@ -24,6 +24,7 @@ import { LIMITS } from './limits'
 import { NOTEBOOK_OPEN } from './notebookPrefs'
 import { ACTIVITY_WINDOWS, CALENDAR_LEADS, KEEP, NOTIFY_SOURCES } from './notifySources'
 import { ENGINES } from './searchEngine'
+import { CALL_PAUSES, CALL_VOICES } from './callPrefs'
 import { ANSWERS_KEEP, CATEGORIES, CTRL_SPACE, RECENT_COUNTS, START_SECTIONS } from './spotlightPrefs'
 import { FAMILY_LABEL } from './videoModels'
 import { PROVIDERS as SEARCH_PROVIDERS } from './websearch'
@@ -283,6 +284,13 @@ const AGENTS: Setting[] = [
       s('How it is misheard', 'What dictation tends to make of the word.', { words: 'heard as variants mistakes' }),
       s('Search the vocabulary', 'Find a word to edit or delete it.', { on: 'Vocabulary', words: 'words terms' }),
     ], { many: true, words: 'words terms names glossary dictionary spelling misheard' }),
+  ]),
+
+  ...agents('calls', [
+    s('Voice', 'Whose voice answers in a call, in Dutch and English. Japanese has a voice of its own.', { needs: ['admin'], options: CALL_VOICES.map((v) => v.name), words: 'call phone talk speak speech text to speech tts read aloud woman man' }),
+    s('Listen to the voice', 'A few words in Dutch, English and Japanese.', { needs: ['admin'], options: ['Dutch', 'English', 'Japanese'], words: 'sample try preview call voice' }),
+    s('Pause before it answers', 'How long you are silent before it takes its turn in a call.', { needs: ['admin'], options: CALL_PAUSES.map((p) => p.label), words: 'silence wait turn interrupt speed call' }),
+    s('Answer in the chat’s language', 'Off: in the language you speak in the call. On: in the language of the chat so far.', { needs: ['admin'], words: 'dutch english japanese voice call' }),
   ]),
 
   ...agents('tasks', [

@@ -1,0 +1,246 @@
+/* Voice calls in Agents (AgentsCall.tsx): the bar while one lasts, over the message box. */
+.agt-call-btn.is-on {
+  color: var(--red);
+}
+.agt-call {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 12px;
+  margin: 0 12px 8px;
+  padding: 8px 10px 8px 12px;
+  border: 1px solid var(--line-strong);
+  background: color-mix(in srgb, var(--accent) 7%, var(--bg));
+  color: var(--fg);
+}
+.agt-call.is-ended {
+  background: var(--bg);
+}
+/* On the Agents page: as wide as the message box, and as round. */
+.agp-conv .agt-call {
+  margin: 0 var(--agp-pad) 8px;
+  border-radius: 18px;
+}
+.agp.is-phone .agp-conv .agt-call {
+  margin: 0 var(--ph-gutter) 6px;
+}
+.agp-panel > .agt-call {
+  margin: 8px 12px;
+  border-radius: 14px;
+}
+.agp .agt-call-end {
+  border-radius: 17px;
+}
+@media (pointer: coarse) {
+  .agp .agt-call-end {
+    border-radius: 22px;
+  }
+}
+.agt-call.is-card {
+  border-color: var(--yellow);
+}
+.agt-call-text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  gap: 1px;
+}
+.agt-call-state {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+}
+.agt-call-state strong {
+  color: var(--fg-bright);
+  white-space: nowrap;
+}
+.agt-call-time {
+  font-variant-numeric: tabular-nums;
+}
+.agt-call-go {
+  overflow: hidden;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+/* Two lines at most, and always as tall as one, so the box under it does not jump at every sentence. */
+.agt-call-words {
+  display: -webkit-box;
+  overflow: hidden;
+  min-height: 1.4em;
+  font-size: var(--text-sm, 0.92em);
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+.agt-call-words.is-you {
+  color: var(--muted);
+}
+.agt-call-words.is-you::before {
+  content: '“';
+}
+.agt-call-words.is-you::after {
+  content: '”';
+}
+.agt-call-words.is-warn {
+  color: var(--yellow);
+}
+.agt-call-buttons {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+}
+.agt-call-buttons .agt-icon {
+  width: 34px;
+  height: 34px;
+}
+.agt-call-mute.is-on {
+  color: var(--yellow);
+}
+.agt-call-end {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 38px;
+  height: 34px;
+  border: 1px solid var(--red);
+  background: color-mix(in srgb, var(--red) 16%, transparent);
+  color: var(--red);
+  cursor: pointer;
+}
+.agt-call-end:hover {
+  background: var(--red);
+  color: var(--bg);
+}
+@media (pointer: coarse) {
+  .agt-call-buttons .agt-icon,
+  .agt-call-end {
+    width: 44px;
+    height: 44px;
+  }
+}
+/* Only for screen readers. */
+.agt-call-live {
+  position: absolute;
+  overflow: hidden;
+  width: 1px;
+  height: 1px;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* Three bars that say what is going on: still, moving with a voice, or passing the time. */
+.agt-call-orb {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  width: 24px;
+  height: 24px;
+  color: var(--accent);
+}
+.agt-call-orb i {
+  width: 4px;
+  height: 16px;
+  border-radius: 2px;
+  background: currentColor;
+  transform: scaleY(0.25);
+}
+.agt-call.is-hearing .agt-call-orb {
+  color: var(--green);
+}
+.agt-call.is-muted .agt-call-orb,
+.agt-call.is-ended .agt-call-orb {
+  color: var(--muted);
+}
+.agt-call.is-card .agt-call-orb {
+  color: var(--yellow);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .agt-call.is-speaking .agt-call-orb i,
+  .agt-call.is-hearing .agt-call-orb i {
+    animation: agt-call-talk 0.9s ease-in-out infinite alternate;
+  }
+  .agt-call.is-connecting .agt-call-orb i,
+  .agt-call.is-thinking .agt-call-orb i {
+    animation: agt-call-wait 1.2s ease-in-out infinite;
+  }
+  .agt-call-orb i:nth-child(2) {
+    animation-delay: -0.45s !important;
+  }
+  .agt-call-orb i:nth-child(3) {
+    animation-delay: -0.2s !important;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .agt-call.is-speaking .agt-call-orb i,
+  .agt-call.is-hearing .agt-call-orb i {
+    transform: scaleY(0.8);
+  }
+}
+@keyframes agt-call-talk {
+  from {
+    transform: scaleY(0.3);
+  }
+  to {
+    transform: scaleY(1);
+  }
+}
+@keyframes agt-call-wait {
+  0%,
+  100% {
+    opacity: 0.35;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+/* A message that was said, and an answer that was talked over. */
+.agt-user:has(> .agt-spoken) {
+  position: relative;
+}
+.agt-spoken {
+  position: absolute;
+  bottom: 8px;
+  left: -18px;
+  color: var(--muted);
+  line-height: 1;
+}
+.agt-heard {
+  margin: 4px 0 0;
+  font-size: var(--text-sm, 0.92em);
+}
+
+/* The numbers, in the thread's stats. */
+.agt-call-stats {
+  margin: 0 0 12px;
+}
+.agt-call-stats > summary {
+  margin-bottom: 8px;
+  cursor: pointer;
+}
+.agt-call-stats .agt-seg {
+  margin-bottom: 8px;
+}
+.agt-call-answers {
+  margin: 8px 0;
+  padding-left: 1.6em;
+  overflow-wrap: anywhere;
+}
+.agt-call-samples {
+  display: inline-flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px;
+}

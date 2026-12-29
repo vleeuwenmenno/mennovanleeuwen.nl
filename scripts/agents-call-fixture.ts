@@ -12,18 +12,23 @@ import { rmSync } from 'node:fs'
 export const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms))
 
 const BASE = 1000
+/** Where words begin and end in it: a real recording has numbers like the letters', but not these around them. */
+const FROM = 31_000
+const TO = 31_001
 /** Text as the stand-in hears it: 16-bit samples, padded to `frames` of 32 ms. */
 export function saying(text: string, frames = 1): Buffer {
   const bytes = Buffer.from(text, 'utf8')
-  const out = Buffer.alloc(Math.max(frames * 1024, Math.ceil((bytes.length * 2) / 1024) * 1024))
-  bytes.forEach((b, i) => out.writeInt16LE(BASE + b, i * 2))
+  const out = Buffer.alloc(Math.max(frames * 1024, Math.ceil((bytes.length * 2 + 4) / 1024) * 1024))
+  ;[FROM, ...[...bytes].map((b) => BASE + b), TO].forEach((v, i) => out.writeInt16LE(v, i * 2))
   return out
 }
 const heard = (pcm: Buffer) => {
   const bytes: number[] = []
+  let words = false
   for (let i = 0; i + 1 < pcm.length; i += 2) {
-    const v = pcm.readInt16LE(i) - BASE
-    if (v >= 0 && v < 256) bytes.push(v)
+    const v = pcm.readInt16LE(i)
+    if (v === FROM || v === TO) words = v === FROM
+    else if (words && v >= BASE && v < BASE + 256) bytes.push(v - BASE)
   }
   return Buffer.from(bytes).toString('utf8')
 }
@@ -130,6 +135,8 @@ export class Caller {
   lines: Playing[] = []
   private playEnd = 0
   private idle = false
+  /** What still comes from before the server knew that somebody speaks. */
+  private deaf = false
   private lastWord = 0
   private firstAt = 0
   private timer: ReturnType<typeof setInterval>
@@ -158,6 +165,7 @@ export class Caller {
   private take(data: string | ArrayBuffer) {
     const now = performance.now()
     if (typeof data !== 'string') {
+      if (this.deaf) return
       const l = this.lines.find((x) => x.id === new DataView(data).getInt32(0, true))
       if (!l) return
       const start = Math.max(this.playEnd, now + 60)
@@ -175,6 +183,8 @@ export class Caller {
     }
     const m = JSON.parse(data) as Said
     this.got.push(m)
+    if (m.type === 'hush') this.deaf = false
+    if (this.deaf && ['line', 'line-end', 'idle', 'stop'].includes(m.type)) return
     if (m.type === 'pong') {
       const at = this.pings.get(m.n as number)
       if (at) this.rtts.push(now - at)
@@ -182,7 +192,7 @@ export class Caller {
       this.idle = false
       this.lines.push({ id: m.id as number, text: m.text as string, at: null, end: 0, told: false, whole: false })
       if (m.measure) this.measure.add(m.id as number)
-    } else if (m.type === 'line-end') this.lines.find((l) => l.id === m.id)!.whole = true
+    } else if (m.type === 'line-end') this.lines.forEach((l) => l.id === m.id && (l.whole = true))
     else if (m.type === 'idle') this.idle = true
     else if (m.type === 'stop') this.silence()
   }
@@ -202,6 +212,7 @@ export class Caller {
   begin(text = '', frames = 4) {
     const at = this.where()
     this.send({ type: 'speech', at })
+    this.deaf = true
     this.silence()
     this.firstAt = 0
     if (text) this.more(text, frames)

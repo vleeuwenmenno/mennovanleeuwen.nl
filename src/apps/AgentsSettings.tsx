@@ -43,6 +43,9 @@ import { useAssistantPrefs } from '../data/assistant'
 import { setBackupPrefs, useBackupPrefs } from '../data/backup'
 import { assistantName } from '../data/assistantPrefs'
 import { DictationSettings } from './AgentsDictationSettings'
+import { CallsSettings } from './AgentsCall'
+import { useCallPrefs, useCallsAvailable } from '../data/calls'
+import { CALL_VOICES } from '../data/callPrefs'
 import { listTerms } from '../data/dictationTerms'
 import { WHISPER_LANGUAGES } from '../data/vocabulary'
 import { ArchivedSettings } from './AgentsArchived'
@@ -89,7 +92,7 @@ export function usePromptLocation() {
  * SECTIONS, its id in a group, its page in `pages`, its settings in src/data/settingsIndex.ts (the
  * search) and, if it fits, an Overview card.
  */
-export type SectionId = 'overview' | 'providers' | 'models' | 'threads' | 'sidebar' | 'prompt' | 'memory' | 'archived' | 'plugins' | 'images' | 'search' | 'skills' | 'bank' | 'dictation' | 'tasks' | 'permissions' | 'shares' | 'notifications' | 'assistant'
+export type SectionId = 'overview' | 'providers' | 'models' | 'threads' | 'sidebar' | 'prompt' | 'memory' | 'archived' | 'plugins' | 'images' | 'search' | 'skills' | 'bank' | 'dictation' | 'calls' | 'tasks' | 'permissions' | 'shares' | 'notifications' | 'assistant'
 /** Older section ids that still arrive (addresses, links, showAgentsSection callers): where they land now. */
 const MOVED: Record<string, SectionId> = { general: 'providers' }
 const icon = (d: ReactNode) => (
@@ -113,6 +116,7 @@ const SECTIONS: { id: SectionId; label: string; blurb: string; icon: ReactNode }
   { id: 'plugins', label: 'Plugins', blurb: 'MCP servers you connect: their tools become available to your agents in threads with the Plugins tool group on. Anything a server does not mark read-only asks you first, unless you allowed it.', icon: icon(<path d="M9 3v5M15 3v5M6 8h12v4a6 6 0 0 1-12 0zM12 18v3" />) },
   { id: 'bank', label: 'Bank accounts', blurb: 'Your own bank accounts, read only, through Enable Banking: connect them, choose which ones agents may see, and which models.', icon: icon(<path d="M3 10l9-6 9 6M5 10v8M10 10v8M14 10v8M19 10v8M3 20h18" />) },
   { id: 'dictation', label: 'Dictation', blurb: 'Speaking into the message box: the language, where it is written down, and your vocabulary of names and words it should get right.', icon: icon(<><path d="M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3z" /><path d="M5 11a7 7 0 0 0 14 0M12 18v3" /></>) },
+  { id: 'calls', label: 'Calls', blurb: 'Talking with an agent by voice: whose voice answers, how long it waits before it takes its turn, and in which language.', icon: icon(<path d="M6 3h3l2 5-2.5 1.5a11 11 0 0 0 6 6L16 13l5 2v3a3 3 0 0 1-3 3A15 15 0 0 1 3 6a3 3 0 0 1 3-3z" />) },
   { id: 'prompt', label: 'System prompt', blurb: 'The instructions every thread starts with, from ~/AGENTS.md.', icon: icon(<path d="M6 3h9l4 4v14H6zM14 3v5h5M9 13h7M9 17h5" />) },
   { id: 'shares', label: 'Shared links', blurb: 'Threads and answers you shared: anyone with a link can read it, on a plain page, until it expires or you stop sharing.', icon: icon(<><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1" /><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1" /></>) },
   { id: 'memory', label: 'Memory', blurb: 'What the agent remembers about you, and what each project remembers. Every thread starts with it; add, edit or forget memories here.', icon: icon(<path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8zM18.5 16l.8 2.2 2.2.8-2.2.8-.8 2.2-.8-2.2-2.2-.8 2.2-.8z" />) },
@@ -123,10 +127,12 @@ const GROUPS: { label: string; ids: SectionId[] }[] = [
   { label: '', ids: ['overview'] },
   { label: 'Models', ids: ['providers', 'models'] },
   { label: 'Chats', ids: ['assistant', 'threads', 'sidebar', 'prompt', 'memory', 'archived'] },
-  { label: 'Tools', ids: ['plugins', 'images', 'search', 'skills', 'bank', 'dictation'] },
+  { label: 'Tools', ids: ['plugins', 'images', 'search', 'skills', 'bank', 'dictation', 'calls'] },
   { label: 'Automation', ids: ['tasks'] },
   { label: 'Safety & sharing', ids: ['permissions', 'shares', 'notifications'] },
 ]
+/** The sections only an admin has. */
+const ADMIN_ONLY: ReadonlySet<SectionId> = new Set(['calls'])
 const groupOf = (id: SectionId) => GROUPS.find((g) => g.ids.includes(id)) ?? GROUPS[0]
 /** A section asked for by showAgentsSection, for settings that open right after: Overview otherwise. */
 let pendingSection: { id: SectionId; at: number } | null = null
@@ -605,6 +611,7 @@ export function AgentsSettings({ layout = 'tabs', onSection }: { layout?: 'sideb
     shares: <SharesSettings />,
     plugins: <PluginsSettings />,
     dictation: <DictationSettings />,
+    calls: <CallsSettings toggle={(on, onChange, label) => <Toggle on={on} onChange={onChange} label={label} />} />,
     memory: <MemorySettings scope={memoryScope} onScope={setMemoryScope} />,
     archived: <ArchivedSettings />,
     skills: <SkillsSettings />,
@@ -646,6 +653,7 @@ export function AgentsSettings({ layout = 'tabs', onSection }: { layout?: 'sideb
     ),
   }
   const current = SECTIONS.find((x) => x.id === section)!
+  const mayHave = (id: SectionId) => !ADMIN_ONLY.has(id) || !!account.user?.admin
 
   const group = groupOf(section)
   const shown = section === 'overview' || drilled
@@ -663,7 +671,7 @@ export function AgentsSettings({ layout = 'tabs', onSection }: { layout?: 'sideb
           {GROUPS.map((g) => (
             <div key={g.label || 'top'} className="agt-set-group" role="group" aria-label={g.label || 'Overview'}>
               {g.label && <span className="agt-set-group-label">{g.label}</span>}
-              {g.ids.map((id) => {
+              {g.ids.filter(mayHave).map((id) => {
                 const x = SECTIONS.find((s) => s.id === id)!
                 return (
                   <button key={id} type="button" aria-current={id === section ? 'page' : undefined} className={id === section ? 'is-on' : ''} onClick={() => pick(id)}>
@@ -694,7 +702,7 @@ export function AgentsSettings({ layout = 'tabs', onSection }: { layout?: 'sideb
         </div>
         {!shown && (
           <ul className="agt-set-list" aria-label={tabGroup.label}>
-            {tabGroup.ids.map((id) => {
+            {tabGroup.ids.filter(mayHave).map((id) => {
               const x = SECTIONS.find((s) => s.id === id)!
               return (
                 <li key={id}>
@@ -842,6 +850,8 @@ function AgentsOverview({ pick, models, auto, prompt, memories }: { pick: (id: S
   const archived = useRead(() => listThreads(true))
   const mail = useRead(getMailReads)
   const vocab = useRead(() => listTerms())
+  const calls = useCallsAvailable()
+  const callPrefs = useCallPrefs()
   const sites = useRead(listSites)
   const loading = 'Checking…'
   const failed = (id: SectionId, ...reads: Read<unknown>[]): Card | null => {
@@ -874,6 +884,7 @@ function AgentsOverview({ pick, models, auto, prompt, memories }: { pick: (id: S
     failed('skills', skills) ?? { id: 'skills', summary: enabledSkills === null ? loading : `${enabledSkills} of ${plural(skills && 'value' in skills ? skills.value.length : 0, 'skill')} on` },
     failed('plugins', plugins) ?? { id: 'plugins', summary: !plugins ? loading : 'value' in plugins && plugins.value.length ? `${plugins.value.filter((p) => p.status === 'connected' && p.enabled).length} of ${plural(plugins.value.length, 'server')} connected${plugins.value.some((p) => p.enabled && p.status !== 'connected') ? ' · some need attention' : ''}` : 'No MCP servers', ...(plugins && 'value' in plugins && plugins.value.some((p) => p.enabled && p.status !== 'connected') ? { tone: 'warn' as const } : {}) },
     failed('dictation', vocab) ?? { id: 'dictation', summary: `${settings.dictationLanguage ? WHISPER_LANGUAGES[settings.dictationLanguage] : 'Detects the language'}${vocab && 'value' in vocab ? ` · ${plural(vocab.value.length, 'word')} in your vocabulary` : ''}` },
+    ...(account.user?.admin ? [{ id: 'calls' as const, summary: calls === null ? loading : calls ? `${CALL_VOICES.find((v) => v.id === callPrefs.voice)?.name} · answers after ${callPrefs.pause} s` : 'Not set up on this server' }] : []),
     failed('shares', shares) ?? { id: 'shares', summary: !shares ? loading : shares && 'value' in shares && shares.value.length ? `${plural(shares.value.length, 'link')} shared` : 'Nothing shared' },
     { id: 'bank', summary: account.integrations.bank ? 'Connected, read only' : 'No bank connected' },
     { id: 'sidebar', summary: SIDEBAR_STYLES.find((x) => x.id === settings.sidebarStyle)?.label ?? 'Classic' },

@@ -167,6 +167,8 @@ Object.assign(process.env, { ...loadEnv('development', process.cwd(), ''), ...pr
 
 export default defineConfig({
   plugins: [react(), playPage(), liveApi(), serviceWorker(), precompress()],
+  // Only a voice call imports it, long after the page has loaded: found then, the dev server would reload the page.
+  optimizeDeps: { include: ['onnxruntime-web/wasm'] },
   build: { rolldownOptions: { input: ['index.html', 'play.html', 'app.html'] } },
   define: {
     __APP_VERSION__: JSON.stringify(appVersion),

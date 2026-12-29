@@ -28,12 +28,13 @@ import type { CallNumbers, CallTiming } from '../src/data/callStats.ts'
 //
 // From the page (JSON, and binary messages with 16 kHz PCM while somebody speaks):
 //   speech { at }       somebody speaks; `at`: { line, part, since } where the voice was when it stopped for it, or null
-//   quiet { since }     silence for a moment, `since` ms after the last voiced sound
+//   quiet { since, n }  silence for a moment, `since` ms after the last voiced sound; `n` counts them
 //   heard { line } · played {}      a sentence was played whole · everything was
 //   sound { line, total, buffer }   the first sound of a sentence that asked for it (`measure`)
 //   stat { cut, stop, alarm, stall } · ping { n, rtt } · stay {} · bye { at }
 // To the page (JSON, and binary messages: the sentence's number as an int32, then 24 kHz PCM):
-//   state { state: 'loading' | 'ready' } · turn {} · you { text } · thinking {} · nothing {}
+//   state { state: 'loading' | 'ready' } · turn {} · you { text, n } · thinking {} · nothing { n }
+//   hush {}             it knows that somebody speaks: what it sent before this is of no use any more
 //   line { id, text, own, measure } · line-end { id } · idle {} · stop {}
 //   waiting { on } · warn { seconds } · error { text } · pong { n } · over { why, text }
 
@@ -57,7 +58,7 @@ const WARN_MS = () => Math.min(30_000, silenceMs() / 2)
 /** Where the voice was when the user talked over it: the sentence, how far into it, and how long the answer had been heard. */
 type At = { line: number; part: number; since: number } | null
 type Line = { id: number; text: string; language: CallLanguage; /** The reply it is in, once that is saved */ message: number | null; /** The call's own words ("One moment"), not the model's */ own: boolean; /** Played whole */ done: boolean; part: number }
-type Speech = { chunks: Buffer[]; bytes: number; /** Counts the silences in it: a newer one makes an older's plans void */ turn: number; quiet: boolean; /** It carries on the message before, whose answer had not begun */ goesOn: boolean; /** Its words so far, when its sound is too long to hear again */ before: string }
+type Speech = { chunks: Buffer[]; bytes: number; /** Counts the silences in it: a newer one makes an older's plans void */ turn: number; quiet: boolean; /** It carries on the message before, whose answer had not begun */ goesOn: boolean; /** Its words so far, when its sound is too long to hear again */ before: string; /** The page's number for the silence that ended it */ n: number }
 type Marks = { since: number; heardAt: number; dueAt: number; sentAt: number; transcribed: number; firstAsk: number; ask: number; token: number; sentence: number; audio: number; line: number | null; filler: number | null; fillerTotal?: number }
 
 const byAccount = new Map<number, Call>()
@@ -187,7 +188,7 @@ class Call {
     if (m.type === 'bye') return this.interrupted(atOf(m.at)), this.end('bye')
     if (!this.ready) return
     if (m.type === 'speech') this.begin(atOf(m.at))
-    else if (m.type === 'quiet') void this.quiet(num(m.since, 5000))
+    else if (m.type === 'quiet') void this.quiet(num(m.since, 5000), num(m.n, 1e9))
     else if (m.type === 'heard') {
       const l = this.lines.find((x) => x.id === m.line)
       if (l) l.done = true
@@ -214,6 +215,7 @@ class Call {
   /** Somebody speaks (or goes on, within the silence that would have ended it). */
   private begin(at: At) {
     if (!this.live?.check()) return
+    this.send({ type: 'hush' })
     this.active(true)
     if (this.speech) {
       this.speech.turn++
@@ -227,7 +229,7 @@ class Call {
     // Nothing of an answer yet, or only just: what is said now belongs to the message before.
     const goesOn = !!said && this.awaiting && !state.tools && !state.waits && (!begun || (!!at && at.since < SOON_MS)) && (said.id === null ? state.running : callCanGoOn(this.thread, said.id))
     const again = goesOn && said.bytes <= REHEAR_S * RATE_IN * 2
-    this.speech = { chunks: again ? [...said.chunks] : [], bytes: again ? said.bytes : 0, turn: 0, quiet: false, goesOn, before: goesOn && !again ? said.text : '' }
+    this.speech = { chunks: again ? [...said.chunks] : [], bytes: again ? said.bytes : 0, turn: 0, quiet: false, goesOn, before: goesOn && !again ? said.text : '', n: 0 }
     // The model is writing: stopped now, not when the user has finished. What was heard of it stays.
     const keep = !goesOn && this.lines.some((l) => l.message === null && !l.own && (l.done || l.part > 0))
     this.hushing = callHush(this.thread, { keep, forget: goesOn }).catch(() => {})
@@ -254,10 +256,11 @@ class Call {
   }
 
   /** A moment of silence: what was said is written down already, while it is decided whether it is over. */
-  private async quiet(since: number) {
+  private async quiet(since: number, n = 0) {
     const s = this.speech
     if (!s || s.quiet) return
     s.quiet = true
+    s.n = n
     const turn = ++s.turn
     const heardAt = performance.now()
     const stale = () => this.speech !== s || s.turn !== turn
@@ -298,7 +301,7 @@ class Call {
     }
     const text = [s.before, heard.text.replace(/^\/+/, '').trim()].filter(Boolean).join(' ')
     this.language = heard.language === 'ja' ? 'ja' : tongue(text, this.language)
-    this.send({ type: 'you', text })
+    this.send({ type: 'you', text, n: s.n })
     if (!(await this.settled(s))) return
     this.marks = marks
     this.deliver(text, s)
@@ -340,7 +343,7 @@ class Call {
 
   /** It was only a sound: the answer it cut off goes on, from the sentence it was in. */
   private async goOnAfterNothing(s: Speech) {
-    this.send({ type: 'nothing' })
+    this.send({ type: 'nothing', n: s.n })
     if (!(await this.settled(s))) return
     if (s.goesOn && this.said) return this.deliver(this.said.text, { ...s, chunks: this.said.chunks, bytes: this.said.bytes })
     this.queue = this.lines.filter((l) => !l.done)
