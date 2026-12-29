@@ -49,6 +49,8 @@ const shapes: [string, string, string][] = [
   ['calendar', 'calendar', '{"type":"calendar","month":"2026-12","days":{"3":{"value":"lots"},"4":{"value":2}}}'],
   ['heatmap', 'heatmap', '{"type":"heatmap","rows":["Food"],"columns":["Mon","Tue"],"values":[[12,"x"]]}'],
   ['status', 'status', '{"type":"status","items":[{"label":"VPN","state":"down"},{"label":"Mail","state":"wobbly"}]}'],
+  ['waterfall', 'waterfall', '{"type":"cashflow","items":[{"label":"Pay","value":3000},{"label":"Rent"}]}'],
+  ['breakdown', 'breakdown', '{"type":"split","items":[{"label":"Rent","value":900},{"label":"Fun","value":-5}]}'],
   ['matrix', 'matrix', '{"type":"matrix","options":["A","B"],"criteria":["Price"],"scores":[[4,3]],"best":"C"}'],
   ['alias "budget"', 'progress', '{"type":"budget","items":[{"label":"Food","value":82,"max":125},{"label":"Rent"}]}'],
   ['alias "kpi"', 'stats', '{"type":"kpi","stats":[{"label":"Spent","value":"€192"},{"label":"Saved"}]}'],
@@ -59,6 +61,37 @@ for (const [name, type, spec] of shapes) {
   const note = visualFeedback(fence(spec))
   check(`shape for ${name}: a note with the ${type} example`, note.includes(`(type "${type}")`) && note.includes(`Next time use this shape: {"type":"${type}"`))
 }
+// A spec that drew fine but says it poorly: worded as "drew, but", with the shape of the type that says it better.
+const HINT_CARDS = fence('{"type":"cards","cards":[{"label":"Oct","text":"In €2,900, bills €900, food €310"},{"label":"Nov","text":"In €2,950, bills €940, food €400"}]}')
+const HINT_PROGRESS = fence('{"type":"progress","unit":"€","items":[{"label":"Rent","value":900,"max":3000},{"label":"Food","value":400,"max":3000},{"label":"Fun","value":100,"max":3000}]}')
+const HINT_FLOW = fence('{"type":"progress","unit":"€","items":[{"label":"Salary","value":3000,"max":3000},{"label":"Rent","value":900,"max":3000},{"label":"Food","value":400,"max":3000}]}')
+const HINT_COMPARE = fence('{"type":"compare","unit":"€","items":[{"label":"Food","a":312,"b":380}]}')
+const hinted: [string, string, string, string][] = [
+  ['cards full of amounts', HINT_CARDS, 'cards', 'compare'],
+  ['progress against one total', HINT_PROGRESS, 'progress', 'breakdown'],
+  ['progress with the income as a row', HINT_FLOW, 'progress', 'waterfall'],
+  ['compare without names', HINT_COMPARE, 'compare', 'compare'],
+]
+for (const [name, block, type, suggest] of hinted) {
+  const note = visualFeedback(`See${block}`)
+  if (type === 'cards') console.log(`  note (hint): ${note}`)
+  check(`hint for ${name}: "drew, but", and the ${suggest} example`, note.startsWith(`Your last \`\`\`visual block (type "${type}") drew, but `) && note.includes(`Next time use this shape: {"type":"${suggest}"`) && !/had problems|could not/.test(note) && note.length < 700)
+}
+check('hint for cards: the example has named columns', /"columns":\["\w+","\w+","\w+"\]/.test(visualFeedback(HINT_CARDS)))
+const mixed = visualFeedback(`${HINT_CARDS}${WARNS}`)
+console.log(`  note (hint and problem): ${mixed}`)
+check('a problem and a hint: the problem first, with its own example', mixed.startsWith('Your last ```visual block (type "chart") had problems') && mixed.indexOf('drew, but') > mixed.indexOf('series[0]') && mixed.includes('Next time use this shape: {"type":"chart"') && mixed.length < 900)
+const failedToo = visualFeedback(fence('[{"type":"compare","items":[{"label":"x","a":1,"b":2}]},{"type":"chart","data":[{"label":"Mon"}]}]'))
+check('a hint in a block that could not be drawn is not said', /could not be drawn/.test(failedToo) && !/drew, but/.test(failedToo))
+const mismatch = visualFeedback(fence('{"type":"waterfall","unit":"€","start":400,"items":[{"label":"Salary","value":3000},{"label":"Bills","value":-1600}],"end":1750}'))
+check('a waterfall that does not add up: a real problem naming both sums', /had problems/.test(mismatch) && mismatch.includes('€1,800') && mismatch.includes('€1,750') && mismatch.includes('{"type":"waterfall"'))
+const goodSpecs = [
+  '{"type":"waterfall","unit":"€","start":100,"items":[{"label":"Rent","value":-250}],"end":-150}',
+  '{"type":"breakdown","unit":"€","total":1000,"items":[{"label":"a","value":700},{"label":"b","value":450}]}',
+  '{"type":"compare","unit":"€","columns":["Oct","Nov","Dec"],"items":[{"label":"Bills","values":[900,null,940],"good":"down"}]}',
+  '{"type":"progress","unit":"€","items":[{"label":"Food","value":82,"max":125},{"label":"Fun","value":40,"max":60},{"label":"Travel","value":10,"max":80}]}',
+]
+check('good numbers (below zero, over the total, a null): no note', goodSpecs.every((x) => visualFeedback(fence(x)) === ''))
 // Size caps are not the model's mistake: a block whose only warning is a truncation adds no note.
 const points = Array.from({ length: 450 }, (_, i) => `{"label":"d${i}","value":${i}}`).join(',')
 check('truncation only: no note', visualFeedback(fence(`{"type":"chart","chart":"line","data":[${points}]}`)) === '')

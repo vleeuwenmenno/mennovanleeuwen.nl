@@ -1,12 +1,16 @@
 import { Fragment, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type PointerEvent, type ReactNode } from 'react'
-import { parseVisual, type Card, type Direction, type FlowEdge, type FlowNode, type Grid, type Series, type TimelineEvent, type TreeNode, type VItem, type Visual } from './spec.ts'
+import { isNumberCell, isTotalLabel, parseVisual, type Card, type Direction, type FlowEdge, type FlowNode, type Grid, type Series, type TimelineEvent, type TreeNode, type VItem, type Visual } from './spec.ts'
 import { ChecklistView, ListRowItem } from './checklist.tsx'
 import { edgeMid, edgePath, layered } from './layout.ts'
-import { Sparkline, StatsView } from './stats.tsx'
+import { balancedCols, Sparkline, StatsView } from './stats.tsx'
 import { RatingView } from './rating.tsx'
 import { StatusView } from './status.tsx'
 import { ProgressView } from './progress.tsx'
 import { CompareView } from './compare.tsx'
+import { WaterfallView } from './waterfall.tsx'
+import { BreakdownView } from './breakdown.tsx'
+import { TableToggle } from './TableToggle.tsx'
+import { HUES } from './hues.ts'
 import HeatmapView from './heatmap.tsx'
 import { CalendarView } from './calendar.tsx'
 import MatrixView from './matrix.tsx'
@@ -24,8 +28,6 @@ import { toUi, uiRect, viewH } from '../../os/uiScale'
 // A scene (a model's own SVG, cleaned by svg.ts) is the one exception to "HTML we write": it shows
 // as an <img> of a data: URL, where no script runs and nothing outside loads.
 
-/** Categorical colours in a fixed order (never cycled past the series limit, spec.ts LIMITS.series). */
-const HUES = ['var(--blue)', 'var(--orange)', 'var(--green)', 'var(--magenta)', 'var(--cyan)', 'var(--yellow)', 'var(--red)', 'var(--fg)']
 const hueOf = (s: string) => {
   let h = 0
   for (const ch of s) h = (h * 31 + ch.charCodeAt(0)) | 0
@@ -41,10 +43,11 @@ const pictureUrl = (key: string) => (key.startsWith('image:') ? `/api/agents/ima
 /**
  * An item's picture: a found picture (image:<id>), else the icon library's (falling back to the
  * emoji, then the first letter in a tinted tile), an app's icon, or the emoji. `always` gives a
- * letter tile even when the item asked for no picture (a grid slot). `photo` fills the square
+ * letter tile even when the item asked for no picture (a grid slot); `letter={false}` never gives
+ * one, for rows whose text says it all (a table cell, a card, an amount). `photo` fills the square
  * (cropped), for a list's pictures; elsewhere the whole picture fits inside.
  */
-function VIcon({ it, size, always = false, photo = false }: { it: VItem; size: number; always?: boolean; photo?: boolean }) {
+function VIcon({ it, size, always = false, photo = false, letter: tile = true }: { it: VItem; size: number; always?: boolean; photo?: boolean; letter?: boolean }) {
   const keys = [it.image && `image:${it.image}`, it.icon].filter((k): k is string => !!k)
   const first = () => keys.find((k) => !missing.has(k))
   const [key, setKey] = useState(first)
@@ -73,7 +76,7 @@ function VIcon({ it, size, always = false, photo = false }: { it: VItem; size: n
         {it.emoji}
       </span>
     )
-  if (!it.icon && !it.image && !it.app && !always) return null
+  if (!tile || (!it.icon && !it.image && !it.app && !always)) return null
   const letter = [...label.trim()][0]?.toUpperCase() ?? '?'
   return (
     <span className="vis-letter" style={{ width: size, height: size, fontSize: Math.round(size * 0.5), ['--hue' as string]: hueOf(label) }} aria-hidden>
@@ -503,12 +506,14 @@ function TimelineView({ v }: { v: Extract<Visual, { type: 'timeline' }> }) {
 
 function CardsView({ v }: { v: Extract<Visual, { type: 'cards' }> }) {
   return (
-    <div className="vis-cards">
+    <div className="vis-cards" style={{ ['--card-cols' as string]: balancedCols(v.cards.length) }}>
       {v.cards.map((c: Card, i) => (
         <div key={i} className="vis-card">
           <div className="vis-card-head">
-            <VIcon it={c} size={32} />
-            {c.label && <strong>{c.count !== undefined && c.count !== 1 ? `${c.count}× ` : ''}{c.label}</strong>}
+            <span className="vis-card-title">
+              <VIcon it={c} size={32} letter={false} />
+              {c.label && <strong>{c.count !== undefined && c.count !== 1 ? `${c.count}× ` : ''}{c.label}</strong>}
+            </span>
             {c.value && <span className="vis-badge">{c.value}</span>}
           </div>
           {c.rating && (
@@ -559,7 +564,7 @@ function Cell({ it }: { it: VItem | null }) {
   if (!it) return null
   return (
     <span className="vis-cell" title={it.note}>
-      <VIcon it={it} size={18} />
+      <VIcon it={it} size={18} letter={false} />
       {it.count !== undefined && it.count !== 1 ? `${it.count}× ` : ''}
       {it.spark && it.spark.length > 1 && (
         <>
@@ -573,7 +578,11 @@ function Cell({ it }: { it: VItem | null }) {
 }
 
 function TableView({ v }: { v: Extract<Visual, { type: 'table' }> }) {
-  const numeric = v.columns.map((_, j) => v.rows.length > 0 && v.rows.every((r) => !r[j] || (/^[-+]?[\d.,]+\s*\S{0,4}$/.test(r[j]!.label) && !hasPicture(r[j]!) && !r[j]!.spark)))
+  const isNumber = (c: VItem | null) => !!c && isNumberCell(c.label) && !hasPicture(c) && !c.spark
+  const numeric = v.columns.map((_, j) => v.rows.some((r) => isNumber(r[j])) && v.rows.every((r) => !r[j] || isNumber(r[j])))
+  // A last row called Total (or Net, Sum…) with a number in it is the result of the rows above.
+  const last = v.rows[v.rows.length - 1]
+  const hasTotal = v.rows.length > 2 && !!last[0] && isTotalLabel(last[0].label) && last.slice(1).some((c) => !!c && /\d/.test(c.label))
   return (
     <div className="vis-table md-table">
       <table>
@@ -590,7 +599,7 @@ function TableView({ v }: { v: Extract<Visual, { type: 'table' }> }) {
         )}
         <tbody>
           {v.rows.map((r, i) => (
-            <tr key={i}>
+            <tr key={i} className={hasTotal && i === v.rows.length - 1 ? 'is-total' : undefined}>
               {r.map((c, j) => (
                 <td key={j} style={{ textAlign: numeric[j] ? 'right' : undefined }}>
                   <Cell it={c} />
@@ -655,9 +664,7 @@ function ChartView({ v }: { v: Extract<Visual, { type: 'chart' }> }) {
   return (
     <div className="vis-chart">
       {asTable ? <ChartTable v={v} /> : v.chart === 'pie' ? <Pie v={v} /> : <XYChart v={v} />}
-      <button type="button" className="vis-chart-toggle" onClick={() => setAsTable(!asTable)} aria-pressed={asTable}>
-        {asTable ? 'Chart' : 'Table'}
-      </button>
+      <TableToggle on={asTable} set={setAsTable} />
     </div>
   )
 }
@@ -1051,6 +1058,12 @@ function One({ v }: { v: Visual }) {
       break
     case 'progress':
       body = <ProgressView v={v} Picture={VIcon} />
+      break
+    case 'waterfall':
+      body = <WaterfallView v={v} Picture={VIcon} />
+      break
+    case 'breakdown':
+      body = <BreakdownView v={v} Picture={VIcon} />
       break
     case 'heatmap':
       body = <HeatmapView v={v} />
