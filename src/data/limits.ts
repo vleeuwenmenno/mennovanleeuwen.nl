@@ -22,6 +22,7 @@ export type LimitId =
   | 'mailAccounts'
   | 'pythonRuns'
   | 'artifactViews'
+  | 'pdfReads'
 
 export type LimitDef = {
   id: LimitId
@@ -55,6 +56,7 @@ export const LIMITS: readonly LimitDef[] = [
   { id: 'mailAccounts', label: 'Mail accounts', unit: 'count', noun: 'mail accounts', user: 5, admin: 5, min: 0, max: 1_000, help: 'JMAP mail accounts the Mail app may link.' },
   { id: 'pythonRuns', label: 'Python runs an hour', unit: 'count', noun: 'Python runs', user: 120, admin: 1200, min: 1, max: 100_000, hourly: true, env: 'RUNNER_RUNS_PER_HOUR', help: 'Python scripts Agents may run for the account in any 60 minutes.' },
   { id: 'artifactViews', label: 'Artifact views an hour', unit: 'count', noun: 'artifact views', user: 240, admin: 1200, min: 1, max: 100_000, hourly: true, env: 'BROWSER_VIEWS_PER_HOUR', help: 'Times Agents may look at the account’s artifacts in any 60 minutes; each size compared counts.' },
+  { id: 'pdfReads', label: 'PDF reads an hour', unit: 'count', noun: 'PDF reads', user: 120, admin: 1200, min: 1, max: 100_000, hourly: true, help: 'Times Agents may read pages of a PDF in the account’s Seafile in any 60 minutes; each part of a long one counts.' },
 ]
 
 export const LIMIT_IDS = LIMITS.map((l) => l.id)
