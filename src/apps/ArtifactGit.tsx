@@ -1,8 +1,8 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
-import { COMMIT_MESSAGE_MAX, VISIBILITY, type ArtifactGitChange, type ArtifactGitReview, type ArtifactGitStatus, type CommitGitResponse, type LinkGitRequest, type LinkGitResponse, type RepoVisibility, type SecretFinding } from '../data/artifactGit'
+import { cleanFolder, COMMIT_MESSAGE_MAX, VISIBILITY, visibleText, type ArtifactGitChange, type ArtifactGitReview, type ArtifactGitStatus, type CommitGitResponse, type LinkGitRequest, type LinkGitResponse, type RepoEntries, type RepoVisibility, type SecretFinding } from '../data/artifactGit'
 import type { ArtifactDetail, ArtifactSummary } from '../data/artifacts'
 import { loadArtifactList } from '../data/artifactfs'
-import { commitGit, createFromGit, getArtifact, gitStatus, linkGit, lookAtRepo, reviewGit, syncGit, unlinkGit } from '../data/artifactsClient'
+import { commitGit, createFromGit, getArtifact, gitStatus, linkGit, lookAtRepo, lookForEntries, reviewGit, syncGit, unlinkGit } from '../data/artifactsClient'
 import type { GitBranch, GitRepoList } from '../data/gitTypes'
 import { timeAgo } from '../data/recents'
 import { api } from '../os/account'
@@ -57,6 +57,34 @@ const Visible = ({ to }: { to: RepoVisibility }) => <span className={to === 'pri
 const SHOWN = 40
 const OTHER = '\u0000other'
 
+/** Looking for the app may take this long; then the form goes on without. */
+const LOOK_MS = 20_000
+const folderName = (folder: string) => (folder ? visibleText(folder) : 'the top folder')
+
+/** What was found on the branch, and what there is to know about the folder in the field. */
+function Found({ look, folder }: { look: RepoEntries | 'busy' | 'failed' | null; folder: string }) {
+  if (look === 'busy') return <p>Looking for an index.html…</p>
+  if (look === 'failed') return <p>Could not look through the repository. Type the folder with the index.html yourself.</p>
+  if (!look) return null
+  const { folders, more, partial } = look
+  const n = folders.length + more
+  const here = folders.find((f) => f.folder === cleanFolder(folder))
+  return (
+    <>
+      <p>
+        {n === 0 ? (partial ? 'No index.html found so far.' : 'There is no index.html on this branch. For a project with a build step, pick the branch with the built files, like gh-pages.') : n === 1 ? `Found index.html in ${folderName(folders[0].folder)}.` : `Found index.html in ${n} folders.${here ? ` Taking ${folderName(here.folder)}.` : ''}`}
+        {partial && ' This repository is too large to look through whole, so there may be more.'}
+      </p>
+      {here?.build && <p className="art-git-warn">The index.html in {folderName(here.folder)} needs a build first, so it won’t run as it is, and nothing is built here. Pick a branch or folder with the built files, like gh-pages or dist.</p>}
+      {!!here?.outside.length && (
+        <p className="art-git-warn">
+          It uses files outside this folder, which won’t come along: {here.outside.map(visibleText).join(', ')}
+        </p>
+      )}
+    </>
+  )
+}
+
 /** Host, repository, branch and folder. `onDone` throws what went wrong. */
 function WhereForm({ label, onSubmit, openSettings }: { label: string; onSubmit: (at: Where) => Promise<void>; openSettings: () => void }) {
   const [all, setAll] = useState<GitRepoList | null>(null)
@@ -67,6 +95,11 @@ function WhereForm({ label, onSubmit, openSettings }: { label: string; onSubmit:
   const [typed, setTyped] = useState(false)
   const [visibility, setVisibility] = useState<RepoVisibility | null>(null)
   const [folder, setFolder] = useState('')
+  const [look, setLook] = useState<RepoEntries | 'busy' | 'failed' | null>(null)
+  /** The folder is the user's: typed, picked, or sent. Nothing found later changes it. */
+  const [own, setOwn] = useState(false)
+  const ownNow = useRef(false)
+  const takeFolder = (next: string) => (setFolder(next), setOwn((ownNow.current = true)))
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const ids = useId()
@@ -104,6 +137,38 @@ function WhereForm({ label, onSubmit, openSettings }: { label: string; onSubmit:
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [repo])
 
+  // Where the app is on that branch. Another repository or branch starts over.
+  const branchNow = picked?.branch ?? ''
+  const lookedAt = useRef<string | null>(null)
+  useEffect(() => {
+    // The branch of a repository that was typed comes in by itself: no reason to drop what is in the field.
+    if (lookedAt.current !== `${repo} `) {
+      setFolder('')
+      setOwn((ownNow.current = false))
+    }
+    lookedAt.current = `${repo} ${branchNow}`
+    setLook(null)
+    if (!picked || !branchNow) return
+    const gone = new AbortController()
+    const [owner, name] = picked.fullName.split('/')
+    setLook('busy')
+    // A branch being typed is looked at once it stands still.
+    const wait = setTimeout(
+      () =>
+        void lookForEntries({ source: picked.source, owner, repo: name, branch: branchNow }, AbortSignal.any([gone.signal, AbortSignal.timeout(LOOK_MS)])).then(
+          (r) => {
+            if (gone.signal.aborted) return
+            setLook(r)
+            if (!ownNow.current && r.folders.length) setFolder(r.folders[0].folder)
+          },
+          () => gone.signal.aborted || setLook('failed'),
+        ),
+      typed ? 600 : 0,
+    )
+    return () => (clearTimeout(wait), gone.abort())
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [repo, branchNow])
+
   const q = query.trim().toLowerCase()
   const found = useMemo(() => (all?.repos ?? []).filter((r) => r.source === host && r.fullName.toLowerCase().includes(q)), [all, host, q])
   const named = /^[\w.-]+\/[\w.-]+$/.test(query.trim()) && !found.some((r) => r.fullName.toLowerCase() === q) ? query.trim() : null
@@ -123,6 +188,8 @@ function WhereForm({ label, onSubmit, openSettings }: { label: string; onSubmit:
   const submit = async () => {
     if (!picked || !picked.branch) return
     const [owner, name] = picked.fullName.split('/')
+    // What is in the field now is what is meant.
+    setOwn((ownNow.current = true))
     setBusy(true)
     setError('')
     try {
@@ -202,11 +269,25 @@ function WhereForm({ label, onSubmit, openSettings }: { label: string; onSubmit:
           </div>
           <label className="art-git-field">
             <span>Folder</span>
-            <input className="dlg-input" value={folder} placeholder="empty: the whole repository" onChange={(e) => setFolder(e.target.value)} autoComplete="off" autoCapitalize="off" spellCheck={false} />
+            <input className="dlg-input" value={folder} placeholder="empty: the whole repository" aria-describedby={`${ids}f`} onChange={(e) => takeFolder(e.target.value)} autoComplete="off" autoCapitalize="off" spellCheck={false} />
           </label>
-          <p className="art-git-small">It has to hold an index.html. Nothing is built here: for a project with a build step, pick the branch or folder with the built files, like gh-pages, dist or docs.</p>
+          <div id={`${ids}f`} className="art-git-found" role="status">
+            <Found look={look} folder={folder} />
+          </div>
+          {typeof look === 'object' && look !== null && look.folders.length > 1 && (
+            <div className="art-git-repos art-git-folders" role="group" aria-label="Folders with an index.html">
+              {look.folders.map((f) => (
+                <button key={f.folder} type="button" disabled={busy} aria-pressed={f.folder === cleanFolder(folder)} onClick={() => takeFolder(f.folder)}>
+                  <span>{f.folder ? visibleText(f.folder) : 'The top folder'}</span>
+                  {f.build && <small>needs a build</small>}
+                </button>
+              ))}
+              {look.more > 0 && <p className="muted">{look.more} more: type the folder.</p>}
+            </div>
+          )}
+          <p className="art-git-small">Only this folder comes in, and only it is committed to. The rest of the repository is left alone. It has to hold an index.html; nothing is built here.</p>
           <div className="art-share-actions">
-            <button type="submit" className="btn btn-small btn-primary" disabled={busy || !picked.branch}>
+            <button type="submit" className="btn btn-small btn-primary" disabled={busy || !picked.branch || (look === 'busy' && !own)}>
               {busy ? 'Reading the repository…' : label}
             </button>
           </div>

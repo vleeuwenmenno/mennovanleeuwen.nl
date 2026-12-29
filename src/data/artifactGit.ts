@@ -10,6 +10,7 @@
 // DELETE /api/artifacts/:id/git                                      -> ArtifactGitStatus (the artifact and its versions stay)
 // POST   /api/artifacts/:id/git/sync    { take?: 'git' }             -> ArtifactGitStatus
 // GET    /api/artifacts/git/repo?source=&owner=&repo=                -> RepoLook
+// GET    /api/artifacts/git/entries?source=&owner=&repo=&branch=     -> RepoEntries        (the folders with an index.html)
 // GET    /api/artifacts/:id/git/review                               -> ArtifactGitReview  (what a commit would hold now, asking the host)
 // GET    /api/artifacts/:id/git/diff?version=&base=&path=&from=      -> DiffPart           (the rest of a file's diff that was cut)
 // POST   /api/artifacts/:id/git/commit  CommitGitRequest             -> CommitGitAnswer
@@ -34,6 +35,18 @@ export const VISIBILITY: Record<RepoVisibility, string> = {
   unknown: 'Unknown: the host doesn’t say who can see it',
 }
 export type RepoLook = { visibility: RepoVisibility; defaultBranch: string | null }
+
+/** A folder of a repository with an index.html in it. */
+export type EntryFolder = {
+  /** '' for the repository itself */
+  folder: string
+  /** Whether its page only runs after a build; null when it was not looked into */
+  build: boolean | null
+  /** Files its page asks for that are not in the folder, as written there (a few) */
+  outside: string[]
+}
+/** Best first. `more`: how many are left out; `partial`: the repository was too large to look through whole. */
+export type RepoEntries = { folders: EntryFolder[]; more: number; partial: boolean }
 
 /** One changed file of a commit. The counts are of the whole change, also when `patch` is cut. */
 export type ArtifactGitDiffFile = ArtifactGitChange & {
@@ -130,3 +143,75 @@ export const isCiPath = (path: string) => /(^|\/)(\.github|\.gitea|\.forgejo)(\/
 
 /** The linked folder as kept: no slashes around it, '' for the repository's root. */
 export const cleanFolder = (raw: string) => raw.trim().replace(/^(\.?\/)+|\/+$/g, '').replace(/^\.$/, '')
+
+// ---- Where the app is in a repository ----
+
+/** Names of folders that tend to hold a page that runs: built output, and an app's own. They decide the order only. */
+const LIKELY = new Set('dist build out output public www site html htdocs game games app apps web webapp website src client frontend front-end ui'.split(' '))
+/** Names of folders whose pages are about the app, or try it out. Anything in one is too. */
+const ASIDE = new Set('docs doc documentation manual example examples sample samples demo demos test tests __tests__ testing spec specs e2e fixture fixtures mock mocks __mocks__ storybook storybook-static coverage report reports benchmark benchmarks'.split(' '))
+const SKIP = new Set(['node_modules', 'bower_components', 'vendor'])
+const segments = (folder: string) => (folder ? folder.toLowerCase().split('/') : [])
+
+/** Not looked in at all: other people's code, and dot-folders. */
+export const skippedFolder = (folder: string) => segments(folder).some((s) => s.startsWith('.') || SKIP.has(s))
+
+function tier(folder: string): number {
+  const all = segments(folder)
+  if (!all.length) return 0
+  if (all.some((s) => ASIDE.has(s))) return 3
+  return LIKELY.has(all[all.length - 1]) ? 1 : 2
+}
+
+/** The order in which folders with an index.html are offered: a page that needs a build after every one that doesn't; then the repository itself, likely app folders, others, and docs, tests and such; the shallower first, then by name. */
+export function compareEntries(a: Pick<EntryFolder, 'folder' | 'build'>, b: Pick<EntryFolder, 'folder' | 'build'>): number {
+  return Number(a.build === true) - Number(b.build === true) || tier(a.folder) - tier(b.folder) || segments(a.folder).length - segments(b.folder).length || (a.folder < b.folder ? -1 : a.folder > b.folder ? 1 : 0)
+}
+
+function withoutComments(html: string): string {
+  let out = ''
+  for (let at = 0; ; ) {
+    const from = html.indexOf('<!--', at)
+    if (from < 0) return out + html.slice(at)
+    out += html.slice(at, from)
+    const to = html.indexOf('-->', from + 4)
+    if (to < 0) return out
+    at = to + 3
+  }
+}
+
+/** Whether a relative address leaves the folder it is used in. */
+function leaves(address: string): boolean {
+  if (/^(?:[a-z][a-z0-9+.-]*:|\/|#|\?)/i.test(address)) return false
+  let depth = 0
+  for (const s of address.split(/[?#]/)[0].split('/')) {
+    if (s === '..') depth--
+    else if (s && s !== '.') depth++
+    if (depth < 0) return true
+  }
+  return false
+}
+
+/**
+ * What an index.html says about itself, by simple patterns, not a parser: whether it is the source of
+ * a build (a script in TypeScript or JSX, one from /src/, or a template's marks), and the files it
+ * loads from outside its folder.
+ */
+export function readEntry(page: string): { build: boolean; outside: string[] } {
+  const html = withoutComments(page)
+  const scripts: string[] = []
+  const all: string[] = []
+  for (const [, tag, attributes] of html.matchAll(/<([a-z][a-z0-9-]{0,30})\b([^>]{0,2000})>/gi)) {
+    // A link somewhere is not something the page needs.
+    if (/^(?:a|area|base|form)$/i.test(tag)) continue
+    for (const m of attributes.matchAll(/(?:^|[\s"'])(?:src|href|poster|data)\s{0,9}=\s{0,9}(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))/gi)) {
+      const address = (m[1] ?? m[2] ?? m[3]).trim()
+      all.push(address)
+      if (/^script$/i.test(tag)) scripts.push(address)
+    }
+  }
+  for (const m of html.matchAll(/\b(?:import|from)\s{0,9}\(?\s{0,9}(?:"([^"\n]{1,500})"|'([^'\n]{1,500})')/g)) (all.push(m[1] ?? m[2]), scripts.push(m[1] ?? m[2]))
+  for (const m of html.matchAll(/\burl\(\s{0,9}["']?([^"')\s]{1,500})/gi)) all.push(m[1])
+  const build = scripts.some((s) => /\.(?:[cm]?tsx?|jsx|vue|svelte)(?:[?#]|$)/i.test(s) || /^\/src\//i.test(s)) || all.some((s) => /%[A-Z][A-Z0-9_]*%/.test(s)) || /<%[=-]/.test(html)
+  return { build, outside: [...new Set(all.filter(leaves))].slice(0, 3).map((s) => s.slice(0, 120)) }
+}

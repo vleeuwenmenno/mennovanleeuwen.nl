@@ -21,7 +21,7 @@ import { renderToken } from './artifactTokens.ts'
 import { createShare, deleteShare, hideShares, listShares, updateShare } from './artifactShares.ts'
 import { APP_ICON_BODY, appIconInfo, putAppIcon } from './artifactApp.ts'
 import { clearSaves, listSaves, putSave, SAVE_BODY, saveStamps } from './artifactSaves.ts'
-import { commitGit, createFromGit, diffPart, gitStatus, linkGit, lookAtRepo, reviewGit, syncGit, unlinkGit } from './artifactGit.ts'
+import { commitGit, createFromGit, diffPart, gitStatus, linkGit, lookAtRepo, lookForEntries, reviewGit, syncGit, unlinkGit } from './artifactGit.ts'
 import { HttpError, json, readJson, SECURITY, UNTRUSTED } from './http.ts'
 
 // /api/artifacts…: the HTTP API in src/data/artifacts.ts, over server/artifactStore.ts.
@@ -147,6 +147,10 @@ export async function handleArtifactsApi(req: IncomingMessage, res: ServerRespon
     throw new HttpError(405, 'Method not allowed')
   }
 
+  if (path === '/api/artifacts/git/entries') {
+    if (method === 'GET') return json(res, 200, await lookForEntries(user, Object.fromEntries(url.searchParams))), true
+    throw new HttpError(405, 'Method not allowed')
+  }
   if (path === '/api/artifacts/git/repo') {
     if (method === 'GET') return json(res, 200, await lookAtRepo(user, Object.fromEntries(url.searchParams))), true
     throw new HttpError(405, 'Method not allowed')

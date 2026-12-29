@@ -23,6 +23,7 @@ const { database, encrypt, sha256 } = await import('../server/db.ts')
 const { addVersion, createArtifact, deleteArtifact, getArtifact, listArtifacts } = await import('../server/artifactStore.ts')
 const { createShare, hideShares, listShares } = await import('../server/artifactShares.ts')
 const { launch, newPage, sleep } = await import('./perf/cdp.ts')
+const { GitHost } = await import('./git-host-fixture.ts')
 
 let failed = 0
 const check = (what: string, ok: boolean, extra?: unknown) => {
@@ -32,14 +33,27 @@ const check = (what: string, ok: boolean, extra?: unknown) => {
 
 const now = Date.now()
 const db = database()
+// No GitHub token: nothing here may ask the real one.
 const sids = [1, 2].map((id) => {
   const sid = randomBytes(24).toString('hex')
-  db.prepare('INSERT INTO users (id, github_id, login, github_token, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)').run(id, id, `gallery-${id}`, encrypt('none'), now, now)
+  db.prepare('INSERT INTO users (id, github_id, login, github_token, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)').run(id, id, `gallery-${id}`, encrypt(''), now, now)
   db.prepare('INSERT INTO sessions (id, user_id, created_at, expires_at) VALUES (?, ?, ?, ?)').run(sha256(sid), id, now, now + 86400_000)
   return sid
 })
 const make = async (user: number, title: string, icon: string, kind: 'normal' | 'game' = 'normal') =>
   (await createArtifact(user, { title, icon: 'icon.svg', kind, files: [{ path: 'icon.svg', text: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">${icon}</svg>` }, { path: 'index.html', text: `<!doctype html><title>${title}</title><h1>${title}</h1>` }], author: 'user' })).id
+// Repositories for From Git…, on a stand-in for a Gitea.
+const git = new GitHost()
+await git.start()
+db.prepare('INSERT INTO forges (id, user_id, label, base_url, username, token, created_at) VALUES (1, 1, ?, ?, ?, ?, ?)').run('My Forge', git.origin, 'octo', encrypt('none'), now)
+const one = git.repo('octo', 'moon-farm')
+git.commit(one, 'main', 'Farm', { 'AGENTS.md': 'x', 'HANDOFF.md': 'x', 'stamp.mjs': 'x', 'docs/plan.md': 'x', 'tests/run.mjs': 'x', 'game/index.html': '<h1>Farm</h1>' })
+git.commit(one, 'next', 'Next', { 'site/index.html': '<h1>Next</h1>' })
+git.commit(one, 'source', 'Source', { 'index.html': '<script type="module" src="/src/main.ts"></script>', 'src/main.ts': 'x' })
+const several = git.repo('octo', 'tool-box')
+git.commit(several, 'main', 'Tools', { 'web/index.html': '<link rel="stylesheet" href="../shared/base.css"><h1>Web</h1>', 'dist/index.html': '<h1>Dist</h1>', 'docs/index.html': 'x', 'shared/base.css': 'x', 'index.html': '<script type="module" src="/src/main.tsx"></script>' })
+git.commit(git.repo('octo', 'only-notes'), 'main', 'Notes', { 'notes.md': 'x' })
+
 /** The gallery as it starts: one of everything. */
 async function fill() {
   for (const a of listArtifacts(1)) await deleteArtifact(1, a.id)
@@ -81,6 +95,9 @@ try {
       `window.__copied = []
        const put = (t) => (window.__copied.push(t), Promise.resolve())
        Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: put, write: async (items) => put(await (await items[0].getType('text/plain')).text()) } })
+       window.__slow = {}
+       const fetch_ = window.fetch
+       window.fetch = async (u, o) => { const r = await fetch_(u, o && { ...o, signal: undefined }); const b = /git\\/entries.*branch=([^&]*)/.exec(String(u))?.[1]; if (b && window.__slow[b]) await new Promise((d) => setTimeout(d, window.__slow[b])); if (b && window.__slow[b] < 0) throw new Error('no'); return r }
        document.addEventListener('DOMContentLoaded', () => { const s = document.createElement('style'); s.textContent = '.sticky-note{display:none!important}'; document.head.append(s) })`,
     )
     if (phone) {
@@ -272,6 +289,93 @@ try {
     }
   }
 
+  // From Git…: the folder with the app is found and filled in, and never put over the user's own.
+  for (const phone of [false, true]) {
+    const it = (what: string, ok: boolean, extra?: unknown) => check(`from Git, ${phone ? 'phone' : 'desktop'}: ${what}`, ok, extra)
+    await fill()
+    const page = await start(phone, false)
+    const field = `document.querySelector('.art-git-form input[placeholder^="empty"]')`
+    const value = () => page.eval<string>(`${field}.value`)
+    const said = () => page.eval<string>(`document.querySelector('.art-git-found').textContent`)
+    const settled = (text: string) => page.waitFor(`document.querySelector('.art-git-found')?.textContent.includes(${JSON.stringify(text)})`, 8000).then(() => true, () => false)
+    const repo = async (name: string) => {
+      await page.eval(`[...document.querySelectorAll('.art-git-picked .btn')].forEach((b) => b.click())`)
+      await press(page, '.art-git-repos button', name)
+    }
+    const branch = async (name: string) => {
+      await page.waitFor(`!document.querySelector('[aria-label="Branch"]').disabled`, 5000)
+      await page.eval(`document.querySelector('[aria-label="Branch"]').click()`)
+      await menuThere(page)
+      await pick(page, name)
+    }
+    const type = async (text: string) => {
+      await page.eval(`(${field}.focus(), ${field}.select())`)
+      await page.send('Input.insertText', { text })
+    }
+    const slow = (ms: Record<string, number>) => page.eval(`window.__slow = ${JSON.stringify(ms)}`)
+    const file = phone ? 'phone' : 'desktop'
+    await press(page, '.art-btn', 'From Git…')
+
+    await slow({ main: 1200 })
+    await repo('octo/moon-farm')
+    await page.waitFor(`!!document.querySelector('.art-git-found')`, 5000)
+    it('says that it looks, and waits with making anything', (await settled('Looking')) && (await page.eval<boolean>(`document.querySelector('.art-git-form [type=submit]').disabled`)))
+    it('one match is filled in, and said', (await settled('Found index.html in game.')) && (await value()) === 'game' && !(await page.eval<boolean>(`!!document.querySelector('.art-git-folders') || document.querySelector('.art-git-form [type=submit]').disabled`)), await said())
+    it('…to a screen reader too, and nothing is made yet', (await page.eval<boolean>(`document.querySelector('.art-git-found').getAttribute('role') === 'status' && ${field}.getAttribute('aria-describedby') === document.querySelector('.art-git-found').id`)) && listArtifacts(1).length === 4)
+    await shot(page, `git-one-${file}`)
+
+    await slow({ next: 1500 })
+    await branch('next')
+    await page.waitFor(`${field}.value === ''`, 3000)
+    await type('mine/own')
+    it('another branch starts over; typed meanwhile: it can go ahead', !(await page.eval<boolean>(`document.querySelector('.art-git-form [type=submit]').disabled`)))
+    it('…and what was found later doesn’t replace it', (await settled('Found index.html in site.')) && (await value()) === 'mine/own', await value())
+
+    await slow({ main: 2500 })
+    await branch('main')
+    await sleep(300)
+    await branch('source')
+    it('a page that needs a build is said to', await settled('needs a build first'), await said())
+    await shot(page, `git-build-${file}`)
+    await sleep(3000)
+    it('a late answer for the branch before is ignored', (await value()) === '' && (await said()).includes('needs a build first') && !(await said()).includes('game'), await said())
+
+    await slow({})
+    await repo('octo/tool-box')
+    it('several: the best is filled in', (await settled('Found index.html in 4 folders. Taking dist.')) && (await value()) === 'dist', await said())
+    const list = `[...document.querySelectorAll('.art-git-folders button')]`
+    it('…with all of them to pick from', (await page.eval<string>(`${list}.map((b) => b.textContent + (b.getAttribute('aria-pressed') === 'true' ? '*' : '')).join()`)) === 'dist*,web,docs,The top folderneeds a build', await page.eval(`${list}.map((b) => b.textContent)`))
+    await shot(page, `git-several-${file}`)
+    await page.eval(`${list}[1].click()`)
+    it('…picking fills it in, with what won’t come along', (await settled('../shared/base.css')) && (await value()) === 'web', await said())
+    it('fits the dialog', await page.eval<boolean>(`(() => { const b = document.querySelector('.dlg-body'); return b.scrollWidth <= b.clientWidth && ${list}.every((x) => x.offsetHeight >= ${phone ? 40 : 24}) })()`))
+    await shot(page, `git-outside-${file}`)
+
+    await repo('octo/only-notes')
+    it('none: says so', await settled('There is no index.html on this branch'), await said())
+    await slow({ main: -1 })
+    await repo('octo/moon-farm')
+    it('the look fails: the form works as before', (await settled('Could not look through')) && !(await page.eval<boolean>(`document.querySelector('.art-git-form [type=submit]').disabled`)))
+    await press(page, '.art-git-form [type=submit]', 'Make the artifact')
+    it('…and the server names the folder', await page.waitFor(`document.querySelector('.art-git-form').textContent.includes('There is an index.html in game')`, 8000).then(() => true, () => false))
+    await type('game')
+    await press(page, '.art-git-form [type=submit]', 'Make the artifact')
+    await page.waitFor(`!!document.querySelector('.art-viewer') && !document.querySelector('.dlg')`, 10_000)
+    it('made from that folder', listArtifacts(1).some((a) => a.title === 'moon-farm' && a.git === 'octo/moon-farm@main'))
+
+    // The same form, for an artifact that is there.
+    await page.eval(`document.querySelector('.art-viewer .art-bar [aria-label="Back"]').click()`)
+    await page.waitFor(`!!${cell('Reading list')}`, 5000)
+    await slow({})
+    await page.eval(`${cell('Reading list')}.querySelector('.art-card-menu').click()`)
+    await menuThere(page)
+    await pick(page, 'Link to Git…')
+    await repo('octo/moon-farm')
+    it('linking one that exists finds it as well', (await settled('Found index.html in game.')) && (await value()) === 'game')
+    it('no page errors', page.errors.length === 0, page.errors)
+    await page.send('Page.close').catch(() => {})
+  }
+
   // An owner who is no admin: takes links down, puts none up.
   const page = await start(false, false, 2)
   await page.eval(`${cell('Not an admin')}.querySelector('.art-card-menu').click()`)
@@ -286,6 +390,7 @@ try {
 } finally {
   await browser?.close()
   server.kill()
+  git.stop()
   await sleep(300)
   rmSync(data, { recursive: true, force: true })
 }
