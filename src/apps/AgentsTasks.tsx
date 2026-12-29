@@ -1310,7 +1310,7 @@ const HIDDEN_GROUPS = new Set<TaskGroup>(['run'])
 function PolicyEditor({ policy, onChange, mail, folder }: { policy: TaskPolicy; onChange: (p: Partial<TaskPolicy>) => void; mail: { id: number; label: string }[]; /** Whether the task has a work folder (its file tools are only there with one) */ folder: boolean }) {
   const [open, setOpen] = useState<TaskGroup | null>(null)
   const account = useAccount()
-  const linked = (g: TaskGroup) => (g === 'mail' ? mail.length > 0 : g === 'calendar' ? hasCalendar(account) : g === 'seafile' || g === 'seafile_write' ? !!account.seafile : g === 'files' ? folder : g === 'bank' ? !!account.integrations.bank : true)
+  const linked = (g: TaskGroup) => (g === 'mail' ? mail.length > 0 : g === 'calendar' ? hasCalendar(account) : g === 'seafile' || g === 'seafile_write' ? !!account.seafile : g === 'photos' ? !!account.integrations.immich : g === 'files' ? folder : g === 'bank' ? !!account.integrations.bank : true)
   const sites = useRef(policy.sites.join('\n'))
   return (
     <>

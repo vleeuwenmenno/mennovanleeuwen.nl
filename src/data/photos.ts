@@ -1,5 +1,5 @@
 import { useEffect, useSyncExternalStore } from 'react'
-import { api } from '../os/account'
+import { api, loadAccount } from '../os/account'
 import { synced } from '../os/synced'
 import { sfPath } from './seafile'
 import { photoOriginalUrl } from './photoAttachments'
@@ -282,11 +282,11 @@ export async function rescan() {
 
 export async function linkImmich(url: string, key: string) {
   await api<ImmichInfo>('/api/integrations/immich', { method: 'POST', json: { url, key } })
-  await loadStatus()
+  await Promise.all([loadStatus(), loadAccount()])
 }
 export async function unlinkImmich() {
   await api('/api/integrations/immich', { method: 'DELETE' })
-  await loadStatus()
+  await Promise.all([loadStatus(), loadAccount()])
 }
 
 // --- Formatting -------------------------------------------------------------------------------------

@@ -34,6 +34,14 @@ export function bindImmichRequest(user: User) {
   })
 }
 
+/** For work with several requests: throws once Immich was linked anew or unlinked since this was made. */
+export function immichLinkCheck(user: User): () => void {
+  const version = versionOf(user.id)
+  return () => {
+    if (versionOf(user.id) !== version) throw new HttpError(409, 'Immich was reconnected or disconnected meanwhile: try again')
+  }
+}
+
 /** The Immich majors this was written against. */
 const SUPPORTED = [2, 3]
 /** The most a JSON answer may hold: a month's bucket of a big library is a few MB. */
@@ -122,7 +130,7 @@ function linked(user: User): Link {
 }
 
 /** A JSON request to Immich as the linked account. */
-export async function immich<T>(user: User, path: string, init: { method?: string; headers?: Record<string, string>; body?: string } = {}): Promise<T> {
+export async function immich<T>(user: User, path: string, init: { method?: string; headers?: Record<string, string>; body?: string; signal?: AbortSignal } = {}): Promise<T> {
   const link = linked(user)
   const res = await call(user, link.url, link.key, path, init)
   if (!res.ok) return fail(res)

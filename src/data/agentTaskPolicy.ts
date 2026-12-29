@@ -19,7 +19,7 @@ export type Verdict = 'allow' | 'ask' | 'block'
  * (`cost`), keeps something beyond the run (`lasting`), or belongs to the run itself (`internal`).
  */
 export type ToolClass = 'read' | 'private' | 'write' | 'egress' | 'cost' | 'lasting' | 'internal'
-export type TaskGroup = 'web' | 'notes' | 'calendar' | 'mail' | 'code' | 'seafile' | 'seafile_write' | 'memory' | 'projects' | 'threads' | 'skills' | 'gpt_images' | 'images' | 'files' | 'terminal' | 'bank' | 'chat' | 'tasks' | 'run'
+export type TaskGroup = 'web' | 'notes' | 'calendar' | 'mail' | 'code' | 'seafile' | 'seafile_write' | 'photos' | 'memory' | 'projects' | 'threads' | 'skills' | 'gpt_images' | 'images' | 'files' | 'terminal' | 'bank' | 'chat' | 'tasks' | 'run'
 export type TaskTool = {
   group: TaskGroup
   class: ToolClass
@@ -80,6 +80,8 @@ export const TASK_TOOLS: Record<string, TaskTool> = {
   seafile_list: { group: 'seafile', class: 'private', label: 'List Seafile folders', default: 'ask' },
   seafile_search: { group: 'seafile', class: 'private', label: 'Find Seafile files', default: 'ask' },
   seafile_read: { group: 'seafile', class: 'private', label: 'Read Seafile files (text, PDFs, pictures)', default: 'ask' },
+  photos_search: { group: 'photos', class: 'private', label: 'Search your photos', default: 'ask' },
+  photos_view: { group: 'photos', class: 'private', label: 'Look at a photo', default: 'ask' },
   seafile_mkdir: { group: 'seafile_write', class: 'write', label: 'Make Seafile folders', default: 'block' },
   seafile_write: { group: 'seafile_write', class: 'write', label: 'Write Seafile files', default: 'block' },
   seafile_rename: { group: 'seafile_write', class: 'write', label: 'Rename in Seafile', default: 'block' },
@@ -167,6 +169,7 @@ export const TASK_GROUPS: { id: TaskGroup; name: string }[] = [
   { id: 'mail', name: 'Mail' },
   { id: 'seafile', name: 'Seafile' },
   { id: 'seafile_write', name: 'Seafile changes' },
+  { id: 'photos', name: 'Photos' },
   { id: 'threads', name: 'Past threads' },
   { id: 'memory', name: 'Memory' },
   { id: 'projects', name: 'Projects' },

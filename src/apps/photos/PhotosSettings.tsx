@@ -204,7 +204,7 @@ export function ImmichLink() {
         <SecretInput value={form.key} onChange={(e) => setForm({ ...form, key: e.target.value })} placeholder="API key" required />
       </label>
       <p className="muted set-help">
-        Make a key in Immich under <em>Account settings → API keys</em>, with <em>All</em> permissions or at least asset.read, asset.view, asset.download, asset.update, album.read, timeline.read and user.read. It is checked once, then stored encrypted on this server and only used
+        Make a key in Immich under <em>Account settings → API keys</em>, with <em>All</em> permissions or at least asset.read, asset.view, asset.download, asset.update, album.read, timeline.read and user.read (and person.read, to let your agents find photos by person). It is checked once, then stored encrypted on this server and only used
         from here: thumbnails, photos and videos come through this server. Immich 2 and 3 work.
       </p>
       {error && <p className="t-red copyable">{error}</p>}

@@ -124,17 +124,18 @@ export const clearedText = (m: AgentMessage) => m.content || 'Old tool output cl
 export const isCompact = (text: string) => /^\/compact(?:\s|$)/i.test(text.trim())
 
 /** What a thread may use, switched in the composer. */
-export type ToolGroup = 'web' | 'notes' | 'calendar' | 'mail' | 'code' | 'seafile' | 'seafile_write' | 'memory' | 'projects' | 'files' | 'terminal' | 'skills' | 'images' | 'gpt_images' | 'threads' | 'plugins' | 'artifacts' | 'python' | 'bank'
-/** `seafile`, `calendar` and `mail`: only with Seafile linked, a calendar connected, or a mail account linked. */
+export type ToolGroup = 'web' | 'notes' | 'calendar' | 'mail' | 'code' | 'seafile' | 'seafile_write' | 'memory' | 'projects' | 'files' | 'terminal' | 'skills' | 'images' | 'gpt_images' | 'threads' | 'plugins' | 'artifacts' | 'python' | 'bank' | 'photos'
+/** `seafile`, `immich`, `calendar` and `mail`: only with Seafile or Immich linked, a calendar connected, or a mail account linked. */
 export const ALWAYS_ON_TOOLS: ToolGroup[] = ['web', 'skills']
 /** `python`: only listed for accounts an admin gave the Python runner (the server hides the tool from everyone else). */
-export const TOOL_GROUPS: { id: ToolGroup; name: string; detail: string; seafile?: boolean; calendar?: boolean; mail?: boolean; python?: boolean; /** Only listed once a bank is linked, and never on by itself */ bank?: boolean }[] = [
+export const TOOL_GROUPS: { id: ToolGroup; name: string; detail: string; seafile?: boolean; immich?: boolean; calendar?: boolean; mail?: boolean; python?: boolean; /** Only listed once a bank is linked, and never on by itself */ bank?: boolean }[] = [
   { id: 'threads', name: 'Past threads', detail: 'Look back through your earlier conversations, in every project; start and manage chat threads (starting or deleting one asks you first)' },
   { id: 'images', name: 'Images', detail: 'Generate and tune pictures, inspect output, and learn style profiles from feedback' },
   { id: 'gpt_images', name: 'GPT images', detail: 'Pictures and small icons for diagrams with OpenAI gpt-image, once set up in Settings → Agents → Images' },
   { id: 'notes', name: 'Notes', detail: 'Search and make notes; changing or deleting one asks you first' },
   { id: 'calendar', name: 'Calendar', detail: 'Look through your calendars; adding, changing or deleting an event asks you first', calendar: true },
   { id: 'mail', name: 'Mail', detail: 'Search, read, draft, send and file email in your linked accounts; drafts, sends and changes ask you first every time; searches and reads too, unless you allow them (15 minutes in a thread, or always)', mail: true },
+  { id: 'photos', name: 'Photos', detail: 'Find photos in your Immich library by text in them, what they show, people, date, place or album, and look at them; read only', immich: true },
   { id: 'bank', name: 'Bank accounts', detail: 'Look at balances, search transactions and ask the bank for the newest, for the accounts you switched on for agents, read only; off unless you turn it on, and only for models you allowed', bank: true },
   { id: 'code', name: 'Code hosts', detail: 'Repositories, issues and pull requests' },
   { id: 'seafile', name: 'Seafile', detail: 'Find and read files', seafile: true },
@@ -151,7 +152,7 @@ export const TOOL_GROUPS: { id: ToolGroup; name: string; detail: string; seafile
 export const TOOL_CATEGORIES: { name: string; groups: ToolGroup[] }[] = [
   { name: 'Context', groups: ['threads', 'memory', 'projects'] },
   { name: 'Images', groups: ['images', 'gpt_images'] },
-  { name: 'Personal', groups: ['notes', 'calendar', 'mail', 'bank'] },
+  { name: 'Personal', groups: ['notes', 'calendar', 'mail', 'photos', 'bank'] },
   { name: 'Files & code', groups: ['code', 'seafile', 'seafile_write', 'files', 'terminal', 'artifacts', 'python'] },
   { name: 'Plugins', groups: ['plugins'] },
 ]
@@ -173,6 +174,7 @@ const TOOL_BLOCKED: Partial<Record<ToolGroup, { on: string; off: string }>> = {
   mail: { on: 'nothing to use: link a mail account first (Settings → Integrations → Mail)', off: 'a linked mail account (Settings → Integrations → Mail)' },
   seafile: { on: 'nothing to use: link Seafile first (Settings → Integrations → Seafile)', off: 'Seafile linked (Settings → Integrations → Seafile)' },
   seafile_write: { on: 'nothing to use: link Seafile first (Settings → Integrations → Seafile)', off: 'Seafile linked (Settings → Integrations → Seafile)' },
+  photos: { on: 'nothing to use: link Immich first (Settings → Integrations → Immich)', off: 'Immich linked (Settings → Integrations → Immich)' },
   files: { on: 'no work folder chosen (the folder button above)', off: 'a work folder (the folder button above)' },
   terminal: { on: 'from this app and the agents command, confined to the work folder', off: 'no terminal tool, here or in the agents command' },
 }
@@ -1028,6 +1030,16 @@ export function toolLabel(call: ToolCall, result?: string): string {
       return `Read ${readPagesOf(a.pages)}${s('path').split('/').pop() || s('path')} in ${s('library')}`
     case 'seafile_search':
       return `Searched ${s('library') || 'Seafile'} for “${s('query')}”`
+    case 'photos_search': {
+      const people = (Array.isArray(a.people) ? a.people : [a.people]).filter((p): p is string => typeof p === 'string' && !!p.trim())
+      const place = [s('city'), s('country')].filter(Boolean).join(', ')
+      return `Searched photos${s('text') ? ` for text “${s('text').slice(0, 80)}”` : ''}${s('description') ? ` for “${s('description').slice(0, 80)}”` : ''}${people.length ? ` of ${people.join(' and ')}` : ''}${place ? ` in ${place}` : ''}${s('album') ? ` in the album ${s('album')}` : ''}`
+    }
+    case 'photos_view': {
+      // From the start of the answer, which may be cut short.
+      const name = /^\{"id":"[0-9a-f-]{36}","name":("(?:[^"\\]|\\.)*")/.exec(result ?? '')
+      return `${a.metadata_only === true ? 'Read the details of' : 'Looked at'} ${name ? (JSON.parse(name[1]) as string).slice(0, 80) : 'a photo'}`
+    }
     case 'seafile_mkdir':
       return `Make folder ${s('path')} in ${s('library')}`
     case 'list_generated_images':

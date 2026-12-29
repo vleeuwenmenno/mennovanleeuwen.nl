@@ -430,7 +430,7 @@ export function AgentsSettings({ layout = 'tabs', onSection }: { layout?: 'sideb
           />
         </li>
         {TOOL_GROUPS.filter((g) => groupOffered(g, account)).map((g) => {
-          const blocked = !!((g.seafile && !account.seafile) || (g.calendar && !hasCalendar(account)) || (g.mail && !mailAccounts?.length))
+          const blocked = !!((g.seafile && !account.seafile) || (g.immich && !account.integrations.immich) || (g.calendar && !hasCalendar(account)) || (g.mail && !mailAccounts?.length))
           const on = settings.tools.includes(g.id)
           const { hint, muted } = toolState(g, on, blocked)
           return (

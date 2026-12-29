@@ -2681,7 +2681,7 @@ export function Conversation({ embedded, id, draftProject, projects, listThread,
           shortcut: `${enabled}/${groups.length}`,
           submenu: groups.map((g) => {
             const on = tools.includes(g.id)
-            const blocked = (g.seafile && !account.seafile) || (g.calendar && !hasCalendar(account)) || (g.mail && !mailAccounts?.length) || (g.id === 'files' && !workdir)
+            const blocked = (g.seafile && !account.seafile) || (g.immich && !account.integrations.immich) || (g.calendar && !hasCalendar(account)) || (g.mail && !mailAccounts?.length) || (g.id === 'files' && !workdir)
             const { hint, muted } = toolState(g, on, !!blocked)
             // Greyed but clickable while it is on, so it can be switched off; off and blocked it cannot be switched on.
             return { label: g.name, checked: on, muted: muted && on, disabled: muted && !on, hint, onSelect: () => void toggleTool(g.id) }
@@ -2770,7 +2770,7 @@ export function Conversation({ embedded, id, draftProject, projects, listThread,
         shortcut: `${enabled} of ${groups.length}`,
         submenu: groups.map((g): SheetItem => {
           const on = tools.includes(g.id)
-          const blocked = (g.seafile && !account.seafile) || (g.calendar && !hasCalendar(account)) || (g.mail && !mailAccounts?.length) || (g.id === 'files' && !workdir)
+          const blocked = (g.seafile && !account.seafile) || (g.immich && !account.integrations.immich) || (g.calendar && !hasCalendar(account)) || (g.mail && !mailAccounts?.length) || (g.id === 'files' && !workdir)
           const { hint, muted } = toolState(g, on, !!blocked)
           return { label: g.name, checked: on, muted: muted && on, disabled: muted && !on, hint, stay: true, onSelect: () => toggleTool(g.id) }
         }),
@@ -3733,6 +3733,7 @@ function ToolCard({ tag, whole, call: shortCall, result: shortResult, checked, p
   const events = call.name === 'calendar_list_events' && parsed && typeof parsed === 'object' && Array.isArray((parsed as { events?: unknown }).events) ? (parsed as { events: CalendarHit[]; more?: number }) : null
   // find_image's pictures, kept on this server (server/findImage.ts): only ids of that shape are shown.
   const found = call.name === 'find_image' && parsed && typeof parsed === 'object' && Array.isArray((parsed as { images?: unknown }).images) ? (parsed as { images: { reference?: string; title?: string; site?: string; page?: string }[] }).images.filter((i) => /^image:w[0-9a-f]{24}$/.test(i.reference ?? '')) : null
+  const photos = call.name === 'photos_search' && parsed && typeof parsed === 'object' && Array.isArray((parsed as { photos?: unknown }).photos) ? (parsed as { photos: unknown[] }).photos.length : null
   const mails = call.name === 'mail_search' && parsed && typeof parsed === 'object' && Array.isArray((parsed as { results?: unknown }).results) ? (parsed as { results: { account: string; conversations?: MailHit[] }[] }).results.flatMap((r) => r.conversations ?? []) : null
   if (approval)
     return (
@@ -3809,6 +3810,7 @@ function ToolCard({ tag, whole, call: shortCall, result: shortResult, checked, p
         {viewed.length > 0 && <span className="muted"> · {[...new Set(viewed)].join('; ')}</span>}
         {typeof pdfRead?.pages === 'number' && <span className="muted"> · {pdfRead.pages === 1 ? '1 page' : `pages ${String(pdfRead.read)} of ${pdfRead.pages}`}</span>}
         {found && <span className="muted"> · {found.length} {found.length === 1 ? 'picture' : 'pictures'}</span>}
+        {photos !== null && <span className="muted"> · {photos} {photos === 1 ? 'photo' : 'photos'}</span>}
         {events && (
           <span className="muted">
             {' '}

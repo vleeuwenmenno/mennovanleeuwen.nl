@@ -260,6 +260,13 @@ export function toolLines(call: ToolCall, result: string, w: number, verbose: bo
       const lines = found.map((e) => `${String(e.level)}: ${String(e.text)}${e.count ? ` (×${String(e.count)})` : ''}${e.at ? ` · ${String(e.at)}` : ''}`)
       return ok([under(toolLabel(call, result)), ...lines.slice(-max).flatMap((l) => wrap([seg(`     ${oneLine(l)}`, 'muted')], w))])
     }
+    case 'photos_search': {
+      const found = Array.isArray(obj?.photos) ? (obj.photos as { name?: unknown; taken?: unknown; place?: unknown }[]) : []
+      return ok([under(`Found ${found.length} ${found.length === 1 ? 'photo' : 'photos'}`), ...found.slice(0, max).map((p) => clipLine([seg(`     ${oneLine([p.name, p.taken, p.place].filter(Boolean).join(' · '))}`, 'muted')], w)), ...(!found.length && typeof obj?.note === 'string' ? wrap([seg(`     ${obj.note}`, 'muted')], w) : []), ...more(found.length - max, verbose)])
+    }
+    case 'photos_view':
+      // The picture itself shows in the Agents app.
+      return ok([under(oneLine([obj?.taken, obj?.place, obj?.dimensions, call.arguments?.metadata_only === true ? '' : 'see the picture in the Agents app'].filter(Boolean).join(' · '), 160))])
     case 'generate_image': {
       // Learning evidence shown instead of a job: one plain line, not the raw evidence.
       if (isImageReview(result)) return [header(call, 'yellow', w), under(IMAGE_REVIEW_LABEL)]

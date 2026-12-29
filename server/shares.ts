@@ -165,6 +165,10 @@ export function stepLabel(name: string, args: Record<string, unknown>): string {
     case 'seafile_search':
     case 'grep':
       return 'Searched files'
+    case 'photos_search':
+      return 'Searched photos'
+    case 'photos_view':
+      return 'Looked at a photo'
     case 'list_generated_images':
       return 'Listed generated images'
     case 'seafile_read':

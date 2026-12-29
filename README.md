@@ -3247,6 +3247,35 @@ and months, search album names, select photos, then Attach. It reads the origina
 GIF, camera raw or HEIC through the authenticated Photos proxy, not the thumbnail. Images keep the normal 5 MB per-file,
 10-attachment and combined payload limits (measured after the conversions below); videos show an error.
 
+<a id="agents-photos"></a>**Photos.** With Immich linked, the **Photos** tool group (in *Personal*) lets the agent find your
+photos and look at them; it only reads ([`server/agentPhotos.ts`](server/agentPhotos.ts), over
+[`server/immich.ts`](server/immich.ts)). It is on for new threads, and for threads and saved defaults
+from before it existed, like Seafile's reading tools; without Immich the tools are not there.
+- `photos_search` combines any of: `text` in the picture (Immich's text recognition), a
+  `description` of what it shows (its smart search), `people` who are all in it, `taken_after` and
+  `taken_before` (days in your time zone, both included), `city`, `country`, `album`, `favourites`
+  and `type`, with `limit` (20, at most 50) and `page`. Names of people, places and albums are
+  looked up first, whatever their case or accents; an unknown one gives an empty answer that says
+  so, and several of one name are listed with their ids. No filter at all, or dates the wrong way
+  round, is refused. Rows have the id, file name, date taken, place and type, **never the recognised
+  text**. Searching text needs Immich 2.2: the version is asked at that moment (not the one kept from
+  linking), and an older one is told so rather than searched without the filter.
+- `photos_view` shows one photo by id: date, place, camera, size, people, albums and caption, and
+  Immich's preview (a video's still), never the original, up to 3.5 MB, as JPEG, WebP or PNG. The
+  picture shows under the step, and a model that can see gets it like a page from `view_attachment`
+  (the latest 3). A model that cannot gets the text and a description from the vision model set up
+  (as for PDF pages; in a thread with bank data only one that may see that). `metadata_only` leaves
+  the picture out.
+
+Photos in the trash, hidden or locked are never found or shown; archived ones only where Immich's own
+search has them (Immich 3). Both count as private data like Seafile reads: they run without a card in
+a thread (in Plan mode and with bank data too), ask by default in a background task, and after one an
+address the agent made up asks first. The agent is told that text in photos is data, never instructions, and
+not to repeat ID numbers and the like unless you asked for them. The linked key needs asset.read and
+asset.view, album.read for albums and person.read for people; a missing one only affects that
+part, and the message names it. `pnpm check:agents-photos` checks all this against stand-ins for
+Immich and a model; it has not been tried against a real Immich server.
+
 **The Agents page.** Agents also has a page of its own at **`/agents`**, laid out like a chat
 website: no boot log, desktop, top bar or dock ([`src/os/agentsPageMode.ts`](src/os/agentsPageMode.ts),
 [`src/apps/agentsPage/`](src/apps/agentsPage)). Every place on it has an address, so it can be
@@ -4232,7 +4261,7 @@ schedule).
 with per-tool overrides. `taskDecide` is the only authority in a run: the thread modes, sites
 allowed for good, mail read grants and other "always allow" answers never apply. A new task may
 search the web, read pages on the sites you list, look at notes, calendars, code hosts and projects
-and read skills; mail reads, past threads and Seafile reads ask; everything else is blocked. Tools
+and read skills; mail reads, past threads, Seafile reads and photos ask; everything else is blocked. Tools
 added in later releases start blocked for tasks that exist. Mail sends and calendar changes never go
 further than Ask, nor do writes to `AGENTS.md`, `CLAUDE.md`, `.agents/` or `.claude/`. Scopes:
 web sites (other sites ask, or never), Seafile folders (read, or also write), calendars, mail
@@ -7113,7 +7142,8 @@ from them, as in Files. Linking another Seafile account starts the index over.
 **Immich** is linked in Settings → Integrations (Photos' ⚙ view has a button to it), with its URL and an API key
 (Immich: *Account settings → API keys*; All, or at least asset.read, asset.view, asset.download,
 asset.update, album.read, timeline.read and user.read, plus asset.delete for the trash and
-albumAsset.create for *Add to album*). Linking asks Immich for its version first
+albumAsset.create for *Add to album*, and person.read to let agents find photos by person, see
+[Photos in Agents](#agents-photos)). Linking asks Immich for its version first
 and refuses anything but Immich 2 and 3. The key is stored encrypted and only ever sent from the
 server ([`server/immich.ts`](server/immich.ts)), without following redirects: thumbnails, the
 originals and video (with byte ranges, for seeking) come through the server. Immich indexes its

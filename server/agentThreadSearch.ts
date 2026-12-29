@@ -23,7 +23,8 @@ function termsOf(query: unknown) {
   if (!terms.length) throw new HttpError(400, 'Supply at least one search term of two characters, or a non-ASCII word')
   return terms
 }
-function dayStart(value: unknown, zone: string, next = false): number | null {
+/** The start of a day (YYYY-MM-DD) in a zone; `next`: of the day after it. */
+export function dayStart(value: unknown, zone: string, next = false): number | null {
   if (value === undefined) return null
   if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) throw new HttpError(400, 'Use dates in YYYY-MM-DD form')
   const utc = Date.parse(`${value}T00:00:00Z`)

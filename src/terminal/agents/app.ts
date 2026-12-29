@@ -2159,7 +2159,7 @@ export class Session {
         const calendar = hasCalendar(getAccount())
         if (mailAccountsNow() === null) await loadMailAccounts()
         const mail = !!mailAccountsNow()?.length
-        const blocked = (g: (typeof TOOL_GROUPS)[number]) => !!((g.seafile && !seafile) || (g.calendar && !calendar) || (g.mail && !mail) || (g.id === 'files' && !(this.thread ? this.thread.workdir : this.workdir)))
+        const blocked = (g: (typeof TOOL_GROUPS)[number]) => !!((g.seafile && !seafile) || (g.immich && !getAccount().integrations.immich) || (g.calendar && !calendar) || (g.mail && !mail) || (g.id === 'files' && !(this.thread ? this.thread.workdir : this.workdir)))
         const picked = await this.choose('Tools', TOOL_GROUPS.filter((g) => !g.bank || groupOffered(g, getAccount())).map((g) => ({ value: g.id, label: g.name, hint: toolState(g, current.includes(g.id), blocked(g)).hint, checked: current.includes(g.id) })), true)
         if (!picked) return true
         // A blocked group can be switched off, not on.
