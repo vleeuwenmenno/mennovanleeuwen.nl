@@ -6390,6 +6390,13 @@ account can do this with its own artifacts ([`src/apps/ArtifactGit.tsx`](src/app
   repository or branch. A repository too large to list whole is looked at a folder deep, in at most eight folders, and the form says there may be more. The
   server only takes the folder it is given, but when that has no `index.html` (or is gone, after the app moved), the
   error names the ones that do.
+- **Name and icon** ([`server/artifactIdentity.ts`](server/artifactIdentity.ts)). A new artifact takes its title, icon and
+  kind (normal or game) from the files in the linked folder, each from the first of these that says it: `mvlos-artifact.json` (as in a downloaded .zip); a web app
+  manifest (the one the page links, else `manifest.webmanifest`, `site.webmanifest` or `manifest.json`: its name, its best icon, and *game* for the category `games`);
+  the page's `<title>` and icon links, then an `icon.svg`, `icon.png` or favicon next to it. An icon has to be in the folder and at most 512 KB; names like
+  *Document* or *Vite App* don't count. Without any of it the title is the repository's name. The installed app and [its own page](#own-page) use the same name and
+  icon. An artifact that still has the repository's name and no icon takes them with the next commit that changes its files; one
+  you named or gave an icon keeps what it has, and so does one that existed before you linked it. The files never turn the network on.
 - **Pulling.** **Sync now**, or by itself: the server looks every ten minutes (less often for an account
   with more than twenty linked artifacts, and less and less for a host that fails, up to once a day). However
   many commits there are, they become one version, noted as `Git 1a2b3c4: ` and the newest one's first line. A

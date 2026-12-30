@@ -3,7 +3,7 @@
 
 import assert from 'node:assert/strict'
 import { MANIFEST, readArtifactZip, slugOf, toBase64, zipFiles } from '../src/data/artifactPackage.ts'
-import { writeZip, type ZipInput } from '../src/data/zip.ts'
+import { readZip, writeZip, type ZipInput } from '../src/data/zip.ts'
 
 async function group(name: string, fn: () => Promise<void> | void) {
   await fn()
@@ -120,6 +120,12 @@ await group('manifest is optional and checked', async () => {
     assert.equal(got.network, false, bad)
     assert.equal(got.files.length, 1, bad)
   }
+})
+
+await group('a manifest among the files gives way to the package\'s', async () => {
+  const zip = await zipFiles(manifest, [{ path: 'index.html', bytes: enc.encode(html) }, { path: MANIFEST, bytes: enc.encode('{"format":"mvlos-artifact","title":"Old"}') }])
+  assert.equal((await readZip(zip)).entries.filter((e) => e.path === MANIFEST).length, 1)
+  assert.equal((await readArtifactZip(zip)).title, manifest.title)
 })
 
 await group('missing index.html', async () => {

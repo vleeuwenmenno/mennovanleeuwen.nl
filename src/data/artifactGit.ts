@@ -4,7 +4,7 @@
 //
 // HTTP API, for the signed-in owner of the artifact (404 otherwise):
 //
-// POST   /api/artifacts/git             LinkGitRequest + { title? }  -> ArtifactDetail   (a new artifact from a repository)
+// POST   /api/artifacts/git             LinkGitRequest + { title? }  -> ArtifactDetail   (a new artifact from a repository; its files say its icon and kind, and its title unless given)
 // GET    /api/artifacts/:id/git                                      -> ArtifactGitStatus (as last known; ?check asks the host)
 // POST   /api/artifacts/:id/git         LinkGitRequest               -> LinkGitResponse
 // DELETE /api/artifacts/:id/git                                      -> ArtifactGitStatus (the artifact and its versions stay)

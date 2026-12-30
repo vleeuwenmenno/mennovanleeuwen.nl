@@ -7,7 +7,8 @@ import { cutDiffs, diffText, partOf, textOf } from './artifactDiff.ts'
 import { FINDINGS_MAX, maskIn, scanName, scanText, type Found } from './secretScan.ts'
 import { readBlob, hashBytes } from './artifactBlobs.ts'
 import { branchHead, branchUrl, cannotWrite, commitUrl, findEntries, firstLine, gitSha, inFolder, inParallel, makeCommit, plain, readFolder, readRemoteFile, repoInfo, shortSha, type CommitFile, type Head, type Place, type RemoteFile } from './artifactGitHost.ts'
-import { addVersion, createArtifact, ensureArtifactTables, getArtifact, listFiles, readFile, requireArtifact } from './artifactStore.ts'
+import { identityOf, type ArtifactIdentity } from './artifactIdentity.ts'
+import { addVersion, createArtifact, ensureArtifactTables, getArtifact, libraryIcon, listFiles, readFile, requireArtifact } from './artifactStore.ts'
 import { accounts, type User } from './auth.ts'
 import { database, privateDigest } from './db.ts'
 import { onSourceGone, sources, type Source } from './forges.ts'
@@ -163,6 +164,27 @@ async function inputs(src: Source, p: Place, files: SyncedFile[], fetched: Map<s
   })
 }
 
+/** What the files say the artifact is called and looks like. */
+function identityIn(user: User, files: readonly SyncedFile[], fetched: Map<string, Buffer>): Promise<ArtifactIdentity> {
+  const hashes = new Map(files.map((f) => [f.path, f.hash]))
+  return identityOf({
+    paths: new Set(hashes.keys()),
+    read: async (path) => fetched.get(hashes.get(path)!) ?? readBlob(hashes.get(path)!),
+    library: (slug) => !!libraryIcon(user.id, slug),
+  })
+}
+
+/** The name of an artifact whose files don't say one. */
+const repoTitle = (repo: string) => repo.slice(0, ARTIFACT_LIMITS.titleChars)
+
+/** What a sync gives an artifact that still has the repository's name and no icon. One that was named or given an icon keeps both, and a game stays one. */
+async function identityToTake(user: User, row: Row, files: readonly SyncedFile[], fetched: Map<string, Buffer>): Promise<ArtifactIdentity> {
+  const { title, icon, kind } = await identityIn(user, files, fetched)
+  const now = requireArtifact(user.id, row.artifact_id)
+  if (now.title !== repoTitle(row.repo) || now.icon !== null) return {}
+  return { ...(title ? { title } : {}), ...(icon ? { icon } : {}), ...(kind === 'game' ? { kind } : {}) }
+}
+
 const noteOf = (head: Head) => `Git ${shortSha(head.sha)}${head.message ? `: ${head.message}` : ''}`
 
 /** Replaces what is kept about the last sync. Within the caller's transaction, or one of its own. */
@@ -252,15 +274,17 @@ async function lookAt(user: User, body: Record<string, unknown>) {
 /** The host is still linked to the account when what was read from it is written down. */
 const stillThere = (user: User, source: string) => void sourceOf(user, source)
 
-/** A new artifact whose first version is the folder's files, linked to it. */
+/** A new artifact whose first version is the folder's files, linked to it, with the name, icon and kind they say. */
 export async function createFromGit(user: User, body: Record<string, unknown>): Promise<ArtifactDetail> {
   ensureArtifactTables()
   if (body.title !== undefined && typeof body.title !== 'string') throw new HttpError(400, 'title must be a string')
   const { src, repo, p, head, folder } = await lookAt(user, body)
   const { synced, fetched } = await bringIn(user, null, src, p, folder.files)
   const files = await inputs(src, p, synced, fetched)
+  const own = await identityIn(user, synced, fetched)
   return createArtifact(user.id, {
-    title: (body.title as string | undefined)?.trim() || p.repo.slice(0, ARTIFACT_LIMITS.titleChars),
+    ...own,
+    title: (body.title as string | undefined)?.trim() || own.title || repoTitle(p.repo),
     files,
     note: noteOf(head),
     author: 'git',
@@ -299,12 +323,13 @@ export function linkGit(user: User, id: string, body: Record<string, unknown>): 
   })
 }
 
-/** A new version that is exactly `synced`, made of the current one. */
-async function takeVersion(user: User, id: string, src: Source, p: Place, current: number, mine: ArtifactFile[], synced: SyncedFile[], fetched: Map<string, Buffer>, head: Head, written: (version: number) => void) {
+/** A new version that is exactly `synced`, made of the current one. `linked`: the link it was made under before, whose artifact may still take its name and icon from the files. */
+async function takeVersion(user: User, id: string, src: Source, p: Place, current: number, mine: ArtifactFile[], synced: SyncedFile[], fetched: Map<string, Buffer>, head: Head, written: (version: number) => void, linked?: Row) {
   const have = new Map(mine.map((f) => [f.path, f.hash]))
   const want = new Set(synced.map((f) => f.path))
   const files = await inputs(src, p, synced.filter((f) => have.get(f.path) !== f.hash), fetched)
-  await addVersion(user.id, id, { base: current, expect: current, files, remove: mine.filter((f) => !want.has(f.path)).map((f) => f.path), note: noteOf(head), author: 'git', written: (_id, version) => written(version) })
+  const own = linked ? await identityToTake(user, linked, synced, fetched) : {}
+  await addVersion(user.id, id, { ...own, base: current, expect: current, files, remove: mine.filter((f) => !want.has(f.path)).map((f) => f.path), note: noteOf(head), author: 'git', written: (_id, version) => written(version) })
 }
 
 export function unlinkGit(user: User, id: string): Promise<ArtifactGitStatus> {
@@ -411,7 +436,7 @@ async function syncNow(user: User, row: Row, o: SyncOptions): Promise<string | u
   await takeVersion(user, id, src, row, version, mine, synced, fetched, head, (v) => {
     sourceOf(user, row.source)
     markSynced(row, head, tree, v, synced)
-  })
+  }, row)
   return `Version ${getArtifact(user.id, id)?.currentVersion} is Git’s ${shortSha(head.sha)}.`
 }
 

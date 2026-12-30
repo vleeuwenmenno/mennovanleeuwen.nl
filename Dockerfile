@@ -58,7 +58,7 @@ COPY src/data/videoModels.ts src/data/videoPlan.ts ./src/data/
 # Dictation: the vocabulary's matching and prompt, and the everyday words it never changes.
 COPY src/data/vocabulary.ts src/data/commonWords.ts ./src/data/
 # Artifacts (server/artifact*.ts): the shared contract and path rules
-COPY src/data/artifacts.ts src/data/artifactPaths.ts src/data/artifactGit.ts ./src/data/
+COPY src/data/artifacts.ts src/data/artifactPaths.ts src/data/artifactGit.ts src/data/artifactPackage.ts ./src/data/
 # Per-account limits (server/limits.ts): which there are, their defaults and how values are checked.
 COPY src/data/limits.ts ./src/data/
 # Thinking effort levels (server/agents.ts, server/agentClaude.ts): the same resolution as the app's.
