@@ -101,7 +101,8 @@ const ENTITIES: Record<string, string> = {
 
 type Token = { k: 'text'; v: string } | { k: 'start'; name: string; attrs: Map<string, string>; self: boolean } | { k: 'end'; name: string }
 
-function* tokens(s: string): Generator<Token> {
+/** Also reads the head of a linked artifact's page (server/artifactIdentity.ts). */
+export function* tokens(s: string): Generator<Token> {
   let i = 0
   const n = s.length
   while (i < n) {

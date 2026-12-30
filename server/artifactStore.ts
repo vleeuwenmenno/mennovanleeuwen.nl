@@ -190,7 +190,7 @@ function cleanKind(kind: unknown): ArtifactKind {
   return kind
 }
 
-const libraryIcon = (userId: number, slug: string) => database().prepare('SELECT body, updated_at FROM agent_icons WHERE user_id = ? AND slug = ?').get(userId, slug) as { body: Uint8Array; updated_at: number } | undefined
+export const libraryIcon = (userId: number, slug: string) => database().prepare('SELECT body, updated_at FROM agent_icons WHERE user_id = ? AND slug = ?').get(userId, slug) as { body: Uint8Array; updated_at: number } | undefined
 
 /** The picture behind an artifact's icon: a file of its current version, or a library icon. */
 function iconSource(userId: number, id: string, icon: string | null, version: number): { tag: string; hash: string; path: string } | { tag: string; body: Uint8Array } | null {

@@ -1,6 +1,7 @@
 // Artifact ZIP packages: the manifest, the file layout and the pure parts of exporting and
-// importing an artifact (src/data/artifactExport.ts has the browser and API side). Shared with
-// scripts/artifacts-export.ts, so no browser-only APIs.
+// importing an artifact (src/data/artifactExport.ts has the browser and API side). Shared with the
+// server (server/artifactIdentity.ts, so it is in the Dockerfile's COPY list) and
+// scripts/artifacts-export.ts: no browser-only APIs.
 
 import { ARTIFACT_LIMITS, type ArtifactFileInput, type ArtifactKind } from './artifacts.ts'
 import { checkArtifactPath } from './artifactPaths.ts'
@@ -20,6 +21,25 @@ export type ArtifactManifest = {
 }
 
 export type ImportedFiles = { title: string | null; icon: string | null; kind: ArtifactKind; network: boolean; files: ArtifactFileInput[] }
+
+/** The fields of a manifest's text that are what they should be (null: not said); null when it is not one, or not JSON. */
+export function readManifest(text: string): { title: string | null; icon: string | null; kind: ArtifactKind | null; network: boolean } | null {
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(text)
+  } catch {
+    return null
+  }
+  if (!parsed || typeof parsed !== 'object') return null
+  const m = parsed as Record<string, unknown>
+  if (m.format !== 'mvlos-artifact') return null
+  return {
+    title: typeof m.title === 'string' ? m.title : null,
+    icon: typeof m.icon === 'string' ? m.icon : null,
+    kind: m.kind === 'game' || m.kind === 'normal' ? m.kind : null,
+    network: m.network === true,
+  }
+}
 
 /** A file name for downloads and folders: lower-case, dashes, at most 60 characters. */
 export function slugOf(title: string): string {
@@ -46,7 +66,8 @@ export async function zipFiles(manifest: ArtifactManifest, files: { path: string
     inputs.push({ name: path, mtime: Date.now(), open: async () => ({ body: [bytes], size: bytes.length }) })
   }
   add(MANIFEST, new TextEncoder().encode(`${JSON.stringify(manifest, null, 2)}\n`))
-  for (const f of files) add(f.path, f.bytes)
+  // One of its own (from a repository, say) gives way to this one: a name is in a ZIP once.
+  for (const f of files) if (f.path !== MANIFEST) add(f.path, f.bytes)
   const chunks: Uint8Array[] = []
   for await (const chunk of writeZip(inputs, { folders: true })) chunks.push(chunk)
   return new Blob(chunks as BlobPart[], { type: 'application/zip' })
@@ -59,25 +80,9 @@ export async function readArtifactZip(zip: Blob): Promise<ImportedFiles> {
   const index = await readZip(zip)
   const range = async (from: number, to: number) => new Uint8Array(await zip.slice(from, to + 1).arrayBuffer())
 
-  let title: string | null = null
-  let icon: string | null = null
-  let kind: ArtifactKind = 'normal'
-  let network = false
   const manifestEntry = index.entries.find((e) => e.path === MANIFEST && !e.dir)
-  if (manifestEntry) {
-    try {
-      const parsed: unknown = JSON.parse(new TextDecoder().decode(await readEntry(manifestEntry, range)))
-      if (parsed && typeof parsed === 'object' && (parsed as Record<string, unknown>).format === 'mvlos-artifact') {
-        const m = parsed as Record<string, unknown>
-        if (typeof m.title === 'string') title = m.title
-        if (typeof m.icon === 'string') icon = m.icon
-        if (m.kind === 'game') kind = 'game'
-        if (typeof m.network === 'boolean') network = m.network
-      }
-    } catch {
-      /* no manifest we understand */
-    }
-  }
+  // One that can't be unpacked is as good as none.
+  const manifest = manifestEntry ? readManifest(new TextDecoder().decode(await readEntry(manifestEntry, range).catch(() => new Uint8Array()))) : null
 
   let entries = index.entries.filter((e) => !e.dir && e.path !== MANIFEST && !JUNK(e.path))
 
@@ -110,5 +115,5 @@ export async function readArtifactZip(zip: Blob): Promise<ImportedFiles> {
   }
   if (!files.some((f) => f.path === 'index.html')) throw new Error('No index.html in this zip')
 
-  return { title, icon, kind, network, files }
+  return { title: manifest?.title ?? null, icon: manifest?.icon ?? null, kind: manifest?.kind ?? 'normal', network: manifest?.network ?? false, files }
 }

@@ -390,6 +390,80 @@ for (const kind of ['github', 'gitea'] as const) {
     it(`refused before the host is asked: ${JSON.stringify(wrong)}`, res.status === 400 || res.status === 404, res.body)
   }
 
+  // What it is called and looks like: by its own files, in the folder that was linked.
+  const svg = '<svg xmlns="http://www.w3.org/2000/svg"><title>Drawing</title></svg>'
+  const pack = (m: J) => JSON.stringify({ format: 'mvlos-artifact', formatVersion: 1, ...m })
+  const namedIds: string[] = []
+  /** An artifact made from the files under game/, next to other files that say other things. */
+  const named = async (files: Record<string, any>, more: J = {}) => {
+    const b = host.repo('octo', `named-${kind}-${host.repos.length}`)
+    host.commit(b, 'main', 'Named', { 'mvlos-artifact.json': pack({ title: 'Outside', icon: '🚫' }), 'icon.svg': svg, ...Object.fromEntries(Object.entries({ 'index.html': '<p>x', ...files }).map(([path, v]) => [`game/${path}`, v])) })
+    const res = await call('POST', '/git', { source, owner: 'octo', repo: b.name, branch: 'main', folder: 'game', ...more })
+    if (res.body.id) namedIds.push(res.body.id)
+    return { repo: b, id: res.body.id as string, status: res.status, body: res.body, said: [res.body.title === b.name ? '(repo)' : res.body.title, res.body.icon ?? '-', res.body.kind].join(' | ') }
+  }
+  const says = async (what: string, files: Record<string, any>, want: string, more: J = {}) => {
+    const got = await named(files, more)
+    it(`identity: ${what}`, got.status === 200 && got.said === want, got.status === 200 ? got.said : got.body)
+    return got
+  }
+  const web = (m: J) => JSON.stringify({ name: 'Web name', short_name: 'Web', icons: [{ src: 'art/small.png', sizes: '48x48' }, { src: './art/big.png', sizes: '192x192 512x512' }], ...m })
+  const art = { 'art/small.png': 'small', 'art/big.png': 'big' }
+  const moon = '<!doctype html>\n<html lang="en"><head><meta charset="utf-8">\n<title>Moonward</title>\n<style>b{}</style></head><body><h1>x</h1></body></html>'
+
+  await says('nothing to go by: the repository’s name, and nothing from outside the folder', {}, '(repo) | - | normal')
+  const farm = await says('only a <title>, and an icon.svg no page links', { 'index.html': moon, 'icon.svg': svg }, 'Moonward | icon.svg | normal')
+  it('identity: …with a picture to show, for the home screen as well', (await realFetch(`${base}${farm.body.iconUrl}`)).status === 200, farm.body.iconUrl)
+  const all = { 'mvlos-artifact.json': pack({ title: ' Package ', icon: '🚜', kind: 'game', network: true }), 'manifest.webmanifest': web({}), 'index.html': moon, 'icon.svg': svg, ...art }
+  const first3 = await says('the package’s manifest comes first', all, 'Package | 🚜 | game')
+  it('identity: …but never turns the network on', first3.body.network === false)
+  await says('a title that was asked for wins; the rest is still the files’', all, 'Asked for | 🚜 | game', { title: 'Asked for' })
+  await says('what the package doesn’t say comes from the next', { ...all, 'mvlos-artifact.json': pack({ title: 'Package' }) }, 'Package | art/big.png | normal')
+  await says('a package’s icon can be a file', { ...all, 'mvlos-artifact.json': pack({ icon: 'art/small.png' }) }, 'Web name | art/small.png | normal')
+  await says('…a library picture this account doesn’t have is passed over', { ...all, 'mvlos-artifact.json': pack({ icon: 'icon:not-here' }) }, 'Web name | art/big.png | normal')
+  await says('a package that says normal is no game', { ...all, 'mvlos-artifact.json': pack({ kind: 'normal' }), 'manifest.webmanifest': web({ categories: ['games'] }) }, 'Web name | art/big.png | normal')
+  await says('a web manifest before the page: the largest icon, and its category', { 'index.html': moon, 'manifest.json': web({ categories: ['Entertainment', 'Games'] }), ...art }, 'Web name | art/big.png | game')
+  await says('a drawing before any size; one color only is no icon', { 'site.webmanifest': web({ name: ' ', icons: [{ src: 'mono.svg', purpose: 'monochrome' }, { src: 'art/big.png', sizes: '512x512' }, { src: 'any.svg', sizes: 'any', purpose: 'maskable monochrome' }] }), 'mono.svg': svg, 'any.svg': svg, ...art }, 'Web | any.svg | normal')
+  await says('the manifest the page links, its addresses from where it is', { 'index.html': `<link rel="manifest" href="./pwa/app.json?v=1">${moon}`, 'manifest.json': web({ name: 'Not this' }), 'pwa/app.json': web({ name: 'Linked', icons: [{ src: '../art/small.png' }, { src: '/art/big.png', sizes: '512x512' }] }), ...art }, 'Linked | art/big.png | normal')
+  await says('the page’s own icons, the best of them', { 'index.html': '<head><!-- <title>Old</title> --><script>"<title>Script</title>"</script><title>\n  Tom &amp; Jerry&#39;s\n  game </title><link rel="shortcut icon" href="favicon.ico"><link rel=apple-touch-icon href="art/touch%20me.png"><link rel="icon" sizes="32x32" href="art/small.png"><link rel="mask-icon" href="icon.svg">', 'favicon.ico': 'ico', 'icon.svg': svg, 'art/touch me.png': 'touch', ...art }, 'Tom & Jerry\'s game | art/touch me.png | normal')
+  await says('names nobody chose are no names', { 'index.html': `<title>Vite + React + TS</title>`, 'manifest.json': JSON.stringify({ name: 'Create React App Sample', short_name: 'React App' }) }, '(repo) | - | normal')
+  await says('nor a drawing’s title in the page', { 'index.html': `<body>${svg}<title>Late</title>` }, '(repo) | - | normal')
+
+  // Somebody else's files: what can't be used is passed over, and never stops it.
+  await says('a broken package and manifest', { 'mvlos-artifact.json': '{"format":', 'manifest.webmanifest': 'not json', 'index.html': moon }, 'Moonward | - | normal')
+  for (const odd of ['null', '[]', '5', '{"name":{},"short_name":[],"icons":{"128":"icon.svg"},"categories":"games"}', '{"icons":[null,5,"x",{"src":5},{"src":""}]}', '['.repeat(60_000)]) await says(`a manifest that is ${odd.slice(0, 40)}`, { 'mvlos-artifact.json': odd, 'manifest.webmanifest': odd, 'index.html': moon }, 'Moonward | - | normal')
+  await says('icons from elsewhere, outside the folder, or not there', { 'index.html': moon, 'manifest.json': web({ icons: ['../icon.svg', '%2e%2e/icon.svg', '/../icon.svg', 'https://evil.example/icon.svg', '//evil.example/icon.svg', 'data:image/svg+xml,<svg/>', 'javascript:x.svg', 'gone.svg', 'index.html', '..\\icon.svg', '%zz.svg'].map((src) => ({ src, sizes: '512x512' })) }) }, 'Web name | - | normal')
+  await says('a package’s icon from outside the folder', { 'mvlos-artifact.json': pack({ title: 'Out', icon: '../icon.svg' }) }, 'Out | - | normal')
+  await says('an icon too large, or empty, makes way for the next', { 'index.html': `<link rel="icon" href="huge.svg"><link rel="icon" href="none.png" sizes="99x99"><link rel="icon" href="art/small.png">`, 'huge.svg': Buffer.alloc(512 * 1024 + 1, 32), 'none.png': '', ...art }, '(repo) | art/small.png | normal')
+  const wide = await named({ 'mvlos-artifact.json': pack({ title: `\u202e\u0007${'a'.repeat(76)}😀😀😀` }) })
+  it('identity: a title is cut to length, whole characters, without what hides in it', wide.body.title === `${'a'.repeat(76)}😀😀`, wide.body.title)
+  await says('a manifest too long to read', { 'manifest.json': web({ pad: 'x'.repeat(130 * 1024) }), 'index.html': moon, ...art }, 'Moonward | - | normal')
+  const began = performance.now()
+  for (const h of ['<link rel=icon href=x.svg '.repeat(9000), '<title>'.repeat(36_000), '<!--'.repeat(64_000), `<title>${' '.repeat(250_000)}`, '<link rel="'.repeat(23_000), `<title>${'&'.repeat(250_000)}`]) await named({ 'index.html': h })
+  it('identity: a page made to be slow isn’t', performance.now() - began < 5000, performance.now() - began)
+
+  // An artifact from before its files said so, or that nobody named: at the next version.
+  const later = async (what: string, patch: J | null, want: string, files: Record<string, string> = {}) => {
+    const b = await named({})
+    if (patch) await call('PATCH', `/${b.id}`, patch)
+    host.commit(b.repo, 'main', 'Said so', { 'game/mvlos-artifact.json': pack({ title: 'Now named', icon: 'icon.svg', kind: 'game' }), 'game/icon.svg': svg, ...files })
+    const synced = await call('POST', `/${b.id}/git/sync`, {})
+    const a = getArtifact(1, b.id)!
+    it(`identity: ${what}`, synced.body.version === 2 && [a.title === b.repo.name ? '(repo)' : a.title, a.icon ?? '-', a.kind].join(' | ') === want, a)
+    return b
+  }
+  const healed = await later('a sync names one that still has the repository’s name and no icon', null, 'Now named | icon.svg | game')
+  host.commit(healed.repo, 'main', 'Renamed', { 'game/mvlos-artifact.json': pack({ title: 'Another', icon: '🚜' }) })
+  await call('POST', `/${healed.id}/git/sync`, {})
+  it('identity: …once: after that the name and icon stay', getArtifact(1, healed.id)!.currentVersion === 3 && getArtifact(1, healed.id)!.title === 'Now named' && getArtifact(1, healed.id)!.icon === 'icon.svg')
+  await later('a name of the user’s own stays, and so does everything with it', { title: 'My own' }, 'My own | - | normal')
+  await later('an icon of the user’s own as well', { icon: '🌙' }, '(repo) | 🌙 | normal')
+  await later('what the user called a game stays one', { kind: 'game' }, 'Now named | icon.svg | game', { 'game/mvlos-artifact.json': pack({ title: 'Now named', icon: 'icon.svg', kind: 'normal' }) })
+  const mineOwn = (await call('POST', '', { title: 'Kept', files: [{ path: 'index.html', text: 'mine' }] })).body.id as string
+  await call('POST', `/${mineOwn}/git`, { source, owner: 'octo', repo: healed.repo.name, branch: 'main', folder: 'game', start: 'git' })
+  it('identity: linking one that exists leaves its name and icon alone', getArtifact(1, mineOwn)!.currentVersion === 2 && getArtifact(1, mineOwn)!.title === 'Kept' && getArtifact(1, mineOwn)!.icon === null)
+  for (const x of [...namedIds, mineOwn]) await call('DELETE', `/${x}`)
+
   // Finding the folder with the app in it.
   const search = async (files: Record<string, any>, before = () => {}) => {
     const b = host.repo('octo', `find-${kind}-${host.repos.length}`)
