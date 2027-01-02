@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- CameraFiles: only the photos being taken for the cloud desktop. -->
+<paths xmlns:android="http://schemas.android.com/apk/res/android">
+    <cache-path name="photo" path="camera/" />
+</paths>

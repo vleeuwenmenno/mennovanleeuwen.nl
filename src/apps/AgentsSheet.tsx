@@ -87,8 +87,8 @@ export function BottomSheet({ onClose, label, head, foot, className = '', onKeyD
   )
 }
 
-/** A menu item in a sheet: `stay` keeps the sheet open when it is picked (a tool switched on or off). */
-export type SheetItem = MenuItem & { stay?: boolean; icon?: ReactNode; submenu?: SheetItem[] }
+/** A menu item in a sheet: `stay` keeps the sheet open when it is picked (a tool switched on or off); `heading` names the group under a separator. */
+export type SheetItem = MenuItem & { stay?: boolean; icon?: ReactNode; submenu?: SheetItem[]; heading?: string }
 
 /**
  * A menu (the same items as openMenuAt's) as a bottom sheet: big rows with a hint line, a ✓ on the
@@ -107,7 +107,8 @@ export function MenuSheet({ title, items, onClose }: { title: string; items: She
     titles.push(next.label)
     list = next.submenu as SheetItem[]
   }
-  const here = titles.at(-1)
+  // "Attach…" opens "Attach": the dots only promise that more follows.
+  const here = titles.at(-1)?.replace(/…$/, '')
   return (
     <BottomSheet
       onClose={onClose}
@@ -126,6 +127,7 @@ export function MenuSheet({ title, items, onClose }: { title: string; items: She
     >
       <ul className="ash-menu" role="menu">
         {list.map((item, i) => {
+          if ('separator' in item && item.heading) return <li key={`s${i}`} className="ash-group" role="presentation">{item.heading}</li>
           if ('separator' in item) return <li key={`s${i}`} className="ash-sep" role="separator" />
           const sub = !!item.submenu?.length
           return (

@@ -18,7 +18,7 @@ import type { MessageSize } from './messageSize'
 import type { SubagentInfo, SubagentOverview, SubagentStep } from './agentSubagents'
 import { labelUrl } from './agentWebRecovery'
 import { artifactReadLabel, pythonStep, terminalStep, type CallWriting } from './agentSteps'
-import { isHeifFile, isRawFile, stillPicture } from './stillPicture'
+import { fitPicture, isHeifFile, isRawFile, stillPicture } from './stillPicture'
 import { calendarTime, isPluginTool, pluginToolWords, type PluginAbout } from './toolCard'
 import { whisperLanguage } from './vocabulary'
 
@@ -1123,8 +1123,12 @@ const base64 = (buf: ArrayBuffer) => {
   return btoa(bin)
 }
 
-/** A file (from this computer or fetched from Seafile) as an attachment: text, or a picture. */
-export async function toAttachment(blob: Blob, name: string, source: string, onProgress?: (note: string) => void): Promise<Attachment> {
+/**
+ * A file (from this computer or fetched from Seafile) as an attachment: text, or a picture.
+ * `fitImage`: a picture over this many bytes is drawn down to it rather than refused (photos from a
+ * phone's camera or library, data/photoAttachments.ts photoShare).
+ */
+export async function toAttachment(blob: Blob, name: string, source: string, onProgress?: (note: string) => void, fitImage?: number): Promise<Attachment> {
   const mime = blob.type || ''
   // PDFs go in as their text, read here with pdf.js (loaded only now), page by page, with a
   // picture of each page whose text does not carry it (a scan, a chart): data/pdfRead.ts.
@@ -1146,7 +1150,8 @@ export async function toAttachment(blob: Blob, name: string, source: string, onP
   // a multi-picture JPEG (iPhone gain or depth maps) as its primary picture (data/stillPicture.ts).
   const converted = isRawFile(name, mime) || isHeifFile(name, mime)
   if (converted || /^image\/(png|jpe?g|webp|gif)$/.test(mime) || /\.(png|jpe?g|webp|gif)$/i.test(name)) {
-    const still = await stillPicture(blob, name, MAX_IMAGE)
+    const read = await stillPicture(blob, name, fitImage ?? MAX_IMAGE)
+    const still = fitImage !== undefined ? await fitPicture(read, name, fitImage) : read
     if (still.size > MAX_IMAGE) throw new Error(`${name} is over 5 MB`)
     return { name, source, kind: 'image', mime: converted ? 'image/jpeg' : still.type || mime || 'image/png', size: still.size, data: base64(await still.arrayBuffer()) }
   }

@@ -74,13 +74,33 @@ The app (**MvL OS**, `nl.mvlos.experiment`) opens on a native chooser
 with its own WebView data directory (`MvlosApplication`), so its cookies, storage, cache and
 service workers never mix with the on-device desktop's. The page gets no native bridge, no
 JavaScript interface and no file or content access; camera, microphone and location requests are
-denied; downloads aren't supported yet. Uploads use Android's own document picker, and only
-`content://` documents of other apps are passed on, never `file://` paths or this app's own files. Only the saved server's exact origin (scheme, host, port)
+denied; downloads aren't supported yet. Only the saved server's exact origin (scheme, host, port)
 loads in it (`CloudPolicy.java`, unit-tested): other sites open in the browser after a tap,
 anything else is refused, including form POSTs and redirects that would leave the origin. The
 user agent ends in ` MvLOSApp/<version>` so the site can show app hints
 (`src/os/nativeApp.ts inCloudApp`); it grants nothing. `mvlosapp://chooser`, followed from a tap,
 opens the chooser and does nothing else.
+
+**File inputs** open what they ask for (`FileChoice.java`, unit-tested), all of it the system's own, and
+none of it needs a permission:
+
+- `capture` with pictures (`accept="image/*"`) opens the phone's **camera app** for one full-size photo.
+  The app itself has no camera permission and asks for none. It lends the camera app one empty address to
+  write to (`CameraFiles.java`: a provider of its own that is not exported and serves only
+  `cache/camera`), takes the grant back when the camera closes, and hands the page that address only:
+  nothing else the camera app answers is read. A cancelled photo is deleted at once, the others when the
+  cloud desktop opens or closes, on sign-out, and by the next photo once they are an hour old. Without a
+  camera app it says so and opens the photo picker.
+- Any picture and nothing else (`image/*`) opens Android's **photo picker**, one or several, which shows
+  the app only what is picked. Where a phone has none (older Android), the document picker opens on
+  pictures instead.
+- Everything else opens the **document picker**, with the accepted MIME types.
+
+What a picker returns is untrusted: only `content://` documents of other apps are passed on, never
+`file://` paths or this app's own files. Cancelling tells the page nothing was picked. Each of the three
+has its own result launcher, because Android also answers "cancelled" for an app that isn't there, which
+must not count as the answer of the picker opened instead. If Android ends the app while the camera is
+open (little memory), the app comes back on its page without the photo.
 
 **Starting on a slow network.** The page registers the service worker as `/sw.js?app=1` in the
 app, so the worker starts the page from its cache at once and checks for a release in the background
@@ -223,7 +243,8 @@ the building machine's debug key (`~/.android/debug.keystore`): an APK built wit
 can't update an installed one, so uninstall the old one first (that clears its guest data).
 `./gradlew testExperimentDebugUnitTest testAgentsDebugUnitTest` runs the server address, navigation
 and cookie checks for both apps (`ServerUrlTest`, `CloudPolicyTest`, `AgentsPolicyTest`,
-`CloudLoginCookiesTest`, `NativeGoogleTest`, `NativeGoogleErrorsTest`). `-PmvlosTest` builds an emulator
+`CloudLoginCookiesTest`, `NativeGoogleTest`, `NativeGoogleErrorsTest`) and what file inputs open
+(`FileChoiceTest`). `-PmvlosTest` builds an emulator
 test variant (version `1.5-test`) that also trusts user-installed CAs in the debuggable build and
 lets Chrome DevTools inspect the cloud WebView, for testing against a local HTTPS server with a
 test CA; never hand that build to users. Without the flag the APK trusts system CAs only.
@@ -301,7 +322,8 @@ styles); like ` MvLOSApp/` it grants nothing.
 
 - No JavaScript bridge, script message handler or injected script: the page gets what a website
   gets. Android keeps the cloud desktop's rules (own `:cloud` process and WebView data, no file or
-  content access, uploads only through the system document picker, downloads not supported).
+  content access, photos and files only through the system's camera app and pickers, see *File inputs*
+  above, downloads not supported).
 - Only the configured server's exact origin (scheme, host, port) loads, and on it only `/agents`
   and the places under it (`CloudPolicy.classify(…, "/agents")`, `Policy.swift`, unit-tested).
   The rest of the same server (the desktop, "Open in MvL OS ↗" links, `/play/…`) opens in the
@@ -322,9 +344,9 @@ styles); like ` MvLOSApp/` it grants nothing.
   desktop (which denies it), MvL Agents grants audio capture only to the configured server's own
   origin, only while one of its `/agents` pages is shown, and only after the system permission
   (Android `RECORD_AUDIO`, asked on first use; iOS `NSMicrophoneUsageDescription`, main frame
-  only). Camera capture, protected media and location are always denied. On iOS a file input can
-  still offer the camera picker for attaching a photo (that needs `NSCameraUsageDescription`), which
-  hands the page only the photo taken.
+  only). Camera capture by the page, protected media and location are always denied. Attaching a photo
+  goes through a file input, which hands the page only the photo taken: the camera app on Android (no
+  permission), the system's camera sheet on iOS (that needs `NSCameraUsageDescription`).
 - **Native Google sign-in** (Android's account picker) is off in MvL Agents: it needs an Android
   OAuth client for `nl.mvlos.agents` and the release key's SHA-1 in the server's Google Cloud
   project (`keytool -list -v -keystore mvl-agents-release.jks -alias mvl-agents`), added to
@@ -394,7 +416,9 @@ open MvLAgents.xcodeproj # choose your team under Signing to run it on a phone
 What is verified: the Android flavor builds, its release signing and version, and its unit tests
 (navigation scope, microphone origin, sign-in redirect), and the server's allowlist in
 `pnpm check:auth-identities`; the iOS app's address and navigation logic was compiled and checked
-with Swift on Linux and its project generated with XcodeGen. Not yet verified: the iOS build itself
+with Swift on Linux and its project generated with XcodeGen. On an Android 15 emulator the file inputs
+were tried for real: a photo from the camera app, one and several from the photo picker, a document,
+cancelling each, no camera app, and the app ended while the camera was open. Not yet verified: the iOS build itself
 (first run in the release workflow), and both apps on real phones (keyboard, insets, dictation,
 sign-in).
 
@@ -3242,7 +3266,28 @@ downloading it again; Seafile is asked on every call whether it is still the sam
 dropped when the link changes. `pnpm check:agents-seafile-pdf` covers all this with a stand-in Seafile,
 browser and models; `pnpm check:browser-pdf` reads real PDFs in the real image.
 
-**From Photos…** opens a read-only picker for connected Seafile and Immich libraries: browse albums
+<a id="agents-attach"></a>**Attaching.** On a touch screen *Attach…* opens its own sheet
+([`src/apps/AgentsAttach.tsx`](src/apps/AgentsAttach.tsx)), the device first and MvL OS's libraries apart
+from it: **Camera** (take a photo now), **Photo library** (one or more), **Browse files** (any file), then
+**MvL Photos** and, with Seafile linked, **Seafile**. It is the first row of a phone's **+**, what a
+tablet's **+** opens at once, and in the message box's own menu. With a mouse **+** stays one short menu:
+*From this computer…*, *From MvL Photos…*, *From Seafile…*. The three device rows are plain file inputs
+(`capture`, `accept="image/*"`, no `accept`), so what opens is the system's: on iOS *Camera* goes straight
+to the camera and *Photo library* shows iOS's own short menu; the Android app answers them natively
+(*File inputs* under "Android app").
+
+Everything attached is read the same way, and files keep their limits (pictures 5 MB each, text 1 MB, PDFs
+40 MB, 10 in a message). Large still photos from **Camera** and **Photo library** are resized
+to JPEGs of at most 5 MB each,
+sharing what room the message has left (14 MB of text and base64 together) with half a megabyte kept for
+each attachment still to come, so ten photos taken one by one fit too (`photoShare` in
+[`src/data/photoAttachments.ts`](src/data/photoAttachments.ts)). Photos that fit go unchanged. GIFs keep their animation.
+If a selection would exceed the message limit, including when another import finishes first,
+the composer keeps the earlier attachments and asks you to pick fewer files. Of more than
+10, the rest is left out and the message box says how many. `pnpm check:agents-attach <dev server>` checks
+the sheets and menus at 320, 390, 1024 and 1280 px, which chooser each row opens, and the sizes.
+
+**MvL Photos** opens a read-only picker for connected Seafile and Immich libraries: browse albums
 and months, search album names, select photos, then Attach. It reads the original PNG, JPEG, WebP,
 GIF, camera raw or HEIC through the authenticated Photos proxy, not the thumbnail. Images keep the normal 5 MB per-file,
 10-attachment and combined payload limits (measured after the conversions below); videos show an error.
@@ -3330,8 +3375,8 @@ tasks, memory, settings, sharing, the model and effort pickers, attachments and 
   `--vvh` from [`src/os/viewport.ts`](src/os/viewport.ts)), so it fills the screen exactly, with no
   strip of background under it, and with the keyboard up the message box sits right on top of it; a
   document scroll iOS leaves behind after the keyboard closes is put back. The message box keeps one
-  row: **+**, the model, the microphone and Send. **+** opens a sheet with attach (Files, Photos, This
-  device), Mode, Tools (the categories with their counts, each opening its switches), Work folder,
+  row: **+**, the model, the microphone and Send. **+** opens a sheet with *Attach…* (see *Attaching* under
+  Agents), Give to a subagent…, Mode, Tools (the categories with their counts, each opening its switches), Work folder,
   Image settings and Permissions, and gets a dot when one of them is out of the ordinary (Deep
   research, fewer tools, a folder, Bypass); the top bar keeps only ☰, the title, the mail chip, the
   context ring, Share and the menu. An empty chat has the box at the bottom, within reach of a thumb,

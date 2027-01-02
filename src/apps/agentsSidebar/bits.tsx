@@ -93,6 +93,18 @@ export const ICONS: Record<string, ReactNode> = {
       <path d="M21 16l-5-5-9 9" />
     </>
   ),
+  camera: (
+    <>
+      <path d="M4 7h3.5L9 4.5h6L16.5 7H20a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V8a1 1 0 0 1 1-1z" />
+      <circle cx="12" cy="13" r="3.5" />
+    </>
+  ),
+  album: (
+    <>
+      <rect x="3" y="8" width="18" height="12" rx="1" />
+      <path d="M6 4.5h12M21 17l-5-4-7 7" />
+    </>
+  ),
   clip: <path d="M20 11.5l-8 8a5 5 0 0 1-7-7l8.5-8.5a3.3 3.3 0 0 1 4.7 4.7l-8.5 8.5a1.7 1.7 0 0 1-2.4-2.4L15 7" />,
   bank: <path d="M3 10l9-6 9 6zM5 10v8M10 10v8M14 10v8M19 10v8M3 20h18" />,
   shield: <path d="M12 3l7 3v5c0 5-3.5 8.5-7 10-3.5-1.5-7-5-7-10V6z" />,

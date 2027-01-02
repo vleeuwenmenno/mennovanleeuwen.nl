@@ -52,8 +52,38 @@ function photoKind(b: Uint8Array): 'raw' | 'heif' | null {
   return /^ftyp(heic|heix|hevc|hevx|heim|heis|mif1|msf1)$/.test(brand) ? 'heif' : null
 }
 
+/** The most the attachments of one message may be together, in characters of text and base64 (server/agents.ts). */
+const MAX_TOGETHER = 14_000_000
+type Sized = { kind: string; data?: string; text?: string; /** A PDF's page pictures count too */ pdf?: { pictures: { data: string }[] } }
+const together = (files: Sized[]) => files.reduce((size, file) => size + (file.kind === 'image' ? file.data?.length ?? 0 : (file.text?.length ?? 0) + (file.pdf?.pictures.reduce((n, p) => n + p.data.length, 0) ?? 0)), 0)
+
 /** Match the normal Agents count and combined text/base64 payload limits, without dropping files. */
-export function checkPhotoAttachmentBudget(files: { kind: string; data?: string; text?: string }[]) {
+export function checkPhotoAttachmentBudget(files: Sized[]) {
   if (files.length > 10) throw new Error('At most 10 attachments can be added. Remove an attachment first.')
-  if (files.reduce((size, file) => size + (file.kind === 'image' ? file.data?.length ?? 0 : file.text?.length ?? 0), 0) > 14_000_000) throw new Error('The attachments are too big together. Attach fewer photos.')
+  if (together(files) > MAX_TOGETHER) throw new Error('The attachments are too big together. Attach fewer photos.')
+}
+
+/** What a photo needs at the least to still be a useful picture (about 1700 pixels wide). */
+const SMALL_PHOTO = 512 * 1024
+
+/**
+ * The most bytes each of these new photos may have for all of them to go in one message with what is
+ * already attached: the room that is left shared fairly (small ones keep their size, the rest split
+ * what remains), at most 5 MB each. Half a megabyte is kept free for each attachment still to come, as
+ * camera photos are added one by one and the tenth must fit too. `sizes`: Infinity for one whose size
+ * changes when it is read (HEIC, raw). Phone photos are often 3 to 12 MB, so a few would otherwise be
+ * refused.
+ */
+export function photoShare(sizes: number[], attached: Sized[]): number {
+  // base64 is 4 characters per 3 bytes, rounded up per file.
+  const free = Math.max(0, Math.floor(((MAX_TOGETHER - together(attached)) * 3) / 4) - sizes.length * 3)
+  const later = Math.max(0, 10 - attached.length - sizes.length) * SMALL_PHOTO
+  let room = Math.max(free - later, Math.min(free, sizes.length * SMALL_PHOTO))
+  const sorted = [...sizes].sort((a, b) => a - b)
+  for (const [i, size] of sorted.entries()) {
+    const share = Math.floor(room / (sorted.length - i))
+    if (size > share) return Math.min(share, MAX_PHOTO_ATTACHMENT)
+    room -= size
+  }
+  return MAX_PHOTO_ATTACHMENT
 }

@@ -41,6 +41,8 @@
     <string name="clear_cache_hint">If the app shows an old or broken page: Clear cache deletes the copy it keeps and loads it again. You stay signed in.</string>
     <string name="clear_cache_failed">The cache could not be cleared. Try again.</string>
     <string name="cloud_no_downloads">Downloads are not supported in the app yet. Use the site in a browser to download files.</string>
+    <string name="cloud_no_camera">No camera app could be opened. Pick a photo instead.</string>
+    <string name="cloud_no_photo">The camera app did not hand over a photo. Try again, or pick one from your photos.</string>
     <string name="login_old_server_title">Sign-in needs a server update</string>
     <string name="login_old_server_body">%1$s does not support signing in from the app yet: it needs a newer MvL OS version with app sign-in. You can keep using it here as a guest, or sign in on the site in a browser.</string>
     <string name="login_not_configured">%1$s supports app sign-in but is not set up for it: its admin has to set PUBLIC_URL to exactly this https:// address. You can keep using it here as a guest, or sign in on the site in a browser.</string>
