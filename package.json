@@ -79,6 +79,7 @@
     "check:agents-thread-open": "node scripts/agents-thread-open.ts",
     "check:agents-image-files": "node scripts/agents-image-files.ts",
     "check:agents-context-bar": "node scripts/agents-context-bar.ts",
+    "check:agents-attach": "node scripts/agents-attach.ts",
     "check:agents-photo-picker": "node scripts/agents-photo-picker.ts",
     "check:agents-photo-attachments": "node scripts/agents-photo-attachments.ts",
     "check:agents-image-sources": "node scripts/agents-image-sources.ts",

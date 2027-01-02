@@ -293,7 +293,10 @@ try {
     // The phone's + sheet, or the clip beside the box.
     const plus = await page.eval<boolean>(`(() => { const b = document.querySelector('.agt-plus') ?? document.querySelector('[aria-label="Attach files"]'); if (!b || b.disabled) return false; b.click(); return true })()`)
     await sleep(400)
-    const item = await page.eval<string>(`(() => { const b = [...document.querySelectorAll('button, [role^="menuitem"]')].find((x) => /This device|this computer/.test(x.textContent)); return !b ? 'missing' : b.disabled || b.getAttribute('aria-disabled') === 'true' ? 'disabled' : 'on' })()`)
+    // (On a phone: Attach…, then Browse files.)
+    await page.eval(`[...document.querySelectorAll('.ash-item')].find((x) => x.textContent.startsWith('Attach…'))?.click()`)
+    await sleep(100)
+    const item = await page.eval<string>(`(() => { const b = [...document.querySelectorAll('button, [role^="menuitem"]')].find((x) => /Browse files|this computer/.test(x.textContent)); return !b ? 'missing' : b.disabled || b.getAttribute('aria-disabled') === 'true' ? 'disabled' : 'on' })()`)
     check(`${name}: a file can be picked`, plus && item === 'on' && row(id).turn_at !== null, { plus, item })
   })
   scenario('at rest, with a queue held by Stop', async (name) => {
@@ -672,7 +675,8 @@ try {
         const go = phone ? tap : click
         await go(page, `document.querySelector('.agt-plus') ?? document.querySelector('[aria-label="Attach files"]')`)
         await sleep(400)
-        await go(page, `[...document.querySelectorAll('button')].find((x) => /This device|this computer/.test(x.textContent))`)
+        if (phone) await go(page, `[...document.querySelectorAll('.ash-item')].find((x) => x.textContent.startsWith('Attach…'))`), await sleep(100)
+        await go(page, `[...document.querySelectorAll('button')].find((x) => /Browse files|this computer/.test(x.textContent))`)
         const { result } = await page.send('Runtime.evaluate', { expression: `document.querySelector('.agt-composer input[type=file]')` })
         await page.send('DOM.setFileInputFiles', { objectId: result.objectId, files: [file] })
         const chips = () => page.eval<number>(`document.querySelectorAll('.agt-composer .agt-files li').length`)

@@ -36,6 +36,7 @@ window.fetch=async(input, init)=>{
    if(window.__photosMode==='error')return new Response('',{status:502});
    return new Response(Uint8Array.from(atob('${png}'),c=>c.charCodeAt(0)),{headers:{'Content-Type':'image/png'}});
  }
+ if(path==='/api/agents/tasks')return json({tasks:[],enabled:false});
  if(path==='/api/prefs')return json({});
  return json([]);
 };
@@ -73,8 +74,8 @@ try {
   })()`)
   const open = async () => {
     await page.eval("document.querySelector('button[aria-label=\"Attach files\"]').click()")
-    await page.waitFor("[...document.querySelectorAll('.ctx-item')].some(b=>b.textContent.includes('From Photos'))")
-    await page.eval("[...document.querySelectorAll('.ctx-item')].find(b=>b.textContent.includes('From Photos')).click()")
+    await page.waitFor("[...document.querySelectorAll('.ctx-item')].some(b=>b.textContent.includes('From MvL Photos'))")
+    await page.eval("[...document.querySelectorAll('.ctx-item')].find(b=>b.textContent.includes('From MvL Photos')).click()")
   }
   await open()
   await page.waitFor("!!document.querySelector('.photo-picker-photo')")

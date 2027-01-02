@@ -9,7 +9,8 @@ import { GptImageDrawing, GptImageResult } from './AgentsGptImage'
 import { InpaintDialog, type InpaintSource } from './AgentsInpaint'
 import { MaskCards, type SavedMask } from './AgentsMaskCard'
 import { PhotoPicker } from './photos/PhotoPicker'
-import { checkPhotoAttachmentBudget } from '../data/photoAttachments'
+import { checkPhotoAttachmentBudget, photoShare } from '../data/photoAttachments'
+import { isHeifFile, isRawFile } from '../data/stillPicture'
 import { mentionAt, mentionText } from '../data/agentMentions'
 import { openSessionImages } from './AgentsSessionImages'
 import { agentMasks, generatedImage, getLoraDetails, IMAGE_SETTINGS_EVENT, upscaleImage, refineImage, inpaintImage, type MaskedEditInput, type RefineImageInput, type UpscaleImageInput, type LoraDetail } from '../data/agentImages'
@@ -151,6 +152,7 @@ import { TrustHint } from './AgentsPluginTrust'
 import { leaveLabel, openAgentsSettings, settingsWhere } from './agentsTarget'
 import { AlwaysChips, showProjectSkills } from './AgentsSkillRules'
 import { openShareDialog } from './AgentsShare'
+import { DEVICE_SOURCE, DeviceInputs, mouseAttachItems, touchAttachItems, type AttachActions, type DeviceSource } from './AgentsAttach'
 import { AttachedFiles, memoryPicture, sentPages, sentPicture, ImageCard, Thumbnails, ToolPictures } from './AgentsImages'
 import { ACTION, ActionRow, MoreButton, tidy } from './AgentsActions'
 import { WebFetchRecovery, READ_FAILED, askPageText, type PastePage } from './AgentsWebRecovery'
@@ -1202,13 +1204,15 @@ export function Conversation({ embedded, id, draftProject, projects, listThread,
   const [draftTools, setDraftTools] = useState<ToolGroup[]>(settingsNow.tools)
   const account = useAccount()
   const { accounts: mailAccounts } = useMailAccounts()
-  const pcFiles = useRef<HTMLInputElement>(null)
+  const deviceInputs = { camera: useRef<HTMLInputElement>(null), library: useRef<HTMLInputElement>(null), files: useRef<HTMLInputElement>(null) }
   const [draftModel, setDraftModel] = useState<string | null>(null)
   // The thinking effort a new thread starts with (null: as the mode has it).
   const [draftEffort, setDraftEffort] = useState<Effort | null>(null)
   const [picking, setPicking] = useState(false)
-  // The phone composer's "+" sheet (attach, mode, tools, work folder, images, permissions).
-  const [plusOpen, setPlusOpen] = useState(false)
+  // The composer's sheets on a touch screen: a phone's "+" (attach, mode, tools, work folder, images,
+  // permissions), and attach on its own (a tablet's "+", and the text field's menu). Null: closed.
+  const [sheet, setSheet] = useState<'plus' | 'attach' | null>(null)
+  const closeSheet = useCallback(() => setSheet(null), [])
   // The thread's subagents, all in one place (AgentsSubagents.tsx): the list, one, or a new one. Null: closed.
   const [home, setHome] = useState<HomeView | null>(null)
   const openHelper = useCallback((id: string | null) => setHome(id ? { at: 'one', id } : { at: 'list' }), [])
@@ -2556,9 +2560,7 @@ export function Conversation({ embedded, id, draftProject, projects, listThread,
       tidyMenu([
         ...fieldMenu(e.currentTarget),
         { separator: true },
-        ...(account.seafile ? [{ label: 'Attach from Files (Seafile)…', onSelect: () => void pickFiles({ title: 'Attach files' }).then((p) => void (p?.length && fromPaths(p))) }] : []),
-        { label: 'Attach from Photos…', onSelect: () => setPhotoPicker(true) },
-        { label: 'Attach from this computer…', onSelect: () => pcFiles.current?.click() },
+        ...(touch ? [{ label: 'Attach…', onSelect: () => setSheet('attach') }] : mouseAttachItems(attach, 'Attach from')),
         { separator: true },
         ...(fixed ? [] : [
           { label: 'Quick', checked: mode === 'quick', disabled: answering, onSelect: () => setMode('quick') },
@@ -2783,11 +2785,16 @@ export function Conversation({ embedded, id, draftProject, projects, listThread,
     { separator: true },
     { label: usualOn(tools) === USUAL_TOOLS.length ? 'Turn all off (just the model)' : 'Turn all on', stay: true, onSelect: () => (usualOn(tools) === USUAL_TOOLS.length ? setTools([]) : setTools(ALL_TOOLS.filter((t) => USUAL_TOOLS.includes(t) || tools.includes(t)))) },
   ]
+  // What can be attached, from where (AgentsAttach.tsx). Opened from the tap itself: a browser opens a file picker for nothing less.
+  const attach: AttachActions = {
+    device: (from) => deviceInputs[from].current?.click(),
+    photos: () => setPhotoPicker(true),
+    ...(account.seafile ? { seafile: () => void pickFiles({ title: 'Attach files' }).then((p) => void (p?.length && fromPaths(p))) } : {}),
+  }
+  const subagentItem = (): SheetItem => ({ label: 'Give to a subagent…', hint: 'A helper works on it beside this chat', icon: <Icon name="compose" size={18} />, disabled: !!editingQ, onSelect: () => setHome({ at: 'new' }) })
   const plusItems = (): SheetItem[] => [
-    ...(account.seafile ? [{ label: 'Files', hint: 'From Seafile', icon: <Icon name="folder" size={18} />, onSelect: () => void pickFiles({ title: 'Attach files' }).then((p) => void (p?.length && fromPaths(p))) }] : []),
-    { label: 'Photos', hint: 'From your photo library in MvL OS', icon: <Icon name="studio" size={18} />, onSelect: () => setPhotoPicker(true) },
-    { label: 'This device', hint: 'A file or picture from this phone', icon: <Icon name="clip" size={18} />, onSelect: () => pcFiles.current?.click() },
-    { label: 'Give to a subagent…', hint: 'A helper works on it beside this chat', icon: <Icon name="compose" size={18} />, disabled: !!editingQ, onSelect: () => setHome({ at: 'new' }) },
+    { label: 'Attach…', hint: 'Camera, photos or files', icon: <Icon name="clip" size={18} />, submenu: touchAttachItems(attach) },
+    subagentItem(),
     { separator: true },
     ...(fixed ? [] : [{ label: 'Mode', icon: <Icon name={mode === 'deep' ? 'deep' : 'bolt'} size={18} />, shortcut: mode === 'deep' ? 'Deep research' : 'Quick', disabled: answering, submenu: (['quick', 'deep'] as Mode[]).map((m) => ({ label: m === 'quick' ? 'Quick' : 'Deep research', hint: MODE_HELP[m], checked: mode === m, onSelect: () => setMode(m) })) }]),
     { label: 'Tools', icon: <Icon name="tools" size={18} />, shortcut: `${usualOn(tools)} of ${USUAL_TOOLS.length}${tools.includes('bank') ? ' and bank' : ''}`, disabled: answering, submenu: toolItems() },
@@ -2828,7 +2835,7 @@ export function Conversation({ embedded, id, draftProject, projects, listThread,
   }
 
   // Attachments: from Seafile (the desktop's own picker, or dragged from Files) or this computer.
-  const addFiles = async (load: () => Promise<Attachment>[]) => {
+  const addFiles = async (load: () => Promise<Attachment>[], note?: string) => {
     const jobs = load()
     setReading((n) => n + jobs.length)
     const done = await Promise.allSettled(jobs)
@@ -2837,7 +2844,7 @@ export function Conversation({ embedded, id, draftProject, projects, listThread,
     const ok = done.flatMap((r) => (r.status === 'fulfilled' ? [r.value] : []))
     const failed = done.flatMap((r) => (r.status === 'rejected' ? [(r.reason as Error).message] : []))
     setFiles((f) => [...f, ...ok].slice(0, 10))
-    setError(failed.length ? failed.join(' · ') : null)
+    setError([...failed, ...(note ? [note] : [])].join(' · ') || null)
     input.current?.focus()
   }
   // Files from Seafile or this browser (the picker, or dragged from Files and the desktop).
@@ -2873,15 +2880,22 @@ export function Conversation({ embedded, id, draftProject, projects, listThread,
     if (folders) notify({ title: folders > 1 ? 'Folders cannot be attached' : 'A folder cannot be attached', body: 'Attach the files inside it, or zip the folder first.', transient: true })
     input.current?.focus()
   }
-  const fromComputer = (list: FileList | File[]) => addFiles(() => [...list].map((f) => toAttachment(f, f.name, 'This computer', setReadingNote)))
+  const fromComputer = (list: FileList | File[]) => addFiles(() => [...list].map((f) => toAttachment(f, f.name, touch ? DEVICE_SOURCE.files : 'This computer', setReadingNote)))
+  // Photos from the phone's camera or library go through the same reading, each drawn down when they
+  // are too big for the message (photoShare). The library can hand over more than fit: those are named.
+  const fromPhone = (from: DeviceSource, list: File[]) => {
+    if (from === 'files') return fromComputer(list)
+    const room = Math.max(0, 10 - latestFiles.current.length - reading)
+    const take = list.slice(0, room)
+    const left = list.length - take.length
+    const share = photoShare(take.map((f) => (isHeifFile(f.name, f.type) || isRawFile(f.name, f.type) ? Infinity : f.size)), latestFiles.current)
+    return addFiles(
+      () => take.map((f) => toAttachment(f, f.name, DEVICE_SOURCE[from], setReadingNote, share)),
+      left ? `${left === 1 ? '1 photo was' : `${left} photos were`} left out: a message takes 10 attachments` : undefined,
+    )
+  }
   const attachMenu = (e: React.MouseEvent) =>
-    openMenuAt(e.currentTarget, [
-      ...(account.seafile ? [{ label: 'From Files (Seafile)…', onSelect: () => void pickFiles({ title: 'Attach files' }).then((p) => void (p?.length && fromPaths(p))) }] : []),
-      { label: 'From Photos…', onSelect: () => setPhotoPicker(true) },
-      { label: 'From this computer…', onSelect: () => pcFiles.current?.click() },
-      { separator: true },
-      { label: 'Give to a subagent…', hint: 'A helper works on it beside this chat', disabled: !!editingQ, onSelect: () => setHome({ at: 'new' }) },
-    ], 'above')
+    touch ? setSheet('attach') : openMenuAt(e.currentTarget, [...mouseAttachItems(attach, 'From'), { separator: true }, subagentItem()], 'above')
 
   const sessionImages = async () => {
     setOpeningImages(true)
@@ -3252,11 +3266,11 @@ export function Conversation({ embedded, id, draftProject, projects, listThread,
           )}
           <div className="agt-box-bar" ref={boxBar} data-dictating={dictation.kind === 'server' && (dictation.state === 'recording' || dictation.state === 'starting') ? '' : undefined}>
             {compact ? (
-              <button type="button" className={`agt-icon agt-plus ${plusFlags.length ? 'has-flags' : ''}`} onClick={() => setPlusOpen(true)} aria-label={`Attach files and options${plusFlags.length ? `: ${plusFlags.join(', ')}` : ''}`} aria-haspopup="dialog" aria-expanded={plusOpen}>
+              <button type="button" className={`agt-icon agt-plus ${plusFlags.length ? 'has-flags' : ''}`} onClick={() => setSheet('plus')} aria-label={`Attach files and options${plusFlags.length ? `: ${plusFlags.join(', ')}` : ''}`} aria-haspopup="dialog" aria-expanded={sheet === 'plus'}>
                 <Icon name="plus" size={20} />
               </button>
             ) : (
-              <button type="button" className="agt-icon" onClick={attachMenu} aria-label="Attach files" title="Attach files, or give a task to a subagent">
+              <button type="button" className="agt-icon" onClick={attachMenu} aria-label="Attach files" aria-haspopup={touch ? 'dialog' : 'menu'} title="Attach files, or give a task to a subagent">
                 <Icon name="plus" />
               </button>
             )}
@@ -3323,7 +3337,8 @@ export function Conversation({ embedded, id, draftProject, projects, listThread,
                 }}
               />
             )}
-            {plusOpen && <MenuSheet title="Add to this chat" items={plusItems} onClose={() => setPlusOpen(false)} />}
+            {sheet === 'plus' && <MenuSheet title="Add to this chat" items={plusItems} onClose={closeSheet} />}
+            {sheet === 'attach' && <MenuSheet title="Attach" items={() => [...touchAttachItems(attach), ...(compact ? [] : [{ separator: true as const }, subagentItem()])]} onClose={closeSheet} />}
             {dictation.available && <DictationButton d={dictation} touch={touch} />}
             {answering && (
               <button type="button" className="agt-send is-stop" onClick={stop} aria-label="Stop" title="Stop (the queue waits)">
@@ -3375,16 +3390,7 @@ export function Conversation({ embedded, id, draftProject, projects, listThread,
             ))}
           </div>
         )}
-        <input
-          ref={pcFiles}
-          type="file"
-          multiple
-          hidden
-          onChange={(e) => {
-            if (e.target.files?.length) void fromComputer(e.target.files)
-            e.target.value = ''
-          }}
-        />
+        <DeviceInputs refs={deviceInputs} onPick={(from, list) => void fromPhone(from, list)} />
       </form>
     </>
   )

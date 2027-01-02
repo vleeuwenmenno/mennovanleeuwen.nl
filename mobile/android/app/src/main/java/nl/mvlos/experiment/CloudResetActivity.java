@@ -113,6 +113,7 @@ public class CloudResetActivity extends androidx.activity.ComponentActivity {
 
     private void wipe() {
         CloudLogin.clear(this);
+        CameraFiles.clear(this);
         // Android's account picker forgets which Google account this app last used (best effort;
         // it doesn't revoke the Google consent, and the MvL OS session ends on the server above).
         try {

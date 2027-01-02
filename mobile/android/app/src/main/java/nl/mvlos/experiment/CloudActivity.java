@@ -25,12 +25,14 @@ import android.widget.Toast;
 import androidx.activity.EdgeToEdge;
 import androidx.activity.OnBackPressedCallback;
 import androidx.activity.result.ActivityResultLauncher;
+import androidx.activity.result.PickVisualMediaRequest;
 import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.browser.customtabs.CustomTabsClient;
 import androidx.browser.customtabs.CustomTabsIntent;
 import java.io.ByteArrayInputStream;
+import java.io.IOException;
 import java.util.Collections;
 
 /**
@@ -66,10 +68,15 @@ public class CloudActivity extends AppCompatActivity {
     private View errorView;
     private TextView errorBody;
     private String origin;
-    private ValueCallback<Uri[]> fileCallback;
+    /** The page's file input waiting for the camera or a picker. */
+    private Pick pick;
     /** Set when a sign-in or a server switch loads: the pages before it leave the Back history. */
     private boolean freshStart;
-    private ActivityResultLauncher<Intent> filePicker;
+    /**
+     * One for each thing a file input can open: an app that is missing also gets Android to answer
+     * "cancelled" for it, which must not count as the answer of what was opened instead.
+     */
+    private final java.util.Map<FileChoice.Kind, ActivityResultLauncher<Intent>> pickers = new java.util.EnumMap<>(FileChoice.Kind.class);
     private ActivityResultLauncher<String> micPermission;
     /** The page's microphone request waiting for Android's permission dialog. */
     private PermissionRequest pendingMic;
@@ -88,6 +95,8 @@ public class CloudActivity extends AppCompatActivity {
             return;
         }
         live = new java.lang.ref.WeakReference<>(this);
+        // No page holds one any more, also when this screen is made again: the one that asked is gone.
+        CameraFiles.clear(this);
         EdgeToEdge.enable(this);
         setContentView(R.layout.activity_cloud);
         Immersive.enter(this);
@@ -120,11 +129,16 @@ public class CloudActivity extends AppCompatActivity {
             .setNegativeButton(android.R.string.cancel, null)
             .show());
 
-        filePicker = registerForActivityResult(new ActivityResultContracts.StartActivityForResult(), result -> {
-            if (fileCallback == null) return;
-            fileCallback.onReceiveValue(safePicks(WebChromeClient.FileChooserParams.parseResult(result.getResultCode(), result.getData())));
-            fileCallback = null;
-        });
+        for (FileChoice.Kind kind : FileChoice.Kind.values()) {
+            pickers.put(kind, registerForActivityResult(new ActivityResultContracts.StartActivityForResult(), result -> {
+                // None when this screen was made again meanwhile: the page that asked is gone too.
+                Pick p = pick;
+                if (p == null || p.kind != kind) return;
+                pick = null;
+                boolean ok = result.getResultCode() == RESULT_OK;
+                p.callback.onReceiveValue(p.photo != null ? taken(p.photo, ok) : ok ? safePicks(picked(result.getData(), p.multiple)) : null);
+            }));
+        }
         // MvL Agents' dictation: Android's microphone permission, asked when the page first records.
         micPermission = registerForActivityResult(new ActivityResultContracts.RequestPermission(), granted -> {
             PermissionRequest r = pendingMic;
@@ -221,6 +235,8 @@ public class CloudActivity extends AppCompatActivity {
         if (web != null) {
             web.stopLoading();
             web.destroy();
+            // Not when a newer screen is open already: its photos are in the same place.
+            if (isFinishing() && live.get() == this) CameraFiles.clear(this);
         }
         super.onDestroy();
     }
@@ -593,20 +609,104 @@ public class CloudActivity extends AppCompatActivity {
         progress.setVisibility(View.GONE);
     }
 
+    /** A file input waiting for its answer; `photo` is set while the camera app takes one. */
+    private static final class Pick {
+        final FileChoice.Kind kind;
+        final ValueCallback<Uri[]> callback;
+        final boolean multiple;
+        final CameraFiles.Photo photo;
+
+        Pick(FileChoice.Kind kind, ValueCallback<Uri[]> callback, boolean multiple, CameraFiles.Photo photo) {
+            this.kind = kind;
+            this.callback = callback;
+            this.multiple = multiple;
+            this.photo = photo;
+        }
+    }
+
+    /** Opens it for the page's file input. False, with nothing waiting, when no app here can. */
+    private boolean ask(Intent intent, Pick p) {
+        pick = p;
+        try {
+            pickers.get(p.kind).launch(intent);
+            return true;
+        } catch (ActivityNotFoundException | SecurityException e) {
+            pick = null;
+            return false;
+        }
+    }
+
+    /** The phone's own camera app, for one photo. False when there is none (or no room for a photo). */
+    private boolean askCamera(ValueCallback<Uri[]> callback) {
+        try {
+            CameraFiles.Photo photo = CameraFiles.create(this);
+            if (ask(photo.intent(), new Pick(FileChoice.Kind.CAMERA, callback, false, photo))) return true;
+            photo.discard(this);
+        } catch (IOException e) {
+            android.util.Log.w(TAG, "no file for a photo");
+        }
+        Toast.makeText(this, R.string.cloud_no_camera, Toast.LENGTH_LONG).show();
+        return false;
+    }
+
     /**
-     * What a file picker returned, keeping only documents of other apps. A picker is another app and
-     * its answer is untrusted: a file:// path, or a content:// address of this app's own providers,
-     * would let it hand the page this app's private files (cookies, the sign-in in progress, the
+     * Android's photo picker, which needs no permission and hands over only what is chosen. Where a
+     * phone has none (older Android), the contract asks the document picker for pictures instead.
+     */
+    private Intent photos(boolean multiple) {
+        PickVisualMediaRequest pictures = new PickVisualMediaRequest.Builder()
+            .setMediaType(ActivityResultContracts.PickVisualMedia.ImageOnly.INSTANCE).build();
+        Intent intent = multiple
+            ? new ActivityResultContracts.PickMultipleVisualMedia().createIntent(this, pictures)
+            : new ActivityResultContracts.PickVisualMedia().createIntent(this, pictures);
+        if (Intent.ACTION_OPEN_DOCUMENT.equals(intent.getAction())) intent.addCategory(Intent.CATEGORY_OPENABLE);
+        return intent;
+    }
+
+    /** The system's document picker (Android's own, not any app that claims to pick files). */
+    private static Intent documents(String[] mimes, boolean multiple) {
+        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*");
+        if (mimes.length > 0) intent.putExtra(Intent.EXTRA_MIME_TYPES, mimes);
+        return intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, multiple);
+    }
+
+    /**
+     * The photo the camera app took, or null when it was cancelled. Only ever the address this app
+     * made for it: nothing the camera app answers is read.
+     */
+    private Uri[] taken(CameraFiles.Photo photo, boolean ok) {
+        if (ok && photo.file.length() > 0) {
+            photo.revoke(this);
+            return new Uri[] {photo.uri};
+        }
+        photo.discard(this);
+        if (ok) Toast.makeText(this, R.string.cloud_no_photo, Toast.LENGTH_LONG).show();
+        return null;
+    }
+
+    /** Every address in a picker's answer: several come as clip data, which FileChooserParams.parseResult leaves out on some WebViews. */
+    private static Uri[] picked(Intent data, boolean multiple) {
+        java.util.Set<Uri> uris = new java.util.LinkedHashSet<>();
+        if (data == null) return null;
+        if (data.getData() != null) uris.add(data.getData());
+        android.content.ClipData clip = data.getClipData();
+        if (clip != null) for (int i = 0; i < clip.getItemCount(); i++) if (clip.getItemAt(i).getUri() != null) uris.add(clip.getItemAt(i).getUri());
+        Uri[] all = uris.toArray(new Uri[0]);
+        return multiple || all.length < 2 ? all : new Uri[] {all[0]};
+    }
+
+    /**
+     * What a file picker returned, keeping only documents of other apps (FileChoice.fromAnotherApp):
+     * anything else could be this app's private files (cookies, the sign-in in progress, the
      * on-device desktop's data), which the WebView would read with this app's rights.
      */
     private Uri[] safePicks(Uri[] picked) {
         if (picked == null) return null;
         java.util.List<Uri> ok = new java.util.ArrayList<>();
         for (Uri u : picked) {
-            if (u == null || !"content".equals(u.getScheme()) || u.getAuthority() == null) continue;
+            if (u == null || u.getAuthority() == null) continue;
             android.content.pm.ProviderInfo provider = getPackageManager().resolveContentProvider(u.getAuthority(), 0);
-            if (provider == null || getPackageName().equals(provider.packageName)) continue;
-            ok.add(u);
+            if (FileChoice.fromAnotherApp(u.getScheme(), provider == null ? null : provider.packageName, getPackageName())) ok.add(u);
         }
         return ok.isEmpty() ? null : ok.toArray(new Uri[0]);
     }
@@ -716,22 +816,17 @@ public class CloudActivity extends AppCompatActivity {
     private final class Chrome extends WebChromeClient {
         @Override
         public boolean onShowFileChooser(WebView view, ValueCallback<Uri[]> callback, FileChooserParams params) {
-            if (fileCallback != null) fileCallback.onReceiveValue(null);
-            fileCallback = callback;
-            try {
-                // The system's document picker (Android's own, not any app that claims to pick files).
-                Intent pick = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*");
-                String[] types = params.getAcceptTypes();
-                java.util.List<String> mimes = new java.util.ArrayList<>();
-                if (types != null) for (String t : types) if (t != null && t.matches("[a-z]+/[a-z0-9.+*-]+")) mimes.add(t);
-                if (!mimes.isEmpty()) pick.putExtra(Intent.EXTRA_MIME_TYPES, mimes.toArray(new String[0]));
-                pick.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, params.getMode() == FileChooserParams.MODE_OPEN_MULTIPLE);
-                filePicker.launch(pick);
-                return true;
-            } catch (ActivityNotFoundException e) {
-                fileCallback = null;
-                return false;
+            if (pick != null) {
+                pick.callback.onReceiveValue(null);
+                if (pick.photo != null) pick.photo.discard(CloudActivity.this);
+                pick = null;
             }
+            boolean multiple = params.getMode() == FileChooserParams.MODE_OPEN_MULTIPLE;
+            FileChoice.Kind kind = FileChoice.kind(params.isCaptureEnabled(), params.getAcceptTypes());
+            // Each falls back to the next: no camera app, then no photo picker.
+            if (kind == FileChoice.Kind.CAMERA && askCamera(callback)) return true;
+            if (kind != FileChoice.Kind.DOCUMENTS && ask(photos(multiple), new Pick(FileChoice.Kind.PHOTOS, callback, multiple, null))) return true;
+            return ask(documents(FileChoice.mimes(params.getAcceptTypes()), multiple), new Pick(FileChoice.Kind.DOCUMENTS, callback, multiple, null));
         }
 
         @Override

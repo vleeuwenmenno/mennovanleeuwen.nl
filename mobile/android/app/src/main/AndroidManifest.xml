@@ -83,6 +83,19 @@
                 android:name="android.support.FILE_PROVIDER_PATHS"
                 android:resource="@xml/file_paths"></meta-data>
         </provider>
+
+        <!-- One photo at a time from the phone's camera app, for a file input of the cloud desktop:
+             serves cache/camera only, to whoever it is granted to (CameraFiles). -->
+        <provider
+            android:name=".CameraFiles"
+            android:process=":cloud"
+            android:authorities="${applicationId}.camera"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/camera_paths" />
+        </provider>
     </application>
 
     <!-- Android 11+ package visibility: find browsers for cloud mode (Custom Tabs or plain view). -->
