@@ -2843,7 +2843,18 @@ export function Conversation({ embedded, id, draftProject, projects, listThread,
     setReadingNote(null)
     const ok = done.flatMap((r) => (r.status === 'fulfilled' ? [r.value] : []))
     const failed = done.flatMap((r) => (r.status === 'rejected' ? [(r.reason as Error).message] : []))
-    setFiles((f) => [...f, ...ok].slice(0, 10))
+    // Another picker may have finished during the read. Check actual encoded sizes
+    // (including GIFs, which keep their frames) and publish the batch atomically.
+    if (ok.length) {
+      const combined = [...latestFiles.current, ...ok]
+      try {
+        checkPhotoAttachmentBudget(combined)
+        latestFiles.current = combined
+        setFiles(combined)
+      } catch (e) {
+        failed.push((e as Error).message)
+      }
+    }
     setError([...failed, ...(note ? [note] : [])].join(' · ') || null)
     input.current?.focus()
   }

@@ -3277,11 +3277,13 @@ to the camera and *Photo library* shows iOS's own short menu; the Android app an
 (*File inputs* under "Android app").
 
 Everything attached is read the same way, and files keep their limits (pictures 5 MB each, text 1 MB, PDFs
-40 MB, 10 in a message). Photos from **Camera** and **Photo library** are not refused for their size, as
-phones take them at 3 to 12 MB: those that don't fit are drawn down to JPEGs that do, at most 5 MB each,
+40 MB, 10 in a message). Large still photos from **Camera** and **Photo library** are resized
+to JPEGs of at most 5 MB each,
 sharing what room the message has left (14 MB of text and base64 together) with half a megabyte kept for
 each attachment still to come, so ten photos taken one by one fit too (`photoShare` in
-[`src/data/photoAttachments.ts`](src/data/photoAttachments.ts)). Photos that fit go unchanged. Of more than
+[`src/data/photoAttachments.ts`](src/data/photoAttachments.ts)). Photos that fit go unchanged. GIFs keep their animation.
+If a selection would exceed the message limit, including when another import finishes first,
+the composer keeps the earlier attachments and asks you to pick fewer files. Of more than
 10, the rest is left out and the message box says how many. `pnpm check:agents-attach <dev server>` checks
 the sheets and menus at 320, 390, 1024 and 1280 px, which chooser each row opens, and the sizes.
 

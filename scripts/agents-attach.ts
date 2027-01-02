@@ -227,6 +227,27 @@ try {
     await p.page.close()
   }
   {
+    // A GIF cannot be resized without losing frames. A second selection can
+    // also start before the first one has been read into the draft.
+    const p = await open(browser, 390, 844, true, false)
+    const give = (count: number, mb: number, type: string) => `{
+      const t = new DataTransfer()
+      for (let i = 0; i < ${count}; i++) t.items.add(new File([new Uint8Array(${mb * MB})], i + '.${type}', { type: 'image/${type}' }))
+      const e = document.querySelector('.agt-composer input[data-attach=library]')
+      e.files = t.files
+      e.dispatchEvent(new Event('change', { bubbles: true }))
+    }`
+    const tooBig = "document.body.innerText.includes('too big together')"
+    await p.page.eval(give(3, 4, 'gif'))
+    await p.page.waitFor(tooBig, 10_000)
+    assert.equal(await p.chips(), 0, 'oversize GIF batch stays out')
+    await p.page.eval(give(2, 3, 'jpeg').repeat(2))
+    await p.page.waitFor(attached(2), 15_000)
+    await p.page.waitFor(tooBig, 10_000)
+    assert.equal(await p.chips(), 2, 'only one concurrent batch fits')
+    await p.page.close()
+  }
+  {
     // A tablet has the room for the row of pills, so its + is only for attaching: the sheet at once.
     const p = await open(browser, 1024, 768, true)
     await p.press("document.querySelector('button[aria-label=\"Attach files\"]')")
